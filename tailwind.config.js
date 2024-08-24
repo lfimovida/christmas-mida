@@ -13,8 +13,11 @@ export default {
     theme: {
         extend: {
             fontFamily: {
-                sans: ['Figtree', ...defaultTheme.fontFamily.sans],
+                sans: ['Bw Modelica SS02', ...defaultTheme.fontFamily.sans],
             },
+            colors : {
+                'lf-blue' : '#00A4DF'
+            }
         },
     },
 

@@ -1,23 +1,25 @@
-import Checkbox from '@/Components/Checkbox';
-import GuestLayout from '@/Layouts/GuestLayout';
-import InputError from '@/Components/InputError';
-import InputLabel from '@/Components/InputLabel';
-import PrimaryButton from '@/Components/PrimaryButton';
-import TextInput from '@/Components/TextInput';
-import { Head, Link, useForm } from '@inertiajs/react';
+import Checkbox from "@/Components/Checkbox";
+import GuestLayout from "@/Layouts/GuestLayout";
+import InputError from "@/Components/InputError";
+import LoginButton from "@/Components/Login/LoginButton";
+import LoginInput from "@/Components/Login/LoginInput";
+
+import TextInput from "@/Components/TextInput";
+import { Head, Link, useForm } from "@inertiajs/react";
+import { IoIosMail } from "react-icons/io";
 
 export default function Login({ status, canResetPassword }) {
     const { data, setData, post, processing, errors, reset } = useForm({
-        email: '',
-        password: '',
+        email: "",
+        password: "",
         remember: false,
     });
 
     const submit = (e) => {
         e.preventDefault();
 
-        post(route('login'), {
-            onFinish: () => reset('password'),
+        post(route("login"), {
+            onFinish: () => reset("password"),
         });
     };
 
@@ -25,68 +27,79 @@ export default function Login({ status, canResetPassword }) {
         <GuestLayout>
             <Head title="Log in" />
 
-            {status && <div className="mb-4 font-medium text-sm text-green-600">{status}</div>}
+                <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+                <span className="sm:text-5xl text-3xl font-black uppercase text-white">Olá,</span>
+                <span className="sm:text-3xl text-xl font-black uppercase text-white">Bem vindo/a de volta</span>
 
-            <form onSubmit={submit}>
-                <div>
-                    <InputLabel htmlFor="email" value="Email" />
+            </div>
 
-                    <TextInput
-                        id="email"
-                        type="email"
-                        name="email"
-                        value={data.email}
-                        className="mt-1 block w-full"
-                        autoComplete="username"
-                        isFocused={true}
-                        onChange={(e) => setData('email', e.target.value)}
-                    />
+            <div>
+                {status && (
+                    <div className="mb-4 font-medium text-sm text-green-600">
+                        {status}
+                    </div>
+                )}
 
-                    <InputError message={errors.email} className="mt-2" />
-                </div>
+                <form onSubmit={submit}>
+                    <div className="flex-col mt-10 space-y-6">
+                        <LoginInput
+                            id="email"
+                            type="email"
+                            name="email"
+                            value={data.email}
+                            autoComplete="username"
+                            onChangeCallback={(e) =>
+                                setData("email", e.target.value)
+                            }
+                        ></LoginInput>
 
-                <div className="mt-4">
-                    <InputLabel htmlFor="password" value="Password" />
-
-                    <TextInput
-                        id="password"
-                        type="password"
-                        name="password"
-                        value={data.password}
-                        className="mt-1 block w-full"
-                        autoComplete="current-password"
-                        onChange={(e) => setData('password', e.target.value)}
-                    />
-
-                    <InputError message={errors.password} className="mt-2" />
-                </div>
-
-                <div className="block mt-4">
-                    <label className="flex items-center">
-                        <Checkbox
-                            name="remember"
-                            checked={data.remember}
-                            onChange={(e) => setData('remember', e.target.checked)}
+                        <LoginInput
+                            id="password"
+                            type="password"
+                            name="password"
+                            value={data.password}
+                            autoComplete="current-password"
+                            onChangeCallback={(e) =>
+                                setData("password", e.target.value)
+                            }
+                            errorMessage={errors.password}
                         />
-                        <span className="ms-2 text-sm text-gray-600">Remember me</span>
-                    </label>
-                </div>
+                    </div>
 
-                <div className="flex items-center justify-end mt-4">
-                    {canResetPassword && (
-                        <Link
-                            href={route('password.request')}
-                            className="underline text-sm text-gray-600 hover:text-gray-900 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                        >
-                            Forgot your password?
-                        </Link>
-                    )}
+                    <div className="flex-col mt-8">
+                        <label className="flex items-center justify-center">
+                            <Checkbox
+                                name="remember"
+                                className="opacity-60"
+                                checked={data.remember}
+                                onChange={(e) =>
+                                    setData("remember", e.target.checked)
+                                }
+                            />
+                            <span className="ms-2 text-sm text-white">
+                                Guardar login
+                            </span>
+                        </label>
 
-                    <PrimaryButton className="ms-4" disabled={processing}>
-                        Log in
-                    </PrimaryButton>
-                </div>
-            </form>
+                        {canResetPassword && (
+                            <div className="flex mt-4 justify-center">
+                                <Link
+                                    href={route("password.request")}
+                                    className="underline text-sm text-white"
+                                >
+                                    Esqueci a minha password
+                                </Link>
+                            </div>
+                        )}
+
+                        <div className="flex mt-4 justify-center">
+                            <LoginButton disabled={processing}>
+                                Login
+                            </LoginButton>
+                        </div>
+                    </div>
+                </form>
+            </div>
         </GuestLayout>
     );
 }

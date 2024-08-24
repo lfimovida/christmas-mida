@@ -2,6 +2,8 @@
 
 namespace Database\Seeders;
 
+use App\Models\BusinessSector;
+use App\Models\ConsultantType;
 use App\Models\User;
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
@@ -13,11 +15,17 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
-
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
+        $this->call([
+            UsersSeeder::class,
+            PolicyholderRelationshipSeeder::class,
+            RolesSeeder::class,
+            ConsultantTypeSeeder::class,
+            BusinessSectorSeeder::class,
+            InsuranceTypeSeeder::class,
+            PaymentOptionsSeeder::class,
+            PaymentSplittingSeeder::class,
+            ProposalStatusesSeeder::class,
+            PolicyStatusesSeeder::class,
         ]);
     }
 }
