@@ -16,7 +16,7 @@ export default forwardRef(function TextInput(
         <input
             {...props}
             type={type}
-            className={"rounded-3xl shadow-sm " + className}
+            className={"rounded-3xl shadow-sm" + className}
             ref={input}
         />
     );

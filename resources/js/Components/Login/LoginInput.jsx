@@ -18,7 +18,7 @@ export default function LoginInput({
             <InputError className="text-center mb-2" message={errorMessage} />
 
             <div className="flex items-center justify-center">
-                <div className="inline-flex items-center bg-white  w-4/5 rounded-3xl">
+                <div className="inline-flex items-center bg-white w-4/5 rounded-3xl">
                     <div className="flex items-center ml-3">
                         {type === "password" ? (
                             <FaLock

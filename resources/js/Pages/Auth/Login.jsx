@@ -27,19 +27,16 @@ export default function Login({ status, canResetPassword }) {
         <GuestLayout>
             <Head title="Log in" />
 
-                <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
-                <span className="sm:text-5xl text-3xl font-black uppercase text-white">Olá,</span>
-                <span className="sm:text-3xl text-xl font-black uppercase text-white">Bem vindo/a de volta</span>
-
+            <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+                <span className="sm:text-5xl text-3xl font-black uppercase text-white">
+                    Olá,
+                </span>
+                <span className="sm:text-3xl text-xl font-black uppercase text-white">
+                    Bem vindo/a de volta
+                </span>
             </div>
 
             <div>
-                {status && (
-                    <div className="mb-4 font-medium text-sm text-green-600">
-                        {status}
-                    </div>
-                )}
-
                 <form onSubmit={submit}>
                     <div className="flex-col mt-10 space-y-6">
                         <LoginInput
@@ -51,7 +48,7 @@ export default function Login({ status, canResetPassword }) {
                             onChangeCallback={(e) =>
                                 setData("email", e.target.value)
                             }
-                        ></LoginInput>
+                        />
 
                         <LoginInput
                             id="password"
