@@ -4,15 +4,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class BusinessSector extends Model
 {
     use HasFactory;
     public $timestamps = false;
 
-    public function insuranceType(): HasOne
+    public function insuranceType(): HasMany
     {
-        return $this->hasOne(InsuranceType::class);
+        return $this->hasMany(InsuranceType::class);
     }
 }

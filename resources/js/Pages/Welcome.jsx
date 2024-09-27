@@ -45,8 +45,9 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                     style={{
                         backgroundImage: "url(img/login/background.png)",
                         backgroundSize: "cover",
+                        backgroundPosition: "bottom",
                     }}
-                    className="pb-10 pt-[50px]"
+                    className="pt-[50px]"
                 >
                     <div className="flex justify-between px-[50px]  items-center">
                         <ApplicationLogo
@@ -92,7 +93,12 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                 <HeaderText>Liberdade</HeaderText>
                             </div>
                         </div>
-                        <img src="img/Familia.png"></img>
+                        <div className="object-fill">
+                            <img
+                                className="object-cover"
+                                src="img/Familia.png"
+                            ></img>
+                        </div>
                     </div>
                 </section>
 
@@ -157,7 +163,7 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                     </div>
                 </section>
 
-                <section className="py-20">
+                <section className="py-20 relative">
                     <div className="grid grid-cols-2">
                         <div className="flex justify-center">
                             <div className="flex flex-col space-y-2 w-3/4">

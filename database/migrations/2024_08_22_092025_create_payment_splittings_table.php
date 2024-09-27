@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('payment_splittings', function (Blueprint $table) {
             $table->id();
             $table->string("name")->unique();
+            $table->integer("order")->unique();
         });
     }
 

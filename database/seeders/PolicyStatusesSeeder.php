@@ -2,7 +2,7 @@
 
 namespace Database\Seeders;
 
-use App\Models\PolicyStatuses;
+use App\Models\PolicyStatus;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -16,7 +16,7 @@ class PolicyStatusesSeeder extends Seeder
         $policy_statuses_list = collect(['Em Vigor', 'Tudo', 'Canceladas', 'Pendentes']);
 
         foreach ($policy_statuses_list as $status) {
-            PolicyStatuses::firstOrCreate([
+            PolicyStatus::firstOrCreate([
                 'name' => $status,
             ]);
         }

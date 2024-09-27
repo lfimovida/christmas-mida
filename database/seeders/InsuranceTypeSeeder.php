@@ -14,7 +14,7 @@ class InsuranceTypeSeeder extends Seeder
      */
     public function run(): void
     {
-        $insurance_type_list = collect(['Plano De Saude', 'Seguro De Saúde', 'Vida Pleno', 'Acidente Pessoal', 'Vida Habitação']);
+        $insurance_type_list = collect(['Seguro de Saúde e Hospitalização', 'Seguro Vida Habitação', 'Seguro de Acidentes Pessoais Global', 'Seguro Vida Pleno']);
 
         foreach ($insurance_type_list as $insurance) {
             $business_sector = BusinessSector::where('name', 'Seguros')->first();

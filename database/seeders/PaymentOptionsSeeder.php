@@ -2,7 +2,7 @@
 
 namespace Database\Seeders;
 
-use App\Models\PaymentOptions;
+use App\Models\PaymentOption;
 use Illuminate\Database\Seeder;
 
 class PaymentOptionsSeeder extends Seeder
@@ -15,7 +15,7 @@ class PaymentOptionsSeeder extends Seeder
         $payment_options_list = collect(['Débito Directo', 'Multibanco']);
 
         foreach ($payment_options_list as $option) {
-            PaymentOptions::firstOrCreate([
+            PaymentOption::firstOrCreate([
                 'name' => $option,
             ]);
         }

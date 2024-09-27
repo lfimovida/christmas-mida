@@ -16,4 +16,10 @@ class InsuranceType extends Model
     {
         return $this->belongsTo(BusinessSector::class);
     }
+
+    public function numberOfInsuredPeopleAllowed() : int {
+        if ($this->name == 'Seguro Vida Habitação' or $this->name == 'Seguro Vida Pleno')
+            return 2;
+        else return 4;
+    }
 }

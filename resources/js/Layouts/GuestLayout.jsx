@@ -7,6 +7,8 @@ export default function Guest({ children }) {
             style={{
                 backgroundImage: "url(img/login/background.png)",
                 backgroundSize: "cover",
+                backgroundPosition: "center",
+
             }}
             className="min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20"
         >

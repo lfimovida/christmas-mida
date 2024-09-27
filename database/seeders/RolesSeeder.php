@@ -13,16 +13,16 @@ class RolesSeeder extends Seeder
      */
     public function run(): void
     {
-        Role::findOrCreate('SuperAdmin');
+        Role::findOrCreate('Super Admin');
         Role::findOrCreate('Consultor');
-        Role::findOrCreate('DiretorDeEquipa');
-        Role::findOrCreate('DiretorDeDistritoJunior');
+        Role::findOrCreate('Diretor De Equipa');
+        Role::findOrCreate('Diretor De Distrito Junior');
         Role::findOrCreate('CEO');
         Role::findOrCreate('Coordenador');
-        Role::findOrCreate('CoordenadorNacional');
-        Role::findOrCreate('DiretorFinanceiro');
-        Role::findOrCreate('DiretorDeOperações');
-        Role::findOrCreate('CoordenadorAdministrativo');
-        Role::findOrCreate('DirectorDeMarketing');
+        Role::findOrCreate('Coordenador Nacional');
+        Role::findOrCreate('Diretor Financeiro');
+        Role::findOrCreate('Diretor De Operações');
+        Role::findOrCreate('Coordenador Administrativo');
+        Role::findOrCreate('Director De Marketing');
     }
 }

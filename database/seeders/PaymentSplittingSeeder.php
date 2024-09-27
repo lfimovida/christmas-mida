@@ -15,9 +15,10 @@ class PaymentSplittingSeeder extends Seeder
     {
         $payment_splittings_list = collect(['Mensal', 'Trimestral', 'Semestral', 'Anual']);
 
-        foreach ($payment_splittings_list as $splitting) {
+        foreach ($payment_splittings_list as $index => $splitting) {
             PaymentSplitting::firstOrCreate([
                 'name' => $splitting,
+                'order' => $index
             ]);
         }
     }

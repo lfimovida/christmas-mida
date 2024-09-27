@@ -26,6 +26,7 @@ class DatabaseSeeder extends Seeder
             PaymentSplittingSeeder::class,
             ProposalStatusesSeeder::class,
             PolicyStatusesSeeder::class,
+            GenderSeeder::class,
         ]);
     }
 }

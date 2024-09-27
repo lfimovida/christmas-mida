@@ -18,6 +18,8 @@ export default {
             colors: {
                 "lf-blue": "#00A4DF",
                 "lf-orange": "#FE690A",
+                "lf-gray": "#F4F4F4",
+                'lf-light-gray': "#F2F2F2",
             },
         },
     },
