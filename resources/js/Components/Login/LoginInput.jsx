@@ -41,7 +41,7 @@ export default function LoginInput({
                     type={type}
                     name={name}
                     value={value}
-                    className={"w-full  grow" + className}
+                    className={"w-full grow border-none " + className}
                     autoComplete={autoComplete}
                     onChange={onChangeCallback}
                 />

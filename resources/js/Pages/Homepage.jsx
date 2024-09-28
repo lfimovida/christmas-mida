@@ -2,9 +2,9 @@ import TextInput from "@/Components/TextInput";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
 import { FaSearch } from "react-icons/fa";
-import ResponsibilitiesContainer from "@/Components/Dashboard/ResponsibilitiesContainer";
+import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 
-export default function Dashboard({ auth }) {
+export default function Homepage({ auth }) {
     return (
         <AuthenticatedLayout
             user={auth.user}

@@ -40,6 +40,7 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, clas
                         onChange={(e) => setData('name', e.target.value)}
                         required
                         isFocused
+                        withBorder
                         autoComplete="name"
                     />
 

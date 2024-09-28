@@ -2,9 +2,8 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
+use App\Models\Role;
 use Illuminate\Database\Seeder;
-use Spatie\Permission\Models\Role;
 
 class RolesSeeder extends Seeder
 {
@@ -13,16 +12,26 @@ class RolesSeeder extends Seeder
      */
     public function run(): void
     {
-        Role::findOrCreate('Super Admin');
-        Role::findOrCreate('Consultor');
-        Role::findOrCreate('Diretor De Equipa');
-        Role::findOrCreate('Diretor De Distrito Junior');
-        Role::findOrCreate('CEO');
-        Role::findOrCreate('Coordenador');
-        Role::findOrCreate('Coordenador Nacional');
-        Role::findOrCreate('Diretor Financeiro');
-        Role::findOrCreate('Diretor De Operações');
-        Role::findOrCreate('Coordenador Administrativo');
-        Role::findOrCreate('Director De Marketing');
+        $list = collect(
+            [
+                'SuperAdmin' => 'Super Admin',
+                'Consultant' => 'Consultor',
+                'TeamDirector' => 'Diretor de Equipa',
+                'JuniorDistrictDirector' => 'Diretor de Distrito Júnior',
+                'Coordinator' => 'Coordenador',
+                'NationalCoordinator' => 'Coordenador Nacional',
+                'FinancialDirector' => 'Diretor Financeiro',
+                'OperationsDirector' => 'Diretor de Operações',
+                'AdministrativeCoordinator' => 'Coordenador Administrativo',
+                'MarketingDirector' => 'Diretor de Marketing',
+                'CEO' => 'CEO'
+            ]
+        );
+
+        foreach ($list as $key => $value) {
+            $role = Role::findOrCreate($key);
+            $role->display_name = $value;
+            $role->save();
+        }
     }
 }

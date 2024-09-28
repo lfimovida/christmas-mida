@@ -1,12 +1,12 @@
 import { useState } from "react";
 
-import AdministrationResponsibilities from "@/Components/Dashboard/AdministrationResponsibilities";
-import CommercialResponsibilities from "@/Components/Dashboard/CommercialResponsibilities";
-import AcademicResponsibilities from "@/Components/Dashboard/AcademicResponsibilities";
-import MarketingResponsibilities from "@/Components/Dashboard/MarketingResponsibilities";
-import CreditManagementResponsibilities from "@/Components/Dashboard/CreditManagementResponsibilities";
-import FinancialResponsibilities from "@/Components/Dashboard/FinancialResponsibilities";
-import GeneralResponsibilities from "@/Components/Dashboard/GeneralResponsibilities";
+import AdministrationResponsibilities from "@/Components/Homepage/Responsibilities/AdministrationResponsibilities";
+import CommercialResponsibilities from "@/Components/Homepage/Responsibilities/CommercialResponsibilities";
+import AcademicResponsibilities from "@/Components/Homepage/Responsibilities/AcademicResponsibilities";
+import MarketingResponsibilities from "@/Components/Homepage/Responsibilities/MarketingResponsibilities";
+import CreditManagementResponsibilities from "@/Components/Homepage/Responsibilities/CreditManagementResponsibilities";
+import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/FinancialResponsibilities";
+import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
 
 export default function ResponsibilitiesContainer({}) {

@@ -18,7 +18,7 @@ export default function Authenticated({ user, children }) {
                 className="w-full pb-10 lg:pt-12 lg:px-12"
             >
                 <div className="flex justify-between items-center">
-                    <Link href={route("dashboard")}>
+                    <Link href={route('homepage')}>
                         <ApplicationLogo
                             src="/img/logo.png"
                             className="size-20"

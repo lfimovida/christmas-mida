@@ -7,6 +7,7 @@ export default forwardRef(function TextInput(
         className = "",
         isFocused = false,
         errorMessage = null,
+        withBorder = false,
         ...props
     },
     ref
@@ -26,7 +27,7 @@ export default forwardRef(function TextInput(
                 {...props}
                 type={type}
                 className={
-                    "border-none focus:ring-0 rounded-3xl shadow-sm" + className
+                    "focus:ring-0 rounded-3xl shadow-sm " + className + (withBorder ? ' border' : 'border-none')
                 }
                 ref={input}
             />

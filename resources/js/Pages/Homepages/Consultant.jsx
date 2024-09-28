@@ -1,0 +1,21 @@
+import HomepageLayout from "@/Layouts/HomepageLayout";
+import ConsultantResponsibilities from "@/Components/Homepage/Responsibilities/ConsultantResponsibilities";
+
+export default function ConsultantHomepage({ auth }) {
+    return (
+        <HomepageLayout auth={auth}>
+            <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
+                <span className="text-xs font-normal text-lf-orange">
+                    Não percas tempo
+                </span>
+                <span className="mt-4 uppercase font-black text-5xl text-lf-blue">
+                    Navega aqui
+                </span>
+
+                <div className="mt-10">
+                    <ConsultantResponsibilities />
+                </div>
+            </section>
+        </HomepageLayout>
+    );
+}

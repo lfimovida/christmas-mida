@@ -13,9 +13,8 @@ export default function Register({ roles }) {
         email: "",
         password: "",
         password_confirmation: "",
+        role: ""
     });
-
-    const [selectedRole, setSelectedRole] = useState("");
 
     const submit = (e) => {
         e.preventDefault();
@@ -128,14 +127,14 @@ export default function Register({ roles }) {
 
                     <select
                         id="role"
-                        value={selectedRole}
-                        onChange={(e) => setSelectedRole(e.target.value)}
+                        value={data.role}
+                        onChange={(e) => setData("role", e.target.value)}
                         className="border-none focus:ring-0 rounded-3xl shadow-sm"
                     >
-                        <option value="">-</option>
+                        <option value=""></option>
                         {roles.map((role, i) => (
                             <option key={i} value={role.name}>
-                                {role.name}
+                                {role.display_name}
                             </option>
                         ))}
                     </select>
