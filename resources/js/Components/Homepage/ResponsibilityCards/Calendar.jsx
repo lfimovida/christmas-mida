@@ -3,6 +3,7 @@ import ResponsibilityCard from "../ResponsibilityCard";
 
 export default function CalendarCard({ ...props }) {
     return (
-        <ResponsibilityCard Icon={CalendarIcon} title="Calendário" {...props} />
+        <ResponsibilityCard Icon={CalendarIcon} title="Calendário"             onClick={route("calendar")}
+        {...props} />
     );
 }

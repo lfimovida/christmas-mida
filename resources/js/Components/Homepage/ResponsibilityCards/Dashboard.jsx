@@ -6,6 +6,7 @@ export default function DashboardCard({title,  ...props}) {
         <ResponsibilityCard
             Icon={DashboardIcon}
             title={title ? title : "Dashboard"}
+            onClick={route("dashboard")}
             {...props}
         />
     );

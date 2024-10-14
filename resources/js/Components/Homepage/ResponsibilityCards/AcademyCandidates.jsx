@@ -2,7 +2,7 @@ import { AcademicHatIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
 export default function AcademyCandidatesCard({ ...props }) {
-    const getAcademicTitle = () => (
+    const getTitle = () => (
         <>
             Candidatos<br></br>à Academia
         </>
@@ -10,7 +10,7 @@ export default function AcademyCandidatesCard({ ...props }) {
 
     return (
         <ResponsibilityCard
-            title={getAcademicTitle()}
+            title={getTitle()}
             Icon={AcademicHatIcon}
             {...props}
         />

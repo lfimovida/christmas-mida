@@ -15,7 +15,7 @@ export default function LoginInput({
 }) {
     return (
         <div>
-            <InputError className="text-center mb-2" message={errorMessage} />
+            <InputError className="mb-2 text-red-500" message={errorMessage} />
 
             <div className="w-full inline-flex items-center bg-white rounded-3xl">
                 <div className="ml-3">

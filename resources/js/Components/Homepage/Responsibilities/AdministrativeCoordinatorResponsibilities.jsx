@@ -4,7 +4,7 @@ import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
-import InternalRegistrationsCard from "../ResponsibilityCards/InternalRegistrations";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import CustomerSupportCard from "../ResponsibilityCards/CustomerSupport";
 import ContractsCard from "../ResponsibilityCards/Contracts";
@@ -22,7 +22,7 @@ export default function AdministrativeCoordinatorResponsibilities() {
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen>
-                <InternalRegistrationsCard invertColors />
+                <StaffRegistrationsCard invertColors />
                 <DelayedPaymentsCard invertColors />
                 <EmitProposalsCard invertColors />
                 <CustomerSupportCard invertColors />

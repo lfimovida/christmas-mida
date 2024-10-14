@@ -1,10 +1,10 @@
-import { CandidatesIcon } from "@/Components/Icons";
+import { PeopleIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
 export default function CandidatesCard({ ...props }) {
     return (
         <ResponsibilityCard
-            Icon={CandidatesIcon}
+            Icon={PeopleIcon}
             title="Candidatos"
             {...props}
         />

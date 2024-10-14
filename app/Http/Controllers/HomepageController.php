@@ -14,7 +14,7 @@ class HomepageController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will be DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
-        return Inertia::render('Homepages/' . $user_role);
+        return Inertia::render('Homepage/' . $user_role);
 
     }
 }

@@ -6,7 +6,7 @@ export default function EmitProposalsCard({ ...props }) {
         <ResponsibilityCard
             Icon={EmitProposalsIcon}
             title="Emitir Propostas"
-            onClick={route("proposals.business-sector")}
+            onClick={route("proposal.business-sector")}
             {...props}
         ></ResponsibilityCard>
     );

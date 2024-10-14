@@ -13,7 +13,7 @@ class PolicyStatusesSeeder extends Seeder
      */
     public function run(): void
     {
-        $policy_statuses_list = collect(['Em Vigor', 'Tudo', 'Canceladas', 'Pendentes']);
+        $policy_statuses_list = collect(['Aprovadas', 'Canceladas', 'Pendente de Aceitação', 'Pendente de Análise Médica', 'Pendente de elementos', 'Recusadas']);
 
         foreach ($policy_statuses_list as $status) {
             PolicyStatus::firstOrCreate([

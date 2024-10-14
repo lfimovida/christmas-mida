@@ -1,15 +1,15 @@
 import { useState } from "react";
 
-import AdministrationResponsibilities from "@/Components/Homepage/Responsibilities/AdministrationResponsibilities";
-import CommercialResponsibilities from "@/Components/Homepage/Responsibilities/CommercialResponsibilities";
-import AcademicResponsibilities from "@/Components/Homepage/Responsibilities/AcademicResponsibilities";
-import MarketingResponsibilities from "@/Components/Homepage/Responsibilities/MarketingResponsibilities";
-import CreditManagementResponsibilities from "@/Components/Homepage/Responsibilities/CreditManagementResponsibilities";
-import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/FinancialResponsibilities";
-import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/GeneralResponsibilities";
+import AdministrationResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/AdministrationResponsibilities";
+import CommercialResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities";
+import AcademicResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/AcademicResponsibilities";
+import MarketingResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/MarketingResponsibilities";
+import CreditManagementResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/CreditManagementResponsibilities";
+import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/FinancialResponsibilities";
+import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
 
-export default function ResponsibilitiesContainer({}) {
+export default function ResponsibilitiesContainer({ disableFinancial }) {
     const [areaToShow, setAreaToShow] = useState("");
 
     const onButtonClicked = (event) => {
@@ -60,12 +60,14 @@ export default function ResponsibilitiesContainer({}) {
                 Responsibility={CreditManagementResponsibilities}
             />
 
-            <ResponsibilityButton
-                title="Gestão Financeira"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={FinancialResponsibilities}
-            />
+            {disableFinancial ?? (
+                <ResponsibilityButton
+                    title="Gestão Financeira"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={FinancialResponsibilities}
+                />
+            )}
 
             <ResponsibilityButton
                 title="Geral"

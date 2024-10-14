@@ -166,7 +166,7 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                 <section className="py-20 relative">
                     <div className="grid grid-cols-2">
                         <div className="flex justify-center">
-                            <div className="flex flex-col space-y-2 w-3/4">
+                            <div className="flex flex-col space-y-2">
                                 <span className="font-black uppercase text-7xl text-lf-blue">
                                     Produtos
                                 </span>

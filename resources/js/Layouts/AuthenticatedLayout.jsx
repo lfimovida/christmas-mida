@@ -1,11 +1,10 @@
-import { useState } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
 import { Link } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
-export default function Authenticated({ user, children }) {
+export default function AuthenticatedLayout({ user, children }) {
     return (
         <div className="outline w-full min-h-screen bg-lf-gray">
             <header

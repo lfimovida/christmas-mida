@@ -45,6 +45,8 @@ export default function Login({ status, canResetPassword }) {
                             onChangeCallback={(e) =>
                                 setData("email", e.target.value)
                             }
+                            errorMessage={errors.email}
+
                         />
 
                         <LoginInput

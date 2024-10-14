@@ -7,13 +7,23 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
 import { Head, Link, useForm } from "@inertiajs/react";
 
+const GenericInputLabel = ({ htmlFor, value }) => {
+    return (
+        <InputLabel
+            className="text-white text-center"
+            htmlFor={htmlFor}
+            value={value}
+        />
+    );
+};
+
 export default function Register({ roles }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         name: "",
         email: "",
         password: "",
         password_confirmation: "",
-        role: ""
+        role: "",
     });
 
     const submit = (e) => {
@@ -28,14 +38,12 @@ export default function Register({ roles }) {
         <GuestLayout>
             <Head title="Register" />
 
-            <form onSubmit={submit}>
-                <div>
-                    <InputLabel
-                        className="text-white"
-                        htmlFor="name"
-                        value="Name"
-                    />
-
+            <form
+                className="flex flex-col items-center justify-center"
+                onSubmit={submit}
+            >
+                <div className="mt-10">
+                    <GenericInputLabel htmlFor="name" value="Name" />
                     <TextInput
                         id="name"
                         name="name"
@@ -51,11 +59,7 @@ export default function Register({ roles }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel
-                        className="text-white"
-                        htmlFor="email"
-                        value="Email"
-                    />
+                    <GenericInputLabel htmlFor="email" value="Email" />
 
                     <TextInput
                         id="email"
@@ -72,11 +76,7 @@ export default function Register({ roles }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel
-                        className="text-white"
-                        htmlFor="password"
-                        value="Password"
-                    />
+                    <GenericInputLabel htmlFor="password" value="Password" />
 
                     <TextInput
                         id="password"
@@ -93,8 +93,7 @@ export default function Register({ roles }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel
-                        className="text-white"
+                    <GenericInputLabel
                         htmlFor="password_confirmation"
                         value="Confirm Password"
                     />
@@ -119,11 +118,7 @@ export default function Register({ roles }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel
-                        className="text-white"
-                        htmlFor="role"
-                        value="Roles"
-                    />
+                    <GenericInputLabel htmlFor="role" value="Roles" />
 
                     <select
                         id="role"

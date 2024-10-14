@@ -1,6 +1,6 @@
-import { PeopleIcon } from "@/Components/Icons";
+import { PersonIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
 export default function ClientsCard({ ...props }) {
-    return <ResponsibilityCard Icon={PeopleIcon} title="Clientes" {...props} />;
+    return <ResponsibilityCard Icon={PersonIcon} title="Clientes" {...props} />;
 }

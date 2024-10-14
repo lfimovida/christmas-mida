@@ -28,6 +28,7 @@ input:focus::placeholder {
 
 input::placeholder {
     font-size: 12px;
+    line-height: 1rem;
 }
 
 .rotate-90 {

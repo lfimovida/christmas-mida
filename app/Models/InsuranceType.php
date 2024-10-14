@@ -18,7 +18,7 @@ class InsuranceType extends Model
     }
 
     public function numberOfInsuredPeopleAllowed() : int {
-        if ($this->name == 'Seguro Vida Habitação' or $this->name == 'Seguro Vida Pleno')
+        if ($this->name == 'Seguro de Vida Habitação' or $this->name == 'Seguro de Vida Pleno')
             return 2;
         else return 4;
     }

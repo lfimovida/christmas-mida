@@ -19,6 +19,12 @@ import { PiFoldersFill } from "react-icons/pi";
 import { PiMedalFill } from "react-icons/pi";
 import { FaPeopleGroup } from "react-icons/fa6";
 import { RiCloseCircleFill } from "react-icons/ri";
+import { BsFillCreditCardFill } from "react-icons/bs";
+import { IoWallet } from "react-icons/io5";
+import { IoReceiptSharp } from "react-icons/io5";
+import { SiBookstack } from "react-icons/si";
+
+
 
 export function SimulationIcon({ ...props }) {
     return <FaMousePointer {...props} />;
@@ -44,7 +50,7 @@ export function EvaluationsIcon({ ...props }) {
     return <FaSearch {...props} />;
 }
 
-export function PeopleIcon({ ...props }) {
+export function PersonIcon({ ...props }) {
     return <FaUser {...props} />;
 }
 
@@ -64,7 +70,7 @@ export function RankingIcon({ ...props }) {
     return <PiRanking {...props} />;
 }
 
-export function CandidatesIcon({ ...props }) {
+export function PeopleIcon({ ...props }) {
     return <FaPeopleGroup {...props} />;
 }
 
@@ -76,11 +82,11 @@ export function AnnouncementsIcon({ ...props }) {
     return <IoMegaphone {...props} />;
 }
 
-export function CampaignsIcon({ ...props }) {
+export function GiftIcon({ ...props }) {
     return <FaGift {...props} />;
 }
 
-export function EvaluationIcon({ ...props }) {
+export function HandPointIcon({ ...props }) {
     return <FaHandPointUp {...props} />;
 }
 
@@ -106,4 +112,20 @@ export function PerformanceEvaluationIcon({ ...props }) {
 
 export function DelayedPaymentsIcon({ ...props }) {
     return <RiCloseCircleFill {...props} />;
+}
+
+export function PaymentsIcon({ ...props }) {
+    return <BsFillCreditCardFill {...props} />;
+}
+
+export function WalletIcon({ ...props }) {
+    return <IoWallet {...props} />;
+}
+
+export function ReceiptIcon({ ...props }) {
+    return <IoReceiptSharp {...props} />;
+}
+
+export function BooksIcon({ ...props }) {
+    return <SiBookstack {...props} />;
 }

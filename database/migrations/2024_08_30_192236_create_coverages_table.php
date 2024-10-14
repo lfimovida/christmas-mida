@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\CoveragesPlans;
 use App\Models\InsuranceType;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -16,6 +17,7 @@ return new class extends Migration
             $table->id();
             $table->string('name')->unique();
             $table->foreignIdFor(InsuranceType::class);
+            $table->foreignIdFor(CoveragesPlans::class);
         });
     }
 

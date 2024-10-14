@@ -15,16 +15,18 @@ class RolesSeeder extends Seeder
         $list = collect(
             [
                 'SuperAdmin' => 'Super Admin',
-                'Consultant' => 'Consultor',
-                'TeamDirector' => 'Diretor de Equipa',
-                'JuniorDistrictDirector' => 'Diretor de Distrito Júnior',
-                'Coordinator' => 'Coordenador',
-                'NationalCoordinator' => 'Coordenador Nacional',
-                'FinancialDirector' => 'Diretor Financeiro',
-                'OperationsDirector' => 'Diretor de Operações',
-                'AdministrativeCoordinator' => 'Coordenador Administrativo',
-                'MarketingDirector' => 'Diretor de Marketing',
-                'CEO' => 'CEO'
+                'Consultant' => 'Consultor(a)',
+                'TeamDirector' => 'Diretor(a) de Equipa',
+                'JuniorDistrictDirector' => 'Diretor(a) de Distrito Júnior',
+                'Coordinator' => 'Coordenador(a)',
+                'NationalCoordinator' => 'Coordenador(a) Nacional',
+                'FinancialDirector' => 'Diretor(a) Financeiro',
+                'OperationsDirector' => 'Diretor(a) de Operações',
+                'AdministrativeCoordinator' => 'Coordenador(a) Administrativo(a)',
+                'MarketingDirector' => 'Diretor(a) de Marketing',
+                'CEO' => 'CEO',
+                'AcademyDirector' => 'Director(a) da Academia',
+                'CreditManager' => 'Gestor(a) de Crédito'
             ]
         );
 

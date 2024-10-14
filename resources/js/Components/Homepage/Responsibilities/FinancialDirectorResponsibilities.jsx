@@ -1,0 +1,64 @@
+import ResponsibilityContainer from "../ResponsibilityContainer";
+import DashboardCard from "../ResponsibilityCards/Dashboard";
+import DocumentsCard from "../ResponsibilityCards/Documents";
+import CalendarCard from "../ResponsibilityCards/Calendar";
+import PaymentsCard from "../ResponsibilityCards/Payments";
+import VouchersAndAwardsCard from "../ResponsibilityCards/VouchersAndAwards";
+import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
+import WalletsCard from "../ResponsibilityCards/Wallets";
+import InvoiceReceiptAcademyCard from "../ResponsibilityCards/InvoiceReceiptAcademy";
+
+export default function FinancialDirectorResponsibilities() {
+    const getExpensesDashboardTitle = () => (
+        <>
+            Dashboard<br></br>Despesas
+        </>
+    );
+
+    const getPaymentsDashboardTitle = () => (
+        <>
+            Dashboard<br></br>Pagamentos
+        </>
+    );
+
+    const getConsultantPaymentsTitle = () => (
+        <>
+            Pagamentos<br></br>Consultores
+        </>
+    );
+
+    const getStaffPaymentsTitle = () => (
+        <>
+            Pagamentos<br></br>Internos
+        </>
+    );
+
+    return (
+        <div className="flex flex-col space-y-8">
+            <ResponsibilityContainer isOpen>
+                <DashboardCard
+                    title={getExpensesDashboardTitle()}
+                    invertColors
+                />
+                <DashboardCard
+                    title={getPaymentsDashboardTitle()}
+                    invertColors
+                />
+                <PaymentsCard
+                    title={getConsultantPaymentsTitle()}
+                    invertColors
+                />
+                <PaymentsCard title={getStaffPaymentsTitle()} invertColors />
+                <DocumentsCard invertColors />
+            </ResponsibilityContainer>
+
+            <ResponsibilityContainer isOpen>
+                <InvoiceReceiptAcademyCard invertColors />
+                <StaffEvaluationCard invertColors />
+                <VouchersAndAwardsCard invertColors />
+                <CalendarCard invertColors />
+                <WalletsCard invertColors />
+            </ResponsibilityContainer>
+        </div>
+    );
+}
