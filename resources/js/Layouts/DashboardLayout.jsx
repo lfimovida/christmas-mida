@@ -4,7 +4,7 @@ export default function DashboardLayout({ auth, children }) {
     return (
         <GenericResponsibilityLayout
             auth={auth}
-            headerTitle="Homepage"
+            headerTitle="Dashboard"
             title="Dashboard"
         >
             {children}

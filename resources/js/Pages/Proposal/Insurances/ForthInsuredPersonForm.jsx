@@ -65,7 +65,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="name"
                                     type="text"
                                     name="name"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Nome completo *"
                                     onChange={(e) =>
                                         setData("name", e.target.value)
@@ -79,7 +78,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="taxpayer_number"
                                     type="text"
                                     name="taxpayer_number"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="NIF *"
                                     onChange={(e) =>
                                         setData(
@@ -87,14 +85,13 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                             e.target.value
                                         )
                                     }
-                                    errorMessage={errors.nif && "Insira o NIF"}
+                                    errorMessage={errors.taxpayer_number && "Insira o NIF"}
                                 />
 
                                 <TextInput
                                     id="citizen_card"
                                     type="text"
                                     name="citizen_card"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Número do C.C *"
                                     onChange={(e) =>
                                         setData("citizen_card", e.target.value)
@@ -109,7 +106,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="citizen_card_expiration"
                                     type="text"
                                     name="citizen_card_expiration"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Validade do C.C *"
                                     onChange={(e) =>
                                         setData(
@@ -127,7 +123,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="birth_date"
                                     type="text"
                                     name="birth_date"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Data de nascimento *"
                                     onChange={(e) =>
                                         setData("birth_date", e.target.value)
@@ -142,7 +137,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="citizenship"
                                     type="text"
                                     name="citizenship"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Nacionalidade *"
                                     onChange={(e) =>
                                         setData("citizenship", e.target.value)
@@ -194,7 +188,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="email"
                                     type="email"
                                     name="email"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="EMAIL - O EMAIL TEM DE SER SEMPRE DIFERENTE DO TOMADOR E DA 2ª PESSOA SEGURA *"
                                     onChange={(e) =>
                                         setData("email", e.target.value)
@@ -208,7 +201,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="phone_number"
                                     type="text"
                                     name="phone_number"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="NÚMERO DE TELEMÓVEL - O Nº DE TELEMÓVEL TEM DE SER SEMPRE DIFERENTE DO TOMADOR E DA 2ª PESSOA SEGURA *"
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
@@ -223,7 +215,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="address"
                                     type="text"
                                     name="address"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="MORADA COMPLETA - SE A MORADA FOR A MESMA ESCREVA: MESMA DO TOMADOR *"
                                     onChange={(e) =>
                                         setData("address", e.target.value)
@@ -237,7 +228,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="zip_code"
                                     type="text"
                                     name="zip_code"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="CÓDIGO POSTAL - SE O CÓDIGO POSTAL FOR O MESMO ESCREVA: MESMA DO TOMADOR *"
                                     onChange={(e) =>
                                         setData("zip_code", e.target.value)
@@ -252,7 +242,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="marital_status"
                                     type="text"
                                     name="marital_status"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="ESTADO CIVIL *"
                                     onChange={(e) =>
                                         setData(
@@ -270,7 +259,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="profession"
                                     type="text"
                                     name="profession"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="PROFISSÃO *"
                                     onChange={(e) =>
                                         setData("profession", e.target.value)
@@ -284,7 +272,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="weight"
                                     type="text"
                                     name="weight"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Peso *"
                                     onChange={(e) =>
                                         setData("weight", e.target.value)
@@ -298,7 +285,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="height"
                                     type="text"
                                     name="height"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="Altura *"
                                     onChange={(e) =>
                                         setData("height", e.target.value)
@@ -312,7 +298,6 @@ export default function ForthInsuredPersonForm({ auth, genders }) {
                                     id="health_issues"
                                     type="text"
                                     name="health_issues"
-                                    className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                                     placeholder="PROBLEMA DE SAÚDE - TODA A VERDADE SOBRE AS PATOLOGIAS DO CLIENTE DEVEM SER DESCRITAS AQUI. OMISSÃO É UMA ... *"
                                     onChange={(e) =>
                                         setData("health_issues", e.target.value)

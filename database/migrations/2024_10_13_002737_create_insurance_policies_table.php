@@ -20,7 +20,7 @@ return new class extends Migration
         Schema::create('insurance_policies', function (Blueprint $table) {
             $table->id();
             $table->foreignIdFor(InsuranceType::class)->nullable();
-            $table->foreignId(PaymentSplitting::class)->nullable();
+            $table->foreignIdFor(PaymentSplitting::class)->nullable();
             $table->foreignIdFor(FullLifeInsurance::class)->nullable();
             $table->foreignIdFor(HomeLifeInsurance::class)->nullable();
             $table->foreignIdFor(HealthHospitalizationInsurance::class)->nullable();

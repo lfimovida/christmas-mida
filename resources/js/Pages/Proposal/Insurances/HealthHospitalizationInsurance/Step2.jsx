@@ -90,7 +90,6 @@ export default function HealthHospitalizationInsuranceStep2Form({
                         id="notes"
                         type="text"
                         name="notes"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NOTAS (EX: DESCONTO APLICADO; MELHOR HORA PARA ENTRAR EM CONTACTO COM CLIENTE)"
                         onChange={(e) => setData("notes", e.target.value)}
                         errorMessage={

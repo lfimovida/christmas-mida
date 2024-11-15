@@ -27,16 +27,6 @@ input:focus::placeholder {
 }
 
 input::placeholder {
-    font-size: 12px;
-    line-height: 1rem;
+    font-size: 16px; /* Adjust the font size if needed */
+    line-height: normal; /* Reset this if needed */
 }
-
-.rotate-90 {
-    transform: rotate(90deg);
-    padding: 10px 20px;
-    background-color: #3b82f6;
-    color: white;
-    border-radius: 8px;
-    border: none;
-    cursor: pointer;
-  }

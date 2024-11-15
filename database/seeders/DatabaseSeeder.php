@@ -2,9 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\BusinessSector;
-use App\Models\ConsultantType;
-use App\Models\User;
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -19,13 +16,13 @@ class DatabaseSeeder extends Seeder
             UsersSeeder::class,
             PolicyholderRelationshipSeeder::class,
             RolesSeeder::class,
-            ConsultantTypeSeeder::class,
+            CommissionTypeSeeder::class,
             BusinessSectorSeeder::class,
             InsuranceTypeSeeder::class,
             PaymentOptionsSeeder::class,
             PaymentSplittingSeeder::class,
-            ProposalStatusesSeeder::class,
-            PolicyStatusesSeeder::class,
+            ProposalStatusSeeder::class,
+            PolicyStatusSeeder::class,
             GenderSeeder::class,
         ]);
     }

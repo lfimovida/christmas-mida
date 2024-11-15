@@ -61,7 +61,6 @@ export default function FullLifeInsuranceStep1Form({
                         id="starting_date"
                         type="text"
                         name="starting_date"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="DATA DE INÍCIO *"
                         onChange={(e) =>
                             setData("starting_date", e.target.value)
@@ -75,7 +74,6 @@ export default function FullLifeInsuranceStep1Form({
                         id="insured_amount"
                         type="text"
                         name="insured_amount"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="CAPITAL SEGURO *"
                         onChange={(e) =>
                             setData("insured_amount", e.target.value)
@@ -170,7 +168,6 @@ export default function FullLifeInsuranceStep1Form({
                         id="iban"
                         type="text"
                         name="iban"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="IBAN *"
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
@@ -180,7 +177,6 @@ export default function FullLifeInsuranceStep1Form({
                         id="notes"
                         type="text"
                         name="notes"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NOTAS (EX: DESCONTO APLICADO; MELHOR HORA PARA ENTRAR EM CONTACTO COM O CLIENTE, USO E PORTE DE ARMA, ETC)"
                         onChange={(e) => setData("notes", e.target.value)}
                         errorMessage={

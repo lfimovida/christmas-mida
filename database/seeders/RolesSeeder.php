@@ -26,7 +26,10 @@ class RolesSeeder extends Seeder
                 'MarketingDirector' => 'Diretor(a) de Marketing',
                 'CEO' => 'CEO',
                 'AcademyDirector' => 'Director(a) da Academia',
-                'CreditManager' => 'Gestor(a) de Crédito'
+                'CreditManager' => 'Gestor(a) de Crédito',
+                'Inactive' => 'Inativo(a)',
+                'NorthCoordinator' => 'Coordenador(a) Norte',
+                'SouthCoordinator' => 'Coordenador(a) Sul',
             ]
         );
 

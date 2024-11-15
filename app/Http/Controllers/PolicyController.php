@@ -34,16 +34,8 @@ class PolicyController extends Controller
             $policy->register_date = $this->generateRandomDate();
 
 
-            if ($i <= 5) {
-                $policy->policy_status_id = PolicyStatusEnum::APPROVED;
-            } else if ($i <= 10) {
-                $policy->policy_status_id = PolicyStatusEnum::REFUSED;
-            } else if ($i <= 13) {
-                $policy->policy_status_id = PolicyStatusEnum::PENDING_ACCEPTANCE;
-            } else if ($i <= 14) {
-                $policy->policy_status_id = PolicyStatusEnum::PENDING_ELEMENTS;
-            } else if ($i <= 15) {
-                $policy->policy_status_id = PolicyStatusEnum::PENDING_MEDICAL;
+            if ($i <= 10) {
+                $policy->policy_status_id = PolicyStatusEnum::ACTIVE;
             } else if ($i <= 20) {
                 $policy->policy_status_id = PolicyStatusEnum::CANCELED;
             }
@@ -57,6 +49,6 @@ class PolicyController extends Controller
     {
         $policies = $this->generateRandomData();
         $current_month = ucfirst(Carbon::now()->locale('pt_PT')->translatedFormat('F'));
-        return Inertia::render('Policy/PoliciesDisplay', ['policies' => $policies, "all_statuses" => PolicyStatus::all(), 'months' => Month::all(), 'current_month' => $current_month]);
+        return Inertia::render('Policies/Display', ['policies' => $policies, "all_statuses" => PolicyStatus::all(), 'months' => Month::all(), 'current_month' => $current_month]);
     }
 }

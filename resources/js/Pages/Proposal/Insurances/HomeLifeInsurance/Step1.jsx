@@ -136,7 +136,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="starting_date"
                         type="text"
                         name="starting_date"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="DATA DE INÍCIO *"
                         onChange={(e) =>
                             setData("starting_date", e.target.value)
@@ -150,7 +149,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="funding_deadline"
                         type="text"
                         name="funding_deadline"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="PRAZO PARA O FINAL DO EMPRÉSTIMO *"
                         onChange={(e) =>
                             setData("funding_deadline", e.target.value)
@@ -208,7 +206,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="credit_amount"
                         type="text"
                         name="credit_amount"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="VALOR DO CRÉDITO EM DÍVIDA *"
                         onChange={(e) =>
                             setData("credit_amount", e.target.value)
@@ -223,7 +220,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="creditor_bank"
                         type="text"
                         name="creditor_bank"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="BANCO CREDOR *"
                         onChange={(e) =>
                             setData("creditor_bank", e.target.value)
@@ -237,7 +233,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="number_of_credits"
                         type="text"
                         name="number_of_credits"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NÚMERO DO(S) CRÉDITOS"
                         onChange={(e) =>
                             setData("number_of_credits", e.target.value)
@@ -252,7 +247,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="policies_numbers"
                         type="text"
                         name="policies_numbers"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NÚMERO DA(S) APÓLICES"
                         onChange={(e) =>
                             setData("policies_numbers", e.target.value)
@@ -267,7 +261,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="iban"
                         type="text"
                         name="iban"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="IBAN *"
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
@@ -315,7 +308,6 @@ export default function HomeLifeInsuranceStep1Form({
                         id="notes"
                         type="text"
                         name="notes"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NOTAS (EX: DESCONTO APLICADO; MELHOR HORA PARA ENTRAR EM CONTACTO COM O CLIENTE, USO E PORTE DE ARMA, ETC)"
                         onChange={(e) => setData("notes", e.target.value)}
                         errorMessage={

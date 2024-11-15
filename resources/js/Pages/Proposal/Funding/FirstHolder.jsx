@@ -107,7 +107,6 @@ export default function FistHolder({ auth }) {
                         id="name"
                         type="text"
                         name="name"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="NOME DO CLIENTE *"
                         onChange={(e) => setData("name", e.target.value)}
                         errorMessage={errors.name && "Insira o nome do cliente"}
@@ -117,7 +116,6 @@ export default function FistHolder({ auth }) {
                         id="birth_date"
                         type="text"
                         name="birth_date"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="DATA DE NASCIMENTO *"
                         onChange={(e) => setData("birth_date", e.target.value)}
                         errorMessage={
@@ -129,7 +127,6 @@ export default function FistHolder({ auth }) {
                         id="email"
                         type="text"
                         name="email"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="E-MAIL *"
                         onChange={(e) => setData("email", e.target.value)}
                         errorMessage={data.email && "Insira o e-mail"}
@@ -139,7 +136,6 @@ export default function FistHolder({ auth }) {
                         id="phone_number"
                         type="text"
                         name="phone_number"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="Nº DE TELEMÓVEL (TEM DE SER SEMPRE DIFERENTE DA 1ª OU DA 2ª PESSOA SEGURA) *"
                         onChange={(e) =>
                             setData("phone_number", e.target.value)
@@ -153,7 +149,6 @@ export default function FistHolder({ auth }) {
                         id="capital"
                         type="text"
                         name="capital"
-                        className="mt-1 block w-full bg-lf-light-gray text-black placeholder-lf-blue uppercase"
                         placeholder="CAPITAL REQUISITADO *"
                         onChange={(e) => setData("capital", e.target.value)}
                         errorMessage={

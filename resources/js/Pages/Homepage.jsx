@@ -1,8 +1,7 @@
-import TextInput from "@/Components/TextInput";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
-import { FaSearch } from "react-icons/fa";
 import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
+import SearchInput from "@/Components/SearchInput";
 
 export default function Homepage({ auth }) {
     return (
@@ -21,10 +20,7 @@ export default function Homepage({ auth }) {
                         <span className="uppercase font-black text-5xl text-lf-blue">
                             Página inicial
                         </span>
-                        <div className="flex items-center rounded-full bg-white">
-                            <TextInput placeholder="Procura aqui um tópico..." />
-                            <FaSearch className="mx-2 text-lf-blue" />
-                        </div>
+                        <SearchInput />
                     </div>
                 </section>
 

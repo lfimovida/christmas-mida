@@ -37,7 +37,7 @@ const SimpleDropdown = ({ text, options, optionSelectCallback }) => {
             {/* Dropdown Button */}
             <button
                 onClick={toggleDropdown}
-                className="inline-flex items-center bg-white rounded-lg px-4 py-1 uppercase  text-black"
+                className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase  text-black"
             >
                 {text}
                 <IoMdArrowDropdown className="ml-2 text-lf-blue" />

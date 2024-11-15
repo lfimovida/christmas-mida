@@ -1,10 +1,8 @@
 import TextInput from "@/Components/TextInput";
-import InputError from "@/Components/InputError";
 import { IoIosMail } from "react-icons/io";
 import { FaLock } from "react-icons/fa";
 
 export default function LoginInput({
-    className = "",
     id,
     type,
     name,
@@ -13,39 +11,37 @@ export default function LoginInput({
     onChangeCallback,
     errorMessage = null,
 }) {
+    const hasErrorMessage = errorMessage != null;
+    const errorClasses = hasErrorMessage
+        ? "border-2 border-red-500"
+        : "border-none";
+    const iconColor = hasErrorMessage ? "text-red-500" : "text-lf-blue";
+
     return (
-        <div>
-            <InputError className="mb-2 text-red-500" message={errorMessage} />
-
-            <div className="w-full inline-flex items-center bg-white rounded-3xl">
-                <div className="ml-3">
-                    {type === "password" ? (
-                        <FaLock
-                            style={{
-                                color: "#00A4DF",
-                                fontSize: "20px",
-                            }}
-                        />
-                    ) : (
-                        <IoIosMail
-                            style={{
-                                color: "#00A4DF",
-                                fontSize: "24px",
-                            }}
-                        />
-                    )}
-                </div>
-
-                <TextInput
-                    id={id}
-                    type={type}
-                    name={name}
-                    value={value}
-                    className={"w-full grow border-none " + className}
-                    autoComplete={autoComplete}
-                    onChange={onChangeCallback}
-                />
+        <div
+            className={
+                "w-full inline-flex items-center bg-white rounded-3xl " +
+                errorClasses
+            }
+        >
+            <div className="ml-3">
+                {type === "password" ? (
+                    <FaLock className={iconColor} size={22} />
+                ) : (
+                    <IoIosMail className={iconColor} size={25} />
+                )}
             </div>
+
+            <TextInput
+                id={id}
+                type={type}
+                name={name}
+                value={value}
+                className={"w-full border-none bg-white lowercase"}
+                autoComplete={autoComplete}
+                onChange={onChangeCallback}
+                errorMessage={errorMessage}
+            />
         </div>
     );
 }

@@ -6,6 +6,7 @@ export default function StaffRegistrationsCard({ ...props }) {
         <ResponsibilityCard
             Icon={PersonIcon}
             title="Registos Internos"
+            onClick={route("staff")}
             {...props}
         />
     );

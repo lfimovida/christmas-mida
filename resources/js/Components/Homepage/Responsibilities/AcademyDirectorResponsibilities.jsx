@@ -13,7 +13,6 @@ export default function AcademyDirectorResponsibilities() {
             Documentos para<br></br>Formações
         </>
     );
-
     return (
         <div className="flex flex-col space-y-8">
             <ResponsibilityContainer isOpen>

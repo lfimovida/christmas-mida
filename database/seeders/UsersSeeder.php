@@ -13,10 +13,12 @@ class UsersSeeder extends Seeder
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        $list_of_user_emails = 
+
         User::factory()->create([
             'name' => 'Test User',
             'email' => 'test@example.com',
+            'passoword'
         ]);
     }
 }
