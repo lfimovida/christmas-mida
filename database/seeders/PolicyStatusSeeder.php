@@ -13,25 +13,7 @@ class PolicyStatusSeeder extends Seeder
      */
     public function run(): void
     {
-        $list = collect(
-            [
-                'SuperAdmin' => 'Ativas',
-                'Consultant' => 'Consultor(a)',
-                'TeamDirector' => 'Diretor(a) de Equipa',
-                'JuniorDistrictDirector' => 'Diretor(a) de Distrito Júnior',
-                'Coordinator' => 'Coordenador(a)',
-                'NationalCoordinator' => 'Coordenador(a) Nacional',
-                'FinancialDirector' => 'Diretor(a) Financeiro',
-                'OperationsDirector' => 'Diretor(a) de Operações',
-                'AdministrativeCoordinator' => 'Coordenador(a) Administrativo(a)',
-                'MarketingDirector' => 'Diretor(a) de Marketing',
-                'CEO' => 'CEO',
-                'AcademyDirector' => 'Director(a) da Academia',
-                'CreditManager' => 'Gestor(a) de Crédito',
-                'Inactive' => 'Inativo(a)',
-            ]
-        );
-        $policy_statuses_list = collect(['Ativas', 'Canceladas']);
+        $policy_statuses_list = collect(['Ativa', 'Cancelada']);
 
         foreach ($policy_statuses_list as $status) {
             PolicyStatus::firstOrCreate([

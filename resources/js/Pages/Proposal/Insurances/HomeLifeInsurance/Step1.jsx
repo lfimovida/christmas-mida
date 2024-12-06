@@ -1,70 +1,45 @@
-import useEffect from "react";
+import { useEffect } from "react";
 
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import InputError from "@/Components/InputError";
 import { Link, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
+import NotesInput from "@/Components/Proposals/NotesInput";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
+import TextAreaInput from "@/Components/TextAreaInput";
+import BackButton from "@/Components/BackButton";
 
 export default function HomeLifeInsuranceStep1Form({
     auth,
     payment_splittings,
     coverages,
+    insurance_types,
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        is_new_insurance: null,
+        type: "",
         starting_date: "",
-        funding_deadline: "",
+        loan_deadline: "",
         payment_splitting: "",
         credit_amount: "",
         creditor_bank: "",
-        number_of_credits: "",
+        credits_number: "",
         policies_numbers: "",
         iban: "",
         selected_coverages: [],
         notes: "",
     });
 
-    const handlePaymentSplittingChange = (e) => {
-        const newData =
-            e.target.value != data.payment_splitting ? e.target.value : "";
-        setData("payment_splitting", newData);
-    };
+    useEffect(() => {
+        // Filter mandatory options
+        const mandatoryOptions = coverages
+            .filter((item) => item.mandatory)
+            .map((item) => item.name);
 
-    const handleInitialInsuranceOptionChange = (e) => {
-        if (e.target.value == "NOVO") {
-            setData(
-                "is_new_insurance",
-                data.is_new_insurance == true ? null : true
-            );
-        } else if (e.target.value == "TRANSFERÊNCIA") {
-            setData(
-                "is_new_insurance",
-                data.is_new_insurance == false ? null : false
-            );
-        }
-    };
-
-    const handleCoveragesChange = (e) => {
-        const value = e.target.value;
-        const isChecked = e.target.checked;
-
-        let previousCoverages = [...data.selected_coverages];
-
-        if (isChecked) {
-            setData("selected_coverages", [...previousCoverages, value]);
-        } else {
-            const newCoverages = previousCoverages.filter(function (item) {
-                return item !== value;
-            });
-            setData("selected_coverages", newCoverages);
-        }
-    };
-
-    const isCoverageChecked = (coverage) => {
-        return data.selected_coverages.includes(coverage);
-    };
+        // Append mandatory options to selected_coverages
+        setData("selected_coverages", mandatoryOptions);
+    }, []);
 
     const submit = (e) => {
         e.preventDefault();
@@ -78,135 +53,44 @@ export default function HomeLifeInsuranceStep1Form({
         >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                                É TRANSFERÊNCIA OU SEGURO NOVO
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={
-                                errors.is_new_insurance &&
-                                "Escolha se é transferência ou um novo seguro"
-                            }
-                        />
-
-                        <div className="mt-2">
-                            <div>
-                                <div className="inline-flex items-center gap-2">
-                                    <input
-                                        className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                        type="checkbox"
-                                        checked={data.is_new_insurance == false}
-                                        value="TRANSFERÊNCIA"
-                                        onChange={
-                                            handleInitialInsuranceOptionChange
-                                        }
-                                    />
-                                    <span className="text-normal text-black">
-                                        TRANSFERÊNCIA
-                                    </span>
-                                </div>
-                                </div>
-                                <div>
-                                <div className="inline-flex items-center gap-2">
-                                    <input
-                                        className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                        type="checkbox"
-                                        checked={data.is_new_insurance == true}
-                                        value="NOVO"
-                                        onChange={
-                                            handleInitialInsuranceOptionChange
-                                        }
-                                    />
-                                    <span className="text-normal text-black">
-                                        NOVO
-                                    </span>
-                                </div>
-                                </div>
-                        </div>
-                    </div>
-
-                    <TextInput
-                        id="starting_date"
-                        type="text"
-                        name="starting_date"
-                        placeholder="DATA DE INÍCIO *"
-                        onChange={(e) =>
-                            setData("starting_date", e.target.value)
-                        }
-                        errorMessage={
-                            errors.starting_date && "Insira a data de início"
-                        }
+                    <SingleSelectionInput
+                        title="É transferência ou seguro novo"
+                        options={insurance_types}
+                        onChange={(data) => setData("type", data)}
+                        errorMessage={errors.type && "Seleciona uma das opções"}
+                        eloquent
                     />
 
                     <TextInput
-                        id="funding_deadline"
+                        id="loan_deadline"
                         type="text"
-                        name="funding_deadline"
-                        placeholder="PRAZO PARA O FINAL DO EMPRÉSTIMO *"
+                        name="loan_deadline"
+                        title="Prazo para o final do empréstimo"
                         onChange={(e) =>
-                            setData("funding_deadline", e.target.value)
+                            setData("loan_deadline", e.target.value)
                         }
                         errorMessage={
-                            errors.funding_deadline &&
+                            errors.loan_deadline &&
                             "Insira o prazo para o final do empréstimo"
                         }
                     />
 
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                                Fracionamento
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={
-                                errors.payment_splitting &&
-                                "Escolha o fracionamento pretendido"
-                            }
-                        />
-
-                        <div className="mt-2">
-                            {payment_splittings.map((item, i) => (
-                                <div key={i}>
-                                    <div className="inline-flex items-center gap-2">
-                                        <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                            type="checkbox"
-                                            checked={
-                                                data.payment_splitting ==
-                                                item.name
-                                            }
-                                            value={item.name}
-                                            onChange={
-                                                handlePaymentSplittingChange
-                                            }
-                                        />
-                                        <span className="text-normal text-black uppercase">
-                                            {item.name}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
+                    <SingleSelectionInput
+                        options={payment_splittings}
+                        title="Fracionamento"
+                        errorMessage={
+                            errors.payment_splitting &&
+                            "Escolha um dos fracionamentos"
+                        }
+                        onChange={(data) => setData("payment_splitting", data)}
+                        eloquent
+                    />
 
                     <TextInput
                         id="credit_amount"
                         type="text"
                         name="credit_amount"
-                        placeholder="VALOR DO CRÉDITO EM DÍVIDA *"
+                        title="Valor do cŕedito em dívida"
                         onChange={(e) =>
                             setData("credit_amount", e.target.value)
                         }
@@ -220,7 +104,7 @@ export default function HomeLifeInsuranceStep1Form({
                         id="creditor_bank"
                         type="text"
                         name="creditor_bank"
-                        placeholder="BANCO CREDOR *"
+                        title="Banco Credor"
                         onChange={(e) =>
                             setData("creditor_bank", e.target.value)
                         }
@@ -229,25 +113,25 @@ export default function HomeLifeInsuranceStep1Form({
                         }
                     />
 
-                    <TextInput
-                        id="number_of_credits"
+                    <TextAreaInput
+                        id="credits_number"
                         type="text"
-                        name="number_of_credits"
-                        placeholder="NÚMERO DO(S) CRÉDITOS"
+                        name="credits_number"
+                        title="NÚMERO DO(S) CRÉDITOS"
                         onChange={(e) =>
-                            setData("number_of_credits", e.target.value)
+                            setData("credits_number", e.target.value)
                         }
                         errorMessage={
-                            errors.number_of_credits &&
+                            errors.credits_number &&
                             "Insira o número do(s) créditos"
                         }
                     />
 
-                    <TextInput
+                    <TextAreaInput
                         id="policies_numbers"
                         type="text"
                         name="policies_numbers"
-                        placeholder="NÚMERO DA(S) APÓLICES"
+                        title="NÚMERO DA(S) APÓLICES"
                         onChange={(e) =>
                             setData("policies_numbers", e.target.value)
                         }
@@ -261,64 +145,26 @@ export default function HomeLifeInsuranceStep1Form({
                         id="iban"
                         type="text"
                         name="iban"
-                        placeholder="IBAN *"
+                        title="IBAN"
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
 
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                                Cobertura
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={
-                                errors.selected_coverages &&
-                                "Escolha uma das coberturas"
-                            }
-                        />
-
-                        <div className="mt-2">
-                            {coverages.map((item, i) => (
-                                <div key={i}>
-                                    <div className="inline-flex items-center gap-2">
-                                        <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                            type="checkbox"
-                                            checked={isCoverageChecked(item)}
-                                            value={item}
-                                            onChange={handleCoveragesChange}
-                                        />
-                                        <span className="text-normal text-black">
-                                            {item}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    <TextInput
-                        id="notes"
-                        type="text"
-                        name="notes"
-                        placeholder="NOTAS (EX: DESCONTO APLICADO; MELHOR HORA PARA ENTRAR EM CONTACTO COM O CLIENTE, USO E PORTE DE ARMA, ETC)"
-                        onChange={(e) => setData("notes", e.target.value)}
+                    <MultipleSelectionInput
+                        options={coverages}
+                        title="Coberturas Contratadas"
+                        onChange={(data) => setData("selected_coverages", data)}
                         errorMessage={
-                            errors.notes && "Insira as notas em falta"
+                            errors.selected_coverages &&
+                            "Escolha uma das coberturas"
                         }
+                        eloquent
                     />
+
+                    <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <Link href={route("proposal.insurance-type")}>
-                    <SecondaryButton>Anterior</SecondaryButton>
-                </Link>
+                <BackButton />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

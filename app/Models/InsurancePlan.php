@@ -4,15 +4,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-class CoveragesPlan extends Model
+class InsurancePlan extends Model
 {
     use HasFactory;
+    protected $guarded = [];
     public $timestamps = false;
 
-    public function insuranceType(): BelongsTo
+    public function proposals()
     {
-        return $this->belongsTo(InsuranceType::class);
+        return $this->hasMany(Proposal::class);
     }
 }

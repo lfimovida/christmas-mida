@@ -11,4 +11,8 @@ class InsuredPerson extends Model
 
     protected $table = 'insured_people';
 
+    public function proposal()
+    {
+        return $this->belongsTo(Proposal::class);
+    }
 }

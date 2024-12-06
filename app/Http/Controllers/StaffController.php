@@ -36,11 +36,17 @@ class StaffController extends Controller
         return $supervisors;
     }
 
+    private function getAllowedResponsiblePersons()
+    {
+        $supervisors = $this->getAllowedSupervisors();
+        $consultants = $this->getMembersFromRoles(['Consultant']);
+        return [...$supervisors, ...$consultants];
+    }
+
     private function getAllowedRolesToRegister()
     {
         $roles = Role::whereIn('name', ['JuniorDistrictDirector', 'TeamDirector', 'Consultant'])->orderBy('display_name', 'asc')->get();
         return $roles;
-
     }
 
     /**
@@ -64,7 +70,7 @@ class StaffController extends Controller
      */
     public function create()
     {
-        return Inertia::render("Staff/Create", ['roles' => $this->getAllowedRolesToRegister(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors()]);
+        return Inertia::render("Staff/Create", ['roles' => $this->getAllowedRolesToRegister(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()]);
     }
 
     /**
@@ -72,16 +78,28 @@ class StaffController extends Controller
      */
     public function store(Request $request)
     {
-        dd($request->all());
-
         $allowed_roles_names = $this->getAllowedRolesToRegister();
         $allowed_supervisors = $this->getAllowedSupervisors();
 
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
-            'role' => 'required', Rule::in($allowed_roles_names),
-            'supervisor' => 'required', Rule::in($allowed_supervisors)
+            'role' => 'required',
+            Rule::in($allowed_roles_names->pluck('name')->toArray()),
+            'supervisor' => 'required',
+            Rule::in($allowed_supervisors->pluck('id')->toArray()),
+            'commission_type' => [
+                Rule::requiredIf(function () use ($request) {
+                    return $request->role === 'Consultant';
+                }),
+                'nullable',
+                'string',
+                'exists:commission_types,id'
+            ],
+            'birth_date' => 'required|date',
+            'iban' => 'required|string',
+            'taxpayer_number' => 'required|string',
+            'phone_number' => 'required|string'
         ]);
 
 
@@ -89,19 +107,20 @@ class StaffController extends Controller
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make('lfseguros'),
+            'commission_type_id' => $request->commission_type,
+            'supervisor_id' => $request->supervisor,
+            'phone_number' => $request->phone_number,
+            "taxpayer_number" => $request->taxpayer_number,
+            "entry_responsible_id" => $request->responsible_person,
+            "birth_date" => $request->birth_date,
+            "iban" => $request->iban
         ]);
 
         $user->assignRole($request->role);
 
         event(new Registered($user));
 
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
-            ''
-        ]);
-
-        return redirect()->intended(route('staff.create'));
+        return redirect()->intended(route('staff'));
     }
 
     /**

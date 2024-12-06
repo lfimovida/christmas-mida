@@ -9,4 +9,14 @@ class ProposalStatus extends Model
 {
     use HasFactory;
     public $timestamps = false;
+
+    public function proposal()
+    {
+        return $this->belongsTo(Proposal::class);
+    }
+
+    public function status()
+    {
+        return $this->belongsTo(ProposalStatus::class);
+    }
 }

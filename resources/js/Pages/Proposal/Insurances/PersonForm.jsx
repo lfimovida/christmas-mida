@@ -1,18 +1,27 @@
-import InputError from "@/Components/InputError";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, useForm } from "@inertiajs/react";
-import { IoMdArrowDropdown } from "react-icons/io";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import TitleSection from "@/Components/TitleSection";
+import TextAreaInput from "@/Components/TextAreaInput";
+import DateInput from "@/Components/DateInput";
+import PhoneNumberInput from "@/Components/PhoneNumberInput";
+import NumberInput from "@/Components/NumberInput";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import { Inertia } from '@inertiajs/inertia';
+import BackButton from "@/Components/BackButton";
 
-export default function SecondInsuredPersonForm({
+export default function PersonForm({
     auth,
     genders,
-    canAddMoreSecuredPersons = false,
+    allowMoreInsuredPersons,
+    currentInsuredPerson = 0,
+    isPolicyHolder = false,
+    policyHolderIsAnInsuredPerson = false,
 }) {
-    const { data, setData, post, processing, errors } = useForm({
+    // Initialize useForm for the current insured person
+    const { data, setData, post, processing, errors, reset } = useForm({
         name: "",
         taxpayer_number: "",
         citizen_card: "",
@@ -29,31 +38,47 @@ export default function SecondInsuredPersonForm({
         weight: "",
         height: "",
         health_issues: "",
-        add_new_insured_person: !canAddMoreSecuredPersons ? false : null,
+        add_new_insured_person: null,
     });
 
-    const handleGenderChoice = (e) => {
-        const newData = e.target.value != data.gender ? e.target.value : "";
-        setData("gender", newData);
+    const handleNewInsuredPersonChoice = (data) => {
+        if (data == "Sim") {
+            setData("add_new_insured_person", true);
+        } else if (data == "Não") {
+            setData("add_new_insured_person", false);
+        } else {
+            setData("add_new_insured_person", "");
+        }
     };
 
-    const handleNewInsuredPersonChoice = (e) => {
-        if (e.target.value == "SIM") {
-            setData(
-                "add_new_insured_person",
-                data.add_new_insured_person == true ? null : true
-            );
-        } else if (e.target.value == "NÃO") {
-            setData(
-                "add_new_insured_person",
-                data.add_new_insured_person == false ? null : false
-            );
-        }
+
+    const getPostRoute = () => {
+        if (isPolicyHolder) return route("proposal.policyholder-post");
+        else if (currentInsuredPerson === 1)
+            return route("proposal.first-insured-person-post");
+        else if (currentInsuredPerson === 2)
+            return route("proposal.second-insured-person-post");
+        else if (currentInsuredPerson === 3)
+            return route("proposal.third-insured-person-post");
+        else if (currentInsuredPerson === 4)
+            return route("proposal.forth-insured-person-post");
     };
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.second-insured-person-post"));
+        post(getPostRoute(), {
+            onSuccess: () => {
+                reset(); // Reset form data after successful submission
+            },
+        });
+    };
+
+    const getFormTitle = () => {
+        if (isPolicyHolder) {
+            return `Dados pessoais do tomador`;
+        } else {
+            return `Dados pessoais da ${currentInsuredPerson}ª pessoa segura`;
+        }
     };
 
     return (
@@ -75,7 +100,7 @@ export default function SecondInsuredPersonForm({
 
                 <section className="mt-10 pt-5 flex flex-col bg-lf-blue rounded-3xl">
                     <span className="ml-10 text-white uppercase font-bold text-xl">
-                        Dados pessoais da 2ª pessoa segura
+                        {getFormTitle()}
                     </span>
                     <section className="mt-5 p-10 flex-col bg-white rounded-3xl">
                         <form onSubmit={submit}>
@@ -84,34 +109,39 @@ export default function SecondInsuredPersonForm({
                                     id="name"
                                     type="text"
                                     name="name"
-                                    placeholder="Nome completo da 1ª pessoa segura *"
+                                    value={data.name}
+                                    title="Nome completo"
                                     onChange={(e) =>
                                         setData("name", e.target.value)
                                     }
                                     errorMessage={
-                                        errors.name &&
-                                        "Insira o nome do segurado"
+                                        errors.name && "Insira o nome completo"
                                     }
                                 />
-                                <TextInput
+
+                                <NumberInput
                                     id="taxpayer_number"
-                                    type="text"
                                     name="taxpayer_number"
-                                    placeholder="NIF *"
+                                    title="NIF"
+                                    value={data.taxpayer_number}
+                                    className="mt-1 block w-full"
                                     onChange={(e) =>
                                         setData(
                                             "taxpayer_number",
                                             e.target.value
                                         )
                                     }
-                                    errorMessage={errors.taxpayer_number && "Insira o NIF"}
+                                    errorMessage={
+                                        errors.taxpayer_number && "Insira o NIF"
+                                    }
                                 />
 
                                 <TextInput
                                     id="citizen_card"
                                     type="text"
                                     name="citizen_card"
-                                    placeholder="Número do C.C *"
+                                    title="Número do C.C"
+                                    value={data.citizen_card}
                                     onChange={(e) =>
                                         setData("citizen_card", e.target.value)
                                     }
@@ -121,12 +151,10 @@ export default function SecondInsuredPersonForm({
                                     }
                                 />
 
-                                <TextInput
-                                    id="citizen_card_expiration"
-                                    type="text"
+                                <DateInput
+                                    title="Validade do C.C"
                                     name="citizen_card_expiration"
-
-                                    placeholder="Validade do C.C *"
+                                    value={data.citizen_card_expiration}
                                     onChange={(e) =>
                                         setData(
                                             "citizen_card_expiration",
@@ -134,22 +162,21 @@ export default function SecondInsuredPersonForm({
                                         )
                                     }
                                     errorMessage={
-                                        errors.cc_expiration_date &&
+                                        errors.citizen_card_expiration &&
                                         "Insira a validade do cartão de cidadão"
                                     }
                                 />
 
-                                <TextInput
-                                    id="birth_date"
-                                    type="text"
+                                <DateInput
+                                    title="Data de Nascimento"
                                     name="birth_date"
-                                    placeholder="Data de nascimento *"
+                                    value={data.birth_date}
                                     onChange={(e) =>
                                         setData("birth_date", e.target.value)
                                     }
                                     errorMessage={
-                                        errors.birth_date &&
-                                        "Insira a validade do cartão de cidadão"
+                                        errors.citizenship &&
+                                        "Insira a data de nascimento"
                                     }
                                 />
 
@@ -157,7 +184,8 @@ export default function SecondInsuredPersonForm({
                                     id="citizenship"
                                     type="text"
                                     name="citizenship"
-                                    placeholder="Nacionalidade *"
+                                    value={data.citizenship}
+                                    title="Nacionalidade"
                                     onChange={(e) =>
                                         setData("citizenship", e.target.value)
                                     }
@@ -167,48 +195,28 @@ export default function SecondInsuredPersonForm({
                                     }
                                 />
 
-                                <div className="flex flex-col">
-                                    <div className="inline-flex">
-                                        <span className="text-lf-blue uppercase font-bold">
-                                            Género
-                                        </span>
-                                        <span className="text-lf-orange uppercase font-bold">
-                                            *
-                                        </span>
-                                    </div>
-
-                                    <div className="flex flex-col gap-2">
-                                        <div className="mt-2">
-                                            {genders.map((item, i) => (
-                                                <div key={i}>
-                                                    <div className="inline-flex items-center gap-2">
-                                                        <input
-                                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                                            type="checkbox"
-                                                            checked={
-                                                                data.gender ==
-                                                                item.name
-                                                            }
-                                                            value={item.name}
-                                                            onChange={
-                                                                handleGenderChoice
-                                                            }
-                                                        />
-                                                        <span className="text-normal text-black">
-                                                            {item.name}
-                                                        </span>
-                                                    </div>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                                </div>
+                                <SingleSelectionInput
+                                    key={
+                                        isPolicyHolder
+                                            ? "policyHolder"
+                                            : `insured-${currentInsuredPerson}`
+                                    }
+                                    options={genders}
+                                    title="Género"
+                                    onChange={(data) => setData("gender", data)}
+                                    errorMessage={
+                                        errors.gender && "Escolha um género"
+                                    }
+                                    eloquent
+                                />
 
                                 <TextInput
                                     id="email"
                                     type="email"
                                     name="email"
-                                    placeholder="EMAIL - O EMAIL TEM DE SER SEMPRE DIFERENTE DO TOMADOR E DA 2ª PESSOA SEGURA *"
+                                    value={data.email}
+                                    title="EMAIL"
+                                    placeholder="O email tem de ser o sempre diferente do tomador e da 2ª pessoa seguro"
                                     onChange={(e) =>
                                         setData("email", e.target.value)
                                     }
@@ -216,12 +224,12 @@ export default function SecondInsuredPersonForm({
                                         errors.email && "Insira o seu email"
                                     }
                                 />
-
-                                <TextInput
+                                <PhoneNumberInput
                                     id="phone_number"
-                                    type="text"
                                     name="phone_number"
-                                    placeholder="NÚMERO DE TELEMÓVEL - O Nº DE TELEMÓVEL TEM DE SER SEMPRE DIFERENTE DO TOMADOR E DA 2ª PESSOA SEGURA *"
+                                    title="Contato Telefónico"
+                                    value={data.phone_number}
+                                    placeholder="O número de telemóvel tem ser diferente do tomador e da 2ª pessoa segura"
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
                                     }
@@ -235,7 +243,9 @@ export default function SecondInsuredPersonForm({
                                     id="address"
                                     type="text"
                                     name="address"
-                                    placeholder="MORADA COMPLETA - SE A MORADA FOR A MESMA ESCREVA: MESMA DO TOMADOR *"
+                                    title="MORADA COMPLETA"
+                                    value={data.address}
+                                    placeholder="Se a morada for a mesma: Mesma do tomador"
                                     onChange={(e) =>
                                         setData("address", e.target.value)
                                     }
@@ -248,7 +258,9 @@ export default function SecondInsuredPersonForm({
                                     id="zip_code"
                                     type="text"
                                     name="zip_code"
-                                    placeholder="CÓDIGO POSTAL - SE O CÓDIGO POSTAL FOR O MESMO ESCREVA: MESMA DO TOMADOR *"
+                                    title="CÓDIGO POSTAL"
+                                    value={data.zip_code}
+                                    placeholder="Se o código postal for o mesmo escreve: Mesmo do tomador"
                                     onChange={(e) =>
                                         setData("zip_code", e.target.value)
                                     }
@@ -262,7 +274,8 @@ export default function SecondInsuredPersonForm({
                                     id="marital_status"
                                     type="text"
                                     name="marital_status"
-                                    placeholder="ESTADO CIVIL *"
+                                    value={data.marital_status}
+                                    title="ESTADO CIVIL"
                                     onChange={(e) =>
                                         setData(
                                             "marital_status",
@@ -279,7 +292,8 @@ export default function SecondInsuredPersonForm({
                                     id="profession"
                                     type="text"
                                     name="profession"
-                                    placeholder="PROFISSÃO *"
+                                    title="PROFISSÃO"
+                                    value={data.profession}
                                     onChange={(e) =>
                                         setData("profession", e.target.value)
                                     }
@@ -292,7 +306,8 @@ export default function SecondInsuredPersonForm({
                                     id="weight"
                                     type="text"
                                     name="weight"
-                                    placeholder="Peso *"
+                                    title="Peso"
+                                    value={data.weight}
                                     onChange={(e) =>
                                         setData("weight", e.target.value)
                                     }
@@ -305,7 +320,8 @@ export default function SecondInsuredPersonForm({
                                     id="height"
                                     type="text"
                                     name="height"
-                                    placeholder="Altura *"
+                                    title="Altura"
+                                    value={data.height}
                                     onChange={(e) =>
                                         setData("height", e.target.value)
                                     }
@@ -314,11 +330,13 @@ export default function SecondInsuredPersonForm({
                                     }
                                 />
 
-                                <TextInput
+                                <TextAreaInput
                                     id="health_issues"
                                     type="text"
                                     name="health_issues"
-                                    placeholder="PROBLEMA DE SAÚDE - TODA A VERDADE SOBRE AS PATOLOGIAS DO CLIENTE DEVEM SER DESCRITAS AQUI. OMISSÃO É UMA ... *"
+                                    title="PROBLEMA DE SAÚDE"
+                                    value={data.health_issues}
+                                    placeholder="Toda a verdade sobre as patologias devem ser descritas aqui"
                                     onChange={(e) =>
                                         setData("health_issues", e.target.value)
                                     }
@@ -328,68 +346,27 @@ export default function SecondInsuredPersonForm({
                                     }
                                 />
 
-                                {canAddMoreSecuredPersons && (
+                                {allowMoreInsuredPersons && (
                                     <div className="mt-2">
-                                        <div className="flex flex-col">
-                                            <div className="inline-flex">
-                                                <span className="text-lf-blue uppercase font-bold">
-                                                    ADICIONAR 3ª PESSOA SEGURA
-                                                </span>
-                                                <span className="text-lf-orange uppercase font-bold">
-                                                    *
-                                                </span>
-                                            </div>
-                                            <InputError
-                                                className="mt-1"
-                                                message={
-                                                    errors.add_new_insured_person &&
-                                                    "Escolha uma das opções"
-                                                }
-                                            />
-                                            <div className="inline-flex items-center gap-2">
-                                                <input
-                                                    className="rounded-sm border-none  bg-lf-light-gray size-5 opacity-60"
-                                                    type="checkbox"
-                                                    checked={
-                                                        data.add_new_insured_person ==
-                                                        true
-                                                    }
-                                                    value="SIM"
-                                                    onChange={
-                                                        handleNewInsuredPersonChoice
-                                                    }
-                                                />
-                                                <span className="text-normal text-black">
-                                                    SIM
-                                                </span>
-                                            </div>
-                                            <div className="inline-flex items-center gap-2">
-                                                <input
-                                                    className="rounded-sm border-none  bg-lf-light-gray size-5 opacity-60"
-                                                    type="checkbox"
-                                                    checked={
-                                                        data.add_new_insured_person ==
-                                                        false
-                                                    }
-                                                    value="NÃO"
-                                                    onChange={
-                                                        handleNewInsuredPersonChoice
-                                                    }
-                                                />
-                                                <span className="text-normal text-black">
-                                                    NÃO
-                                                </span>
-                                            </div>
-                                        </div>
+                                        <SingleSelectionInput
+                                            options={["Sim", "Não"]}
+                                            errorMessage={
+                                                errors.add_new_insured_person &&
+                                                "Escolha uma das opções"
+                                            }
+                                            title={`Adicionar ${
+                                                currentInsuredPerson + 1
+                                            }ª pessoa segura`}
+                                            onChange={
+                                                handleNewInsuredPersonChoice
+                                            }
+                                        />
                                     </div>
                                 )}
                             </div>
 
-                            <Link
-                                href={route("proposal.first-insured-person")}
-                            >
-                                <SecondaryButton>Anterior</SecondaryButton>
-                            </Link>
+                            <BackButton/>
+
 
                             <PrimaryButton
                                 disabled={processing}

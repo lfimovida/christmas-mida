@@ -5,6 +5,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import InputError from "@/Components/InputError";
 import { IoMdDownload } from "react-icons/io";
+import BackButton from "@/Components/BackButton";
 
 export default function FistHolder({ auth }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -175,7 +176,7 @@ export default function FistHolder({ auth }) {
                             />
                             <div className="inline-flex items-center gap-2">
                                 <input
-                                    className="rounded-sm border-none  bg-lf-light-gray size-5 opacity-60"
+                                    className="rounded-sm border-none  bg-lf-light-gray size-5"
                                     type="checkbox"
                                     checked={data.add_next_holder == true}
                                     value="SIM"
@@ -187,7 +188,7 @@ export default function FistHolder({ auth }) {
                             </div>
                             <div className="inline-flex items-center gap-2">
                                 <input
-                                    className="rounded-sm border-none  bg-lf-light-gray size-5 opacity-60"
+                                    className="rounded-sm border-none  bg-lf-light-gray size-5"
                                     type="checkbox"
                                     checked={data.add_next_holder == false}
                                     value="NÃO"
@@ -201,9 +202,7 @@ export default function FistHolder({ auth }) {
                     </div>
                 </div>
 
-                <Link href={route("proposal.funding-information")}>
-                    <SecondaryButton>Anterior</SecondaryButton>
-                </Link>
+                <BackButton/>
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

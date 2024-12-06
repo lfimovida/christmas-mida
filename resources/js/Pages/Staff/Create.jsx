@@ -7,6 +7,7 @@ import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
 import DocumentsUploaderInput from "@/Components/DocumentsUploaderInput";
 import PrimaryButton from "@/Components/PrimaryButton";
+import PersonSelectorInput from "@/Components/PersonSelectorInput";
 
 const ChooseRoleContainer = ({ roles, data, handleRoleChoice }) => {
     return (
@@ -29,7 +30,7 @@ const ChooseRoleContainer = ({ roles, data, handleRoleChoice }) => {
                     <div key={i}>
                         <div className="inline-flex items-center gap-2">
                             <input
-                                className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
+                                className="rounded-sm border-none  bg-lf-light-gray size-6"
                                 type="checkbox"
                                 checked={data.role == item.name}
                                 value={item.name}
@@ -53,20 +54,26 @@ const ChooseCommissionType = ({
 }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
-            <span className="text-lf-blue font-bold uppercase text-sm">
-                Tipo de comissão
-            </span>
+            <div className="flex flex-col">
+                <span className="text-lf-blue font-bold uppercase text-sm">
+                    Tipo de comissão
+                </span>
+                <span className="text-xs font-thin">
+                    Apenas disponível para consultores
+                </span>
+            </div>
 
             <div>
                 {commissionTypes.map((item, i) => (
                     <div key={i}>
                         <div className="inline-flex items-center gap-2">
                             <input
-                                className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
+                                className="rounded-sm border-none  bg-lf-light-gray size-6"
                                 type="checkbox"
-                                checked={data.commission_type == item.name}
-                                value={item.name}
+                                checked={data.commission_type == item.id}
+                                value={item.id}
                                 onChange={handleCommissionTypeChange}
+                                disabled={data.role != "Consultant"}
                             />
                             <span className="text-sm text-black">
                                 {item.name}
@@ -79,35 +86,12 @@ const ChooseCommissionType = ({
     );
 };
 
-const ChooseSupervisor = ({ supervisors, data, handleSupervisorChange }) => {
-    return (
-        <div className="flex flex-col">
-            <span className="text-lf-blue font-bold uppercase text-sm">
-                Responsável pela entrada
-            </span>
-
-            <select
-                id="supervisor"
-                value={data.supervisor}
-                onChange={handleSupervisorChange}
-                className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black "
-            >
-                <option value=""></option>
-                {supervisors.map((supervisor, i) => (
-                    <option key={i} value={supervisor.id}>
-                        {supervisor.name} - {supervisor.role}
-                    </option>
-                ))}
-            </select>
-        </div>
-    );
-};
-
 export default function Create({
     auth,
     roles,
     commissionTypes,
     possibleSupervisors,
+    possibleResponsiblePersons,
 }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         role: "",
@@ -119,7 +103,8 @@ export default function Create({
         iban: "",
         taxpayer_number: "",
         supervisor: "",
-        documents: []
+        responsible_person: "",
+        documents: [],
     });
 
     const submit = (e) => {
@@ -129,11 +114,17 @@ export default function Create({
 
     const handleRoleChoice = (e) => {
         const newData = e.target.value != data.role ? e.target.value : "";
-        setData("role", newData);
+
+        if (newData != "Consultant") {
+            setData((prevData) => ({
+                ...prevData,
+                role: newData,
+                commission_type: "",
+            }));
+        } else setData("role", newData);
     };
 
     const handleCommissionTypeChange = (e) => {
-        console.log("HERE");
         const newData =
             e.target.value != data.commission_type ? e.target.value : "";
         setData("commission_type", newData);
@@ -157,7 +148,9 @@ export default function Create({
                             <ChooseCommissionType
                                 data={data}
                                 commissionTypes={commissionTypes}
-                                handleCommissionTypeChange={handleCommissionTypeChange}
+                                handleCommissionTypeChange={
+                                    handleCommissionTypeChange
+                                }
                             />
                         </div>
 
@@ -171,6 +164,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("name", e.target.value)
                                     }
+                                    errorMessage={errors.name}
                                 />
 
                                 <DateInput
@@ -188,11 +182,13 @@ export default function Create({
                                     title="Email"
                                     type="email"
                                     value={data.email}
-                                    className="mt-1 block w-full uppercase"
+                                    className="mt-1 block w-full"
                                     autoComplete="email"
                                     onChange={(e) =>
                                         setData("email", e.target.value)
                                     }
+                                    errorMessage={errors.email}
+
                                 />
 
                                 <PhoneNumberInput
@@ -220,7 +216,7 @@ export default function Create({
                                     name="taxpayer_number"
                                     title="NIF"
                                     value={data.taxpayer_number}
-                                    className="mt-1 block w-full uppercase"
+                                    className="mt-1 block w-full"
                                     onChange={(e) =>
                                         setData(
                                             "taxpayer_number",
@@ -229,12 +225,24 @@ export default function Create({
                                     }
                                 />
 
-                                <ChooseSupervisor
-                                    supervisors={possibleSupervisors}
-                                    data={data}
-                                    handleSupervisorChange={(e) =>
+                                <PersonSelectorInput
+                                    title="Supervisor"
+                                    onChange={(e) =>
                                         setData("supervisor", e.target.value)
                                     }
+                                    people={possibleSupervisors}
+                                />
+
+                                <PersonSelectorInput
+                                    title="Responsável pela entrada"
+                                    onChange={(e) =>
+                                        setData(
+                                            "responsible_person",
+                                            e.target.value
+                                        )
+                                    }
+                                    people={possibleResponsiblePersons}
+                                    optional={true}
                                 />
 
                                 <DocumentsUploaderInput

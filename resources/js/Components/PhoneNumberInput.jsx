@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef } from "react";
+import TitleWithErrorInput from "./TitleWithErrorInput";
 
 export default forwardRef(function PhoneNumberInput(
     {
@@ -6,16 +7,13 @@ export default forwardRef(function PhoneNumberInput(
         className = "",
         isFocused = false,
         errorMessage = null,
-        withBorder = false,
         title = null,
+        optional = false,
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
-    const placeholderProps =
-        "mt-1 block w-full bg-lf-light-gray text-black " +
-        (errorMessage && "placeholder-red-500");
 
     useEffect(() => {
         if (isFocused) {
@@ -33,28 +31,23 @@ export default forwardRef(function PhoneNumberInput(
 
     return (
         <div className="flex flex-col">
-            {title && (
-                <div className="inline-flex">
-                    <span className="text-lf-blue uppercase font-bold">
-                        {title}
-                    </span>
-                    <span className="text-lf-orange uppercase font-bold">
-                        *
-                    </span>
-                </div>
-            )}
+            <TitleWithErrorInput
+                title={title}
+                errorMessage={errorMessage}
+                optional={optional}
+            />
             <input
                 {...props}
                 type={type}
                 className={
-                    (withBorder ? "border " : "border-none ") +
-                    "focus:ring-0 rounded-3xl h-full " +
-                    placeholderProps +
+                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    (errorMessage
+                        ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
+                        : "border-none focus:border-none focus:ring-0 ") +
                     " " +
                     className
                 }
                 ref={input}
-                placeholder={errorMessage || props.placeholder}
                 onChange={handleInputChange}
             />
         </div>

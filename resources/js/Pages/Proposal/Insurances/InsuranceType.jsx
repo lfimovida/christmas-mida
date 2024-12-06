@@ -5,6 +5,8 @@ import { IoMdArrowDropdown } from "react-icons/io";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TitleSection from "@/Components/TitleSection";
+import CheckboxInput from "@/Components/CheckboxInput";
+import BackButton from "@/Components/BackButton";
 
 export default function InsuranceType({ auth, insurances }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -43,7 +45,7 @@ export default function InsuranceType({ auth, insurances }) {
                         <span className="text-white uppercase font-bold text-xl">
                             QUAL É A PROPOSTA DE SEGURO?
                         </span>
-                        <span className="text-white text-sm">
+                        <span className="text-white text-xs">
                             Relembramos ser possível vendermos mais produtos
                             fazendo venda cruzada, assim protegemos ainda mais o
                             nosso cliente.
@@ -71,27 +73,20 @@ export default function InsuranceType({ auth, insurances }) {
                             <div className="mt-2">
                                 {insurances.map((item, i) => (
                                     <div key={i}>
-                                        <div className="inline-flex items-center gap-2">
-                                            <input
-                                                className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                                type="checkbox"
-                                                checked={
-                                                    data.insurance == item.name
-                                                }
-                                                value={item.name}
-                                                onChange={handleChange}
-                                            />
-                                            <span className="text-normal text-black">
-                                                {item.name}
-                                            </span>
-                                        </div>
+                                        <CheckboxInput
+                                            checked={
+                                                data.insurance == item.name
+                                            }
+                                            value={item.name}
+                                            onChange={handleChange}
+                                            name={item.name}
+                                        />
                                     </div>
                                 ))}
                             </div>
 
-                            <Link href={route("proposal.business-sector")}>
-                                <SecondaryButton>Anterior</SecondaryButton>
-                            </Link>
+                            <BackButton/>
+
 
                             <PrimaryButton
                                 disabled={processing}

@@ -31,6 +31,7 @@ return new class extends Migration
             $table->string("weight");
             $table->string("height");
             $table->text("health_issues");
+            $table->foreignIdFor(Proposal::class);
             $table->timestamps();
         });
     }

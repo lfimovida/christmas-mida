@@ -5,6 +5,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'proposta'], function () {
+
+        Route::post('/go-back', [ProposalsController::class, 'goBack'])->name('proposal.go-back');
+
         Route::get('/sector-de-negocio', [ProposalsController::class, 'businessSector'])->name('proposal.business-sector');
 
         Route::post('/sector-de-negocio-post', [ProposalsController::class, 'businessSectorPost'])->name('proposal.business-sector-post');

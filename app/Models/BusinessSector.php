@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class BusinessSector extends Model
 {
+    protected $guarded = [];
+
     use HasFactory;
     public $timestamps = false;
 

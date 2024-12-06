@@ -1,43 +1,28 @@
-import useEffect from "react";
-
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import InputError from "@/Components/InputError";
 import { Link, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
+import NotesInput from "@/Components/Proposals/NotesInput";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
+import BackButton from "@/Components/BackButton";
 
 export default function PersonalAccidentsInsuranceStep1Form({
     auth,
+    payment_splittings,
     risks,
     coverages,
-    complementary_guaranties,
+    coverages_plans,
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        risk: "",
-        complementary_guarantee: "",
+        risks: [],
+        payment_splitting: "",
+        selected_coverages: [],
         iban: "",
-        coverage: "",
+        coverages_plan: "",
         notes: "",
     });
-
-    const handleRiskChange = (e) => {
-        const newData = e.target.value != data.risk ? e.target.value : "";
-        setData("risk", newData);
-    };
-
-    const handleCoverageChange = (e) => {
-        const newData = e.target.value != data.coverage ? e.target.value : "";
-        setData("coverage", newData);
-    };
-
-    const handleComplementaryGuaranteeChange = (e) => {
-        const newData =
-            e.target.value != data.complementary_guarantee
-                ? e.target.value
-                : "";
-        setData("complementary_guarantee", newData);
-    };
 
     const submit = (e) => {
         e.preventDefault();
@@ -51,138 +36,59 @@ export default function PersonalAccidentsInsuranceStep1Form({
         >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                                RISCO A ABRANGER PELAS COBERTURAS
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={errors.risk && "Escolha um dos riscos"}
-                        />
-
-                        <div className="mt-2">
-                            {risks.map((item, i) => (
-                                <div key={i}>
-                                    <div className="inline-flex items-center gap-2">
-                                        <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                            type="checkbox"
-                                            checked={data.risk == item}
-                                            value={item}
-                                            onChange={handleRiskChange}
-                                        />
-                                        <span className="text-normal text-black">
-                                            {item}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                                Cobertura
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={
-                                errors.coverage && "Escolha uma das coberturas"
-                            }
-                        />
-
-                        <div className="mt-2">
-                            {coverages.map((item, i) => (
-                                <div key={i}>
-                                    <div className="inline-flex items-center gap-2">
-                                        <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                            type="checkbox"
-                                            checked={data.coverage == item}
-                                            value={item}
-                                            onChange={handleCoverageChange}
-                                        />
-                                        <span className="text-normal text-black">
-                                            {item}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div className="flex flex-col">
-                        <div className="inline-flex">
-                            <span className="text-lf-blue uppercase font-bold">
-                            GARANTIA COMPLEMENTAR
-                            </span>
-                            <span className="text-lf-orange uppercase font-bold">
-                                *
-                            </span>
-                        </div>
-
-                        <InputError
-                            className="mt-1"
-                            message={
-                                errors.complementary_guarantee && "Escolha uma das guarantias complementares"
-                            }
-                        />
-
-                        <div className="mt-2">
-                            {complementary_guaranties.map((item, i) => (
-                                <div key={i}>
-                                    <div className="inline-flex items-center gap-2">
-                                        <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
-                                            type="checkbox"
-                                            checked={data.complementary_guarantee == item}
-                                            value={item}
-                                            onChange={handleComplementaryGuaranteeChange}
-                                        />
-                                        <span className="text-normal text-black">
-                                            {item}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
                     <TextInput
                         id="iban"
                         type="text"
                         name="iban"
-                        placeholder="IBAN *"
+                        title="IBAN"
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
 
-                    <TextInput
-                        id="notes"
-                        type="text"
-                        name="notes"
-                        placeholder="NOTAS (EX: DESCONTO APLICADO; MELHOR HORA PARA ENTRAR EM CONTACTO COM O CLIENTE, USO E PORTE DE ARMA, ETC)"
-                        onChange={(e) => setData("notes", e.target.value)}
+                    <SingleSelectionInput
+                        options={payment_splittings}
+                        title="Fracionamento"
                         errorMessage={
-                            errors.notes && "Insira as notas em falta"
+                            errors.payment_splitting &&
+                            "Escolha um dos fracionamentos"
                         }
+                        onChange={(data) => setData("payment_splitting", data)}
+                        eloquent
                     />
+
+                    <SingleSelectionInput
+                        options={risks}
+                        title="Riscos a abranger pelas coberturas"
+                        errorMessage={errors.risks && "Escolha um dos riscos"}
+                        onChange={(data) => setData("risks", data)}
+                        eloquent
+                    />
+
+                    <SingleSelectionInput
+                        options={coverages_plans}
+                        title="Plano de Coberturas"
+                        onChange={(data) => setData("coverage_plan", data)}
+                        hasError={
+                            errors.coverages_plan && "Escolha um dos planos"
+                        }
+                        eloquent
+                    />
+
+                    <MultipleSelectionInput
+                        options={coverages}
+                        title="Coberturas Contratadas"
+                        onChange={(data) => setData("selected_coverages", data)}
+                        errorMessage={
+                            errors.selected_coverages &&
+                            "Escolha uma das coberturas"
+                        }
+                        eloquent
+                    />
+
+                    <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <Link href={route("proposal.insurance-type")}>
-                    <SecondaryButton>Anterior</SecondaryButton>
-                </Link>
+                <BackButton />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

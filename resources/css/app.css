@@ -27,6 +27,6 @@ input:focus::placeholder {
 }
 
 input::placeholder {
-    font-size: 16px; /* Adjust the font size if needed */
+    font-size: 14px; /* Adjust the font size if needed */
     line-height: normal; /* Reset this if needed */
 }

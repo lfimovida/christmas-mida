@@ -1,13 +1,24 @@
+import React, { createContext, useContext, useEffect } from "react";
 import InputError from "@/Components/InputError";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TitleSection from "@/Components/TitleSection";
+import { StorageHandler } from "@/Utils/StorageHandler";
 
-export default function BusinessSector({ auth, sectors }) {
+export default function BusinessSector ({ auth, sectors }){
+    // Load saved form data from localStorage
+    const savedData = StorageHandler.getData();
+
+    // Initialize useForm with saved data or default values
     const { data, setData, post, processing, errors } = useForm({
-        business_sector: "",
+        business_sector: savedData.business_sector || "",
     });
+
+    useEffect(() => {
+        StorageHandler.updateData(data);
+    }, [data]);
+
 
     const handleChange = (e) => {
         const newData =
@@ -18,7 +29,7 @@ export default function BusinessSector({ auth, sectors }) {
     const submit = (e) => {
         e.preventDefault();
         post(route("proposal.business-sector-post"));
-    };
+    }
 
     return (
         <AuthenticatedLayout
@@ -58,7 +69,7 @@ export default function BusinessSector({ auth, sectors }) {
                                 <div key={i}>
                                     <div className="inline-flex items-center gap-2">
                                         <input
-                                            className="rounded-sm border-none  bg-lf-light-gray size-6 opacity-60"
+                                            className="rounded-sm border-none  bg-lf-light-gray size-6"
                                             type="checkbox"
                                             checked={
                                                 data.business_sector ==

@@ -17,11 +17,7 @@ class User extends Authenticatable
      *
      * @var array<int, string>
      */
-    protected $fillable = [
-        'name',
-        'email',
-        'password',
-    ];
+    protected $guarded = [];
 
     /**
      * The attributes that should be hidden for serialization.
@@ -44,5 +40,25 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function commissionType()
+    {
+        return $this->hasOne(CommissionType::class);
+    }
+
+    public function supervisor()
+    {
+        return $this->belongsTo(User::class, 'supervisor_id');
+    }
+
+    public function entryResponsible()
+    {
+        return $this->belongsTo(User::class, 'entry_responsible_id');
+    }
+
+    public function responsibleEntries()
+    {
+        return $this->hasMany(User::class, 'entry_responsible_id');
     }
 }

@@ -25,17 +25,23 @@ return new class extends Migration
                 $table->string('iban')->nullable();
             }
             if (!Schema::hasColumn('users', 'taxpayer_number')) {
-
                 $table->string('taxpayer_number')->nullable();
             }
+
             if (!Schema::hasColumn('users', 'supervisor_id')) {
-                // Using foreignIdFor to create the foreign key
                 $table->foreignIdFor(User::class, 'supervisor_id')->nullable()->constrained('users')->onDelete('set null');
             }
 
-            if (!Schema::hasColumn('users', 'supervisor_id')) {
-                // Using foreignIdFor to create the foreign key
-                $table->foreignIdFor(CommissionType::class)->nullable()->constrained('users')->onDelete('set null');
+            if (!Schema::hasColumn('users', 'entry_responsible_id')) {
+                $table->foreignIdFor(User::class, 'entry_responsible_id')->nullable()->constrained('users')->onDelete('set null');
+            }
+
+            if (!Schema::hasColumn('users', 'commission_type_id')) {
+                $table->foreignIdFor(CommissionType::class)->nullable()->constrained('commission_types')->onDelete('set null');
+            }
+
+            if (!Schema::hasColumn('users', 'wallet_locked')) {
+                $table->boolean('wallet_locked')->nullable();
             }
         });
     }
@@ -50,8 +56,13 @@ return new class extends Migration
             $table->dropColumn('phone_number');
             $table->dropColumn('iban');
             $table->dropColumn('taxpayer_number');
-            $table->dropForeign(['supervisor_id']); // Remove the foreign key
-            $table->dropColumn('supervisor_id');    // Remove the supervisor_id column
+            $table->dropForeign(['supervisor_id']);
+            $table->dropColumn('supervisor_id');
+            $table->dropForeign(['entry_responsible_id']);
+            $table->dropColumn('entry_responsible_id');
+            $table->dropForeign(['commission_type_id']);
+            $table->dropColumn('commission_type_id');
+            $table->dropColumn('wallet_locked');
         });
     }
 };

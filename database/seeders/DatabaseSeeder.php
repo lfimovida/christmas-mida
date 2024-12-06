@@ -3,6 +3,8 @@
 namespace Database\Seeders;
 
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
+
+use App\Models\HealthHospitalizationPlan;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
@@ -24,6 +26,7 @@ class DatabaseSeeder extends Seeder
             ProposalStatusSeeder::class,
             PolicyStatusSeeder::class,
             GenderSeeder::class,
+            HealthHospitalizationPlanSeeder::class
         ]);
     }
 }

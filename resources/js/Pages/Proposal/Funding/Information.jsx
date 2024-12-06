@@ -2,6 +2,7 @@ import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import { Link } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import BackButton from "@/Components/BackButton";
 
 export default function FundingInformation({ auth }) {
     return (
@@ -16,9 +17,7 @@ export default function FundingInformation({ auth }) {
                     912653866
                 </span>
             </div>
-            <Link href={route("proposal.business-sector")}>
-                <SecondaryButton>Anterior</SecondaryButton>
-            </Link>
+            <BackButton />
 
             <Link href={route("proposal.first-holder")}>
                 <PrimaryButton className="mt-5 ml-2">Seguinte</PrimaryButton>

@@ -5,14 +5,12 @@ export default forwardRef(function DateInput(
         className = "",
         isFocused = false,
         errorMessage = null,
-        withBorder = false,
         title = null,
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
-    const placeholderProps = "mt-1 block w-full bg-lf-light-gray text-black " + (errorMessage && "placeholder-red-500");
 
     useEffect(() => {
         if (isFocused) {
@@ -32,15 +30,26 @@ export default forwardRef(function DateInput(
                     </span>
                 </div>
             )}
-        <input
-            {...props}
-            type="date"
-            className={
-                (withBorder ? 'border' : 'border-none') + " focus:ring-0 rounded-3xl h-full " + placeholderProps + " " + className
-            }
-            ref={input}
-            placeholder={errorMessage || props.placeholder}
-        />
+
+            {errorMessage && (
+                <span className="text-red-500 text-xs mb-2">
+                    {errorMessage}
+                </span>
+            )}
+            <input
+                {...props}
+                type="date"
+                className={
+                    " focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    (errorMessage
+                        ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
+                        : "border-none focus:border-none focus:ring-0 ") +
+                    " " +
+                    className
+                }
+                ref={input}
+                placeholder={errorMessage || props.placeholder}
+            />
         </div>
     );
 });

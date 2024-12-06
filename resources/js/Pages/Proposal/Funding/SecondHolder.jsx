@@ -4,6 +4,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import { IoMdDownload } from "react-icons/io";
+import BackButton from "@/Components/BackButton";
 
 export default function SecondHolder({ auth }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -65,8 +66,7 @@ export default function SecondHolder({ auth }) {
                         >
                             <IoMdDownload />
                             {!data.consent ? (
-                            <span>RGPD DO 2º TITULAR *</span>
-
+                                <span>RGPD DO 2º TITULAR *</span>
                             ) : (
                                 <span>
                                     {`RGPD carregado: ` + data.consent.name}
@@ -96,7 +96,8 @@ export default function SecondHolder({ auth }) {
                                 </span>
                             ) : (
                                 <span>
-                                    {`Declaração carregada: ` + data.consent.name}
+                                    {`Declaração carregada: ` +
+                                        data.consent.name}
                                 </span>
                             )}
                         </label>
@@ -156,9 +157,7 @@ export default function SecondHolder({ auth }) {
                     />
                 </div>
 
-                <Link href={route("proposal.first-holder")}>
-                    <SecondaryButton>Anterior</SecondaryButton>
-                </Link>
+                <BackButton />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

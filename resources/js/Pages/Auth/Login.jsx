@@ -66,7 +66,6 @@ export default function Login({ status, canResetPassword }) {
                         <label className="flex items-center justify-center">
                             <Checkbox
                                 name="remember"
-                                className="opacity-60"
                                 checked={data.remember}
                                 onChange={(e) =>
                                     setData("remember", e.target.checked)
