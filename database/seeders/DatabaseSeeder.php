@@ -5,6 +5,7 @@ namespace Database\Seeders;
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 
 use App\Models\HealthHospitalizationPlan;
+use App\Models\HomeLifeInsuranceType;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
@@ -26,7 +27,14 @@ class DatabaseSeeder extends Seeder
             ProposalStatusSeeder::class,
             PolicyStatusSeeder::class,
             GenderSeeder::class,
-            HealthHospitalizationPlanSeeder::class
+            FullLifeInsuranceCoverageSeeder::class,
+            HealthHospitalizationInsuranceCoverageSeeder::class,
+            HomeLifeInsuranceType::class,
+            HomeLifeInsuranceCoverageSeeder::class,
+            InsuranceRiskSeeder::class,
+            PersonalAccidentsInsuranceCoverageSeeder::class,
+            RolesSeeder::class,
+            InsurancePlanSeeder::class,
         ]);
     }
 }
