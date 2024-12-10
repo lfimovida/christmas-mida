@@ -35,6 +35,7 @@ class DatabaseSeeder extends Seeder
             PersonalAccidentsInsuranceCoverageSeeder::class,
             RolesSeeder::class,
             InsurancePlanSeeder::class,
+            MonthSeeder::class
         ]);
     }
 }
