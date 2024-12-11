@@ -17,7 +17,7 @@ export default function MultipleSelectionInput({
             // Filter mandatory options
             const mandatoryOptions = options
                 .filter((item) => item.mandatory)
-                .map((item) => item.name);
+                .map((item) => `${item.id}`);
 
             // Append mandatory options to selected_coverages
             setSelectedOptions(mandatoryOptions);
@@ -34,17 +34,21 @@ export default function MultipleSelectionInput({
 
         if (mandatory) return;
 
+        console.log(value);
+
         let previousOptions = [...selectedOptions];
         let updatedOptions = null;
         if (checked) {
             updatedOptions = [...previousOptions, value];
         } else {
             const newCoverages = previousOptions.filter(function (item) {
+                console.log(item);
                 return item !== value;
             });
             updatedOptions = newCoverages;
         }
 
+        console.log(updatedOptions);
         setSelectedOptions(updatedOptions);
         onChange(updatedOptions);
     };
@@ -75,8 +79,8 @@ export default function MultipleSelectionInput({
                     {options.map((item, i) => (
                         <div key={i}>
                             <CheckboxInput
-                                checked={isOptionChecked(item.name)}
-                                value={item.name}
+                                checked={isOptionChecked(`${item.id}`)}
+                                value={item.id}
                                 onChange={(e) =>
                                     handleOptionsChange(e, item.mandatory)
                                 }

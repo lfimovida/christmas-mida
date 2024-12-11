@@ -12,7 +12,7 @@ export default function BusinessSector ({ auth, sectors }){
 
     // Initialize useForm with saved data or default values
     const { data, setData, post, processing, errors } = useForm({
-        business_sector: savedData.business_sector || "",
+        business_sector: "",
     });
 
     useEffect(() => {
@@ -73,9 +73,9 @@ export default function BusinessSector ({ auth, sectors }){
                                             type="checkbox"
                                             checked={
                                                 data.business_sector ==
-                                                item.name
+                                                item.id
                                             }
-                                            value={item.name}
+                                            value={item.id}
                                             onChange={handleChange}
                                         />
                                         <span className="text-normal text-black">

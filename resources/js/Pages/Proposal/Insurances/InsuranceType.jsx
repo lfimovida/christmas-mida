@@ -75,9 +75,9 @@ export default function InsuranceType({ auth, insurances }) {
                                     <div key={i}>
                                         <CheckboxInput
                                             checked={
-                                                data.insurance == item.name
+                                                data.insurance == item.id
                                             }
-                                            value={item.name}
+                                            value={item.id}
                                             onChange={handleChange}
                                             name={item.name}
                                         />

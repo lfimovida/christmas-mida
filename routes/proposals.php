@@ -57,6 +57,8 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/seguro-de-saude-e-hospitalizacao-step-2', [ProposalsController::class, 'healthHospitalizationInsuranceStep2'])->name('proposal.health-hospitalization-insurance-step-2');
 
+        Route::post('/seguro-de-saude-e-hospitalizacao-step-2-post', [ProposalsController::class, 'healthHospitalizationInsuranceStep2Post'])->name('proposal.health-hospitalization-insurance-step-2-post');
+
         # Seguro de Vida Habitação
         Route::get('/seguro-de-vida-habitacao-step-1', [ProposalsController::class, 'homeLifeInsuranceStep1'])->name('proposal.home-life-insurance-step-1');
 

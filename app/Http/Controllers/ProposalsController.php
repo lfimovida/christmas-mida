@@ -28,7 +28,7 @@ class ProposalsController extends Controller
         $person->citizen_card_expiration = $request->input('citizen_card_expiration');
         $person->birth_date = $request->input('birth_date');
         $person->citizenship = $request->input('citizenship');
-        $person->gender = $request->input('gender');
+        $person->gender_id = $request->input('gender');
         $person->email = $request->input('email');
         $person->phone_number = $request->input('phone_number');
         $person->address = $request->input('address');
@@ -52,7 +52,6 @@ class ProposalsController extends Controller
         $this->fillFieldsForPerson($person, $request);
         return $person;
     }
-
 
     private function choosePageToGoAfterAddingInsuredPeople()
     {
@@ -80,6 +79,18 @@ class ProposalsController extends Controller
         }
     }
 
+    public function getPreviousRouteBasedOnInsuredPeople($insured_people)
+    {
+        if ($insured_people == 1)
+            return  route('proposal.first-insured-person');
+        else if ($insured_people == 2)
+            return  route('proposal.second-insured-person');
+        else if ($insured_people == 3)
+            return route('proposal.third-insured-person');
+        else if ($insured_people == 4)
+            return route('proposal.forth-insured-person');
+    }
+
     /**
      * Display a listing of the resource.
      */
@@ -101,22 +112,26 @@ class ProposalsController extends Controller
      */
     public function businessSector(): Response
     {
+        if (session()->get('proposal'))
+            session()->forget('proposal');
+
         return Inertia::render('Proposal/BusinessSector', ['sectors' => BusinessSector::all()]);
     }
 
     public function businessSectorPost(Request $request)
     {
         $request->validate([
-            'business_sector' => ['required'],
+            'business_sector' => 'required|integer|exists:business_sectors,id',
         ]);
 
+        $business_sector_id = $request->input('business_sector');
         $proposal = new Proposal();
-        $business_sector = BusinessSector::where('name', $request->input('business_sector'))->first();
-        $proposal->business_sector_id = $business_sector->id;
+
+        $proposal->business_sector_id = $business_sector_id;
         session()->put('proposal', $proposal);
 
-
-        if ($business_sector->name == "Seguros")
+        // It is any insurance proposal
+        if ($business_sector_id == 1)
             return redirect()->intended(route('proposal.insurance-type'));
         else
             return redirect()->intended(route('proposal.funding-information'));
@@ -162,11 +177,11 @@ class ProposalsController extends Controller
     public function insuranceTypePost(Request $request)
     {
         $request->validate([
-            'insurance' => ['required'],
+            'insurance' => 'required|integer|exists:insurance_types,id',
         ]);
 
         $proposal = session()->get('proposal');
-        $proposal->insurance_type_id = InsuranceType::where('name', $request->input('insurance'))->first()->id;
+        $proposal->insurance_type_id = $request->input('insurance');
         $request->session()->put('proposal', $proposal);
         return redirect()->intended(route('proposal.policyholder-question'));
     }
@@ -180,7 +195,7 @@ class ProposalsController extends Controller
     public function policyholderQuestionPost(Request $request)
     {
         $request->validate([
-            'is_first_insured' => ['required'],
+            'is_first_insured' => 'required',
         ]);
 
         $proposal = session()->get('proposal');
@@ -209,7 +224,7 @@ class ProposalsController extends Controller
             'citizen_card_expiration' => 'required|date',
             'birth_date' => 'required|date',
             'citizenship' => 'required',
-            'gender' => 'required',
+            'gender' => 'required|integer|exists:genders,id',
             'email' => 'required|string|lowercase|email|max:255',
             'phone_number' => 'required',
             'address' => 'required',
@@ -358,10 +373,12 @@ class ProposalsController extends Controller
         return $this->choosePageToGoAfterAddingInsuredPeople();
     }
 
-
     public function healthHospitalizationInsuranceStep1()
     {
         $proposal = session()->get('proposal');
+        $insured_people = $proposal->insuredPeople->count();
+        session()->put('previous_route', $this->getPreviousRouteBasedOnInsuredPeople($insured_people));
+
         $insurance_id = $proposal->insuranceType->id;
 
         return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(),  'coverages_plans' => InsurancePlan::where('insurance_type_id', $insurance_id)->get()]);
@@ -370,27 +387,51 @@ class ProposalsController extends Controller
     public function healthHospitalizationInsuranceStep1Post(Request $request)
     {
         $request->validate([
-            'payment_splitting' => ['required'],
-            'coverages_plan' => ['required'],
+            'iban' => 'required',
+            'payment_splitting' => 'required|integer|exists:payment_splittings,id',
+            'coverages_plan' => 'required|integer|exists:insurance_plans,id',
         ]);
 
         $proposal = session()->get('proposal');
-        $proposal->payment_splitting = PaymentSplitting::where('name', $request->input('payment_splitting'))->first();
-
-        $proposal->coverages_plan = InsurancePlan::where('name', $request->input('coverages_plan'))->first();
+        $proposal->payment_splitting_id = $request->input('payment_splitting');
+        $proposal->iban = $request->input('iban');
+        $proposal->insurance_plan_id = $request->input('coverages_plan');
         $request->session()->put('proposal', $proposal);
         return redirect()->intended(route('proposal.health-hospitalization-insurance-step-2'));
     }
 
     public function healthHospitalizationInsuranceStep2()
     {
+        session()->put('previous_route', route('proposal.health-hospitalization-insurance-step-1'));
+
         $proposal = session()->get('proposal');
-        $coverage_plan = $proposal->coverages_plan->name;
-        $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->insurance_type->id)->where('insurance_plan_id', $proposal->coverages_plan->id);
-        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step2', ['coverage_plan' => $coverage_plan, 'coverages' => $coverages->get()]);
+        $coverage_plan = $proposal->insurancePlan;
+        $insurance_type = $proposal->insuranceType;
+
+        $coverages = InsuranceCoverage::where('insurance_type_id', $insurance_type->id)->where('insurance_plan_id', $coverage_plan->id);
+        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step2', ['coverage_plan' => $coverage_plan->name, 'coverages' => $coverages->get()]);
     }
 
-    public function healthHospitalizationInsuranceStep2Post(Request $request) {}
+    public function healthHospitalizationInsuranceStep2Post(Request $request)
+    {
+        $validated = $request->validate([
+            'selected_coverages' => 'required|array|min:1',
+            'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id']
+        ]);
+
+        $proposal = session()->get('proposal');
+        // $proposal->insuranceCoverages()->attach($validated['selected_coverages']);
+        // dd($proposal);
+
+        if ($request->input("notes")) {
+            $proposal->notes = $request->input("notes");
+        }
+        // dd($proposal);
+
+        // $request->session()->put('proposal', $proposal);
+      // Return an Inertia response with the proposal ID
+
+    }
 
     public function homeLifeInsuranceStep1()
     {
