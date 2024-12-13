@@ -79,7 +79,7 @@ class ProposalsController extends Controller
         }
     }
 
-    public function getPreviousRouteBasedOnInsuredPeople($insured_people)
+    private function getPreviousRouteBasedOnInsuredPeople($insured_people)
     {
         if ($insured_people == 1)
             return  route('proposal.first-insured-person');
@@ -89,6 +89,12 @@ class ProposalsController extends Controller
             return route('proposal.third-insured-person');
         else if ($insured_people == 4)
             return route('proposal.forth-insured-person');
+    }
+
+    private function setPreviousRouteBasedOnInsuredPeople($proposal)
+    {
+        $insured_people = $proposal->insuredPeople->count();
+        session()->put('previous_route', $this->getPreviousRouteBasedOnInsuredPeople($insured_people));
     }
 
     /**
@@ -373,11 +379,12 @@ class ProposalsController extends Controller
         return $this->choosePageToGoAfterAddingInsuredPeople();
     }
 
+
+
     public function healthHospitalizationInsuranceStep1()
     {
         $proposal = session()->get('proposal');
-        $insured_people = $proposal->insuredPeople->count();
-        session()->put('previous_route', $this->getPreviousRouteBasedOnInsuredPeople($insured_people));
+        $this->setPreviousRouteBasedOnInsuredPeople($proposal);
 
         $insurance_id = $proposal->insuranceType->id;
 
@@ -429,15 +436,16 @@ class ProposalsController extends Controller
         // dd($proposal);
 
         // $request->session()->put('proposal', $proposal);
-      // Return an Inertia response with the proposal ID
+        // Return an Inertia response with the proposal ID
 
     }
 
     public function homeLifeInsuranceStep1()
     {
         $proposal = session()->get('proposal');
-        $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->insurance_type->id)->get();
+        $this->setPreviousRouteBasedOnInsuredPeople($proposal);
 
+        $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->insuranceType->id)->get();
 
         return Inertia::render('Proposal/Insurances/HomeLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'insurance_types' => HomeLifeInsuranceType::all()]);
     }
