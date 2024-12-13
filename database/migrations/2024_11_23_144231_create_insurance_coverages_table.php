@@ -16,7 +16,7 @@ return new class extends Migration
         Schema::create('insurance_coverages', function (Blueprint $table) {
             $table->id();
             $table->string('name');
-            $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('set null');
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->boolean('mandatory')->default(false);
         });

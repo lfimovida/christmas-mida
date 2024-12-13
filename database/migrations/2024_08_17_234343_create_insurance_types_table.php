@@ -14,7 +14,7 @@ return new class extends Migration
     {
         Schema::create('insurance_types', function (Blueprint $table) {
             $table->id();
-            $table->foreignIdFor(BusinessSector::class);
+            $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
             $table->string('name')->unique();
         });
     }

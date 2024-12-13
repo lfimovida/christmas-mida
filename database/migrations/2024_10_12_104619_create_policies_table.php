@@ -21,10 +21,10 @@ return new class extends Migration
             $table->timestamp('register_date')->nullable();
             $table->integer("base_api")->nullable();
             $table->integer("complementary_api")->nullable();
-            $table->foreignIdFor(BusinessSector::class);
-            $table->foreignIdFor(InsuranceType::class);
-            $table->foreignIdFor(PolicyStatus::class)->nullable();
-            $table->foreignIdFor(User::class);
+            $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(User::class)->constrained()->onDelete('set null');
             $table->timestamps();
         });
     }
