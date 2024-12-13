@@ -1,19 +1,9 @@
 <?php
 
 use App\Models\BusinessSector;
-use App\Models\FullLifeInsurance;
-use App\Models\FundingPolicy;
-use App\Models\HealthHospitalizationInsurance;
-use App\Models\HomeLifeInsurance;
-use App\Models\InsurancePolicy;
 use App\Models\InsuranceType;
-use App\Models\InsuredPerson;
-use App\Models\PaymentSplitting;
-use App\Models\PersonalAccidentsInsurance;
 use App\Models\PolicyStatus;
-use App\Models\ProposalStatus;
 use App\Models\User;
-use Faker\Provider\ar_EG\Payment;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -29,12 +19,11 @@ return new class extends Migration
             $table->id();
             $table->string("policy_number");
             $table->timestamp('register_date')->nullable();
-            $table->integer("base_API")->nullable();
-            $table->integer("complementary_API")->nullable();
+            $table->integer("base_api")->nullable();
+            $table->integer("complementary_api")->nullable();
             $table->foreignIdFor(BusinessSector::class);
+            $table->foreignIdFor(InsuranceType::class);
             $table->foreignIdFor(PolicyStatus::class)->nullable();
-            $table->foreignIdFor(InsurancePolicy::class)->nullable();
-            $table->foreignIdFor(FundingPolicy::class)->nullable();
             $table->foreignIdFor(User::class);
             $table->timestamps();
         });
