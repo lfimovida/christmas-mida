@@ -27,18 +27,18 @@ return new class extends Migration
             $table->string('iban');
             $table->text('notes')->nullable();
             $table->foreignIdFor(PaymentSplitting::class);
-            $table->foreignIdFor(BusinessSector::class);
-            $table->foreignIdFor(InsuranceType::class);
-            $table->foreignIdFor(ProposalStatus::class);
-            $table->foreignIdFor(User::class);
+            $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(ProposalStatus::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
 
-            $table->foreignIdFor(InsurancePlan::class)->nullable();
+            $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
 
             // Specifics FullLife
             $table->string('insured_amount')->nullable();
 
             // Specifics HomeLife
-            $table->foreignIdFor(HomeLifeInsuranceType::class);
+            $table->foreignIdFor(HomeLifeInsuranceType::class)->nullable()->constrained()->onDelete('cascade');
             $table->string('loan_deadline')->nullable();
             $table->string('credit_amount')->nullable();
             $table->string('credit_bank')->nullable();

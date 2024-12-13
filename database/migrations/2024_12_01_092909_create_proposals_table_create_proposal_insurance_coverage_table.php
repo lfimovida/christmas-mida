@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\InsuranceCoverage;
+use App\Models\Proposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -11,8 +13,10 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('home_life_insurances', function (Blueprint $table) {
+        Schema::create('proposal_insurance_coverage', function (Blueprint $table) {
             $table->id();
+            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceCoverage::class)->constrained()->onDelete('cascade');
             $table->timestamps();
         });
     }
@@ -22,6 +26,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('home_life_insurances');
+        Schema::dropIfExists('proposal_insurance_coverage');
     }
 };
