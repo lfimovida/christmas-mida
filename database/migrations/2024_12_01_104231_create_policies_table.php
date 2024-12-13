@@ -1,8 +1,8 @@
 <?php
 
-use App\Models\BusinessSector;
 use App\Models\InsuranceType;
 use App\Models\PolicyStatus;
+use App\Models\Proposal;
 use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -17,14 +17,16 @@ return new class extends Migration
     {
         Schema::create('policies', function (Blueprint $table) {
             $table->id();
+            $table->string("policy_code");
             $table->string("policy_number");
             $table->timestamp('register_date')->nullable();
+            $table->timestamp('cancel_date')->nullable();
             $table->integer("base_api")->nullable();
             $table->integer("complementary_api")->nullable();
-            $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(User::class)->constrained()->onDelete('set null');
+            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
             $table->timestamps();
         });
     }
