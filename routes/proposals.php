@@ -76,6 +76,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/seguro-de-vida-pleno-step-1-post', [ProposalsController::class, 'fullLifeInsuranceStep1Post'])->name('proposal.full-life-insurance-step-1-post');
 
         Route::get('/review', [ProposalsController::class, 'ReviewProposal'])->name('proposal.review');
+
+        Route::get('/detail', [ProposalsController::class, 'DetailProposal'])->name('proposal.details');
     });
 
 });

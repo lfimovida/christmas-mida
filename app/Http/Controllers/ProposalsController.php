@@ -132,6 +132,17 @@ class ProposalsController extends Controller
         return Inertia::render('Proposal/ReviewProposal', ['sectors' => BusinessSector::all()]);
     }
 
+    public function DetailProposal(Request $request): Response
+    {
+
+        if (session()->get('proposal'))
+            session()->forget('proposal');
+
+        $proposal_id = $request->get('id');
+
+        return Inertia::render('Proposal/DetailProposal', ['proposal_id' => $proposal_id]);
+    }
+
     public function businessSectorPost(Request $request)
     {
         $request->validate([
