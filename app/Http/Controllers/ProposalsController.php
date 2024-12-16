@@ -58,7 +58,7 @@ class ProposalsController extends Controller
         $proposal = session()->get('proposal');
 
         $insurance = $proposal->insuranceType->name;
-        print($insurance);
+        print ($insurance);
 
         switch ($insurance) {
             case "Seguro de Saúde e Hospitalização":
@@ -82,9 +82,9 @@ class ProposalsController extends Controller
     private function getPreviousRouteBasedOnInsuredPeople($insured_people)
     {
         if ($insured_people == 1)
-            return  route('proposal.first-insured-person');
+            return route('proposal.first-insured-person');
         else if ($insured_people == 2)
-            return  route('proposal.second-insured-person');
+            return route('proposal.second-insured-person');
         else if ($insured_people == 3)
             return route('proposal.third-insured-person');
         else if ($insured_people == 4)
@@ -122,6 +122,14 @@ class ProposalsController extends Controller
             session()->forget('proposal');
 
         return Inertia::render('Proposal/BusinessSector', ['sectors' => BusinessSector::all()]);
+    }
+
+    public function ReviewProposal(): Response
+    {
+        if (session()->get('proposal'))
+            session()->forget('proposal');
+
+        return Inertia::render('Proposal/ReviewProposal', ['sectors' => BusinessSector::all()]);
     }
 
     public function businessSectorPost(Request $request)
@@ -172,7 +180,9 @@ class ProposalsController extends Controller
         return Inertia::render('Proposal/Funding/FirstHolder');
     }
 
-    public function secondHolderPost(Request $request) {}
+    public function secondHolderPost(Request $request)
+    {
+    }
 
     public function insuranceType(): Response
     {
@@ -307,7 +317,7 @@ class ProposalsController extends Controller
 
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 2, 'allowMoreInsuredPersons' =>  $can_add_more_people]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 2, 'allowMoreInsuredPersons' => $can_add_more_people]);
     }
 
 
@@ -342,7 +352,7 @@ class ProposalsController extends Controller
     public function thirdInsuredPerson(): Response
     {
         session()->put('previous_route', route('proposal.second-insured-person'));
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 3, 'allowMoreInsuredPersons' =>  true]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 3, 'allowMoreInsuredPersons' => true]);
     }
 
 
@@ -367,7 +377,7 @@ class ProposalsController extends Controller
     public function forthInsuredPerson(): Response
     {
         session()->put('previous_route', route('proposal.third-insured-person'));
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 4, 'allowMoreInsuredPersons' =>  false]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 4, 'allowMoreInsuredPersons' => false]);
     }
 
     public function forthInsuredPersonPost(Request $request)
@@ -388,7 +398,7 @@ class ProposalsController extends Controller
 
         $insurance_id = $proposal->insuranceType->id;
 
-        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(),  'coverages_plans' => InsurancePlan::where('insurance_type_id', $insurance_id)->get()]);
+        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages_plans' => InsurancePlan::where('insurance_type_id', $insurance_id)->get()]);
     }
 
     public function healthHospitalizationInsuranceStep1Post(Request $request)
