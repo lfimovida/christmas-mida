@@ -6,6 +6,7 @@ export default function ReviewProposalsCard({ ...props }) {
         <ResponsibilityCard
             Icon={ReviewProposals}
             title="Rever Propostas"
+            onClick={route("proposal.review")}
             {...props}
         />
     );
