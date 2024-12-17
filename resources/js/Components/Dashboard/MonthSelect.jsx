@@ -1,0 +1,68 @@
+import React, { useState, useRef, useEffect } from "react";
+import { DateRange } from "react-date-range";
+import { format } from "date-fns";
+import "react-date-range/dist/styles.css"; // Main style file
+import "react-date-range/dist/theme/default.css"; // Theme css
+import { IoMdArrowDropdown } from "react-icons/io";
+
+const MonthSelect = ({ onRangeSelect }) => {
+    const [month, setMonth] = useState();
+
+    const months = [
+        { label: 'JAN' },
+        { label: 'FEV' },
+        { label: 'MAR' },
+        { label: 'ABR' },
+        { label: 'MAI' },
+        { label: 'JUN' },
+        { label: 'JUL' },
+        { label: 'AGO' },
+        { label: 'SET' },
+        { label: 'OUT' },
+        { label: 'NOV' },
+        { label: 'DEZ' }
+    ]
+
+    const [show, setShow] = useState(false);
+
+    // Handle closing the calendar when clicking outside
+    useEffect(() => {
+
+    }, []);
+
+    // Handle date range change
+    const handleSelect = (m) => {
+        if (m) {
+            setMonth(m)
+        }
+        setShow(!show)
+    };
+
+    return (
+        <div className="relative inline-block" >
+            <div
+                className="inline-flex items-center cursor-pointer w-full rounded-3xl bg-white py-1 px-2 text-gray-700 text-sm"
+                style={{
+                    boxShadow: "3px 3px 2px #00000059",
+                }}
+                onClick={() => setShow(!show)}
+            >
+                <div className="mr-2">{month ? month : 'Mês'}</div>
+                <IoMdArrowDropdown color="#00A4DF"></IoMdArrowDropdown>
+            </div>
+
+            {/* Calendar Dropdown */}
+            {show && (
+                <div className="absolute z-50 bg-white p-4">
+                    {months.map((item) => (
+                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-lf-blue">
+                            {item.label}
+                        </p>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default MonthSelect;

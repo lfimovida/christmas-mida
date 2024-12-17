@@ -1,8 +1,10 @@
 import { Link } from "@inertiajs/react";
 
-export default function CardObjective({ title, route, backgroundColor }) {
+export default function CardObjective({ title, route, backgroundColor, textColor }) {
     const cardColor = backgroundColor ? backgroundColor : "bg-white";
-    const textColor = backgroundColor ? "text-white" : "text-lf-blue";
+    if(!textColor){
+        textColor = backgroundColor ? "text-white" : "text-lf-blue";
+    }
 
     return (
         <Link href={route}>
@@ -13,7 +15,7 @@ export default function CardObjective({ title, route, backgroundColor }) {
                 }
                 style={{ boxShadow: "3px 3px 2px #00000059" }}
             >
-                <span className={"font-black text-sm " + textColor}>
+                <span className={"font-black text-sm ml-2 " + textColor}>
                     {title}
                 </span>
             </div>
