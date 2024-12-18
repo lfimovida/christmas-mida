@@ -54,6 +54,8 @@ export default function AuthenticatedLayout({ user, children }) {
             </header>
 
             <main>{children}</main>
+            
+            <br /><br />
         </div>
     );
 }

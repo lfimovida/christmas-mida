@@ -16,8 +16,13 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
         ]);
 
+        $middleware->group('guest', [
+            \App\Http\Middleware\RedirectIfAuthenticated::class,
+        ]);
+
         //
     })
+
     ->withExceptions(function (Exceptions $exceptions) {
         //
     })->create();
