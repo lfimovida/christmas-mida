@@ -2,10 +2,26 @@ import React from "react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "@/Components/Dashboard/CardSingle";
+import Maps from "./Maps";
 
 export default function LeadsDashboard({ resultados }) {
 
     const data = resultados || [];
+
+    const maps1 = {
+        regiao1: '10% de adesão',
+        regiao2: '30% de adesão',
+        regiao3: '40% de adesão',
+        regiao4: '50% de adesão',
+        regiao5: '70% de adesão'
+    }
+    const maps2 = {
+        regiao1: '30% de adesão',
+        regiao2: '20% de adesão',
+        regiao3: '10% de adesão',
+        regiao4: '40% de adesão',
+        regiao5: '60% de adesão'
+    }
 
     return (
         <div className="py-4 px-10 pt-10 mb-4 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-8">
@@ -50,7 +66,22 @@ export default function LeadsDashboard({ resultados }) {
                     <p className="text-lf-orange text-right text-sm cursor-pointer">Ver mais &gt;&gt;</p>
                 </div>
             </div>
-
+            <div className="flex justify-between space-x-8">
+                <div className="w-1/2">
+                    <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-lf-blue font-bold text-2xl">Percentagem de Adesão - Recrutamento</h2>
+                        <MonthSelect />
+                    </div>
+                    <Maps params={maps1}></Maps>
+                </div>
+                <div className="w-1/2">
+                    <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-lf-orange font-bold text-2xl">Percentagem de Adesão - Produto</h2>
+                        <MonthSelect />
+                    </div>
+                    <Maps params={maps2}></Maps>
+                </div>
+            </div>
             {/* Emissões na Real Vida Seguros */}
             <div className="flex justify-between space-x-8">
 
