@@ -6,6 +6,6 @@ export default function CardBigNumbers({ title, value, clickFunction }) {
             <p onClick={clickFunction} className="text-orange-500 mt-2 cursor-pointer hover:underline text-xs">
                 Ver mais &gt;&gt;
             </p>
-        </div >
+        </div>
     );
 };

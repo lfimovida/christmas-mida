@@ -1,8 +1,10 @@
+import { useForm } from "@inertiajs/react";
+import DashboardLayout from "@/Layouts/DashboardLayout";
+import NavButton from "@/Components/Dashboard/NavButton";
 import AnalyseDashboard from "@/Components/Dashboard/Analyze";
 import PersonalDashboard from "@/Components/Dashboard/Personal";
-import DashboardLayout from "@/Layouts/DashboardLayout";
-import { useForm } from "@inertiajs/react";
-import NavButton from "@/Components/Dashboard/NavButton";
+import LeadsDashboard from "@/Components/Dashboard/Leads";
+import ContractsDashboard from "@/Components/Dashboard/Contracts";
 
 export default function ConsultantDashboard({ auth, reference, resultados }) {
 
@@ -12,7 +14,7 @@ export default function ConsultantDashboard({ auth, reference, resultados }) {
         if (ref !== reference) {
             get(ref);
         }
-    }; 
+    };
 
     return (
         <DashboardLayout auth={auth}>
@@ -25,6 +27,8 @@ export default function ConsultantDashboard({ auth, reference, resultados }) {
 
             {reference === "people" && <PersonalDashboard />}
             {reference === "analyse" && <AnalyseDashboard resultados={resultados} />}
+            {reference === "leads" && <LeadsDashboard resultados={resultados} />}
+            {reference === "contracts" && <ContractsDashboard resultados={resultados} />}
         </DashboardLayout>
     );
 }

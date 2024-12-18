@@ -14,9 +14,12 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
-        $content = 'people';
+        $props = [
+            'role' => $user_role,
+            'reference' => 'people'
+        ];
 
-        return Inertia::render('Dashboard/' . $user_role, ['reference' => $content]);
+        return Inertia::render('Dashboard/Index', $props);
     }
 
     public function analyse()
@@ -25,7 +28,6 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
-        $content = 'analyse';
         $resultados = [
             'dash' => [
                 'cancelados' => [20, 22, 21, 21, 22, 23, 24, 22, 10, 8, 8, 5],
@@ -44,6 +46,78 @@ class DashboardController extends Controller
             ]
         ];
 
-        return Inertia::render('Dashboard/' . $user_role, ['reference' => $content, 'resultados' => $resultados]);
+        $props = [
+            'role' => $user_role,
+            'reference' => 'analyse',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function leads()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $resultados = [
+            'recrutamento' => [
+                ['title' => 'Preenchimento de Formulário', 'value' => '105'],
+                ['title' => 'Aprovados para Apresentação', 'value' => '46'],
+                ['title' => 'Atenderam a 1º Contacto', 'value' => '46'],
+                ['title' => 'Receberam 2º Contacto', 'value' => '43'],
+                ['title' => 'Participaram na Apresentação', 'value' => '24'],
+                ['title' => 'Inscreveram-se na L&F', 'value' => '21']
+            ],
+            'produto' => [
+                ['title' => 'Preenchimento de Formulário', 'value' => '105'],
+                ['title' => 'Aprovados para Apresentação', 'value' => '46'],
+                ['title' => 'Atenderam a 1º Contacto', 'value' => '46'],
+                ['title' => 'Receberam 2º Contacto', 'value' => '43'],
+                ['title' => 'Participaram na Apresentação', 'value' => '24'],
+                ['title' => 'Inscreveram-se na L&F', 'value' => '21']
+            ]
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'leads',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function contracts()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $resultados = [
+            'porcargo' => [
+                ['label' => 'Contratos Finalizados', 'value' => '12'],
+                ['label' => 'Contratos Pendentes', 'value' => '03'],
+                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => '02']
+            ],
+            'mediadores' => [
+                ['label' => 'Contratos Finalizados', 'value' => '12'],
+                ['label' => 'Contratos Pendentes', 'value' => '03'],
+                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => '02']
+            ],
+            'pdeads' => [
+                ['label' => 'Contratos Finalizados', 'value' => '12'],
+                ['label' => 'Contratos Pendentes', 'value' => '03'],
+                ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => '02']
+            ]
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'contracts',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
     }
 }
