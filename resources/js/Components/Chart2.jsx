@@ -37,9 +37,33 @@ const Chart2 = ({ title, labels, data, labelColors, type = 'bar' }) => {
                                 legend: { display: false },
                             },
                             scales: {
+                                x: {
+                                    ticks: {
+                                        display: true, // Show only the labels (values)
+                                    },
+                                    border: {
+                                        display: false, // Completely remove the X-axis line
+                                    },
+                                    grid: {
+                                        drawOnChartArea: false, // Remove the vertical grid lines on the chart area
+                                        drawBorder: false, // Remove the line at the x-axis border
+                                        lineWidth: 0, // Completely remove x-axis line
+                                    },
+                                },
                                 y: {
                                     beginAtZero: true,
                                     max: 30,
+                                    ticks: {
+                                        display: true, // Show only the labels (values)
+                                    },
+                                    border: {
+                                        display: false, // Completely remove the X-axis line
+                                    },
+                                    grid: {
+                                        drawOnChartArea: false, // Remove the vertical grid lines on the chart area
+                                        drawBorder: false, // Remove the line at the x-axis border
+                                        lineWidth: 0, // Completely remove x-axis line
+                                    },
                                 },
                             },
                         }}
