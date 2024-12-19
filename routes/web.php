@@ -24,6 +24,9 @@ Route::middleware('auth')->group(function () {
 
     Route::group(['prefix' => 'dashboard'], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+        Route::get('/analyse', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
+        Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
+        Route::get('/contracts', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
     });
 
     Route::get('/apolices', PolicyController::class)->name('policies');
