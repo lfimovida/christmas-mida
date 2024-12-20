@@ -23,7 +23,7 @@ function HeaderText({ children }) {
 }
 
 export default function Welcome({ auth, laravelVersion, phpVersion }) {
-    const [serviceToShow, setServiceToShow] = useState(""); 
+    const [serviceToShow, setServiceToShow] = useState("");
 
     return (
         <>
@@ -307,10 +307,12 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                         className="size-96"
                                     ></BsFillHouseFill>
                                     <div className="mt-10">
-                                        <Link href={route("simular")}>
-                                            <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
-                                                Simular
-                                            </button>
+                                        <Link
+                                            href={route("simular")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase 
+             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                        >
+                                            Simular
                                         </Link>
                                     </div>
                                 </div>
