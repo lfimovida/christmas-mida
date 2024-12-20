@@ -330,9 +330,9 @@ export default function Simular({ }) {
                                 </div>
                                 <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
                                     <p><b>COBERTURAS</b></p>
-                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((item) => {
+                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((index,item) => {
                                         return (
-                                            <p key={item}>
+                                            <p key={index}>
                                                 <small>{item}</small>
                                             </p>
                                         );
@@ -359,7 +359,7 @@ export default function Simular({ }) {
                                 <div className="bg-lf-orange p-3">PRÊMIO TOTAL FRACIONADO</div>
                             </div>
                             {Array.from({ length: 10 }, (_, i) => (
-                                <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
+                                <div key={i} className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
                                     <div className="bg-white p-3">{i + 1}</div>
                                     <div className="bg-white p-3">200.000,00 €</div>
                                     <div className="bg-white p-3">88,00 €</div>
