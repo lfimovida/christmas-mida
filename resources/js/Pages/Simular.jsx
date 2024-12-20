@@ -330,9 +330,9 @@ export default function Simular({ }) {
                                 </div>
                                 <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
                                     <p><b>COBERTURAS</b></p>
-                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((index, item) => {
+                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((item) => {
                                         return (
-                                            <p key={index}>
+                                            <p key={item}>
                                                 <small>{item}</small>
                                             </p>
                                         );
