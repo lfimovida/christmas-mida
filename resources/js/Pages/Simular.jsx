@@ -18,6 +18,8 @@ export default function Simular({ }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [campanha, setCampanha] = useState();
+    const [isResult, setIsResult] = useState(false);
+
 
     return (
         <>
@@ -280,7 +282,7 @@ export default function Simular({ }) {
                                     </div>
                                 </div>
                             </div>
-                            <div className="w-1/2 p-2 pr-0">
+                            <div className="w-1/2 p-2 pr-0 pb-12">
                                 <div className="p-8 bg-white rounded-3xl">
                                     <div className="w-full mt-2 font-bold pb-2 uppercase text-lf-blue flex justify-between ">
                                         AGRAVAMENTOS
@@ -299,109 +301,113 @@ export default function Simular({ }) {
                                     </div>
                                 </div>
                                 <div className="mt-28 text-end">
-                                    <Button className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full">SIMULAR</Button>
+                                    <Button onClick={() => {
+                                        setIsResult(true)
+                                    }} className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full">SIMULAR</Button>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div className="pt-32 mt-12 pb-12 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                        <section className="flex justify-center">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-5xl text-white">
-                                    RESULTADOS DA SIMULAÇÃO
+                    {isResult && (
+                        <div className="pt-32 mt-8 pb-12 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+                            <section className="flex justify-center">
+                                <div className="w-full flex justify-between items-center">
+                                    <span className="uppercase font-black text-5xl text-white">
+                                        RESULTADOS DA SIMULAÇÃO
+                                    </span>
+                                </div>
+                            </section>
+
+                            <section className="mb-18">
+                                <span className="uppercase text-1xl text-white">
+                                    SEGURO DE VIDA HABITAÇÃO
                                 </span>
-                            </div>
-                        </section>
+                            </section>
 
-                        <section className="mb-18">
-                            <span className="uppercase text-1xl text-white">
-                                SEGURO DE VIDA HABITAÇÃO
-                            </span>
-                        </section>
+                            <section className="mt-8 w-full flex uppercase">
+                                <div className="w-1/2 p-2 pl-0 ">
+                                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                                        <p><b>NOME DA 1º PESSOA</b></p>
+                                        <p><small>data de nascimento da 1º pessoa segura</small></p>
+                                        <br />
+                                        <p><b>NOME DA 1º PESSOA</b></p>
+                                        <p><small>data de nascimento da 1º pessoa segura</small></p>
+                                    </div>
+                                    <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
+                                        <p><b>COBERTURAS</b></p>
+                                        {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((item) => {
+                                            return (
+                                                <p key={item}>
+                                                    <small>{item}</small>
+                                                </p>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                                <div className="w-1/2 p-2 pr-0 ">
+                                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                                        <p><b>DATA DO INÍCIO DO CONTRATO</b></p>
+                                        <p><small>10/12/2025</small></p>
+                                        <br />
+                                        <p><b>PRAZO DO CONTRATO</b></p>
+                                        <p><small>10 anos</small></p>
+                                    </div>
+                                    <div className="mt-44 text-end">
+                                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">PRÊMIO POR MÊS</Button>
+                                    </div>
+                                </div>
+                            </section>
+                            <section className="text-white p-4 mt-4 w-full uppercase">
+                                <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
+                                    <div className="bg-lf-orange p-3">ANOS</div>
+                                    <div className="bg-lf-orange p-3">CAPITAL</div>
+                                    <div className="bg-lf-orange p-3">PRÊMIO TOTAL FRACIONADO</div>
+                                </div>
+                                {Array.from({ length: 10 }, (_, i) => (
+                                    <div key={i} className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
+                                        <div className="bg-white p-3">{i + 1}</div>
+                                        <div className="bg-white p-3">200.000,00 €</div>
+                                        <div className="bg-white p-3">88,00 €</div>
+                                    </div>
+                                ))}
+                            </section>
 
-                        <section className="mt-8 w-full flex uppercase">
-                            <div className="w-1/2 p-2 pl-0 ">
-                                <div className="p-8 bg-white rounded-3xl text-lf-blue">
-                                    <p><b>NOME DA 1º PESSOA</b></p>
-                                    <p><small>data de nascimento da 1º pessoa segura</small></p>
-                                    <br />
-                                    <p><b>NOME DA 1º PESSOA</b></p>
-                                    <p><small>data de nascimento da 1º pessoa segura</small></p>
+                            <section className="flex mt-8 pl-4 justify-center">
+                                <div className="w-full flex justify-between items-center">
+                                    <span className="uppercase font-black text-5xl text-white">
+                                        RESULTADOS DA SIMULAÇÃO
+                                    </span>
                                 </div>
-                                <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
-                                    <p><b>COBERTURAS</b></p>
-                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((item) => {
-                                        return (
-                                            <p key={item}>
-                                                <small>{item}</small>
-                                            </p>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-                            <div className="w-1/2 p-2 pr-0 ">
-                                <div className="p-8 bg-white rounded-3xl text-lf-blue">
-                                    <p><b>DATA DO INÍCIO DO CONTRATO</b></p>
-                                    <p><small>10/12/2025</small></p>
-                                    <br />
-                                    <p><b>PRAZO DO CONTRATO</b></p>
-                                    <p><small>10 anos</small></p>
-                                </div>
-                                <div className="mt-44 text-end">
-                                    <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">PRÊMIO POR MÊS</Button>
-                                </div>
-                            </div>
-                        </section>
-                        <section className="text-white p-4 mt-4 w-full uppercase">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-lf-orange p-3">ANOS</div>
-                                <div className="bg-lf-orange p-3">CAPITAL</div>
-                                <div className="bg-lf-orange p-3">PRÊMIO TOTAL FRACIONADO</div>
-                            </div>
-                            {Array.from({ length: 10 }, (_, i) => (
-                                <div key={i} className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                    <div className="bg-white p-3">{i + 1}</div>
-                                    <div className="bg-white p-3">200.000,00 €</div>
-                                    <div className="bg-white p-3">88,00 €</div>
-                                </div>
-                            ))}
-                        </section>
+                            </section>
 
-                        <section className="flex mt-8 pl-4 justify-center">
-                            <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-5xl text-white">
-                                    RESULTADOS DA SIMULAÇÃO
+                            <section className="mb-18 pl-4">
+                                <span className="uppercase text-1xl text-white">
+                                    SEGURO DE VIDA HABITAÇÃO
                                 </span>
-                            </div>
-                        </section>
+                            </section>
 
-                        <section className="mb-18 pl-4">
-                            <span className="uppercase text-1xl text-white">
-                                SEGURO DE VIDA HABITAÇÃO
-                            </span>
-                        </section>
-
-                        <section className="text-white p-4 mt-4 w-full uppercase">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-lf-orange p-3">OPÇÕES DISPONÍVEIS</div>
-                                <div className="bg-lf-orange p-3">PRÉMIO TOTAL FRACIONADO</div>
-                                <div className="bg-lf-orange p-3">DESCONTO</div>
+                            <section className="text-white p-4 mt-4 w-full uppercase">
+                                <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
+                                    <div className="bg-lf-orange p-3">OPÇÕES DISPONÍVEIS</div>
+                                    <div className="bg-lf-orange p-3">PRÉMIO TOTAL FRACIONADO</div>
+                                    <div className="bg-lf-orange p-3">DESCONTO</div>
+                                </div>
+                                <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
+                                    <div className="bg-white p-3">CASO SUBSCREVA 3 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
+                                    <div className="bg-white p-3">15,37 €</div>
+                                    <div className="bg-white p-3">7,50 €</div>
+                                </div>
+                                <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
+                                    <div className="bg-white p-3">CASO SUBSCREVA 4 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
+                                    <div className="bg-white p-3">14,95 €</div>
+                                    <div className="bg-white p-3">11,50 €</div>
+                                </div>
+                            </section>
+                            <div className="mt-4 text-center">
+                                <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">IMPRIMIR SIMULAÇÃO</Button>
                             </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">CASO SUBSCREVA 3 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
-                                <div className="bg-white p-3">15,37 €</div>
-                                <div className="bg-white p-3">7,50 €</div>
-                            </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">CASO SUBSCREVA 4 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
-                                <div className="bg-white p-3">14,95 €</div>
-                                <div className="bg-white p-3">11,50 €</div>
-                            </div>
-                        </section>
-                        <div className="mt-4 text-center">
-                            <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">IMPRIMIR SIMULAÇÃO</Button>
                         </div>
-                    </div>
+                    )}
                 </main>
             </div>
         </>
