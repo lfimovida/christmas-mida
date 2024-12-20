@@ -9,7 +9,7 @@ import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
-import { Inertia } from '@inertiajs/inertia';
+import { Inertia } from "@inertiajs/inertia";
 import BackButton from "@/Components/BackButton";
 
 export default function PersonForm({
@@ -51,7 +51,6 @@ export default function PersonForm({
         }
     };
 
-
     const getPostRoute = () => {
         if (isPolicyHolder) return route("proposal.policyholder-post");
         else if (currentInsuredPerson === 1)
@@ -61,7 +60,7 @@ export default function PersonForm({
         else if (currentInsuredPerson === 3)
             return route("proposal.third-insured-person-post");
         else if (currentInsuredPerson === 4)
-            return route("proposal.forth-insured-person-post");
+            return route("proposal.fourth-insured-person-post");
     };
 
     const submit = (e) => {
@@ -199,7 +198,7 @@ export default function PersonForm({
                                     key={
                                         isPolicyHolder
                                             ? "policyHolder"
-                                            : `insured-${currentInsuredPerson}`
+                                            : `gender-insured-${currentInsuredPerson}`
                                     }
                                     options={genders}
                                     title="Género"
@@ -349,6 +348,7 @@ export default function PersonForm({
                                 {allowMoreInsuredPersons && (
                                     <div className="mt-2">
                                         <SingleSelectionInput
+                                            key={`more-insured-${currentInsuredPerson}`}
                                             options={["Sim", "Não"]}
                                             errorMessage={
                                                 errors.add_new_insured_person &&
@@ -365,8 +365,7 @@ export default function PersonForm({
                                 )}
                             </div>
 
-                            <BackButton/>
-
+                            <BackButton />
 
                             <PrimaryButton
                                 disabled={processing}

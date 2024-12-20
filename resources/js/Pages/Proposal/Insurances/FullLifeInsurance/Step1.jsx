@@ -1,12 +1,13 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
+import { useState } from "react";
+import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 
 export default function FullLifeInsuranceStep1Form({
     auth,
@@ -22,13 +23,23 @@ export default function FullLifeInsuranceStep1Form({
         notes: "",
     });
 
+    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.full-life-insurance-step-1-post"));
+        post(route("proposal.full-life-insurance-step-1-post"), {
+            onSuccess: () => {
+                console.log("Form submitted successfully!");
+                setShowSuccessPopup(true);
+                // Additional success handling (if needed)
+            },
+        });
     };
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle="SEGURO DE VIDA PLENO">
+            <SuccessPopup isOpen={showSuccessPopup} />
+
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput

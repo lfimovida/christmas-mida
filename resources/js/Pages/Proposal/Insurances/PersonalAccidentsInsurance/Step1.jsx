@@ -1,12 +1,14 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
+import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import { useState } from "react";
+
 
 export default function PersonalAccidentsInsuranceStep1Form({
     auth,
@@ -16,7 +18,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
     coverages_plans,
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        risks: [],
+        risk: "",
         payment_splitting: "",
         selected_coverages: [],
         iban: "",
@@ -24,9 +26,17 @@ export default function PersonalAccidentsInsuranceStep1Form({
         notes: "",
     });
 
+    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.personal-accidents-insurance-step-1-post"));
+        post(route("proposal.personal-accidents-insurance-step-1-post"), {
+            onSuccess: () => {
+                console.log("Form submitted successfully!");
+                setShowSuccessPopup(true);
+                // Additional success handling (if needed)
+            },
+        });
     };
 
     return (
@@ -34,6 +44,8 @@ export default function PersonalAccidentsInsuranceStep1Form({
             auth={auth}
             formTitle="SEGURO DE ACIDENTES PESSOAIS GLOBAL"
         >
+            <SuccessPopup isOpen={showSuccessPopup} />
+
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput
@@ -58,17 +70,17 @@ export default function PersonalAccidentsInsuranceStep1Form({
 
                     <SingleSelectionInput
                         options={risks}
-                        title="Riscos a abranger pelas coberturas"
-                        errorMessage={errors.risks && "Escolha um dos riscos"}
-                        onChange={(data) => setData("risks", data)}
+                        title="Risco a abranger pelas coberturas"
+                        errorMessage={errors.risk && "Escolha um dos riscos"}
+                        onChange={(data) => setData("risk", data)}
                         eloquent
                     />
 
                     <SingleSelectionInput
                         options={coverages_plans}
                         title="Plano de Coberturas"
-                        onChange={(data) => setData("coverage_plan", data)}
-                        hasError={
+                        onChange={(data) => setData("coverages_plan", data)}
+                        errorMessage={
                             errors.coverages_plan && "Escolha um dos planos"
                         }
                         eloquent

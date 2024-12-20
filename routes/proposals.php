@@ -3,7 +3,7 @@
 use App\Http\Controllers\ProposalsController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth'])->group(function () {
     Route::group(['prefix' => 'proposta'], function () {
 
         Route::post('/go-back', [ProposalsController::class, 'goBack'])->name('proposal.go-back');
@@ -46,9 +46,9 @@ Route::middleware('auth')->group(function () {
 
         Route::post('/terceira-pessoa-segura', [ProposalsController::class, 'thirdInsuredPersonPost'])->name('proposal.third-insured-person-post');
 
-        Route::get('/quarta-pessoa-segura', [ProposalsController::class, 'forthInsuredPerson'])->name('proposal.forth-insured-person');
+        Route::get('/quarta-pessoa-segura', [ProposalsController::class, 'forthInsuredPerson'])->name('proposal.fourth-insured-person');
 
-        Route::post('/quarta-pessoa-segura-post', [ProposalsController::class, 'forthInsuredPersonPost'])->name('proposal.forth-insured-person-post');
+        Route::post('/quarta-pessoa-segura-post', [ProposalsController::class, 'forthInsuredPersonPost'])->name('proposal.fourth-insured-person-post');
 
         # Seguro de Saúde e hospitalização
         Route::get('/seguro-de-saude-e-hospitalizacao-step-1', [ProposalsController::class, 'healthHospitalizationInsuranceStep1'])->name('proposal.health-hospitalization-insurance-step-1');

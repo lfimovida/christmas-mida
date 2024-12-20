@@ -1,15 +1,14 @@
-import { useEffect } from "react";
-
+import { useState } from "react";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
+import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 
 export default function HomeLifeInsuranceStep1Form({
     auth,
@@ -19,7 +18,6 @@ export default function HomeLifeInsuranceStep1Form({
 }) {
     const { data, setData, post, processing, errors } = useForm({
         type: "",
-        starting_date: "",
         loan_deadline: "",
         payment_splitting: "",
         credit_amount: "",
@@ -31,26 +29,26 @@ export default function HomeLifeInsuranceStep1Form({
         notes: "",
     });
 
-    useEffect(() => {
-        // Filter mandatory options
-        const mandatoryOptions = coverages
-            .filter((item) => item.mandatory)
-            .map((item) => item.name);
-
-        // Append mandatory options to selected_coverages
-        setData("selected_coverages", mandatoryOptions);
-    }, []);
-
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.home-life-insurance-step-1-post"));
+        post(route("proposal.home-life-insurance-step-1-post"), {
+            onSuccess: () => {
+                console.log("Form submitted successfully!");
+                setShowSuccessPopup(true);
+                // Additional success handling (if needed)
+            },
+        });
     };
+
+    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Vida Habitação"
         >
+            <SuccessPopup isOpen={showSuccessPopup} />
+
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <SingleSelectionInput

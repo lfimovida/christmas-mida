@@ -11,6 +11,7 @@ export default function SingleSelectionInput({
     eloquent = false,
 }) {
     const [selectedOption, setSelectedOption] = useState("");
+    console.log(selectedOption);
 
     const handleOptionChange = (e) => {
         const newData = e.target.value != selectedOption ? e.target.value : "";

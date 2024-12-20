@@ -34,8 +34,6 @@ export default function MultipleSelectionInput({
 
         if (mandatory) return;
 
-        console.log(value);
-
         let previousOptions = [...selectedOptions];
         let updatedOptions = null;
         if (checked) {
