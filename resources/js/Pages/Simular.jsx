@@ -304,7 +304,7 @@ export default function Simular({ }) {
                             </div>
                         </div>
                     </div>
-                    <div className="pt-32 mt-12 pb-12 bg-lf-blue px-40">
+                    <div className="pt-32 mt-12 pb-12 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                         <section className="flex justify-center">
                             <div className="w-full flex justify-between items-center">
                                 <span className="uppercase font-black text-5xl text-white">
@@ -330,7 +330,7 @@ export default function Simular({ }) {
                                 </div>
                                 <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
                                     <p><b>COBERTURAS</b></p>
-                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((index,item) => {
+                                    {['Morte', 'Morte por acidente', 'Filhos menos a cargo', 'Invalidez Absoluta Definitiva', 'Invalidez Total e Permantente 60%'].map((index, item) => {
                                         return (
                                             <p key={index}>
                                                 <small>{item}</small>
