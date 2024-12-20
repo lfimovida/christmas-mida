@@ -17,6 +17,8 @@ Route::get('/', function () {
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
+Route::get('/simular', [HomepageController::class, 'simular'])->name('simular');
+
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
