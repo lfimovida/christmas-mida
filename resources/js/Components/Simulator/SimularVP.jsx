@@ -6,6 +6,8 @@ import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import TextInput2 from "./TextInput2";
+import RowCheckbox from "./RowCheckbox";
+import CustomTable from "./CustomTable";
 
 export default function SimulatorVP({ }) {
 
@@ -49,7 +51,7 @@ export default function SimulatorVP({ }) {
                                 <span className="cursor-pointer font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">1 PESSOA SEGURA</span>
                             </p>
                             <div className="p-4 mt-8 rounded-3xl">
-                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
+                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
                             </div>
                         </div>
                         <div className="w-1/2 p-4">
@@ -57,7 +59,7 @@ export default function SimulatorVP({ }) {
                                 <span className={`cursor-pointer font-bold ml-4 ${numPessoas == 2 ? 'bg-lf-blue text-white' : 'bg-gray-100 text-gray-400'}  ml-4 p-3 pl-8 pr-8 rounded-3xl`}>2 PESSOA SEGURA</span>
                             </p>
                             <div className={`p-4 mt-8 rounded-3xl`}>
-                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase  ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:text-gray-400'} `} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
+                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:text-gray-400'} `} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
                             </div>
                         </div>
                     </div>
@@ -69,7 +71,7 @@ export default function SimulatorVP({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         €
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="0"></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder="0"></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -78,7 +80,7 @@ export default function SimulatorVP({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -90,7 +92,7 @@ export default function SimulatorVP({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                         </div>
@@ -100,7 +102,7 @@ export default function SimulatorVP({ }) {
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between">
                                 <div className="w-full relative">
-                                    <TextInput className={`text-center bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="Data de ínicio do Contrato"></TextInput>
+                                    <TextInput className={`text-center bg-gray-200 text-lf-blue p-4 font-semibold placeholder:font-light uppercase placeholder:text-lf-blue`} placeholder="Data de ínicio do Contrato"></TextInput>
                                 </div>
                             </div>
                             <div className="w-full mt-4 pb-2 uppercase text-lf-blue flex justify-between ">
@@ -128,18 +130,11 @@ export default function SimulatorVP({ }) {
                     </div>
                     <div className="w-full mb-12 flex bg-white rounded-3xl">
                         <div className="w-1/2 p-6">
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Morte</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Invalidez absoluta e definitiva</span>
-                                </div>
-                            </div>
+                            {['Morte', 'invalidez absoluta e definitiva'].map((item) => {
+                                return (
+                                    <RowCheckbox text={item} />
+                                )
+                            })}
                             <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
                                 <div>
                                     <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
@@ -148,64 +143,20 @@ export default function SimulatorVP({ }) {
                                     <span className="p-4">65% Invalidez total e permanente</span>
                                 </div>
                             </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Morte por acidente de circulação</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Subsídio diário por hospitalização por acidente</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Doenças graves e medicina de precisão</span>
-                                </div>
-                            </div>
+                            {['Morte por acidente de circulação', 'Subsídio diário por hospitalização por acidente', 'Doenças graves e medicina de precisão'].map((item) => {
+                                return (
+                                    <RowCheckbox text={item} />
+                                )
+                            })}
                         </div>
                         <div className="w-1/2 p-6">
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Filhos menores a cargo</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Lista de espera</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Subsídio de funeral</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Médico online</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Médico a domicílio</span>
-                                </div>
-                            </div>
-                            <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div>
-                                    <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
-                                    <span className="p-4">Aconselhamento médico telefônico</span>
-                                </div>
-                            </div>
+                            {['Filhos menores a cargo', 'lista de espera', 'subsídio de funeral', 'médico a domincílio', 'aconselhamento médico telefónico'].map((item) => {
+                                return (
+                                    <RowCheckbox text={item} />
+                                )
+                            })}
                             <div className="w-full mt-2 pb-2 uppercase text-lf-blue  ">
-                                <TextInput className={`text-left bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="100% (100.000,00 €)"></TextInput>
+                                <TextInput className={`text-left bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder="100% (100.000,00 €)"></TextInput>
                             </div>
                         </div>
                     </div>
@@ -278,20 +229,7 @@ export default function SimulatorVP({ }) {
                                 </div>
                             </div>
                         </section>
-                        <section className="text-white p-4 mt-4 w-full uppercase">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-lf-orange p-3">ANOS</div>
-                                <div className="bg-lf-orange p-3">CAPITAL</div>
-                                <div className="bg-lf-orange p-3">PRÊMIO TOTAL MENSAL</div>
-                            </div>
-                            {Array.from({ length: 10 }, (_, i) => (
-                                <div key={i} className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                    <div className="bg-white p-3">{i + 1}</div>
-                                    <div className="bg-white p-3">200.000,00 €</div>
-                                    <div className="bg-white p-3">88,00 €</div>
-                                </div>
-                            ))}
-                        </section>
+                        <CustomTable columns={['Anos', 'Capital', 'Prêmio total mensal']} rows={[[1, '200.000,00', '88,00'], [2, '200.000,00', '88,00']]} />
 
                         <section className="flex mt-8 pl-4 justify-center">
                             <div className="w-full flex justify-between items-center">
@@ -307,23 +245,8 @@ export default function SimulatorVP({ }) {
                             </span>
                         </section>
 
-                        <section className="text-white p-4 mt-4 w-full uppercase">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
-                                <div className="bg-lf-orange p-3">OPÇÕES DISPONÍVEIS</div>
-                                <div className="bg-lf-orange p-3">PRÉMIO TOTAL FRACIONADO</div>
-                                <div className="bg-lf-orange p-3">DESCONTO</div>
-                            </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">CASO SUBSCREVA 3 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
-                                <div className="bg-white p-3">15,37 €</div>
-                                <div className="bg-white p-3">7,50 €</div>
-                            </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">CASO SUBSCREVA 4 TIPOS DE PRODUTOS<span className="text-red-400">*</span></div>
-                                <div className="bg-white p-3">14,95 €</div>
-                                <div className="bg-white p-3">11,50 €</div>
-                            </div>
-                        </section>
+                        <CustomTable columns={['OPÇÕES DISPONÍVEIS', 'PRÉMIO TOTAL FRACIONADO', 'DESCONTO']} rows={[['CASO SUBSCREVA 3 TIPOS DE PRODUTOS', '15,37 €', '7,50 €'], ['CASO SUBSCREVA 4 TIPOS DE PRODUTOS', '22,37 €', '12,50 €']]} />
+
                         <div className="mt-4 text-center">
                             <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">IMPRIMIR SIMULAÇÃO</Button>
                         </div>

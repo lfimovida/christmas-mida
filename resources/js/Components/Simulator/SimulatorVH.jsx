@@ -57,8 +57,8 @@ export default function SimulatorVH({ }) {
                                 <span className="cursor-pointer font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">1 PESSOA SEGURA</span>
                             </p>
                             <div className="bg-lf-blue p-4 mt-8 rounded-3xl">
-                                <TextInput className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:text-lf-blue`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
-                                <TextInput className={`bg-white text-lf-blue p-4 mt-4 uppercase font-semibold placeholder:text-lf-blue`} placeholder={'Nome da 1º Pessoa Segura'} ></TextInput>
+                                <TextInput className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:text-lf-blue placeholder:font-light`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
+                                <TextInput className={`bg-white text-lf-blue p-4 mt-4 uppercase font-semibold placeholder:text-lf-blue placeholder:font-light`} placeholder={'Nome da 1º Pessoa Segura'} ></TextInput>
                             </div>
                         </div>
                         <div className="w-1/2 p-4">
@@ -66,8 +66,8 @@ export default function SimulatorVH({ }) {
                                 <span className={`cursor-pointer font-bold ml-4 ${numPessoas == 2 ? 'bg-lf-blue text-white' : 'bg-gray-100 text-gray-400'}  ml-4 p-3 pl-8 pr-8 rounded-3xl`}>2 PESSOA SEGURA</span>
                             </p>
                             <div className={`${numPessoas == 2 ? 'bg-lf-blue  text-white' : 'bg-gray-100 text-gray-400'} p-4 mt-8 rounded-3xl`}>
-                                <TextInput className={`bg-white text-lf-blue p-4 font-semibold uppercase ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:font-light placeholder:text-gray-300'}`} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
-                                <TextInput className={`bg-white text-lf-blue p-4 mt-4 font-semibold uppercase ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:font-light placeholder:text-gray-300'}`} placeholder={'Nome da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true}></TextInput>
+                                <TextInput className={`bg-white text-lf-blue p-4 font-semibold uppercase placeholder:font-light ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:font-light placeholder:text-gray-300'}`} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
+                                <TextInput className={`bg-white text-lf-blue p-4 mt-4 font-semibold uppercase placeholder:font-light ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:font-light placeholder:text-gray-300'}`} placeholder={'Nome da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true}></TextInput>
                             </div>
                         </div>
                     </div>
@@ -97,7 +97,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         %
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="0" ></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue font-semibold p-4 uppercase placeholder:text-lf-blue placeholder:font-light`} placeholder="0" ></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -106,7 +106,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         %
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="0"></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder="0"></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -115,7 +115,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         €
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="0"></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder="0"></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -124,7 +124,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -136,7 +136,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                         </div>
@@ -146,7 +146,7 @@ export default function SimulatorVH({ }) {
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between">
                                 <div className="w-full relative">
-                                    <TextInput className={`text-center bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`} placeholder="Data de ínicio do Contrato"></TextInput>
+                                    <TextInput className={`text-center bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder="Data de ínicio do Contrato"></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -158,7 +158,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
@@ -170,7 +170,7 @@ export default function SimulatorVH({ }) {
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
                                         <BiChevronDown></BiChevronDown>
                                     </span>
-                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase placeholder:text-lf-blue`}></TextInput>
+                                    <TextInput className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}></TextInput>
                                 </div>
                             </div>
                             <div className="w-full pb-2 text-lf-blue flex justify-between ">
