@@ -33,8 +33,8 @@ export default forwardRef(function TextInput2(
                 {...props}
                 type={type}
                 className={
-                    "border-0 bg-white text-lf-blue p-4 uppercase rounded-full font-semibold placeholder:font-ligth " +
                     className +
+                    "border-0 bg-white text-lf-blue p-4 uppercase rounded-full font-semibold placeholder:font-ligth " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ")

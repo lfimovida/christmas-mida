@@ -16,8 +16,4 @@ class HomepageController extends Controller
         return Inertia::render('Homepage/' . $user_role);
 
     }
-    public function simular()
-    {
-        return Inertia::render('Simular');
-    }
 }
