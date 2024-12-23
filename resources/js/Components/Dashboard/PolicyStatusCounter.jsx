@@ -23,7 +23,7 @@ export default function PolicyStatusCounter({
                     <div
                         className="flex items-center gap-0.5"
                     >
-                        <span className="text-xs ">{`Mais >>`}</span>
+                        <span className="p-1" style={{ fontSize: 10 }}>{`Mais >>`}</span>
                         <IoDocumentTextSharp
                             color="#00A4DF"
                             className="size-5"
