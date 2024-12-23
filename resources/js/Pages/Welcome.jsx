@@ -25,17 +25,6 @@ function HeaderText({ children }) {
 export default function Welcome({ auth, laravelVersion, phpVersion }) {
     const [serviceToShow, setServiceToShow] = useState("");
 
-    const handleImageError = () => {
-        document
-            .getElementById("screenshot-container")
-            ?.classList.add("!hidden");
-        document.getElementById("docs-card")?.classList.add("!row-span-1");
-        document
-            .getElementById("docs-card-content")
-            ?.classList.add("!flex-row");
-        document.getElementById("background")?.classList.add("!hidden");
-    };
-
     return (
         <>
             <Head title="Welcome" />
@@ -318,9 +307,13 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                         className="size-96"
                                     ></BsFillHouseFill>
                                     <div className="mt-10">
-                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link
+                                            href={route("simulate.vh")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
+             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                        >
                                             Simular
-                                        </button>
+                                        </Link>
                                     </div>
                                 </div>
                             </div>
@@ -393,9 +386,13 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                         className="size-96"
                                     ></FaCloudRain>
                                     <div className="mt-10">
-                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link
+                                            href={route("simulate.vp")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
+             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                        >
                                             Simular
-                                        </button>
+                                        </Link>
                                     </div>
                                 </div>
                             </div>
@@ -462,9 +459,13 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                         className="size-96"
                                     ></GiHealthNormal>
                                     <div className="mt-10">
-                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link
+                                            href={route("simulate.health")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
+             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                        >
                                             Simular
-                                        </button>
+                                        </Link>
                                     </div>
                                 </div>
                             </div>
