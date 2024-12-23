@@ -51,7 +51,7 @@ const DateRangePicker = ({ onRangeSelect }) => {
                 }}
                 onClick={() => setShowCalendar(!showCalendar)}
             >
-                <div>
+                <div style={{ fontSize: 10 }}>
                     {`${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
                         state[0].endDate,
                         "dd/MM/yyyy"
