@@ -134,4 +134,44 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
+
+    public function ddjs()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'ddjs'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function des()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'des'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function cs()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'cs'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
 }
