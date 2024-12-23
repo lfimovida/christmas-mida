@@ -308,8 +308,8 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                     ></BsFillHouseFill>
                                     <div className="mt-10">
                                         <Link
-                                            href={route("simulate.vp")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase 
+                                            href={route("simulate.vh")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
              hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
@@ -387,8 +387,8 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                     ></FaCloudRain>
                                     <div className="mt-10">
                                         <Link
-                                            href={route("simulate.vh")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase 
+                                            href={route("simulate.vp")}
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
              hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
@@ -461,7 +461,7 @@ export default function Welcome({ auth, laravelVersion, phpVersion }) {
                                     <div className="mt-10">
                                         <Link
                                             href={route("simulate.health")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase 
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
              hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular

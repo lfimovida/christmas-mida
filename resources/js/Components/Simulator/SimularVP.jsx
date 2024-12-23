@@ -25,12 +25,12 @@ export default function SimulatorVP({ }) {
                             <span className="uppercase font-black text-5xl text-lf-blue">
                                 SIMULADOR
                             </span>
-                            <TextInput2 placeholder={'NIF DO TOMADOR'} ></TextInput2>
+                            <TextInput className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center`} placeholder={'NIF DO TOMADOR'}></TextInput>
                         </div>
                     </section>
                     <section className="mb-8 ">
                         <span className="uppercase text-1xl text-lf-orange">
-                            SEGURO DE VIDA HABITAÇÃO
+                            SEGURO DE VIDA PLENO
                         </span>
                     </section>
                     <section className="mb-8 mt-12">
@@ -42,7 +42,7 @@ export default function SimulatorVP({ }) {
 
                             <ButtonStyle1 click={(ref) => {
                                 setNumPessoas(ref)
-                            }} label="2 PESSOA" value={2} active={numPessoas == 2 ?? false}></ButtonStyle1>
+                            }} label="2 PESSOA" value={2} active={numPessoas == 2}></ButtonStyle1>
                         </span>
                     </section>
                     <div className="w-full flex p-8 mb-8 bg-white rounded-3xl">
@@ -51,7 +51,7 @@ export default function SimulatorVP({ }) {
                                 <span className="cursor-pointer font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">1 PESSOA SEGURA</span>
                             </p>
                             <div className="p-4 mt-8 rounded-3xl">
-                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
+                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center`} placeholder={'Data de nascimento da 1º Pessoa Segura'} ></TextInput>
                             </div>
                         </div>
                         <div className="w-1/2 p-4">
@@ -59,7 +59,7 @@ export default function SimulatorVP({ }) {
                                 <span className={`cursor-pointer font-bold ml-4 ${numPessoas == 2 ? 'bg-lf-blue text-white' : 'bg-gray-100 text-gray-400'}  ml-4 p-3 pl-8 pr-8 rounded-3xl`}>2 PESSOA SEGURA</span>
                             </p>
                             <div className={`p-4 mt-8 rounded-3xl`}>
-                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:text-gray-400'} `} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
+                                <TextInput className={`bg-gray-100 text-lf-blue p-4 uppercase font-semibold placeholder:font-light ${numPessoas == 2 ? 'placeholder:text-lf-blue' : 'placeholder:text-gray-400 text-center'} `} placeholder={'Data de nascimento da 2º Pessoa Segura'} disabled={numPessoas == 2 ? false : true} ></TextInput>
                             </div>
                         </div>
                     </div>
@@ -109,7 +109,7 @@ export default function SimulatorVP({ }) {
                                 <div>PAGAMENTO</div>
                                 <div className="space-x-2">
                                     {["Débito Direto", "Multibanco"].map((label, index) => {
-                                        const isActive = (capitalAtualizado === label) ?? false;
+                                        const isActive = (capitalAtualizado === label);
                                         return (
                                             <ButtonStyle1
                                                 key={label}
@@ -169,7 +169,7 @@ export default function SimulatorVP({ }) {
 
                             <ButtonStyle1 click={(ref) => {
                                 setNumPessoas(ref)
-                            }} label="2 PESSOA SEGURA" value={2} active={numPessoas == 2 ?? false}></ButtonStyle1>
+                            }} label="2 PESSOA SEGURA" value={2} active={numPessoas == 2}></ButtonStyle1>
                         </div>
                         <div className="w-1/2">
                             <div className="text-end">
