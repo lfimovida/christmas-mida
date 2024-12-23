@@ -1,7 +1,6 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import { IoMdDownload } from "react-icons/io";
 import BackButton from "@/Components/BackButton";

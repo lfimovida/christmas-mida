@@ -15,15 +15,15 @@ class EnsureProposalSessionExists
      */
     public function handle(Request $request, Closure $next)
     {
-        // if ($request->route()->getName() === 'proposal.business-sector') {
-        //     return $next($request);
-        // }
+        if ($request->route()->getName() === 'proposal.business-sector') {
+            return $next($request);
+        }
 
-        // // Check if the proposal session exists
-        // if (!$request->session()->has('proposal')) {
-        //     return redirect()->route('proposal.business-sector')
-        //                      ->with('error', 'Your session has expired. Please start again.');
-        // }
+        // Check if the proposal session exists
+        if (!$request->session()->has('proposal')) {
+            return redirect()->route('proposal.business-sector')
+                             ->with('error', 'Your session has expired. Please start again.');
+        }
 
         return $next($request);
     }

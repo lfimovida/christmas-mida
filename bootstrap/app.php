@@ -21,6 +21,11 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\RedirectIfAuthenticated::class,
         ]);
 
+        $middleware->group('proposal', [
+            \App\Http\Middleware\EnsureProposalSessionExists::class,
+            \App\Http\Middleware\CleanProposalSteps::class,
+        ]);
+
         //
     })
 

@@ -11,11 +11,13 @@ export default function HealthHospitalizationInsuranceStep1Form({
     auth,
     payment_splittings,
     coverages_plans,
+    stepData,
+    previousRoute
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        iban: "",
-        payment_splitting: "",
-        coverages_plan: "",
+        iban: stepData?.iban || "",
+        payment_splitting: stepData?.payment_splitting || "",
+        coverages_plan: stepData?.coverages_plan || "",
     });
 
     const submit = (e) => {
@@ -66,7 +68,7 @@ export default function HealthHospitalizationInsuranceStep1Form({
                     />
                 </div>
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

@@ -15,18 +15,20 @@ export default function HomeLifeInsuranceStep1Form({
     payment_splittings,
     coverages,
     insurance_types,
+    stepData,
+    previousRoute,
 }) {
-    const { data, setData, post, processing, errors } = useForm({
-        type: "",
-        loan_deadline: "",
-        payment_splitting: "",
-        credit_amount: "",
-        creditor_bank: "",
-        credits_number: "",
-        policies_numbers: "",
-        iban: "",
-        selected_coverages: [],
-        notes: "",
+    const { setData, post, processing, errors } = useForm({
+        type: stepData?.type || stepData?.type || "",
+        loan_deadline: stepData?.loan_deadline || "",
+        payment_splitting: stepData?.payment_splitting || "",
+        credit_amount: stepData?.credit_amount || "",
+        creditor_bank: stepData?.creditor_bank || "",
+        credits_number: stepData?.credits_number || "",
+        policies_numbers: stepData?.policies_numbers || "",
+        iban: stepData?.iban || "",
+        selected_coverages: stepData?.selected_coverages || [],
+        notes: stepData?.notes || "",
     });
 
     const submit = (e) => {
@@ -35,7 +37,6 @@ export default function HomeLifeInsuranceStep1Form({
             onSuccess: () => {
                 console.log("Form submitted successfully!");
                 setShowSuccessPopup(true);
-                // Additional success handling (if needed)
             },
         });
     };
@@ -162,7 +163,7 @@ export default function HomeLifeInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

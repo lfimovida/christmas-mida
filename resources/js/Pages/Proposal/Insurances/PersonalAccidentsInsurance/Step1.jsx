@@ -9,21 +9,22 @@ import BackButton from "@/Components/BackButton";
 import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 import { useState } from "react";
 
-
 export default function PersonalAccidentsInsuranceStep1Form({
     auth,
     payment_splittings,
     risks,
     coverages,
     coverages_plans,
+    stepData,
+    previousRoute
 }) {
-    const { data, setData, post, processing, errors } = useForm({
-        risk: "",
-        payment_splitting: "",
-        selected_coverages: [],
-        iban: "",
-        coverages_plan: "",
-        notes: "",
+    const { setData, post, processing, errors } = useForm({
+        risk: stepData?.risk || "",
+        payment_splitting: stepData?.payment_splitting || "",
+        selected_coverages: stepData?.selected_coverages || [],
+        iban: stepData?.iban || "",
+        coverages_plan: stepData?.coverages_plan || "",
+        notes: stepData?.notes || "",
     });
 
     const [showSuccessPopup, setShowSuccessPopup] = useState(false);
@@ -34,7 +35,6 @@ export default function PersonalAccidentsInsuranceStep1Form({
             onSuccess: () => {
                 console.log("Form submitted successfully!");
                 setShowSuccessPopup(true);
-                // Additional success handling (if needed)
             },
         });
     };
@@ -100,7 +100,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

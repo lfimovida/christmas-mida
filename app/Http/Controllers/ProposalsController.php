@@ -61,8 +61,33 @@ class ProposalsController extends Controller
         return $person;
     }
 
+    private function cleanupInsuredPeopleIfRequired()
+    {
+        $proposal = session()->get('proposal');
+        $currentRoute = $proposal['current_route'];
+
+        if (isset($proposal['steps']) && isset($proposal['steps'][$currentRoute])) {
+            $steps = $proposal['steps'];
+            $stepKeys = array_keys($steps);
+            $currentIndex = array_search($proposal['current_route'], $stepKeys);
+
+            if ($currentIndex !== false) {
+                // Check if the user chooses to stop adding more people
+                // Remove all steps for future people (second-insured-person, third-insured-person, etc.)
+                $proposal['steps'] = array_filter($steps, function ($key) use ($currentRoute) {
+                    return strpos($key, 'insured-person') === false || $key === $currentRoute;
+                }, ARRAY_FILTER_USE_KEY);
+
+                // Update the session with cleaned steps
+                session()->put('proposal', $proposal);
+            }
+        }
+    }
+
     private function choosePageToGoAfterAddingInsuredPeople()
     {
+        $this->cleanupInsuredPeopleIfRequired();
+
         $insurance = InsuranceType::where('id', $this->getInsuredIDFromProposal())->first()->name;
 
 
@@ -101,6 +126,22 @@ class ProposalsController extends Controller
             return 'proposal.first-insured-person';
         else
             abort(404);
+    }
+
+
+    private function getStepStoredData()
+    {
+        $proposal = session()->get('proposal');
+        if (!isset($proposal['steps']))
+            abort(404);
+
+
+        $stepData = isset($proposal['steps']) && array_key_exists(Route::currentRouteName(), $proposal['steps'])
+            ? $proposal['steps'][Route::currentRouteName()]
+            : null;
+
+
+        return $stepData;
     }
 
     public function fundingInformation(): Response
@@ -147,6 +188,14 @@ class ProposalsController extends Controller
     {
         if (session()->get('proposal'))
             session()->forget('proposal');
+
+        $proposal = session()->get('proposal', [
+            'steps' => [],
+            'current_route' => Route::currentRouteName(),
+            'previous_route' => null
+        ]);
+
+        session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/BusinessSector', ['sectors' => BusinessSector::all()]);
     }
@@ -196,11 +245,8 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        $stepData = isset($proposal['steps']) && array_key_exists(Route::currentRouteName(), $proposal['steps'])
-            ? $proposal['steps'][Route::currentRouteName()]
-            : null;
 
-        return Inertia::render('Proposal/Insurances/InsuranceType', ['insurances' => InsuranceType::all(), 'stepData' => $stepData]);
+        return Inertia::render('Proposal/Insurances/InsuranceType', ['insurances' => InsuranceType::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function insuranceTypePost(Request $request)
@@ -222,7 +268,8 @@ class ProposalsController extends Controller
         $proposal['previous_route'] = 'proposal.insurance-type';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        return Inertia::render('Proposal/Insurances/PolicyholderQuestion');
+
+        return Inertia::render('Proposal/Insurances/PolicyholderQuestion', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function policyholderQuestionPost(Request $request)
@@ -246,7 +293,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'isPolicyHolder' => true]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'isPolicyHolder' => true, 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function policyholderPost(PersonRequest $request)
@@ -271,7 +318,7 @@ class ProposalsController extends Controller
 
         $policyHolderIsAnInsuredPerson = $proposal['steps']['proposal.policyholder-question']['is_first_insured'];
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 1, "allowMoreInsuredPersons" => true, "policyHolderIsAnInsuredPerson" => $policyHolderIsAnInsuredPerson]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 1, "allowMoreInsuredPersons" => true, "policyHolderIsAnInsuredPerson" => $policyHolderIsAnInsuredPerson]);
     }
 
     public function firstInsuredPersonPost(PersonRequest $request)
@@ -301,7 +348,7 @@ class ProposalsController extends Controller
 
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 2, 'allowMoreInsuredPersons' => $can_add_more_people]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 2, 'allowMoreInsuredPersons' => $can_add_more_people]);
     }
 
 
@@ -327,7 +374,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 3, 'allowMoreInsuredPersons' => true]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 3, 'allowMoreInsuredPersons' => true]);
     }
 
 
@@ -353,7 +400,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), "currentInsuredPerson" => 4, 'allowMoreInsuredPersons' => false]);
+        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 4, 'allowMoreInsuredPersons' => false]);
     }
 
     public function forthInsuredPersonPost(PersonRequest $request)
@@ -374,7 +421,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages_plans' => InsurancePlan::where('insurance_type_id', $this->getInsuredIDFromProposal())->get()]);
+        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages_plans' => InsurancePlan::where('insurance_type_id', $this->getInsuredIDFromProposal())->get(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function healthHospitalizationInsuranceStep1Post(Request $request)
@@ -405,7 +452,7 @@ class ProposalsController extends Controller
         $insurance_id = $this->getInsuredIDFromProposal();
 
         $coverages = InsuranceCoverage::where('insurance_type_id', $insurance_id)->where('insurance_plan_id', $coverage_plan_id);
-        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step2', ['coverage_plan' => $coverage_plan_name, 'coverages' => $coverages->get()]);
+        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step2', ['coverage_plan' => $coverage_plan_name, 'coverages' => $coverages->get(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function healthHospitalizationInsuranceStep2Post(Request $request)
@@ -425,7 +472,7 @@ class ProposalsController extends Controller
 
         $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuredIDFromProposal())->get();
 
-        return Inertia::render('Proposal/Insurances/HomeLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'insurance_types' => HomeLifeInsuranceType::all()]);
+        return Inertia::render('Proposal/Insurances/HomeLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'insurance_types' => HomeLifeInsuranceType::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function homeLifeInsuranceStep1Post(Request $request)
@@ -446,6 +493,11 @@ class ProposalsController extends Controller
 
     public function personalAccidentsInsuranceStep1()
     {
+        $proposal = session()->get('proposal');
+        $proposal['previous_route'] = $this->getPreviousRouteBasedOnInsuredPeople();
+        $proposal['current_route'] = Route::currentRouteName();
+        session()->put('proposal', $proposal);
+
         $insurance_id = $this->getInsuredIDFromProposal();
         $coverages_plans = InsurancePlan::where('insurance_type_id', $insurance_id)->get();
 
@@ -453,12 +505,12 @@ class ProposalsController extends Controller
 
         $risks = InsuranceRisk::where('insurance_type_id', $insurance_id)->get();
 
-        return Inertia::render('Proposal/Insurances/PersonalAccidentsInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'risks' => $risks, 'coverages_plans' => $coverages_plans, 'coverages' => $coverages]);
+        return Inertia::render('Proposal/Insurances/PersonalAccidentsInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'risks' => $risks, 'coverages_plans' => $coverages_plans, 'coverages' => $coverages, 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function personalAccidentsInsuranceStep1Post(Request $request)
     {
-        $request->validate([
+        $validated = $request->validate([
             'risk' => 'required',
             'payment_splitting' => 'required|exists:payment_splittings,id',
             'iban' => 'required',
@@ -470,16 +522,24 @@ class ProposalsController extends Controller
 
     public function fullLifeInsuranceStep1()
     {
+        $proposal = session()->get('proposal');
+        $proposal['previous_route'] = $this->getPreviousRouteBasedOnInsuredPeople();
+        $proposal['current_route'] = Route::currentRouteName();
+        session()->put('proposal', $proposal);
+
         $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuredIDFromProposal())->get();
 
-        return Inertia::render('Proposal/Insurances/FullLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages]);
+        return Inertia::render('Proposal/Insurances/FullLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function fullLifeInsuranceStep1Post(Request $request)
     {
-        $request->validate([
+        $validated = $request->validate([
+            "insured_amount" => 'required',
             'payment_splitting' => 'required|exists:payment_splittings,id',
-            'selected_coverages' => ['required'],
+            'iban' => 'required',
+            'selected_coverages' => 'required|array|min:1',
+            'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
         ]);
     }
 }

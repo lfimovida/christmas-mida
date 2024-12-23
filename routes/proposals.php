@@ -3,7 +3,7 @@
 use App\Http\Controllers\ProposalsController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', 'proposal'])->group(function () {
     Route::group(['prefix' => 'proposta'], function () {
 
         Route::post('/go-back', [ProposalsController::class, 'goBack'])->name('proposal.go-back');

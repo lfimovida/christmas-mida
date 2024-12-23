@@ -13,14 +13,15 @@ export default function FullLifeInsuranceStep1Form({
     auth,
     payment_splittings,
     coverages,
+    stepData,
+    previousRoute
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        starting_date: "",
-        insured_amount: "",
-        payment_splitting: "",
-        iban: "",
-        selected_coverages: [],
-        notes: "",
+        insured_amount: stepData?.insured_amount || "",
+        payment_splitting: stepData?.payment_splitting || "",
+        iban: stepData?.iban || "",
+        selected_coverages: stepData?.selected_coverages || [],
+        notes: stepData?.notes || "",
     });
 
     const [showSuccessPopup, setShowSuccessPopup] = useState(false);
@@ -31,7 +32,6 @@ export default function FullLifeInsuranceStep1Form({
             onSuccess: () => {
                 console.log("Form submitted successfully!");
                 setShowSuccessPopup(true);
-                // Additional success handling (if needed)
             },
         });
     };
@@ -89,7 +89,7 @@ export default function FullLifeInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

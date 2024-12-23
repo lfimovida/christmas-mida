@@ -1,20 +1,22 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import { useState } from "react";
 import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import BackButton from "@/Components/BackButton";
 
 export default function HealthHospitalizationInsuranceStep2Form({
     auth,
     coverage_plan,
     coverages,
+    stepData,
+    previousRoute,
 }) {
     const { data, setData, post, processing, errors } = useForm({
-        selected_coverages: [],
-        notes: "",
+        selected_coverages: stepData?.selected_coverages || [],
+        notes: stepData?.notes || "",
     });
 
     const submit = (e) => {
@@ -23,7 +25,7 @@ export default function HealthHospitalizationInsuranceStep2Form({
             onSuccess: () => {
                 console.log("Form submitted successfully!");
                 setShowSuccessPopup(true);
-                // Additional success handling (if needed)
+                // Addiional success handling (if needed)
             },
         });
     };
@@ -50,14 +52,7 @@ export default function HealthHospitalizationInsuranceStep2Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <Link
-                    href={route(
-                        "proposal.health-hospitalization-insurance-step-1"
-                    )}
-                >
-                    <SecondaryButton>Anterior</SecondaryButton>
-                </Link>
-
+                <BackButton previousRoute={previousRoute} />
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte
                 </PrimaryButton>
