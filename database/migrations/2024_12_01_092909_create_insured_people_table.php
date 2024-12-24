@@ -21,7 +21,7 @@ return new class extends Migration
             $table->string("citizen_card_expiration")->unique();
             $table->string("birth_date");
             $table->string("citizenship");
-            $table->foreignIdFor(Gender::class)->constrained()->onDelete('set null');
+            $table->foreignIdFor(Gender::class)->constrained()->onDelete('cascade');
             $table->string("email");
             $table->string("phone_number");
             $table->string("address");

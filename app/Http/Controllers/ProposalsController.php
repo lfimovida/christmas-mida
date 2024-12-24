@@ -19,45 +19,49 @@ use Inertia\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 use App\Http\Requests\PersonRequest;
+use App\Models\ProposalStatusNote;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+
 
 class ProposalsController extends Controller
 {
-    private function getInsuredIDFromProposal()
+    private function getInsuranceIDFromProposal()
     {
         $proposal = session()->get('proposal');
         return $proposal['steps']['proposal.insurance-type']['insurance'];
     }
 
-    private function fillFieldsForPerson($person, $request)
+    private function fillFieldsForPerson($person, $data)
     {
-        $person->name = $request->input('name');
-        $person->taxpayer_number = $request->input('taxpayer_number');
-        $person->citizen_card = $request->input('citizen_card');
-        $person->citizen_card_expiration = $request->input('citizen_card_expiration');
-        $person->birth_date = $request->input('birth_date');
-        $person->citizenship = $request->input('citizenship');
-        $person->gender_id = $request->input('gender');
-        $person->email = $request->input('email');
-        $person->phone_number = $request->input('phone_number');
-        $person->address = $request->input('address');
-        $person->zip_code = $request->input('zip_code');
-        $person->marital_status = $request->input('marital_status');
-        $person->profession = $request->input('profession');
-        $person->weight = $request->input('weight');
-        $person->height = $request->input('height');
-        $person->health_issues = $request->input('health_issues');
+        $person->name = $data['name'];
+        $person->taxpayer_number = $data['taxpayer_number'];
+        $person->citizen_card = $data['citizen_card'];
+        $person->citizen_card_expiration = $data['citizen_card_expiration'];
+        $person->birth_date = $data['birth_date'];
+        $person->citizenship = $data['citizenship'];
+        $person->gender_id = $data['gender'];
+        $person->email = $data['email'];
+        $person->phone_number = $data['phone_number'];
+        $person->address = $data['address'];
+        $person->zip_code = $data['zip_code'];
+        $person->marital_status = $data['marital_status'];
+        $person->profession = $data['profession'];
+        $person->weight = $data['weight'];
+        $person->height = $data['height'];
+        $person->health_issues = $data['health_issues'];
     }
-    private function createPolicyholderObject($request): Policyholder
+    private function createPolicyholderObject($data): Policyholder
     {
         $person = new Policyholder();
-        $this->fillFieldsForPerson($person, $request);
+        $this->fillFieldsForPerson($person, $data);
         return $person;
     }
 
-    private function createInsuredPersonObject($request): InsuredPerson
+    private function createInsuredPersonObject($data): InsuredPerson
     {
         $person = new InsuredPerson();
-        $this->fillFieldsForPerson($person, $request);
+        $this->fillFieldsForPerson($person, $data);
         return $person;
     }
 
@@ -88,7 +92,7 @@ class ProposalsController extends Controller
     {
         $this->cleanupInsuredPeopleIfRequired();
 
-        $insurance = InsuranceType::where('id', $this->getInsuredIDFromProposal())->first()->name;
+        $insurance = InsuranceType::where('id', $this->getInsuranceIDFromProposal())->first()->name;
 
 
         switch ($insurance) {
@@ -344,7 +348,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        $number_of_insured_people_allowed = InsuranceType::where('id', $this->getInsuredIDFromProposal())->first()->numberOfInsuredPeopleAllowed();
+        $number_of_insured_people_allowed = InsuranceType::where('id', $this->getInsuranceIDFromProposal())->first()->numberOfInsuredPeopleAllowed();
 
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
@@ -413,7 +417,6 @@ class ProposalsController extends Controller
         return $this->choosePageToGoAfterAddingInsuredPeople();
     }
 
-
     public function healthHospitalizationInsuranceStep1()
     {
         $proposal = session()->get('proposal');
@@ -421,7 +424,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages_plans' => InsurancePlan::where('insurance_type_id', $this->getInsuredIDFromProposal())->get(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages_plans' => InsurancePlan::where('insurance_type_id', $this->getInsuranceIDFromProposal())->get(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
 
     public function healthHospitalizationInsuranceStep1Post(Request $request)
@@ -449,7 +452,7 @@ class ProposalsController extends Controller
 
         $coverage_plan_id = $proposal['steps'][$previousRoute]['coverages_plan'];
         $coverage_plan_name = InsurancePlan::where('id', $coverage_plan_id)->first()->name;
-        $insurance_id = $this->getInsuredIDFromProposal();
+        $insurance_id = $this->getInsuranceIDFromProposal();
 
         $coverages = InsuranceCoverage::where('insurance_type_id', $insurance_id)->where('insurance_plan_id', $coverage_plan_id);
         return Inertia::render('Proposal/Insurances/HealthHospitalizationInsurance/Step2', ['coverage_plan' => $coverage_plan_name, 'coverages' => $coverages->get(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
@@ -461,6 +464,12 @@ class ProposalsController extends Controller
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id']
         ]);
+
+        $proposal = session()->get('proposal');
+        $proposal['steps'][$proposal['current_route']] = $validated;
+        session()->put('proposal', $proposal);
+
+        $this->storeProposalInformationOnDatabase();
     }
 
     public function homeLifeInsuranceStep1()
@@ -470,7 +479,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuredIDFromProposal())->get();
+        $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuranceIDFromProposal())->get();
 
         return Inertia::render('Proposal/Insurances/HomeLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'insurance_types' => HomeLifeInsuranceType::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
@@ -489,6 +498,11 @@ class ProposalsController extends Controller
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id']
         ]);
+
+        $proposal = session()->get('proposal');
+        $proposal['steps'][$proposal['current_route']] = $validated;
+        session()->put('proposal', $proposal);
+        $this->storeProposalInformationOnDatabase();
     }
 
     public function personalAccidentsInsuranceStep1()
@@ -498,7 +512,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        $insurance_id = $this->getInsuredIDFromProposal();
+        $insurance_id = $this->getInsuranceIDFromProposal();
         $coverages_plans = InsurancePlan::where('insurance_type_id', $insurance_id)->get();
 
         $coverages = InsuranceCoverage::where('insurance_type_id', $insurance_id)->get();
@@ -518,6 +532,12 @@ class ProposalsController extends Controller
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
         ]);
+
+        $proposal = session()->get('proposal');
+        $proposal['steps'][$proposal['current_route']] = $validated;
+        session()->put('proposal', $proposal);
+
+        $this->storeProposalInformationOnDatabase();
     }
 
     public function fullLifeInsuranceStep1()
@@ -527,7 +547,7 @@ class ProposalsController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuredIDFromProposal())->get();
+        $coverages = InsuranceCoverage::where('insurance_type_id', $this->getInsuranceIDFromProposal())->get();
 
         return Inertia::render('Proposal/Insurances/FullLifeInsurance/Step1', ['payment_splittings' => PaymentSplitting::all(), 'coverages' => $coverages, 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
     }
@@ -541,5 +561,126 @@ class ProposalsController extends Controller
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
         ]);
+
+        $proposal = session()->get('proposal');
+        $proposal['steps'][$proposal['current_route']] = $validated;
+        session()->put('proposal', $proposal);
+
+        $this->storeProposalInformationOnDatabase();
+    }
+
+    private function storeGenericInsuranceInformation($proposalDB, $steps)
+    {
+        $proposalDB->business_sector_id = $steps['proposal.business-sector']['business_sector'];
+        $proposalDB->insurance_type_id = $steps['proposal.insurance-type']['insurance'];
+        $step = null;
+
+        switch ($proposalDB->insurance_type_id) {
+            case 1:
+                $step = $steps['proposal.health-hospitalization-insurance-step-1'];
+                break;
+            case 2:
+                $step = $steps['proposal.home-life-insurance-step-1']['iban'];
+            case 3:
+                $step = $steps['proposal.personal-accidents-insurance-step-1']['iban'];
+            case 4:
+                $step = $steps['proposal.full-life-insurance-step-1']['iban'];
+            default:
+                abort(404);
+        }
+
+        $proposalDB->iban = $step['iban'];
+        $proposalDB->s = $step['payment_splitting'];
+        $proposalDB->proposal_status_id = 2;
+        $proposalDB->user_id = Auth::user()->id;
+
+        $proposalDB->proposalStatusNotes()->push(ProposalStatusNote::create([
+            'proposal_id' => $proposalDB->id,
+            'proposal_status_id' => $proposalDB->proposal_status_id,
+            'user_id' => $proposalDB->user_id
+        ]));
+        $proposalDB->save();
+    }
+
+    private function storeInformationBasedOnInsurance($proposalDB, $steps)
+    {
+        $insurance = $proposalDB->insurance_type_id;
+        switch ($insurance) {
+            case 1:
+                $step1 = $steps['proposal.health-hospitalization-insurance-step-1'];
+                $step2 = $steps['proposal.health-hospitalization-insurance-step-2'];
+                $proposalDB->insurance_plan_id = $step1['coverages_plan'];
+                $proposalDB->insuranceCoverages()->attach($step2['selected_coverages']);
+                break;
+            case 2:
+                $step = $steps['proposal.home-life-insurance-step-1'];
+                $proposalDB->insuranceCoverages()->attach($step['selected_coverages']);
+                $proposalDB->loan_deadline = $step['loan_deadline'];
+                $proposalDB->credit_amount = $step['credit_amount'];
+                $proposalDB->credit_bank = $step['credit_bank'];
+                $proposalDB->policies_number = $step['policies_number'];
+                $proposalDB->home_life_insurance_type_id = $step['type'];
+                break;
+            case 3:
+                $step = $steps['proposal.personal-accidents-insurance-step-1'];
+
+
+                break;
+            case 4:
+                $step = $steps['proposal.full-life-insurance-step-1'];
+                break;
+            default:
+                abort(404);
+        }
+    }
+
+
+    private function storeProposalInformationOnDatabase()
+    {
+        $proposal = session()->get('proposal');
+        $steps = $proposal['steps'];
+        if (!isset($steps)) {
+            abort(404);
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $proposalDB = new Proposal();
+            $this->storeGenericInsuranceInformation($proposalDB, $steps);
+
+            $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'];
+
+            if (!$isPolicyholderFirstInsured) {
+                $data = $steps['proposal.policyholder'];
+                $policyholder = $this->createPolicyholderObject($data);
+                $proposalDB->policyHolder()->save($policyholder);
+            }
+
+            foreach ($steps as $key => $step) {
+                if (strpos($key, 'insured-person') !== false) {
+                    $data = $steps[$key];
+                    if ($key === 'proposal.first-insured-person' && $isPolicyholderFirstInsured) {
+                        $policyholder = $this->createPolicyholderObject($data);
+                        $proposalDB->policyHolder()->save($policyholder);
+                    }
+                    $person = $this->createInsuredPersonObject($steps[$key]);
+                    $proposalDB->insuredPeople->push($person);
+                }
+            }
+
+
+            $this->storeInformationBasedOnInsurance($proposalDB, $steps);
+            $proposalDB->save();
+
+            // Commit the transaction
+            DB::commit();
+        } catch (\Exception $e) {
+            // Rollback the transaction on failure
+            DB::rollBack();
+
+            // Handle the exception (e.g., log the error, rethrow, etc.)
+            throw $e;
+        }
     }
 }

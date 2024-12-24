@@ -12,7 +12,7 @@ class ProposalStatusSeeder extends Seeder
      */
     public function run(): void
     {
-        $statuses_list = collect(['Aprovada', 'Pendente de Validação', 'Pendente de Aceitação', 'Pendente por Motivos Genérico', 'Pendente de Elementos', 'Pendente por Motivos Médicos ', 'Recusada']);
+        $statuses_list = collect(['Aprovada', 'Pendente de Validação', 'Pendente de Aceitação', 'Pendente por Motivos Genéricos', 'Pendente de Elementos', 'Pendente por Motivos Médicos ', 'Recusada']);
 
         foreach ($statuses_list as $status) {
             ProposalStatus::firstOrCreate([

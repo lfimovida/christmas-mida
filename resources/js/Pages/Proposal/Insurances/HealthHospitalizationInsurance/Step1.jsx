@@ -54,6 +54,7 @@ export default function HealthHospitalizationInsuranceStep1Form({
                             "Escolha um dos fracionamentos"
                         }
                         onChange={(data) => setData("payment_splitting", data)}
+                        value={data.payment_splitting}
                         eloquent
                     />
 
@@ -64,6 +65,7 @@ export default function HealthHospitalizationInsuranceStep1Form({
                         errorMessage={
                             errors.coverages_plan && "Escolha um dos planos"
                         }
+                        value={data.coverages_plan}
                         eloquent
                     />
                 </div>

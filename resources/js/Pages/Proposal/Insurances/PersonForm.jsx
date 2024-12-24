@@ -66,7 +66,6 @@ const Person = ({
         e.preventDefault();
         post(getPostRoute(), {
             onSuccess: () => {
-                console.log("RESTTTTTTTT");
                 reset();
             },
         });
@@ -144,13 +143,9 @@ const Person = ({
                 />
 
                 <SingleSelectionInput
-                    key={
-                        isPolicyHolder
-                            ? "policyHolder"
-                            : `gender-insured-${currentInsuredPerson}`
-                    }
                     options={genders}
                     title="Género"
+                    value={data.gender}
                     onChange={(data) => setData("gender", data)}
                     errorMessage={errors.gender && "Escolha um género"}
                     eloquent
@@ -271,6 +266,7 @@ const Person = ({
                                 currentInsuredPerson + 1
                             }ª pessoa segura`}
                             onChange={handleNewInsuredPersonChoice}
+                            value={data.add_new_insured_person}
                         />
                     </div>
                 )}
@@ -325,7 +321,11 @@ export default function PersonForm({
                     </span>
                     <section className="mt-5 p-10 flex-col bg-white rounded-3xl">
                         <Person
-                            key={previousRoute}
+                            key={
+                                isPolicyHolder
+                                    ? "policyHolder"
+                                    : `insured-${currentInsuredPerson}`
+                            }
                             genders={genders}
                             allowMoreInsuredPersons={allowMoreInsuredPersons}
                             stepData={stepData}

@@ -7,11 +7,11 @@ export default function SingleSelectionInput({
     errorMessage,
     onChange,
     title,
+    value,
     optional = false,
     eloquent = false,
 }) {
     const [selectedOption, setSelectedOption] = useState("");
-    console.log(selectedOption);
 
     const handleOptionChange = (e) => {
         const newData = e.target.value != selectedOption ? e.target.value : "";
@@ -20,10 +20,15 @@ export default function SingleSelectionInput({
     };
 
     useEffect(() => {
-        console.log("MOunting");
-        // Reset state when the component mounts
-        setSelectedOption("");
-        onChange("");
+
+        if (value != null || value !== "") {
+            setSelectedOption(value);
+            onChange(value);
+        } else {
+            // Reset state when the component mounts
+            setSelectedOption("");
+            onChange("");
+        }
 
 
         return () => {

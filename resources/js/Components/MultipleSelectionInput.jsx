@@ -40,13 +40,11 @@ export default function MultipleSelectionInput({
             updatedOptions = [...previousOptions, value];
         } else {
             const newCoverages = previousOptions.filter(function (item) {
-                console.log(item);
                 return item !== value;
             });
             updatedOptions = newCoverages;
         }
 
-        console.log(updatedOptions);
         setSelectedOptions(updatedOptions);
         onChange(updatedOptions);
     };

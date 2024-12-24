@@ -1,0 +1,33 @@
+<?php
+
+use App\Models\InsurancePlan;
+use App\Models\InsuranceRisk;
+use App\Models\Proposal;
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('personal_accidents_proposals', function (Blueprint $table) {
+            $table->id();
+            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceRisk::class)->nullable()->constrained()->onDelete('cascade');
+            $table->timestamps();
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('personal_accidents_proposals');
+    }
+};

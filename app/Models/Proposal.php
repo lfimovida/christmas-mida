@@ -16,14 +16,14 @@ class Proposal extends Model
         return $this->belongsTo(BusinessSector::class);
     }
 
-    public function insurancePlan()
-    {
-        return $this->belongsTo(InsurancePlan::class);
-    }
-
     public function insuranceType()
     {
         return $this->belongsTo(InsuranceType::class);
+    }
+
+    public function paymentSplitting()
+    {
+        return $this->belongsTo(PaymentSplitting::class);
     }
 
     public function insuranceCoverages()

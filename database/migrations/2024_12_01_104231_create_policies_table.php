@@ -17,15 +17,14 @@ return new class extends Migration
     {
         Schema::create('policies', function (Blueprint $table) {
             $table->id();
-            $table->string("policy_code");
-            $table->string("policy_number");
-            $table->timestamp('register_date')->nullable();
+            $table->string("number");
+            $table->timestamp('start_date');
             $table->timestamp('cancel_date')->nullable();
-            $table->integer("base_api")->nullable();
-            $table->integer("complementary_api")->nullable();
+            $table->string("base_api");
+            $table->string("complementary_api");
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(User::class)->constrained()->onDelete('set null');
+            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
             $table->timestamps();
         });

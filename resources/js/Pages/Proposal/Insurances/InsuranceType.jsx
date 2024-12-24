@@ -5,10 +5,8 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import TitleSection from "@/Components/TitleSection";
 import CheckboxInput from "@/Components/CheckboxInput";
 import BackButton from "@/Components/BackButton";
-import { useEffect } from "react";
 
 export default function InsuranceType({ auth, insurances, stepData, previousRoute }) {
-    console.log(stepData);
     const { data, setData, post, processing, errors } = useForm({
         insurance: stepData?.insurance || "",
     });
