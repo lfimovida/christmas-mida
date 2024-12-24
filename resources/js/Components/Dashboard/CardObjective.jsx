@@ -15,7 +15,7 @@ export default function CardObjective({ title, route, backgroundColor, textColor
                 }
                 style={{ boxShadow: "3px 3px 2px #00000059" }}
             >
-                <span className={"font-black text-sm ml-2 " + textColor}>
+                <span className={"font-black text-sm text-center " + textColor}>
                     {title}
                 </span>
             </div>
