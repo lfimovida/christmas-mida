@@ -5,7 +5,6 @@ namespace Database\Seeders;
 use App\Models\InsuranceCoverage;
 use App\Models\InsurancePlan;
 use App\Models\InsuranceType;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Str;
 

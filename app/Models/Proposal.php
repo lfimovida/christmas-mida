@@ -36,9 +36,9 @@ class Proposal extends Model
         );
     }
 
-    public function proposalStatusNotes()
+    public function proposalStatusHistory()
     {
-        return $this->hasMany(ProposalStatusNote::class);
+        return $this->hasMany(ProposalStatusHistory::class);
     }
 
     public function insuredPeople()
@@ -49,5 +49,19 @@ class Proposal extends Model
     public function policyHolder()
     {
         return $this->hasOne(Policyholder::class);
+    }
+
+    public function specific()
+    {
+        $mapping = [
+            1 => HealthHolpitalizationProposal::class,
+            2 => HomeLifeProposal::class,
+            3 => PersonalAccidentsProposal::class,
+            4 => FullLifeProposal::class,
+        ];
+
+        return isset($mapping[$this->insurance_type_id])
+        ? $this->hasOne($mapping[$this->insurance_type_id])
+        : null;
     }
 }

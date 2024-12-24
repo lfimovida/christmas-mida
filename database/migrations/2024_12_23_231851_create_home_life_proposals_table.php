@@ -1,6 +1,5 @@
 <?php
 
-use App\Models\HomeLifeInsuranceType;
 use App\Models\Proposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -19,7 +18,7 @@ return new class extends Migration
             $table->foreignId('type_id')->constrained('home_life_insurance_types')->onDelete('cascade');
             $table->string('loan_deadline');
             $table->string('credit_amount');
-            $table->string('credit_bank');
+            $table->string('creditor_bank');
             $table->text('credits_number');
             $table->text('policies_number');
             $table->timestamps();

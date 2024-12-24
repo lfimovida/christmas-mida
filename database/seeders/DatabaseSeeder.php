@@ -24,15 +24,15 @@ class DatabaseSeeder extends Seeder
             ProposalStatusSeeder::class,
             PolicyStatusSeeder::class,
             GenderSeeder::class,
-            FullLifeInsuranceCoverageSeeder::class,
-            HealthHospitalizationInsuranceCoverageSeeder::class,
             HomeLifeInsuranceTypeSeeder::class,
-            HomeLifeInsuranceCoverageSeeder::class,
             InsuranceRiskSeeder::class,
-            PersonalAccidentsInsuranceCoverageSeeder::class,
             RolesSeeder::class,
+            MonthSeeder::class,
             InsurancePlanSeeder::class,
-            MonthSeeder::class
+            HealthHospitalizationInsuranceCoverageSeeder::class,
+            HomeLifeInsuranceCoverageSeeder::class,
+            PersonalAccidentsInsuranceCoverageSeeder::class,
+            FullLifeInsuranceCoverageSeeder::class,
         ]);
     }
 }

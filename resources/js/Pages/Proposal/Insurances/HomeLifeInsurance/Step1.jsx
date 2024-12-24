@@ -25,7 +25,7 @@ export default function HomeLifeInsuranceStep1Form({
         credit_amount: stepData?.credit_amount || "",
         creditor_bank: stepData?.creditor_bank || "",
         credits_number: stepData?.credits_number || "",
-        policies_numbers: stepData?.policies_numbers || "",
+        policies_number: stepData?.policies_number || "",
         iban: stepData?.iban || "",
         selected_coverages: stepData?.selected_coverages || [],
         notes: stepData?.notes || "",
@@ -127,15 +127,15 @@ export default function HomeLifeInsuranceStep1Form({
                     />
 
                     <TextAreaInput
-                        id="policies_numbers"
+                        id="policies_number"
                         type="text"
-                        name="policies_numbers"
+                        name="policies_number"
                         title="NÚMERO DA(S) APÓLICES"
                         onChange={(e) =>
-                            setData("policies_numbers", e.target.value)
+                            setData("policies_number", e.target.value)
                         }
                         errorMessage={
-                            errors.policies_numbers &&
+                            errors.policies_number &&
                             "Insira o número da(s) apólices"
                         }
                     />

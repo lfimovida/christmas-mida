@@ -19,7 +19,11 @@ use Inertia\Response;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Route;
 use App\Http\Requests\PersonRequest;
-use App\Models\ProposalStatusNote;
+use App\Models\FullLifeProposal;
+use App\Models\HealthHolpitalizationProposal;
+use App\Models\HomeLifeProposal;
+use App\Models\PersonalAccidentsProposal;
+use App\Models\ProposalStatusHistory;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -462,7 +466,8 @@ class ProposalsController extends Controller
     {
         $validated = $request->validate([
             'selected_coverages' => 'required|array|min:1',
-            'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id']
+            'selected_coverages.*' => 'integer|exists:insurance_coverages,id',
+            'notes' => 'nullable'
         ]);
 
         $proposal = session()->get('proposal');
@@ -493,10 +498,12 @@ class ProposalsController extends Controller
             "credit_amount" => 'required',
             "creditor_bank" => 'required',
             "credits_number" => 'required',
-            "policies_numbers" => 'required',
+            "policies_number" => 'required',
             "iban" => 'required',
             'selected_coverages' => 'required|array|min:1',
-            'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id']
+            'selected_coverages.*' => 'integer|exists:insurance_coverages,id',
+            'notes' => 'nullable'
+
         ]);
 
         $proposal = session()->get('proposal');
@@ -524,6 +531,7 @@ class ProposalsController extends Controller
 
     public function personalAccidentsInsuranceStep1Post(Request $request)
     {
+
         $validated = $request->validate([
             'risk' => 'required',
             'payment_splitting' => 'required|exists:payment_splittings,id',
@@ -531,12 +539,12 @@ class ProposalsController extends Controller
             'coverages_plan' => 'required|integer|exists:insurance_plans,id',
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
+            'notes' => 'nullable'
         ]);
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
         session()->put('proposal', $proposal);
-
         $this->storeProposalInformationOnDatabase();
     }
 
@@ -560,6 +568,8 @@ class ProposalsController extends Controller
             'iban' => 'required',
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
+            'notes' => 'nullable'
+
         ]);
 
         $proposal = session()->get('proposal');
@@ -574,32 +584,38 @@ class ProposalsController extends Controller
         $proposalDB->business_sector_id = $steps['proposal.business-sector']['business_sector'];
         $proposalDB->insurance_type_id = $steps['proposal.insurance-type']['insurance'];
         $step = null;
+        $proposalDB->policyholder_first_insured = $steps['proposal.policyholder-question']['is_first_insured'];
 
         switch ($proposalDB->insurance_type_id) {
             case 1:
                 $step = $steps['proposal.health-hospitalization-insurance-step-1'];
                 break;
             case 2:
-                $step = $steps['proposal.home-life-insurance-step-1']['iban'];
+                $step = $steps['proposal.home-life-insurance-step-1'];
+                break;
             case 3:
-                $step = $steps['proposal.personal-accidents-insurance-step-1']['iban'];
+                $step = $steps['proposal.personal-accidents-insurance-step-1'];
+                break;
             case 4:
-                $step = $steps['proposal.full-life-insurance-step-1']['iban'];
+                $step = $steps['proposal.full-life-insurance-step-1'];
+                break;
             default:
                 abort(404);
         }
 
         $proposalDB->iban = $step['iban'];
-        $proposalDB->s = $step['payment_splitting'];
+        $proposalDB->payment_splitting_id = $step['payment_splitting'];
         $proposalDB->proposal_status_id = 2;
-        $proposalDB->user_id = Auth::user()->id;
+        $proposalDB->creator_id = Auth::user()->id;
+        if (isset($step['notes'])) {
+            $proposalDB->notes = $step['notes'];
+        }
 
-        $proposalDB->proposalStatusNotes()->push(ProposalStatusNote::create([
-            'proposal_id' => $proposalDB->id,
-            'proposal_status_id' => $proposalDB->proposal_status_id,
-            'user_id' => $proposalDB->user_id
-        ]));
         $proposalDB->save();
+        $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([
+            'proposal_status_id' => $proposalDB->proposal_status_id,
+            'user_id' => $proposalDB->creator_id
+        ]));
     }
 
     private function storeInformationBasedOnInsurance($proposalDB, $steps)
@@ -609,29 +625,49 @@ class ProposalsController extends Controller
             case 1:
                 $step1 = $steps['proposal.health-hospitalization-insurance-step-1'];
                 $step2 = $steps['proposal.health-hospitalization-insurance-step-2'];
-                $proposalDB->insurance_plan_id = $step1['coverages_plan'];
+
+                $specificProposal = new HealthHolpitalizationProposal([
+                    'insurance_plan_id' => $step1['coverages_plan']
+                ]);
+                $proposalDB->specific()->save($specificProposal);
                 $proposalDB->insuranceCoverages()->attach($step2['selected_coverages']);
                 break;
             case 2:
                 $step = $steps['proposal.home-life-insurance-step-1'];
+                $specificProposal = new HomeLifeProposal([
+                    'loan_deadline' => $step['loan_deadline'],
+                    'credit_amount' => $step['credit_amount'],
+                    'creditor_bank' => $step['creditor_bank'],
+                    'credits_number' => $step['credits_number'],
+                    'policies_number' => $step['policies_number'],
+                    'type_id' => $step['type']
+                ]);
+                $proposalDB->specific()->save($specificProposal);
                 $proposalDB->insuranceCoverages()->attach($step['selected_coverages']);
-                $proposalDB->loan_deadline = $step['loan_deadline'];
-                $proposalDB->credit_amount = $step['credit_amount'];
-                $proposalDB->credit_bank = $step['credit_bank'];
-                $proposalDB->policies_number = $step['policies_number'];
-                $proposalDB->home_life_insurance_type_id = $step['type'];
                 break;
             case 3:
                 $step = $steps['proposal.personal-accidents-insurance-step-1'];
-
-
+                $specificProposal = new PersonalAccidentsProposal([
+                    'insurance_risk_id' => $step['risk'],
+                    'insurance_plan_id' => $step['coverages_plan'],
+                ]);
+                $proposalDB->specific()->save($specificProposal);
+                $proposalDB->insuranceCoverages()->attach($step['selected_coverages']);
                 break;
             case 4:
                 $step = $steps['proposal.full-life-insurance-step-1'];
+                $specificProposal = new FullLifeProposal([
+                    'insured_amount' => $step['insured_amount'],
+                ]);
+                $proposalDB->specific()->save($specificProposal);
+                $proposalDB->insuranceCoverages()->attach($step['selected_coverages']);
+                break;
                 break;
             default:
                 abort(404);
         }
+
+        $proposalDB->save();
     }
 
 
@@ -671,7 +707,6 @@ class ProposalsController extends Controller
 
 
             $this->storeInformationBasedOnInsurance($proposalDB, $steps);
-            $proposalDB->save();
 
             // Commit the transaction
             DB::commit();
