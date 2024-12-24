@@ -2,7 +2,7 @@ import CardObjective from "./CardObjective";
 
 export default function NavigatePerObjective() {
     return (
-        <div className="flex flex-col gap-y-5 w-80">
+        <div className="flex flex-col gap-y-5">
             <span className="text-lf-blue font-black text-xl">
                 Navegar por objectivo
             </span>
@@ -18,11 +18,12 @@ export default function NavigatePerObjective() {
                         route={route("homepage")}
                     />
                     <CardObjective title="Simular" route={route("homepage")} />
+                    <CardObjective title="Submeter" route={route("homepage")} />
                 </div>
 
                 {/* Submeter Card - Absolute Positioning */}
-                <div className="absolute right-0 transform translate-x-[70px]">
-                    <CardObjective backgroundColor="bg-lf-blue" title="Submeter" route={route("homepage")} />
+                <div className="absolute right-0 transform">
+
                 </div>
             </div>
         </div>

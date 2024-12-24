@@ -204,39 +204,29 @@ export default function PersonalDashboard() {
                     <div className="flex space-x-2">
                         <CardObjective
                             title="Apoio ao Cliente"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
                         <CardObjective
                             title="Propostas"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
                         <CardObjective
                             title="Simular"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
                         <CardObjective
                             title="Criar User"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
                         <CardObjective
                             title="Cancelados"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
                         <CardObjective
                             title="Pagamento em Atraso"
-                            textColor={'text-lf-orange'}
                             route={route("homepage")}
                         />
-                    </div>
-
-                    {/* Submeter Card - Absolute Positioning */}
-                    <div className="absolute right-0 transform translate-x-[70px]">
-                        <CardObjective backgroundColor="bg-lf-blue" title="Submeter" route={route("homepage")} />
+                        <CardObjective title="Submeter" route={route("homepage")} />
                     </div>
                 </div>
             </div>

@@ -56,12 +56,10 @@ export default function ContractsDashboard({ resultados }) {
                     <div className="relative flex items-center bg-lf-light-blue rounded-3xl h-36 pl-5 space-x-4">
                         <span className="text-sm text-lf-blue">{`<< Mais`}</span>
                         <div className="flex space-x-2">
-                            <CardObjective textColor="text-lf-orange" title="Propostas" route={route("homepage")} />
-                            <CardObjective textColor="text-lf-orange" title="Apoio ao Cliente" route={route("homepage")} />
-                            <CardObjective textColor="text-lf-orange" title="Pagamento em Atraso" route={route("homepage")} />
-                        </div>
-                        <div className="absolute right-0 translate-x-12">
-                            <CardObjective backgroundColor="bg-lf-blue" title="Pagamentos em Atraso" route={route("homepage")} />
+                            <CardObjective title="Propostas" route={route("homepage")} />
+                            <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
+                            <CardObjective title="Pagamento em Atraso" route={route("homepage")} />
+                            <CardObjective title="Pagamentos em Atraso" route={route("homepage")} />
                         </div>
                     </div>
                 </div>
