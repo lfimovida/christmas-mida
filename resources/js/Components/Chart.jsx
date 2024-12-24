@@ -60,6 +60,7 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
                     },
                 },
             },
+            legend: { display: false },
         },
         scales: {
             x: {
