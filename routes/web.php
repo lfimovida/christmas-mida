@@ -38,7 +38,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
         Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
         Route::get('/cs', [DashboardController::class, 'cs'])->name('dashboard.cs');
-
+        Route::get('/payments', [DashboardController::class, 'payments'])->name('dashboard.payments');
+        Route::get('/expenses', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
+        Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
     });
 
     Route::get('/apolices', PolicyController::class)->name('policies');

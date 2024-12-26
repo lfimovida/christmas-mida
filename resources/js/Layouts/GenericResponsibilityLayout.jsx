@@ -7,6 +7,7 @@ export default function GenericResponsibilityLayout({
     title,
     subtitle,
     children,
+    news = true
 }) {
     return (
         <AuthenticatedLayout
@@ -16,6 +17,7 @@ export default function GenericResponsibilityLayout({
                     {headerTitle}
                 </h2>
             }
+            news={news}
         >
             <Head title={headerTitle} />
             <div className="pt-12 px-40">

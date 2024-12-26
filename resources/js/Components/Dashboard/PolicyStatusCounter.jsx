@@ -10,7 +10,7 @@ export default function PolicyStatusCounter({
     return (
         <div className="flex flex-col gap-1">
             <div className="flex justify-between items-center">
-                <span className="text-sm">{status}</span>
+                <span className="text-xs">{status}</span>
                 {Icon}
             </div>
             <div className="size-0.5 w-full bg-lf-blue"></div>

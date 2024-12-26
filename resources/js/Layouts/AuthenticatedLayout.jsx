@@ -4,7 +4,7 @@ import { Link } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
-export default function AuthenticatedLayout({ user, children }) {
+export default function AuthenticatedLayout({ user, children, news = true }) {
     return (
         <div className="outline w-full min-h-screen bg-lf-gray">
             <header
@@ -48,13 +48,15 @@ export default function AuthenticatedLayout({ user, children }) {
                     </div>
                 </div>
 
-                <div className="mt-10">
-                    <NewsContainer />
+                <div className="mt-10 min-h-24">
+                    {news && (
+                        <NewsContainer />
+                    )}
                 </div>
             </header>
 
             <main>{children}</main>
-            
+
             <br /><br />
         </div>
     );
