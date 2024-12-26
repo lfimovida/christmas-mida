@@ -7,6 +7,7 @@ import ContractsDashboard from "./Contracts";
 import { use, useEffect } from "react";
 import PaymentsDashboard from "./Payments";
 import ExpensesDashboard from "./ExpensesDashboard";
+import TotalDashboard from "./TotalDashboard";
 
 export default function FinancialDirectorDashboard({ role, reference, resultados }) {
 
@@ -29,7 +30,7 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
 
             {reference === "payments" && <PaymentsDashboard resultados={resultados} />}
             {reference === "expenses" && <ExpensesDashboard resultados={resultados} />}
-            {reference === "leads" && <LeadsDashboard resultados={resultados} />}
+            {reference === "total" && <TotalDashboard resultados={resultados} />}
             {reference === "contracts" && <ContractsDashboard resultados={resultados} />}
         </>
     );
