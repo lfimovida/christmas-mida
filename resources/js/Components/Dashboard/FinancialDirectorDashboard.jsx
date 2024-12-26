@@ -1,13 +1,10 @@
 import NavButton from "@/Components/Dashboard/NavButton";
-import AnalyseDashboard from "./Analyze";
 import { useForm } from "@inertiajs/react";
-import TeamDashboard from "./Team";
-import LeadsDashboard from "./Leads";
-import ContractsDashboard from "./Contracts";
 import { use, useEffect } from "react";
-import PaymentsDashboard from "./Payments";
-import ExpensesDashboard from "./ExpensesDashboard";
-import TotalDashboard from "./TotalDashboard";
+import PaymentsDashboard from "@/Components/Dashboard/Payments";
+import ExpensesDashboard from "@/Components/Dashboard/ExpensesDashboard";
+import TotalDashboard from "@/Components/Dashboard/TotalDashboard";
+import ContractsDirectorFinancal from "@/Components/Dashboard/ContractsDirectorFinancal";
 
 export default function FinancialDirectorDashboard({ role, reference, resultados }) {
 
@@ -31,7 +28,7 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
             {reference === "payments" && <PaymentsDashboard resultados={resultados} />}
             {reference === "expenses" && <ExpensesDashboard resultados={resultados} />}
             {reference === "total" && <TotalDashboard resultados={resultados} />}
-            {reference === "contracts" && <ContractsDashboard resultados={resultados} />}
+            {reference === "contracts" && <ContractsDirectorFinancal resultados={resultados} />}
         </>
     );
 }
