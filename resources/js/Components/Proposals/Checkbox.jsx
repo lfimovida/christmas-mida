@@ -12,8 +12,6 @@ export default function CheckBox({ label, checked = false, styled = "default" })
         },
     };
 
-    console.log(styled)
-
     // Selecionar estilo com fallback
     const styleSelected = style[styled] || style.default;
 

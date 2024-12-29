@@ -6,6 +6,7 @@ use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\SimulateController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -15,6 +16,13 @@ Route::get('/', function () {
 });
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
+
+Route::group(['prefix' => 'simulate'], function () {
+    Route::get('/', [SimulateController::class, 'index'])->name('simulate');
+    Route::get('/vp', [SimulateController::class, 'vp'])->name('simulate.vp');
+    Route::get('/vh', [SimulateController::class, 'vh'])->name('simulate.vh');
+    Route::get('/health', [SimulateController::class, 'health'])->name('simulate.health');
+});
 
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

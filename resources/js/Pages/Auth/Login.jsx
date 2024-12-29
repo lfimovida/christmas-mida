@@ -1,5 +1,5 @@
 import Checkbox from "@/Components/Checkbox";
-import GuestLayout from "@/Layouts/GuestLayout";
+import LoginLayout from "@/Layouts/LoginLayout";
 import LoginButton from "@/Components/Login/LoginButton";
 import LoginInput from "@/Components/Login/LoginInput";
 
@@ -21,7 +21,7 @@ export default function Login({ status, canResetPassword }) {
     };
 
     return (
-        <GuestLayout>
+        <LoginLayout>
             <Head title="Log in" />
 
             <div className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
@@ -95,6 +95,6 @@ export default function Login({ status, canResetPassword }) {
                     </div>
                 </form>
             </div>
-        </GuestLayout>
+        </LoginLayout>
     );
 }
