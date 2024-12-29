@@ -2,7 +2,7 @@
 
 use App\Models\InsurancePlan;
 use App\Models\InsuranceRisk;
-use App\Models\Proposal;
+use App\Models\InsuranceProposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -16,7 +16,7 @@ return new class extends Migration
     {
         Schema::create('personal_accidents_proposals', function (Blueprint $table) {
             $table->id();
-            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
             $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
             $table->foreignIdFor(InsuranceRisk::class)->nullable()->constrained()->onDelete('cascade');
             $table->timestamps();

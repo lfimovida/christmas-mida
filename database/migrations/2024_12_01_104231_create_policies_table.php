@@ -20,8 +20,8 @@ return new class extends Migration
             $table->string("number");
             $table->timestamp('start_date');
             $table->timestamp('cancel_date')->nullable();
-            $table->string("base_api");
-            $table->string("complementary_api");
+            $table->decimal('base_api', 10, 4);
+            $table->decimal('complementary_api', 10, 4);
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');

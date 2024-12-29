@@ -23,7 +23,7 @@ class MockUsersSeeder extends Seeder
             ['name' => 'Sá Martinho', 'email' => 'lf@ncoordinator.com', 'password' => 'lfseguros', 'role' => 'NationalCoordinator'],
             ['name' => 'Liliana', 'email' => 'lf@financial.com', 'password' => 'lfseguros', 'role' => 'FinancialDirector'],
             ['name' => 'Tiago', 'email' => 'lf@do.com', 'password' => 'lfseguros', 'role' => 'OperationsDirector'],
-            ['name' => 'Teresa', 'email' => 'lf@adminstrativa.com', 'password' => 'lfseguros', 'role' => 'AdministrativeCoordinator'],
+            ['name' => 'Teresa', 'email' => 'lf@administrativa.com', 'password' => 'lfseguros', 'role' => 'AdministrativeCoordinator'],
             ['name' => 'Margarida', 'email' => 'lf@marketing.com', 'password' => 'lfseguros', 'role' => 'MarketingDirector'],
             ['name' => 'Francisco', 'email' => 'lf@ceo.com', 'password' => 'lfseguros', 'role' => 'CEO'],
             ['name' => 'Ana', 'email' => 'lf@academia.com', 'password' => 'lfseguros', 'role' => 'AcademyDirector'],

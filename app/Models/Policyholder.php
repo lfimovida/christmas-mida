@@ -9,8 +9,8 @@ class Policyholder extends Model
 {
     use HasFactory;
 
-    public function proposal()
+    public function insuranceProposal()
     {
-        return $this->belongsTo(Proposal::class);
+        return $this->belongsTo(InsuranceProposal::class);
     }
 }

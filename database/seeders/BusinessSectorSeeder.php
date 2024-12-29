@@ -13,7 +13,7 @@ class BusinessSectorSeeder extends Seeder
      */
     public function run(): void
     {
-        BusinessSector::firstOrCreate(['name' => 'Seguros']);
-        BusinessSector::firstOrCreate(['name' => 'Financiamentos']);
+        BusinessSector::firstOrCreate(['name' => 'Seguros', 'slug' => 'insurances']);
+        BusinessSector::firstOrCreate(['name' => 'Financiamentos', 'slug' => 'fundings']);
     }
 }

@@ -1,6 +1,6 @@
 <?php
 
-use App\Models\Proposal;
+use App\Models\InsuranceProposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -14,10 +14,10 @@ return new class extends Migration
     {
         Schema::create('home_life_proposals', function (Blueprint $table) {
             $table->id();
-            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
             $table->foreignId('type_id')->constrained('home_life_insurance_types')->onDelete('cascade');
             $table->string('loan_deadline');
-            $table->string('credit_amount');
+            $table->decimal('credit_amount', 10, 4);
             $table->string('creditor_bank');
             $table->text('credits_number');
             $table->text('policies_number');

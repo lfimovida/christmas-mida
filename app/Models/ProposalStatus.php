@@ -15,8 +15,8 @@ class ProposalStatus extends Model
         return $this->belongsTo(Proposal::class);
     }
 
-    public function status()
+    public function businessSector()
     {
-        return $this->belongsTo(ProposalStatus::class);
+        return $this->belongsTo(BusinessSector::class);
     }
 }

@@ -9,6 +9,7 @@ import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
 import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import MonetaryInput from "@/Components/MonetaryInput";
 
 export default function HomeLifeInsuranceStep1Form({
     auth,
@@ -85,9 +86,8 @@ export default function HomeLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <TextInput
+                    <MonetaryInput
                         id="credit_amount"
-                        type="text"
                         name="credit_amount"
                         title="Valor do cŕedito em dívida"
                         onChange={(e) =>

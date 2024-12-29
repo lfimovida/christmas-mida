@@ -16,7 +16,7 @@ class HealthHospitalizationInsuranceCoverageSeeder extends Seeder
     public function run(): void
     {
         $health_and_hospitalization = collect([
-            'Seguro de Saúde e Hospitalização' => [
+            'health-hospitalization' => [
                 'Simples' => [
                     'Produto Base',
                     'Ambulatório Capital 1000 Euros',
@@ -51,7 +51,7 @@ class HealthHospitalizationInsuranceCoverageSeeder extends Seeder
         ]);
 
         foreach ($health_and_hospitalization as $type => $coverages_plans) {
-            $insurance = InsuranceType::where('name', $type)->first();
+            $insurance = InsuranceType::where('slug', $type)->first();
 
             if ($insurance) {
                 $insurance_id = $insurance->id;

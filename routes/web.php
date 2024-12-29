@@ -6,7 +6,6 @@ use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
-use App\Http\Controllers\ProposalsController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -38,7 +37,9 @@ Route::middleware('auth')->group(function () {
 });
 
 require __DIR__ . '/auth.php';
+require __DIR__ . '/emit_proposals.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/staff.php';
+
 
 

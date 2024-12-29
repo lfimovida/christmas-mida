@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\FundingProposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -11,8 +12,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('fundings', function (Blueprint $table) {
+        Schema::create('account_holders', function (Blueprint $table) {
             $table->id();
+            $table->string("name");
+            $table->string("birth_date");
+            $table->string("email");
+            $table->string("phone_number");
+            $table->foreignIdFor(FundingProposal::class)->constrained()->onDelete('cascade');
             $table->timestamps();
         });
     }
@@ -22,6 +28,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('fundings');
+        Schema::dropIfExists('account_holders');
     }
 };
