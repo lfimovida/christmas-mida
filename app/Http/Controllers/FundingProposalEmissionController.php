@@ -184,6 +184,9 @@ class FundingProposalEmissionController extends Controller
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'holder') !== false) {
                     $person = $this->createAccountHolderObject($steps[$key]);
+                    if ($key == 'proposal.first-holder') {
+                        $person->first_holder = true;
+                    }
                     $fundingProposal->accountHolders()->save($person);
                 }
             }

@@ -19,6 +19,7 @@ return new class extends Migration
             $table->string("email");
             $table->string("phone_number");
             $table->foreignIdFor(FundingProposal::class)->constrained()->onDelete('cascade');
+            $table->boolean('first_holder')->default(false);
             $table->timestamps();
         });
     }
