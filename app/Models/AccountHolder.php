@@ -5,9 +5,12 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-class PolicyholderRelationship extends Model
+class AccountHolder extends Model
 {
     use HasFactory;
 
-    public $timestamps = false;
+    public function fundingProposal()
+    {
+        return $this->belongsTo(FundingProposal::class);
+    }
 }

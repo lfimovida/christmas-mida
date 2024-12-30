@@ -1,16 +1,14 @@
 import InputError from "@/Components/InputError";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, useForm } from "@inertiajs/react";
-import { IoMdArrowDropdown } from "react-icons/io";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TitleSection from "@/Components/TitleSection";
 import CheckboxInput from "@/Components/CheckboxInput";
 import BackButton from "@/Components/BackButton";
 
-export default function InsuranceType({ auth, insurances }) {
+export default function InsuranceType({ auth, insurances, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
-        insurance: "",
+        insurance: stepData?.insurance || "",
     });
 
     const handleChange = (e) => {
@@ -85,7 +83,7 @@ export default function InsuranceType({ auth, insurances }) {
                                 ))}
                             </div>
 
-                            <BackButton/>
+                            <BackButton previousRoute={previousRoute}/>
 
 
                             <PrimaryButton

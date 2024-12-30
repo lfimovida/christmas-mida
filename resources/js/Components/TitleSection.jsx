@@ -9,7 +9,7 @@ export default function TitleSection({ title, subtitle, showSupport = true }) {
                         {title}
                     </span>
                     {subtitle ? (
-                        <span className="text-xs">{subtitle}</span>
+                        <span className="text-sm">{subtitle}</span>
                     ) : null}
                 </div>
 

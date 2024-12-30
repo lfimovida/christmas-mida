@@ -7,6 +7,7 @@ export default function SingleSelectionInput({
     errorMessage,
     onChange,
     title,
+    value,
     optional = false,
     eloquent = false,
 }) {
@@ -19,10 +20,15 @@ export default function SingleSelectionInput({
     };
 
     useEffect(() => {
-        console.log("MOunting");
-        // Reset state when the component mounts
-        setSelectedOption("");
-        onChange("");
+
+        if (value != null || value !== "") {
+            setSelectedOption(value);
+            onChange(value);
+        } else {
+            // Reset state when the component mounts
+            setSelectedOption("");
+            onChange("");
+        }
 
 
         return () => {

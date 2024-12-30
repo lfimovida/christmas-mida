@@ -15,7 +15,7 @@ class InsuranceRiskSeeder extends Seeder
     public function run(): void
     {
         $options = collect([
-            'Seguro de Acidentes Pessoais Global' =>
+            'personal-accidents' =>
             [
                 'Risco profissional e extra-profissional',
                 'Risco extra-profissional',
@@ -23,7 +23,7 @@ class InsuranceRiskSeeder extends Seeder
         ]);
 
         foreach ($options as $type => $coverages) {
-            $insurance = InsuranceType::where('name', $type)->first();
+            $insurance = InsuranceType::where('slug', $type)->first();
 
             if ($insurance) {
                 $insurance_id = $insurance->id;

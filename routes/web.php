@@ -52,7 +52,9 @@ Route::middleware('auth')->group(function () {
 });
 
 require __DIR__ . '/auth.php';
+require __DIR__ . '/emit_proposals.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/staff.php';
+
 
 

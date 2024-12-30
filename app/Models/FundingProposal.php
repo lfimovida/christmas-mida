@@ -15,4 +15,9 @@ class FundingProposal extends Model
         return $this->belongsTo(Proposal::class);
     }
 
+    public function accountHolders()
+    {
+        return $this->hasMany(AccountHolder::class);
+    }
+
 }

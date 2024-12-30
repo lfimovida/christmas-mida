@@ -4,8 +4,6 @@ namespace Database\Seeders;
 
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 
-use App\Models\HealthHospitalizationPlan;
-use App\Models\HomeLifeInsuranceType;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
@@ -16,8 +14,6 @@ class DatabaseSeeder extends Seeder
     public function run(): void
     {
         $this->call([
-            UsersSeeder::class,
-            PolicyholderRelationshipSeeder::class,
             RolesSeeder::class,
             CommissionTypeSeeder::class,
             BusinessSectorSeeder::class,
@@ -27,15 +23,15 @@ class DatabaseSeeder extends Seeder
             ProposalStatusSeeder::class,
             PolicyStatusSeeder::class,
             GenderSeeder::class,
-            FullLifeInsuranceCoverageSeeder::class,
-            HealthHospitalizationInsuranceCoverageSeeder::class,
-            HomeLifeInsuranceType::class,
-            HomeLifeInsuranceCoverageSeeder::class,
+            HomeLifeInsuranceTypeSeeder::class,
             InsuranceRiskSeeder::class,
-            PersonalAccidentsInsuranceCoverageSeeder::class,
             RolesSeeder::class,
+            MonthSeeder::class,
             InsurancePlanSeeder::class,
-            MonthSeeder::class
+            HealthHospitalizationInsuranceCoverageSeeder::class,
+            HomeLifeInsuranceCoverageSeeder::class,
+            PersonalAccidentsInsuranceCoverageSeeder::class,
+            FullLifeInsuranceCoverageSeeder::class,
         ]);
     }
 }

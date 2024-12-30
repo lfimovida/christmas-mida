@@ -5,18 +5,18 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
-class ProposalStatusNote extends Model
+class HealthHolpitalizationProposal extends Model
 {
-    protected $guarded = [];
     use HasFactory;
+    protected $guarded = [];
 
     public function proposal()
     {
         return $this->belongsTo(Proposal::class);
     }
 
-    public function status()
+    public function plan()
     {
-        return $this->belongsTo(ProposalStatus::class);
+        return $this->belongsTo(InsurancePlan::class);
     }
 }

@@ -34,21 +34,17 @@ export default function MultipleSelectionInput({
 
         if (mandatory) return;
 
-        console.log(value);
-
         let previousOptions = [...selectedOptions];
         let updatedOptions = null;
         if (checked) {
             updatedOptions = [...previousOptions, value];
         } else {
             const newCoverages = previousOptions.filter(function (item) {
-                console.log(item);
                 return item !== value;
             });
             updatedOptions = newCoverages;
         }
 
-        console.log(updatedOptions);
         setSelectedOptions(updatedOptions);
         onChange(updatedOptions);
     };

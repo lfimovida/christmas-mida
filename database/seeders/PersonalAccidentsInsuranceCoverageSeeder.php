@@ -16,7 +16,7 @@ class PersonalAccidentsInsuranceCoverageSeeder extends Seeder
     public function run(): void
     {
         $options = collect([
-            'Seguro de Acidentes Pessoais Global' =>
+            'personal-accidents' =>
             [
                 'Invalidez Absoluta E Definitiva (Seguro Base)',
                 'Invalidez Total E Permanente 60% (Seguro Completo)'
@@ -25,7 +25,7 @@ class PersonalAccidentsInsuranceCoverageSeeder extends Seeder
         ]);
 
         foreach ($options as $type => $coverages) {
-            $insurance = InsuranceType::where('name', $type)->first();
+            $insurance = InsuranceType::where('slug', $type)->first();
 
             if ($insurance) {
                 $insurance_id = $insurance->id;

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\Proposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -11,9 +12,11 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('policyholder_relationships', function (Blueprint $table) {
+        Schema::create('funding_proposals', function (Blueprint $table) {
             $table->id();
-            $table->string("name")->unique();
+            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+            $table->decimal('requested_capital', 10, 4);
+            $table->timestamps();
         });
     }
 
@@ -22,6 +25,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('policyholder_relationships');
+        Schema::dropIfExists('funding_proposals');
     }
 };
