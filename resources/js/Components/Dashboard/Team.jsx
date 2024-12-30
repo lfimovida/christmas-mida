@@ -91,7 +91,7 @@ export default function TeamDashboard() {
                 <div className="flex flex-col gap-y-10 w-1/2">
                     <div className="flex justify-between items-center">
                         <span className="text-lf-blue font-black text-xl">
-                            Ranking da tua equipe
+                            Ranking das equipes
                         </span>
                         <DateRangePicker />
                     </div>

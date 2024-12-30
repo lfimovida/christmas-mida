@@ -222,4 +222,41 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
+    public function charges()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $resultados = [
+            'apolices_recibo_cobranca' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'apolices_anulacao' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'recibos_cobrados' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'recibos_anulados' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ]
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'charges',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
 }
