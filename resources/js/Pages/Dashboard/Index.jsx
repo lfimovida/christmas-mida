@@ -10,7 +10,6 @@ export default function Dashboard({ auth, role, reference, resultados }) {
 
     return (
         <DashboardLayout auth={auth} news={false}>
-            {role}
             {role === 'Consultant' && (
                 <ConsultantDashboard role={role} reference={reference} resultados={resultados} />
             )}
