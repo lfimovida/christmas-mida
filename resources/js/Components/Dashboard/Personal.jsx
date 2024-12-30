@@ -131,45 +131,39 @@ export default function PersonalDashboard() {
                     </div>
                     <div className="flex justify-between items-center pt-6">
                         <span className="text-lf-blue font-black text-xl">
-                            RGPDs
+                            Escrituras
                         </span>
                         <DateRangePicker />
                     </div>
-                    <div className="mt-5 grid grid-cols-3 gap-x-5">
+                    <div className="mt-5 grid grid-cols-2 gap-x-5">
                         <PolicyStatusCounter
-                            status="Preenchidos"
+                            status="Efetuadas"
                             numberOfPolicies={8}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
-                            status="Obsoletos"
+                            status="Agendadas"
                             numberOfPolicies={0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
-                        <PolicyStatusCounter
-                            status="Pendentes"
-                            numberOfPolicies={12}
-                            plusHyperLinkRoute={route("policies")}
-                            Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
-                        />
                     </div>
                     <div className="flex justify-between items-center pt-6">
                         <span className="text-lf-blue font-black text-xl">
-                            Escrituras
+                            Propostas
                         </span>
                         <DateRangePicker />
                     </div>
                     <div className="mt-5 grid grid-cols-3 gap-x-5 mb-8">
                         <PolicyStatusCounter
-                            status="Preenchidos"
+                            status="Escriturados"
                             numberOfPolicies={8}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
-                            status="Obsoletos"
+                            status="Descontinuados"
                             numberOfPolicies={0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
