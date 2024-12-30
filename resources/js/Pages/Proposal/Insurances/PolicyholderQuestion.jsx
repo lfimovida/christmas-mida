@@ -1,13 +1,12 @@
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 
-export default function PolicyholderQuestion({ auth }) {
-    const { data, setData, post, processing, errors } = useForm({
-        is_first_insured: "",
+export default function PolicyholderQuestion({ auth, stepData, previousRoute }) {
+    const { setData, post, processing, errors } = useForm({
+        is_first_insured: stepData?.is_first_insured || "",
     });
 
     const handleChange = (data) => {
@@ -40,7 +39,7 @@ export default function PolicyholderQuestion({ auth }) {
                     }
                 />
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

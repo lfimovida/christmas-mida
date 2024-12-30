@@ -15,8 +15,8 @@ class InsurancePlanSeeder extends Seeder
     public function run(): void
     {
         $options_list = collect([
-            'Seguro de Saúde e Hospitalização' => ['Simples', 'Completo', 'Total', 'Plano de Saúde Único'],
-            'Seguro de Acidentes Pessoais Global' => [
+            'health-hospitalization' => ['Simples', 'Completo', 'Total', 'Plano de Saúde Único'],
+            'personal-accidents' => [
                 'Opção S',
                 'Opção M',
                 'Opção L',
@@ -24,7 +24,7 @@ class InsurancePlanSeeder extends Seeder
             ]
         ]);
         foreach ($options_list as $key => $values) {
-            $insurance = InsuranceType::where('name', $key)->first();
+            $insurance = InsuranceType::where('slug', $key)->first();
             if ($insurance) {
                 $insurance_id = $insurance->id;
 

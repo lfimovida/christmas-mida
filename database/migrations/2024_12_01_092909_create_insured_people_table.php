@@ -1,7 +1,7 @@
 <?php
 
 use App\Models\Gender;
-use App\Models\Proposal;
+use App\Models\InsuranceProposal;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
@@ -21,7 +21,7 @@ return new class extends Migration
             $table->string("citizen_card_expiration")->unique();
             $table->string("birth_date");
             $table->string("citizenship");
-            $table->foreignIdFor(Gender::class)->constrained()->onDelete('set null');
+            $table->foreignIdFor(Gender::class)->constrained()->onDelete('cascade');
             $table->string("email");
             $table->string("phone_number");
             $table->string("address");
@@ -31,7 +31,7 @@ return new class extends Migration
             $table->string("weight");
             $table->string("height");
             $table->text("health_issues");
-            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(InsuranceProposal::class)->constrained()->onDelete('cascade');
             $table->timestamps();
         });
     }

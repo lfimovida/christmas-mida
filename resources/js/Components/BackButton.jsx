@@ -1,10 +1,10 @@
-import { Inertia } from '@inertiajs/inertia';
 import SecondaryButton from "./SecondaryButton";
+import { Link } from "@inertiajs/react";
 
-const handleBack = () => {
-    Inertia.post(route("proposal.go-back"));
-};
-
-export default function BackButton() {
-    return <SecondaryButton onClick={handleBack}>Anterior</SecondaryButton>;
+export default function BackButton({ previousRoute }) {
+    return (
+        <Link href={route(previousRoute)}>
+            <SecondaryButton>Anterior</SecondaryButton>
+        </Link>
+    );
 }

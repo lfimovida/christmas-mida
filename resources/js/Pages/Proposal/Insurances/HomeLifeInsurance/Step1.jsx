@@ -1,56 +1,56 @@
-import { useEffect } from "react";
-
+import { useState } from "react";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { Link, useForm } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
+import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import MonetaryInput from "@/Components/MonetaryInput";
 
 export default function HomeLifeInsuranceStep1Form({
     auth,
     payment_splittings,
     coverages,
     insurance_types,
+    stepData,
+    previousRoute,
 }) {
-    const { data, setData, post, processing, errors } = useForm({
-        type: "",
-        starting_date: "",
-        loan_deadline: "",
-        payment_splitting: "",
-        credit_amount: "",
-        creditor_bank: "",
-        credits_number: "",
-        policies_numbers: "",
-        iban: "",
-        selected_coverages: [],
-        notes: "",
+    const { setData, post, processing, errors } = useForm({
+        type: stepData?.type || stepData?.type || "",
+        loan_deadline: stepData?.loan_deadline || "",
+        payment_splitting: stepData?.payment_splitting || "",
+        credit_amount: stepData?.credit_amount || "",
+        creditor_bank: stepData?.creditor_bank || "",
+        credits_number: stepData?.credits_number || "",
+        policies_number: stepData?.policies_number || "",
+        iban: stepData?.iban || "",
+        selected_coverages: stepData?.selected_coverages || [],
+        notes: stepData?.notes || "",
     });
-
-    useEffect(() => {
-        // Filter mandatory options
-        const mandatoryOptions = coverages
-            .filter((item) => item.mandatory)
-            .map((item) => item.name);
-
-        // Append mandatory options to selected_coverages
-        setData("selected_coverages", mandatoryOptions);
-    }, []);
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.home-life-insurance-step-1-post"));
+        post(route("proposal.home-life-insurance-step-1-post"), {
+            onSuccess: () => {
+                console.log("Form submitted successfully!");
+                setShowSuccessPopup(true);
+            },
+        });
     };
+
+    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Vida Habitação"
         >
+            <SuccessPopup isOpen={showSuccessPopup} />
+
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <SingleSelectionInput
@@ -86,9 +86,8 @@ export default function HomeLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <TextInput
+                    <MonetaryInput
                         id="credit_amount"
-                        type="text"
                         name="credit_amount"
                         title="Valor do cŕedito em dívida"
                         onChange={(e) =>
@@ -128,15 +127,15 @@ export default function HomeLifeInsuranceStep1Form({
                     />
 
                     <TextAreaInput
-                        id="policies_numbers"
+                        id="policies_number"
                         type="text"
-                        name="policies_numbers"
+                        name="policies_number"
                         title="NÚMERO DA(S) APÓLICES"
                         onChange={(e) =>
-                            setData("policies_numbers", e.target.value)
+                            setData("policies_number", e.target.value)
                         }
                         errorMessage={
-                            errors.policies_numbers &&
+                            errors.policies_number &&
                             "Insira o número da(s) apólices"
                         }
                     />
@@ -164,7 +163,7 @@ export default function HomeLifeInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <BackButton />
+                <BackButton previousRoute={previousRoute} />
 
                 <PrimaryButton disabled={processing} className="mt-5 ml-2">
                     Seguinte

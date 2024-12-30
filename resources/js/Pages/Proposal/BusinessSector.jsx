@@ -4,21 +4,13 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TitleSection from "@/Components/TitleSection";
-import { StorageHandler } from "@/Utils/StorageHandler";
 
 export default function BusinessSector ({ auth, sectors }){
-    // Load saved form data from localStorage
-    const savedData = StorageHandler.getData();
 
     // Initialize useForm with saved data or default values
     const { data, setData, post, processing, errors } = useForm({
         business_sector: "",
     });
-
-    useEffect(() => {
-        StorageHandler.updateData(data);
-    }, [data]);
-
 
     const handleChange = (e) => {
         const newData =

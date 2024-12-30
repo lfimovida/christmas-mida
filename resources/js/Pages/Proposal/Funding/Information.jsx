@@ -1,10 +1,9 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import { Link } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 
-export default function FundingInformation({ auth }) {
+export default function FundingInformation({ auth, previousRoute }) {
     return (
         <FundingProposalsLayout auth={auth}>
             <div className="flex flex-col gap-5">
@@ -12,12 +11,12 @@ export default function FundingInformation({ auth }) {
                     DOCUMENTOS - FINANCIAMENTO
                 </span>
                 <span className="text-normal text-black">
-                    TODOS ESTES DOCUMENTOS DEVEM SER ASSINADOS E INSERIDOS POR
-                    ESTA VIA, ALGUMA DÚVIDA CONTACTE PELO GERAL@LFIMOVIDA.PT OU
-                    912653866
+                    Todos estes documentos devem ser assinados e inseridos por
+                    esta via, alguma dúvida contacte pelo email
+                    geral@lfimovida.pt ou 912653866
                 </span>
             </div>
-            <BackButton />
+            <BackButton previousRoute={previousRoute} />
 
             <Link href={route("proposal.first-holder")}>
                 <PrimaryButton className="mt-5 ml-2">Seguinte</PrimaryButton>

@@ -10,44 +10,29 @@ class Proposal extends Model
     use HasFactory;
     protected $guarded = [];
 
-
     public function businessSector()
     {
         return $this->belongsTo(BusinessSector::class);
     }
 
-    public function insurancePlan()
-    {
-        return $this->belongsTo(InsurancePlan::class);
+    public function status() {
+        return $this->belongsTo(ProposalStatus::class);
     }
 
-    public function insuranceType()
+    public function proposalStatusHistory()
     {
-        return $this->belongsTo(InsuranceType::class);
+        return $this->hasMany(ProposalStatusHistory::class);
     }
 
-    public function insuranceCoverages()
+    public function specific()
     {
-        return $this->belongsToMany(
-            InsuranceCoverage::class,
-            'proposal_insurance_coverage',
-            'proposal_id',          // Foreign key on the junction table
-            'insurance_coverage_id' // Related key on the junction table
-        );
-    }
+        $mapping = [
+            1 => InsuranceProposal::class,
+            2 => FundingProposal::class,
+        ];
 
-    public function proposalStatusNotes()
-    {
-        return $this->hasMany(ProposalStatusNote::class);
-    }
-
-    public function insuredPeople()
-    {
-        return $this->hasMany(InsuredPerson::class);
-    }
-
-    public function policyHolder()
-    {
-        return $this->hasOne(Policyholder::class);
+        return isset($mapping[$this->business_sector_id])
+        ? $this->hasOne($mapping[$this->business_sector_id])
+        : null;
     }
 }

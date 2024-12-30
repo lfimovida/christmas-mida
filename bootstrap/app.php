@@ -14,10 +14,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
+            // \App\Http\Middleware\EnsureProposalSessionExists::class,
         ]);
 
         $middleware->group('guest', [
             \App\Http\Middleware\RedirectIfAuthenticated::class,
+        ]);
+
+        $middleware->group('proposal', [
+            \App\Http\Middleware\EnsureProposalSessionExists::class,
+            \App\Http\Middleware\CleanProposalSteps::class,
         ]);
 
         //
