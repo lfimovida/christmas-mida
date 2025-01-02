@@ -9,8 +9,5 @@ export default defineConfig({
             refresh: true,
         }),
         react(),
-    ],
-    resolve: {
-        extensions: ['.js', '.jsx', '.ts', '.tsx']
-    }
+    ]
 });

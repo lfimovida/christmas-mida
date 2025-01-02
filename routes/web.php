@@ -16,7 +16,7 @@ Route::get('/', function () {
 });
 
 Route::get('/welcome', function () {
-    return Inertia::render('WelcomePage');
+    return Inertia::render('Welcome');
 })->name('welcome');
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');

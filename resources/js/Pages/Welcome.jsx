@@ -7,7 +7,6 @@ import { AiOutlineMenu } from "react-icons/ai";
 import { FaUser } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
 import Dropdown from "@/Components/Dropdown";
-import ReactPlayer from "react-player";
 import { BsFillHouseFill } from "react-icons/bs";
 import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
@@ -111,7 +110,10 @@ export default function WelcomePage() {
                             </div>
                         </div>
                         <div className="flex justify-center items-center">
-                            <ReactPlayer url="https://www.youtube.com/watch?v=mG00rvUZHz0" />
+                            <iframe
+                                width={560} height={315}
+                                src="https://www.youtube.com/embed/mG00rvUZHz0?si=3gjB_Nzg9_GUqQL2"
+                            ></iframe>
                         </div>
                     </div>
                 </section>
