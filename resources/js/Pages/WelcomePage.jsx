@@ -22,7 +22,7 @@ function HeaderText({ children }) {
     );
 }
 
-export default function Welcome({ auth, laravelVersion, phpVersion }) {
+export default function WelcomePage() {
     const [serviceToShow, setServiceToShow] = useState("");
 
     return (

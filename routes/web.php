@@ -12,8 +12,12 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return Auth::check() ? redirect('homepage') : Inertia::render('Welcome');
+    return Auth::check() ? redirect('homepage') : redirect('welcome');
 });
+
+Route::get('/welcome', function () {
+    return Inertia::render('WelcomePage');
+})->name('welcome');
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 

@@ -2,7 +2,6 @@ import Checkbox from "@/Components/Checkbox";
 import LoginLayout from "@/Layouts/LoginLayout";
 import LoginButton from "@/Components/Login/LoginButton";
 import LoginInput from "@/Components/Login/LoginInput";
-
 import { Head, Link, useForm } from "@inertiajs/react";
 
 export default function Login({ status, canResetPassword }) {
