@@ -13,7 +13,7 @@ use Inertia\Inertia;
 
 Route::get('/', function () {
     return Auth::check() ? redirect('homepage') : redirect('welcome');
-});
+})->name('home');
 
 Route::get('/welcome', function () {
     return Inertia::render('Welcome');
