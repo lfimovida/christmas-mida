@@ -10,7 +10,7 @@ export default function GuestLayout({ title, children }) {
         <div className="outline w-full min-h-screen bg-lf-gray">
             <header
                 style={{
-                    backgroundImage: "url(/img/login/background.png)",
+                    backgroundImage: "url(img/login/background.png)",
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
@@ -19,9 +19,9 @@ export default function GuestLayout({ title, children }) {
                 className="w-full pb-10 lg:pt-12 lg:px-12"
             >
                 <div className="flex justify-between items-center">
-                    <Link href={'/'}>
+                    <Link href={route('home')}>
                         <ApplicationLogo
-                            src="/img/logo.png"
+                            src="img/logo.png"
                             className="size-20"
                         />
                     </Link>
@@ -36,7 +36,7 @@ export default function GuestLayout({ title, children }) {
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
-                                    <Dropdown.Link href="">
+                                    <Dropdown.Link href={route('home')}>
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
@@ -50,7 +50,7 @@ export default function GuestLayout({ title, children }) {
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
-                                    <Dropdown.Link href="">
+                                    <Dropdown.Link href={route('home')}>
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
