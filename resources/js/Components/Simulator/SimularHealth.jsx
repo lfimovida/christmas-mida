@@ -227,7 +227,7 @@ export default function SimulatorHealth({}) {
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
-                                                                            !item.r ??
+                                                                            !item.r &&
                                                                             "pt-3"
                                                                         }`}
                                                                     >
@@ -260,7 +260,7 @@ export default function SimulatorHealth({}) {
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
-                                                                            !item.r ??
+                                                                            !item.r &&
                                                                             "pt-3"
                                                                         }`}
                                                                     >
@@ -332,7 +332,7 @@ export default function SimulatorHealth({}) {
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
-                                                                            !item.r ??
+                                                                            !item.r &&
                                                                             "pt-3"
                                                                         }`}
                                                                     >
@@ -365,7 +365,7 @@ export default function SimulatorHealth({}) {
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
-                                                                            !item.r ??
+                                                                            !item.r &&
                                                                             "pt-3"
                                                                         }`}
                                                                     >
@@ -441,7 +441,7 @@ export default function SimulatorHealth({}) {
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
-                                                                            !item.r ??
+                                                                            !item.r &&
                                                                             "pt-3"
                                                                         }`}
                                                                     >

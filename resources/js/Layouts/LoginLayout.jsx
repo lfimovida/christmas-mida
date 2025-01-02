@@ -15,7 +15,7 @@ export default function LoginLayout({ children }) {
             <div>
                 <Link href="/">
                     <ApplicationLogo
-                        src="/img/logo.png"
+                        src="img/logo.png"
                         className="w-32 h-32 text-gray-500"
                     />
                 </Link>
