@@ -19,7 +19,7 @@ export default function AuthenticatedLayout({ user, children }) {
                 <div className="flex justify-between items-center">
                     <Link href={route('homepage')}>
                         <ApplicationLogo
-                            src="/img/logo.png"
+                            src="img/logo.png"
                             className="size-20"
                         />
                     </Link>
@@ -54,7 +54,7 @@ export default function AuthenticatedLayout({ user, children }) {
             </header>
 
             <main>{children}</main>
-            
+
             <br /><br />
         </div>
     );

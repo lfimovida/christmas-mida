@@ -19,7 +19,7 @@ export default function GuestLayout({ title, children }) {
                 className="w-full pb-10 lg:pt-12 lg:px-12"
             >
                 <div className="flex justify-between items-center">
-                    <Link href={route('home')}>
+                    <Link href={route("home")}>
                         <ApplicationLogo
                             src="img/logo.png"
                             className="size-20"
@@ -36,7 +36,7 @@ export default function GuestLayout({ title, children }) {
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
-                                    <Dropdown.Link href={route('home')}>
+                                    <Dropdown.Link href={route("home")}>
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
@@ -50,7 +50,7 @@ export default function GuestLayout({ title, children }) {
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
-                                    <Dropdown.Link href={route('home')}>
+                                    <Dropdown.Link href="">
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
