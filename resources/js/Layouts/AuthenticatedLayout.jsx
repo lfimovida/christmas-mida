@@ -9,7 +9,7 @@ export default function AuthenticatedLayout({ user, children }) {
         <div className="outline w-full min-h-screen bg-lf-gray">
             <header
                 style={{
-                    backgroundImage: "url(/img/login/background.png)",
+                    backgroundImage: "url(img/login/background.png)",
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
