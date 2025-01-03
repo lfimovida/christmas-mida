@@ -12,22 +12,22 @@ export default function CoordinatorNationalDashboard({
             <div className="flex justify-end">
                 <NavButton
                     label="C's"
-                    path="/dashboard/cs"
+                    route="dashboard.cs"
                     active={reference === "cs"}
                 />
                 <NavButton
                     label="DE's"
-                    path="/dashboard/des"
+                    route="dashboard.des"
                     active={reference === "des"}
                 />
                 <NavButton
                     label="DDJ's"
-                    path="/dashboard/ddjs"
+                    route="dashboard.ddjs"
                     active={reference === "ddjs"}
                 />
                 <NavButton
                     label="Todos"
-                    path="/dashboard"
+                    route="dashboard"
                     active={reference === "people"}
                 />
             </div>

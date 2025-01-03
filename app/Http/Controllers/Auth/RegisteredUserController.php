@@ -53,9 +53,5 @@ class RegisteredUserController extends Controller
         $user->assignRole($request->role);
 
         event(new Registered($user));
-
-        Auth::login($user);
-
-        return redirect(route('homepage', absolute: false));
     }
 }

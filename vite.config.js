@@ -9,5 +9,6 @@ export default defineConfig({
             refresh: true,
         }),
         react(),
-    ]
+    ],
+    // base: '/app/public/build/', // Set the base path for deployment
 });
