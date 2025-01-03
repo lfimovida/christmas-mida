@@ -10,7 +10,7 @@ export default function PolicyStatusCounter({
     return (
         <div className="flex flex-col gap-1">
             <div className="flex justify-between items-center">
-                <span className="text-sm">{status}</span>
+                <span className="text-xs">{status}</span>
                 {Icon}
             </div>
             <div className="size-0.5 w-full bg-lf-blue"></div>
@@ -23,7 +23,7 @@ export default function PolicyStatusCounter({
                     <div
                         className="flex items-center gap-0.5"
                     >
-                        <span className="text-xs ">{`Mais >>`}</span>
+                        <span className="p-1" style={{ fontSize: 10 }}>{`Mais >>`}</span>
                         <IoDocumentTextSharp
                             color="#00A4DF"
                             className="size-5"

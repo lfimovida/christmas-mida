@@ -4,10 +4,15 @@ import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChar
 import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
+import PolicyStatusCounter from "./PolicyStatusCounter";
+import { IoIosCheckmarkCircle } from "react-icons/io";
+import { MdCancel } from "react-icons/md";
+import { TbClockHour9Filled } from "react-icons/tb";
+import CardObjective from "./CardObjective";
 
 export default function PersonalDashboard() {
-    const currentValueAPI = 20000;
-    const maxValueAPI = 20000;
+    const currentValueAPI = 16671;
+    const maxValueAPI = 34000;
     const percentageAPI = (currentValueAPI / maxValueAPI) * 100;
 
     const currentValueFunding = 160671;
@@ -15,7 +20,7 @@ export default function PersonalDashboard() {
     const percentageFunding = (currentValueFunding / maxValueFunding) * 100;
 
     return (
-        <div className="py-12 px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center">
                 <span className="text-center text-xs">
                     Quanto falta para o desbloqueio da tua carteira?
@@ -65,18 +70,52 @@ export default function PersonalDashboard() {
                     </div>
                 </div>
             </div>
-
-            <div className="mt-10 flex gap-x-20">
-                <div className="flex flex-col w-3/5">
-                    <div className="flex justify-between items-center">
+            <div className="mt-10 flex">
+                <div className="flex pr-4 flex-col w-3/5 text-center">
+                    <div>
+                        <span className="p-2 pl-6 pr-6 rounded-tl-2xl rounded-tr-2xl bg-lf-light-blue text-lf-blue font-bold">SEGUROS</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-6">
                         <span className="text-lf-blue font-black text-xl">
                             Apólices
                         </span>
                         <DateRangePicker />
                     </div>
-                    <div className="mt-5">
-                        <PoliciesStatusCounter />
+                    <div className="mt-5 grid grid-cols-2 gap-x-5">
+                        <PolicyStatusCounter
+                            status="Aprovadas"
+                            numberOfPolicies={8}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Canceladas"
+                            numberOfPolicies={0}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
                     </div>
+                    <div className="flex justify-between items-center pt-6">
+                        <span className="text-lf-blue font-black text-xl">
+                            Propostas
+                        </span>
+                        <DateRangePicker />
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-x-5 mb-8">
+                        <PolicyStatusCounter
+                            status="Negadas"
+                            numberOfPolicies={0}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Pendentes"
+                            numberOfPolicies={12}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
+                        />
+                    </div>
+                    <TopWorkers type="Seguros" />
 
                     <div className="mt-10">
                         <ProductionChart />
@@ -86,11 +125,103 @@ export default function PersonalDashboard() {
                         <MonthlyProductionChart />
                     </div>
                 </div>
-
-                <div className="flex flex-col gap-y-10 w-2/5">
-                    <TopWorkers type="Seguros" />
+                <div className="flex pl-4 flex-col w-3/5 text-center">
+                    <div>
+                        <span className="p-2 pl-6 pr-6 rounded-tl-2xl rounded-tr-2xl bg-lf-light-blue text-lf-blue font-bold">FINANCIAMENTOS</span>
+                    </div>
+                    <div className="flex justify-between items-center pt-6">
+                        <span className="text-lf-blue font-black text-xl">
+                            Escrituras
+                        </span>
+                        <DateRangePicker />
+                    </div>
+                    <div className="mt-5 grid grid-cols-2 gap-x-5">
+                        <PolicyStatusCounter
+                            status="Efetuadas"
+                            numberOfPolicies={8}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Agendadas"
+                            numberOfPolicies={0}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                    </div>
+                    <div className="flex justify-between items-center pt-6">
+                        <span className="text-lf-blue font-black text-xl">
+                            Propostas
+                        </span>
+                        <DateRangePicker />
+                    </div>
+                    <div className="mt-5 grid grid-cols-3 gap-x-5 mb-8">
+                        <PolicyStatusCounter
+                            status="Escriturados"
+                            numberOfPolicies={8}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Descontinuados"
+                            numberOfPolicies={0}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Pendentes"
+                            numberOfPolicies={12}
+                            plusHyperLinkRoute={route("policies")}
+                            Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
+                        />
+                    </div>
                     <TopWorkers type="Financiamentos" />
-                    <NavigatePerObjective />
+
+                    <div className="mt-10">
+                        <ProductionChart />
+                    </div>
+
+                    <div className="mt-10">
+                        <MonthlyProductionChart />
+                    </div>
+                </div>
+            </div>
+            <div className="w-full pt-12 h-full flex flex-col items-center">
+                <span className="text-lf-blue pb-4 font-black text-xl">
+                    Navegar por objectivo
+                </span>
+                <div className="relative flex items-center bg-lf-light-blue rounded-3xl w-full h-36 pl-5 space-x-4">
+                    {/* Mais Button */}
+                    <span className="text-sm text-lf-blue">{`<< Mais`}</span>
+
+                    {/* Cards Container */}
+                    <div className="flex space-x-2">
+                        <CardObjective
+                            title="Apoio ao Cliente"
+                            route={route("homepage")}
+                        />
+                        <CardObjective
+                            title="Propostas"
+                            route={route("homepage")}
+                        />
+                        <CardObjective
+                            title="Simular"
+                            route={route("homepage")}
+                        />
+                        <CardObjective
+                            title="Criar User"
+                            route={route("homepage")}
+                        />
+                        <CardObjective
+                            title="Cancelados"
+                            route={route("homepage")}
+                        />
+                        <CardObjective
+                            title="Pagamento em Atraso"
+                            route={route("homepage")}
+                        />
+                        <CardObjective title="Submeter" route={route("homepage")} />
+                    </div>
                 </div>
             </div>
         </div>

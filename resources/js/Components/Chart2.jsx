@@ -6,7 +6,8 @@ import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 // Configuração Chart.js
 ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 
-const Chart2 = ({ title, labels, data, labelColors, type = 'bar' }) => {
+const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, type = 'bar' }) => {
+
     return (
         <div style={{ width: "47%" }}>
             <div className="flex justify-between items-center mb-4">

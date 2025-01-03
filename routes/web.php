@@ -38,6 +38,14 @@ Route::middleware('auth')->group(function () {
         Route::get('/analyse', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
         Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
         Route::get('/contracts', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
+        Route::get('/team', [DashboardController::class, 'team'])->name('dashboard.team');
+        Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
+        Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
+        Route::get('/cs', [DashboardController::class, 'cs'])->name('dashboard.cs');
+        Route::get('/payments', [DashboardController::class, 'payments'])->name('dashboard.payments');
+        Route::get('/expenses', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
+        Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
+        Route::get('/charges', [DashboardController::class, 'charges'])->name('dashboard.charges');
     });
 
     Route::get('/apolices', PolicyController::class)->name('policies');

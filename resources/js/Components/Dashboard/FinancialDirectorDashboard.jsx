@@ -1,0 +1,34 @@
+import NavButton from "@/Components/Dashboard/NavButton";
+import { useForm } from "@inertiajs/react";
+import { use, useEffect } from "react";
+import PaymentsDashboard from "@/Components/Dashboard/Payments";
+import ExpensesDashboard from "@/Components/Dashboard/ExpensesDashboard";
+import TotalDashboard from "@/Components/Dashboard/TotalDashboard";
+import ContractsDirectorFinancal from "@/Components/Dashboard/ContractsDirectorFinancal";
+
+export default function FinancialDirectorDashboard({ role, reference, resultados }) {
+
+    const { get } = useForm();
+
+    useEffect(() => {
+        if (reference === 'people') {
+            return get('/dashboard/payments');
+        }
+    }, [reference])
+
+    return (
+        <>
+            <div className="flex justify-end">
+                <NavButton label="Contratos" path="/dashboard/contracts" active={reference === 'contracts'} />
+                <NavButton label="Total" path="/dashboard/total" active={reference === 'total'} />
+                <NavButton label="Despesas" path="/dashboard/expenses" active={reference === 'expenses'} />
+                <NavButton label="Pagamentos" path="/dashboard/payments" active={reference === 'payments'} />
+            </div>
+
+            {reference === "payments" && <PaymentsDashboard resultados={resultados} />}
+            {reference === "expenses" && <ExpensesDashboard resultados={resultados} />}
+            {reference === "total" && <TotalDashboard resultados={resultados} />}
+            {reference === "contracts" && <ContractsDirectorFinancal resultados={resultados} />}
+        </>
+    );
+}

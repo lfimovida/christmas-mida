@@ -120,4 +120,143 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
+
+    public function team()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'team'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function ddjs()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'ddjs'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function des()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'des'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function cs()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'cs'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function payments()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'payments'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function expenses()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+        $resultados = [
+            'dash' => [
+                'cancelados' => [20, 22, 21, 21, 22, 23, 24, 22, 10, 8, 8, 5],
+                'recuperados' => [21, 23, 20, 19, 20, 21, 25, 22, 12, 10, 7, 8],
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ]
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'expenses',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function total()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'total'
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+    public function charges()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user_role = str_replace(' ', '', $user_role);
+
+        $resultados = [
+            'apolices_recibo_cobranca' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'apolices_anulacao' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'recibos_cobrados' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ],
+            'recibos_anulados' => [
+                ['label' => 'Apólices', 'value' => '12'],
+                ['label' => 'Recibos', 'value' => '03'],
+                ['label' => 'Valores', 'value' => '1202€']
+            ]
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'charges',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
 }
