@@ -1,7 +1,7 @@
 import { forwardRef, useRef } from "react";
 
 export default forwardRef(function CheckboxInput(
-    { className = "", name, ...props },
+    { className = "", labelTextColor = "", name, ...props },
     ref
 ) {
     const input = ref ? ref : useRef();
@@ -10,11 +10,14 @@ export default forwardRef(function CheckboxInput(
         <div className="inline-flex items-center gap-2">
             <input
                 {...props}
-                className="rounded-sm border-none bg-lf-light-gray size-6"
                 type="checkbox"
+                className={
+                    "rounded border-gray-300 text-lf-blue shadow-sm focus:ring-lf-blue cursor-pointer bg-gray-100 p-3 checked:bg-lf-blue " +
+                    className
+                }
                 ref={input}
             />
-            <span className="text-normal text-black ">{name}</span>
+            <span className={labelTextColor + " text-normal text-black "}>{name}</span>
         </div>
     );
 });

@@ -15,8 +15,7 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import TextInput2 from "./TextInput2";
 
-export default function SimulatorVH({ }) {
-
+export default function SimulatorVH({}) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [campanha, setCampanha] = useState();
@@ -86,35 +85,39 @@ export default function SimulatorVH({ }) {
                         <div className="w-1/2 p-4">
                             <p className="text-center">
                                 <span
-                                    className={`cursor-pointer font-bold ml-4 ${numPessoas == 2
+                                    className={`cursor-pointer font-bold ml-4 ${
+                                        numPessoas == 2
                                             ? "bg-lf-blue text-white"
                                             : "bg-gray-100 text-gray-400"
-                                        }  ml-4 p-3 pl-8 pr-8 rounded-3xl`}
+                                    }  ml-4 p-3 pl-8 pr-8 rounded-3xl`}
                                 >
                                     2 PESSOA SEGURA
                                 </span>
                             </p>
                             <div
-                                className={`${numPessoas == 2
+                                className={`${
+                                    numPessoas == 2
                                         ? "bg-lf-blue  text-white"
                                         : "bg-gray-100 text-gray-400"
-                                    } p-4 mt-8 rounded-3xl`}
+                                } p-4 mt-8 rounded-3xl`}
                             >
                                 <TextInput
-                                    className={`bg-white text-lf-blue p-4 font-semibold uppercase placeholder:font-light ${numPessoas == 2
+                                    className={`bg-white text-lf-blue p-4 font-semibold uppercase placeholder:font-light ${
+                                        numPessoas == 2
                                             ? "placeholder:text-lf-blue"
                                             : "placeholder:font-light placeholder:text-gray-300"
-                                        }`}
+                                    }`}
                                     placeholder={
                                         "Data de nascimento da 2º Pessoa Segura"
                                     }
                                     disabled={numPessoas == 2 ? false : true}
                                 ></TextInput>
                                 <TextInput
-                                    className={`bg-white text-lf-blue p-4 mt-4 font-semibold uppercase placeholder:font-light ${numPessoas == 2
+                                    className={`bg-white text-lf-blue p-4 mt-4 font-semibold uppercase placeholder:font-light ${
+                                        numPessoas == 2
                                             ? "placeholder:text-lf-blue"
                                             : "placeholder:font-light placeholder:text-gray-300"
-                                        }`}
+                                    }`}
                                     placeholder={"Nome da 2º Pessoa Segura"}
                                     disabled={numPessoas == 2 ? false : true}
                                 ></TextInput>
@@ -135,10 +138,11 @@ export default function SimulatorVH({ }) {
                                         return (
                                             <ButtonStyle1
                                                 key={label}
-                                                styleDefault={`bg-gray-200 ${isActive
+                                                styleDefault={`bg-gray-200 ${
+                                                    isActive
                                                         ? "bg-blue-500 text-white"
                                                         : "text-gray-700 text-lf-blue"
-                                                    }`}
+                                                }`}
                                                 click={() =>
                                                     setCapitalAtualizado(
                                                         label === "SIM"

@@ -88,7 +88,7 @@ class FundingProposalEmissionController extends Controller
     public function firstHolder(): Response
     {
         $proposal = session()->get('proposal');
-        $proposal['previous_route'] = 'proposal.business-sector';
+        $proposal['previous_route'] = 'proposal.funding-information';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
