@@ -1,12 +1,16 @@
 import { DashboardIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
-export default function DashboardCard({title,  ...props}) {
+export default function DashboardCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={DashboardIcon}
-            title={title ? title : "Dashboard"}
-            onClick={route("dashboard")}
+            title={props.title ? props.title : "Dashboard"}
+            onClick={
+                props.specificRoute
+                    ? route(props.specificRoute)
+                    : route("dashboard")
+            }
             {...props}
         />
     );

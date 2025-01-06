@@ -13,6 +13,13 @@ class DashboardController extends Controller
         $user_role = Auth::user()->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+        $roles_reference_map = config('lf.role_reference');
+
+        $role_reference = $roles_reference_map[$user_role];
+        if ($role_reference != 'people') {
+            $target_route = "dashboard." . $role_reference;
+            return redirect()->intended(route($target_route));
+        }
 
         $props = [
             'role' => $user_role,
@@ -117,6 +124,7 @@ class DashboardController extends Controller
             'reference' => 'contracts',
             'resultados' => $resultados
         ];
+
 
         return Inertia::render('Dashboard/Index', $props);
     }

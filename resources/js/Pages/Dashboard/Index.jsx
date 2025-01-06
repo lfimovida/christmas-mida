@@ -5,12 +5,12 @@ import CoordinatorDashboard from "@/Components/Dashboard/CoordinatorDashboard";
 import AdministrativeCoordinatorDashboard from "@/Components/Dashboard/AdministrativeCoordinator";
 import FinancialDirectorDashboard from "@/Components/Dashboard/FinancialDirectorDashboard";
 import JuniorDistrictDirectorDashboard from "@/Components/Dashboard/JuniorDistrictDirectorDashboard";
-import CoordinatorNationalDashboard from "@/Components/Dashboard/CoordinatorNationalDashboard";
+import NationalCoordinatorDashboard from "@/Components/Dashboard/NationalCoordinatorDashboard";
 import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 
 export default function Dashboard({ auth, role, reference, resultados }) {
     return (
-        <DashboardLayout auth={auth} news={false}>
+        <DashboardLayout auth={auth} news={true}>
             {role === "Consultant" && (
                 <ConsultantDashboard
                     role={role}
@@ -43,7 +43,7 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                 />
             )}
             {role === "NationalCoordinator" && (
-                <CoordinatorNationalDashboard
+                <NationalCoordinatorDashboard
                     role={role}
                     reference={reference}
                     resultados={resultados}

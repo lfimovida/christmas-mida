@@ -39,10 +39,13 @@ export default function FinancialDirectorResponsibilities() {
                 <DashboardCard
                     title={getExpensesDashboardTitle()}
                     invertColors
+                    specificRoute="dashboard.expenses"
                 />
                 <DashboardCard
                     title={getPaymentsDashboardTitle()}
                     invertColors
+                    specificRoute="dashboard.payments"
+
                 />
                 <PaymentsCard
                     title={getConsultantPaymentsTitle()}

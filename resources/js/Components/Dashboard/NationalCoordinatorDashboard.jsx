@@ -1,8 +1,7 @@
 import NavButton from "@/Components/Dashboard/NavButton";
-import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
 
-export default function CoordinatorNationalDashboard({
+export default function NationalCoordinatorDashboard({
     role,
     reference,
     resultados,
@@ -12,27 +11,26 @@ export default function CoordinatorNationalDashboard({
             <div className="flex justify-end">
                 <NavButton
                     label="C's"
-                    route="dashboard.cs"
+                    path="dashboard.cs"
                     active={reference === "cs"}
                 />
                 <NavButton
                     label="DE's"
-                    route="dashboard.des"
+                    path="dashboard.des"
                     active={reference === "des"}
                 />
                 <NavButton
                     label="DDJ's"
-                    route="dashboard.ddjs"
+                    path="dashboard.ddjs"
                     active={reference === "ddjs"}
                 />
                 <NavButton
                     label="Todos"
-                    route="dashboard"
+                    path="dashboard"
                     active={reference === "people"}
                 />
             </div>
 
-            {/* {reference === "team" && <TeamDashboard />} */}
             <TeamDashboard />
         </>
     );

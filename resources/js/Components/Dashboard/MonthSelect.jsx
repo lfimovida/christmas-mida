@@ -25,10 +25,25 @@ const MonthSelect = ({ onRangeSelect }) => {
 
     const [show, setShow] = useState(false);
 
+    const ref = useRef(null);
+
     // Handle closing the calendar when clicking outside
     useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (ref.current && !ref.current.contains(event.target)) {
+                setShow(false); // Close calendar
+            }
+        };
 
-    }, []);
+        // Bind the event listener
+        document.addEventListener("mousedown", handleClickOutside);
+
+        return () => {
+            // Unbind the event listener on cleanup
+            document.removeEventListener("mousedown", handleClickOutside);
+        };
+    }, [ref]);
+
 
     // Handle date range change
     const handleSelect = (m) => {
