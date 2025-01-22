@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\BusinessSector;
+use App\Models\ProposalStatus;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -10,15 +11,15 @@ use Inertia\Response;
 
 class ProposalsController extends Controller
 {
-    public function ReviewProposal(): Response
+    public function reviewProposals(): Response
     {
-        return Inertia::render('Proposal/ReviewProposal', ['sectors' => BusinessSector::all()]);
+        return Inertia::render('Proposal/ReviewProposals', ['sectors' => BusinessSector::all()]);
     }
 
-    public function DetailProposal(Request $request): Response
+    public function reviewProposal($id): Response
     {
-        $proposal_id = $request->get('id');
-        return Inertia::render('Proposal/DetailProposal', ['proposal_id' => $proposal_id]);
+        $statuses = ProposalStatus::insuranceStatuses();
+        return Inertia::render('Proposal/ReviewProposal', ['proposal_id' => $id, 'statuses' => $statuses]);
     }
 
 

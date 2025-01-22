@@ -1,6 +1,6 @@
 import TextAreaInput from "../TextAreaInput";
 
-export default function NotesInput({ onChange, hasError, optional = true }) {
+export default function NotesInput({ onChange, hasError, placeholder, optional = true }) {
     return (
         <TextAreaInput
             id="notes"
@@ -8,7 +8,7 @@ export default function NotesInput({ onChange, hasError, optional = true }) {
             name="notes"
             title="NOTAS"
             optional={optional}
-            placeholder="Ex: desconto aplicado, melhor hora para entrar em contacto com o cliente, uso e porte de arma, etc"
+            placeholder={placeholder ?? "Ex: desconto aplicado, melhor hora para entrar em contacto com o cliente, uso e porte de arma, etc"}
             onChange={(e) => onChange(e.target.value)}
             errorMessage={hasError && "Insira as notas em falta"}
         />

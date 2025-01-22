@@ -1,9 +1,13 @@
-export default function CheckBox({ label, checked = false, styled = "default" }) {
+export default function CheckBox({
+    label,
+    checked = false,
+    styled = "default",
+}) {
     const style = {
         default: {
             color: "text-white",
             bgColor: "bg-lf-light-blue",
-            bgChecked: "bg-lf-orange",
+            bgChecked: "checked:bg-lf-orange hover:bg-lf-orange text-lf-orange",
         },
         gray: {
             color: "text-black",
@@ -16,17 +20,18 @@ export default function CheckBox({ label, checked = false, styled = "default" })
     const styleSelected = style[styled] || style.default;
 
     return (
-        <label className="flex items-center space-x-2">
-            {/* Checkbox */}
-            <div
-                className={`w-6 h-6 rounded-lg flex items-center justify-center ${checked ? styleSelected.bgChecked : styleSelected.bgColor
-                    }`}
-            >
-                {checked && <span className="text-white font-bold text-sm">X</span>}
-            </div>
+        <div className="flex items-center space-x-2">
+            <input
+                type="checkbox"
+                className={`border-none rounded w-6 h-6 ${
+                    checked ? styleSelected.bgChecked : styleSelected.bgColor
+                }`}
+                checked={checked}
+                disabled
+            />
 
             {/* Texto */}
             <span className={styleSelected.color}>{label}</span>
-        </label>
+        </div>
     );
 }

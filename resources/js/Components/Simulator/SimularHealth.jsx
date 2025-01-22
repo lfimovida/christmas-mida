@@ -223,7 +223,7 @@ export default function SimulatorHealth({}) {
                                                     {single.ambulatorio.map(
                                                         (item) => {
                                                             return (
-                                                                <div class="p-2 pl-8 pr-0 relative">
+                                                                <div className="p-2 pl-8 pr-0 relative">
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
@@ -256,7 +256,7 @@ export default function SimulatorHealth({}) {
                                                     {single.ambulatorio2.map(
                                                         (item) => {
                                                             return (
-                                                                <div class="p-2 pl-8 pr-0 relative">
+                                                                <div className="p-2 pl-8 pr-0 relative">
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
@@ -328,7 +328,7 @@ export default function SimulatorHealth({}) {
                                                     {single.ambulatorio.map(
                                                         (item) => {
                                                             return (
-                                                                <div class="p-2 pl-8 pr-0 relative">
+                                                                <div className="p-2 pl-8 pr-0 relative">
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
@@ -361,7 +361,7 @@ export default function SimulatorHealth({}) {
                                                     {single.ambulatorio2.map(
                                                         (item) => {
                                                             return (
-                                                                <div class="p-2 pl-8 pr-0 relative">
+                                                                <div className="p-2 pl-8 pr-0 relative">
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${
@@ -437,7 +437,7 @@ export default function SimulatorHealth({}) {
                                                     {single.ambulatorio2.map(
                                                         (item) => {
                                                             return (
-                                                                <div class="p-2 pl-8 pr-0 relative">
+                                                                <div className="p-2 pl-8 pr-0 relative">
                                                                     <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
                                                                     <p
                                                                         className={`font-light pt-1 ${

@@ -8,8 +8,10 @@ import NumberInput from "@/Components/NumberInput";
 import DocumentsUploaderInput from "@/Components/DocumentsUploaderInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import PersonSelectorInput from "@/Components/PersonSelectorInput";
+import CheckboxInput from "@/Components/CheckboxInput";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
 
-const ChooseRoleContainer = ({ roles, data, handleRoleChoice }) => {
+const ChooseRoleContainer = ({ roles, handleRoleChoice, errors }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex justify-center">
@@ -21,39 +23,26 @@ const ChooseRoleContainer = ({ roles, data, handleRoleChoice }) => {
                 </div>
             </div>
 
-            <span className="text-lf-blue font-bold uppercase text-sm">
-                Cargo a desempenhar
-            </span>
-
-            <div>
-                {roles.map((item, i) => (
-                    <div key={i}>
-                        <div className="inline-flex items-center gap-2">
-                            <input
-                                className="rounded-sm border-none  bg-lf-light-gray size-6"
-                                type="checkbox"
-                                checked={data.role == item.name}
-                                value={item.name}
-                                onChange={handleRoleChoice}
-                            />
-                            <span className="text-sm text-black">
-                                {item.display_name}
-                            </span>
-                        </div>
-                    </div>
-                ))}
-            </div>
+            <SingleSelectionInput
+                title="Cargo a desempenhar"
+                options={roles}
+                onChange={(data) => handleRoleChoice(data)}
+                eloquent
+                errorMessage={errors.role && "Escolha um dos cargos"}
+            />
         </div>
     );
 };
 
 const ChooseCommissionType = ({
     commissionTypes,
-    data,
     handleCommissionTypeChange,
+    selectedRoleIsConsultant,
+    errors,
 }) => {
+    console.log(selectedRoleIsConsultant());
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <div className={`bg-white rounded-2xl p-10 flex flex-col gap-y-5 ${!selectedRoleIsConsultant() && 'opacity-50'}`}>
             <div className="flex flex-col">
                 <span className="text-lf-blue font-bold uppercase text-sm">
                     Tipo de comissão
@@ -63,25 +52,13 @@ const ChooseCommissionType = ({
                 </span>
             </div>
 
-            <div>
-                {commissionTypes.map((item, i) => (
-                    <div key={i}>
-                        <div className="inline-flex items-center gap-2">
-                            <input
-                                className="rounded-sm border-none  bg-lf-light-gray size-6"
-                                type="checkbox"
-                                checked={data.commission_type == item.id}
-                                value={item.id}
-                                onChange={handleCommissionTypeChange}
-                                disabled={data.role != "Consultant"}
-                            />
-                            <span className="text-sm text-black">
-                                {item.name}
-                            </span>
-                        </div>
-                    </div>
-                ))}
-            </div>
+            <SingleSelectionInput
+                title="Tipo de comissão"
+                options={commissionTypes}
+                onChange={(data) => handleCommissionTypeChange(data)}
+                errorMessage={errors.commission_type && "Escolha um dos tipos de comissões"}
+                eloquent
+            />
         </div>
     );
 };
@@ -112,23 +89,36 @@ export default function Create({
         post(route("staff.store"));
     };
 
-    const handleRoleChoice = (e) => {
-        const newData = e.target.value != data.role ? e.target.value : "";
+    const handleRoleChoice = (newRole) => {
+        const newData = newRole != data.role ? newRole : "";
 
-        if (newData != "Consultant") {
-            setData((prevData) => ({
-                ...prevData,
-                role: newData,
-                commission_type: "",
-            }));
-        } else setData("role", newData);
+        if (newData != undefined && newData != "") {
+            const role = roles.find((item) => item.id == newRole);
+            if (role.name !== "Consultant") {
+                setData((prevData) => ({
+                    ...prevData,
+                    role: newData,
+                    commission_type: "",
+                }));
+                return;
+            }
+        }
+        setData("role", newData);
     };
 
-    const handleCommissionTypeChange = (e) => {
+    const handleCommissionTypeChange = (comissionType) => {
         const newData =
-            e.target.value != data.commission_type ? e.target.value : "";
+        comissionType != data.commission_type ? comissionType : "";
         setData("commission_type", newData);
     };
+
+    const selectedRoleIsConsultant = () => {
+        if (data.role === undefined || data.role === '')
+            return false;
+
+        const role = roles.find((item) => item.id == data.role);
+        return role.name == "Consultant";
+    }
 
     return (
         <GenericResponsibilityLayout
@@ -144,6 +134,7 @@ export default function Create({
                                 data={data}
                                 roles={roles}
                                 handleRoleChoice={handleRoleChoice}
+                                errors={errors}
                             />
                             <ChooseCommissionType
                                 data={data}
@@ -151,6 +142,8 @@ export default function Create({
                                 handleCommissionTypeChange={
                                     handleCommissionTypeChange
                                 }
+                                selectedRoleIsConsultant={selectedRoleIsConsultant}
+                                errors={errors}
                             />
                         </div>
 
@@ -188,7 +181,6 @@ export default function Create({
                                         setData("email", e.target.value)
                                     }
                                     errorMessage={errors.email}
-
                                 />
 
                                 <PhoneNumberInput

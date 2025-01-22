@@ -71,7 +71,7 @@ export default function CalendarDisplay({ auth }) {
                         <HourCard hour="10h20" />
                     </div>
 
-                    <div class="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>
+                    <div className="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>
 
                     <div className="mt-5 inline-flex gap-x-1 items-center">
                         <IoWarningOutline className="text-lf-orange" />
@@ -93,7 +93,7 @@ export default function CalendarDisplay({ auth }) {
                         <HourCard hour="15h20" />
                     </div>
 
-                    <div class="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>
+                    <div className="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>
 
                     <div className="mt-5 inline-flex gap-x-1 items-center">
                         <FaRegEye className="text-lf-blue" />

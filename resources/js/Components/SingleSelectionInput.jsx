@@ -62,7 +62,7 @@ export default function SingleSelectionInput({
                                 checked={selectedOption == item.id}
                                 value={item.id}
                                 onChange={handleOptionChange}
-                                name={item.name}
+                                name={item.display_name ?? item.name}
                             />
                         </div>
                     ))}

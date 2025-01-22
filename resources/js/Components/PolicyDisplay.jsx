@@ -1,4 +1,4 @@
-import { HiFolder } from "react-icons/hi2";
+import EntityDisplay from "./EntityDisplay";
 
 export default function PolicyDisplay({ id, status }) {
     const colorStatus = () => {
@@ -10,15 +10,6 @@ export default function PolicyDisplay({ id, status }) {
     };
 
     return (
-        <div className="relative flex flex-col items-center">
-            <HiFolder color="#00A4DF" size="80" />
-            <span
-                className={
-                    "absolute top-1 right-10 w-4 h-4 rounded-full border-2 border-white " +
-                    colorStatus()
-                }
-            ></span>
-            <span className="mt-1 text-xs">{"Nº" + id}</span>
-        </div>
+        <EntityDisplay id={id} statusColor={colorStatus()} />
     );
 }

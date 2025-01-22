@@ -42,16 +42,6 @@ class User extends Authenticatable
         ];
     }
 
-    public function commissionType()
-    {
-        return $this->hasOne(CommissionType::class);
-    }
-
-    public function supervisor()
-    {
-        return $this->belongsTo(User::class, 'supervisor_id');
-    }
-
     public function entryResponsible()
     {
         return $this->belongsTo(User::class, 'entry_responsible_id');
@@ -60,5 +50,21 @@ class User extends Authenticatable
     public function responsibleEntries()
     {
         return $this->hasMany(User::class, 'entry_responsible_id');
+    }
+
+
+    public function supervisor()
+    {
+        return $this->belongsTo(User::class, 'supervisor_id');
+    }
+
+    public function supervisionHistory()
+    {
+        return $this->hasMany(Supervision::class, 'user_id');
+    }
+
+    public function subordinates()
+    {
+        return $this->hasMany(User::class, 'supervisor_id');
     }
 }

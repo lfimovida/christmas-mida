@@ -1,68 +1,129 @@
-import React, { useEffect } from "react";
+import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, useForm } from "@inertiajs/react";
-import TitleSection from "@/Components/TitleSection";
-import SearchInput from "@/Components/SearchInput";
-import { IoMdFolder } from "react-icons/io";
+import { Head } from "@inertiajs/react";
+import { IoMdDownload } from "react-icons/io";
+import CheckBox from "@/Components/Proposals/Checkbox";
+import DetailsProposal from "@/Components/Proposals/Review/Details";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import TextInput from "@/Components/TextInput";
 
-export default function ReviewProposal({ auth, sectors }) {
 
-    const { data, setData, post, get, processing, errors } = useForm();
+const InputReader = () => {
+    return {
 
-    const items = Array.from({ length: 32 }, (_, index) => index + 1);
+    }
+}
 
-    const handleClick = (item) => {
-        get(route("proposal.details", { id: item }));
-    };
-
-    const isHighlighted = (item) => item === 1 || item === 4;
-
+export default function ReviewProposal({ auth, proposal_id, statuses }) {
     return (
         <AuthenticatedLayout
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Review Proposal
+                    Rever Proposta
                 </h2>
             }
         >
-            <Head title="Revisar Proposta" />
+            <Head title="Rever Proposta" />
 
             <div className="pt-12 px-40">
-                <section className="flex justify-center">
-                    <div className="w-full flex justify-between items-center">
-                        <span className="uppercase font-black text-5xl text-lf-blue">
-                            Revisão de Propostas
-                        </span>
-                        <SearchInput />
+                <div className="flex flex-row min-h-screen">
+                    {/* Coluna Esquerda */}
+                    <div className="w-1/2 pr-8 rounded-lg">
+                        <DetailsProposal proposal_id={proposal_id} />
                     </div>
-                </section>
 
-                <section className="mt-10 p-10 bg-white rounded-3xl">
-                    <div className="grid grid-cols-8 gap-6">
-                        {items.map((item) => (
-                            <div
-                                key={item}
-                                className="relative cursor-pointer flex flex-col items-center justify-center p-4 rounded-lg"
-                                onClick={() => handleClick(1234 + '' + item)}
-                            >
-                                {/* Ícone */}
-                                <IoMdFolder className="text-blue-500" size={70} />
+                    <div className="w-1/2 p-8 rounded-3xl bg-white">
+                        <div className="space-y-6">
 
-                                {/* Texto abaixo do ícone */}
-                                <span className="text-gray-800 text-xs font-semibold">
-                                    Nº 1234{item}
-                                </span>
+                            <SingleSelectionInput
+                                title="Atribuir estado"
+                                options={statuses}
+                                onChange={() => console.log("HERE")}
+                                eloquent
+                                />
 
-                                {/* Indicador colorido */}
-                                <span
-                                    className={`absolute top-5 left-16 w-3 h-3 rounded-full ${isHighlighted(item) ? "bg-yellow-500" : "bg-green-500"
-                                        }`}
-                                ></span>
+                            <div>
+                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                    Notas
+                                </label>
+                                <input
+                                    type="textarea"
+                                    value="SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                    className="mt-2 w-full rounded-lg bg-gray-100 text-lf-blue p-3"
+                                />
                             </div>
-                        ))}
+
+
+                            <div>
+                            <TextInput
+                            title="Atribuir API Base" optional />
+                            </div>
+                            <div>
+                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                    Atribuir API Complementar{" "}
+                                    <span className="text-red-400">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    value="API ATRIBUIDO PELA REAL VIDA SEGUROS..."
+                                    disabled
+                                    className="mt-2 w-full rounded-lg bg-gray-100 text-lf-blue p-3"
+                                />
+                            </div>
+                            <div>
+                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                    Atribuir Número de Apólice{" "}
+                                    <span className="text-red-400">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    value="NÚMERO DE APÓLICE ATRIBUÍDO PELA REAL..."
+                                    disabled
+                                    className="mt-2 w-full rounded-lg bg-gray-100 text-lf-blue p-3"
+                                />
+                            </div>
+                            <div className="flex justify-end p-4">
+                                <button className="px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                    CONFIRMAR
+                                </button>
+                            </div>
+                            <div>
+                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                    ENVIAR DOCUMENTOS
+                                </label>
+                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-lf-blue">
+                                    Estás a enviar e-mail para
+                                    <br />
+                                    <b>Cliente@email.com</b> com o e-mail
+                                    <br />
+                                    <b>Geral@lfimovida.pt</b> podes alterar os
+                                    dados de envio{" "}
+                                    <b className="text-lf-orange cursor-pointer">
+                                        AQUI
+                                    </b>
+                                </div>
+                            </div>
+                            <div className="flex items-center space-x-2 text-gray-700">
+                                {/* Ícone de Upload */}
+                                <IoMdDownload
+                                    className="text-blue-500"
+                                    size={20}
+                                />
+
+                                {/* Texto */}
+                                <span className="text-sm font-medium">
+                                    UPLOAD DE DOCUMENTOS
+                                </span>
+                            </div>
+                            <div className="flex justify-end p-4">
+                                <button className="px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                    ENVIAR E-MAIL
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                </section>
+                </div>
             </div>
         </AuthenticatedLayout>
     );

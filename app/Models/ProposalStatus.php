@@ -19,4 +19,12 @@ class ProposalStatus extends Model
     {
         return $this->belongsTo(BusinessSector::class);
     }
+
+    static public function insuranceStatuses() {
+        return ProposalStatus::where('business_sector_id', BusinessSector::where('slug', 'insurances')->first()->id)->get();
+    }
+
+    static public function fundingStatuses() {
+        return ProposalStatus::where('business_sector_id', BusinessSector::where('slug', 'fundings')->first()->id)->get();
+    }
 }

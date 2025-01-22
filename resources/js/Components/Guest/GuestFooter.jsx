@@ -24,8 +24,7 @@ export default function GuestFooter() {
                     <div className="flex space-x-1 items-center text-white">
                         <FaLocationDot />
                         <span className="font-medium">
-                            Rua Dr. José Figueiredo Lote 2, Loja A1 5000-562
-                            Vila Real
+                            Região Douro Part - Parque de Ciência e Tecnologia, Edifício Incubadora, Sala Cowork, 5000 - 033 Andrães
                         </span>
                     </div>
 

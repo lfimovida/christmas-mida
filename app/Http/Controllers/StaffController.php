@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CommissionType;
+use App\Models\Supervision;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -10,6 +11,8 @@ use Illuminate\Validation\Rule;
 use Spatie\Permission\Models\Role;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Auth\Events\Registered;
+use Carbon\Carbon;
+
 
 
 
@@ -85,12 +88,12 @@ class StaffController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
             'role' => 'required',
-            Rule::in($allowed_roles_names->pluck('name')->toArray()),
+            Rule::in($allowed_roles_names->pluck('id')->toArray()),
             'supervisor' => 'required',
             Rule::in($allowed_supervisors->pluck('id')->toArray()),
             'commission_type' => [
                 Rule::requiredIf(function () use ($request) {
-                    return $request->role === 'Consultant';
+                    return $request->role === Role::where('name', 'Consultant')->first()->id;
                 }),
                 'nullable',
                 'string',
@@ -116,7 +119,17 @@ class StaffController extends Controller
             "iban" => $request->iban
         ]);
 
-        $user->assignRole($request->role);
+        if ($request->supervisor) {
+            Supervision::create([
+                'user_id' => $user->id,
+                'supervisor_id' => $request->supervisor,
+                'start_date' => Carbon::now(),
+                'end_date' => null,
+            ]);
+        }
+
+        $role_name = Role::where('id', $request->role)->first()->name;
+        $user->assignRole($role_name);
 
         event(new Registered($user));
 
