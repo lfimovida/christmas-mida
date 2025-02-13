@@ -11,7 +11,7 @@ import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 
-const ChooseRoleContainer = ({ roles, handleRoleChoice, errors }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex justify-center">
@@ -26,7 +26,9 @@ const ChooseRoleContainer = ({ roles, handleRoleChoice, errors }) => {
             <SingleSelectionInput
                 title="Cargo a desempenhar"
                 options={roles}
+                data={data.role}
                 onChange={(data) => handleRoleChoice(data)}
+                value={data.role}
                 eloquent
                 errorMessage={errors.role && "Escolha um dos cargos"}
             />
@@ -35,12 +37,12 @@ const ChooseRoleContainer = ({ roles, handleRoleChoice, errors }) => {
 };
 
 const ChooseCommissionType = ({
+    data,
     commissionTypes,
     handleCommissionTypeChange,
     selectedRoleIsConsultant,
     errors,
 }) => {
-    console.log(selectedRoleIsConsultant());
     return (
         <div className={`bg-white rounded-2xl p-10 flex flex-col gap-y-5 ${!selectedRoleIsConsultant() && 'opacity-50'}`}>
             <div className="flex flex-col">
@@ -55,9 +57,11 @@ const ChooseCommissionType = ({
             <SingleSelectionInput
                 title="Tipo de comissão"
                 options={commissionTypes}
+                value={data.commission_type}
                 onChange={(data) => handleCommissionTypeChange(data)}
                 errorMessage={errors.commission_type && "Escolha um dos tipos de comissões"}
                 eloquent
+                disabled={!selectedRoleIsConsultant()}
             />
         </div>
     );
@@ -72,7 +76,6 @@ export default function Create({
 }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         role: "",
-        commission_type: "",
         name: "",
         birth_date: "",
         email: "",
@@ -91,8 +94,7 @@ export default function Create({
 
     const handleRoleChoice = (newRole) => {
         const newData = newRole != data.role ? newRole : "";
-
-        if (newData != undefined && newData != "") {
+        if (newData != undefined && newData != '') {
             const role = roles.find((item) => item.id == newRole);
             if (role.name !== "Consultant") {
                 setData((prevData) => ({
@@ -102,6 +104,15 @@ export default function Create({
                 }));
                 return;
             }
+        }
+
+        if (newData == '') {
+            setData((prevData) => ({
+                ...prevData,
+                role: "",
+                commission_type: "",
+            }));
+            return;
         }
         setData("role", newData);
     };
@@ -134,15 +145,6 @@ export default function Create({
                                 data={data}
                                 roles={roles}
                                 handleRoleChoice={handleRoleChoice}
-                                errors={errors}
-                            />
-                            <ChooseCommissionType
-                                data={data}
-                                commissionTypes={commissionTypes}
-                                handleCommissionTypeChange={
-                                    handleCommissionTypeChange
-                                }
-                                selectedRoleIsConsultant={selectedRoleIsConsultant}
                                 errors={errors}
                             />
                         </div>

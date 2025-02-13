@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 // use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 
+use App\Models\FamilyRelationship;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
@@ -32,6 +33,8 @@ class DatabaseSeeder extends Seeder
             HomeLifeInsuranceCoverageSeeder::class,
             PersonalAccidentsInsuranceCoverageSeeder::class,
             FullLifeInsuranceCoverageSeeder::class,
+            FamilyRelationshipSeeder::class,
+            APITokenSeeder::class
         ]);
     }
 }

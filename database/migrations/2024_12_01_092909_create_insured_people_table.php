@@ -16,9 +16,9 @@ return new class extends Migration
         Schema::create('insured_people', function (Blueprint $table) {
             $table->id();
             $table->string("name");
-            $table->string("taxpayer_number")->unique();
-            $table->string("citizen_card")->unique();
-            $table->string("citizen_card_expiration")->unique();
+            $table->string("taxpayer_number");
+            $table->string("citizen_card");
+            $table->string("citizen_card_expiration");
             $table->string("birth_date");
             $table->string("citizenship");
             $table->foreignIdFor(Gender::class)->constrained()->onDelete('cascade');

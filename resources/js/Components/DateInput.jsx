@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef } from "react";
+import TitleWithErrorInput from "./TitleWithErrorInput";
 
 export default forwardRef(function DateInput(
     {
@@ -6,6 +7,8 @@ export default forwardRef(function DateInput(
         isFocused = false,
         errorMessage = null,
         title = null,
+        titleColor = "text-lf-blue",
+        optional = false,
         ...props
     },
     ref
@@ -20,27 +23,17 @@ export default forwardRef(function DateInput(
 
     return (
         <div className="flex flex-col">
-            {title && (
-                <div className="inline-flex">
-                    <span className="text-lf-blue uppercase font-bold">
-                        {title}
-                    </span>
-                    <span className="text-lf-orange uppercase font-bold">
-                        *
-                    </span>
-                </div>
-            )}
-
-            {errorMessage && (
-                <span className="text-red-500 text-xs mb-2">
-                    {errorMessage}
-                </span>
-            )}
+            <TitleWithErrorInput
+                title={title}
+                errorMessage={errorMessage}
+                optional={optional}
+                titleColor={titleColor}
+            />
             <input
                 {...props}
                 type="date"
                 className={
-                    " focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +
@@ -49,6 +42,7 @@ export default forwardRef(function DateInput(
                 }
                 ref={input}
                 placeholder={errorMessage || props.placeholder}
+
             />
         </div>
     );

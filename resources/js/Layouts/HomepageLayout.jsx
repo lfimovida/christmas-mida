@@ -41,9 +41,14 @@ export default function Homepage({ auth, children }) {
                         </span>
 
                         <div>
-                            <button className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2">
+                            <a
+                                href="https://www.facebook.com/groups/570707111381801/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2"
+                            >
                                 Redes sociais
-                            </button>
+                            </a>
                         </div>
                     </div>
                     <img src="img/BannerHomepage.png"></img>
@@ -95,9 +100,14 @@ export default function Homepage({ auth, children }) {
                         </span>
 
                         <div>
-                            <button className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2">
+                            <a
+                                href="https://www.facebook.com/groups/570707111381801/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2"
+                            >
                                 Visitar
-                            </button>
+                            </a>
                         </div>
                     </div>
                     <div>

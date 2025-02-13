@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\InsuranceType;
+use App\Models\PaymentSplitting;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
 use App\Models\User;
@@ -24,8 +25,9 @@ return new class extends Migration
             $table->decimal('complementary_api', 10, 4);
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+            $table->foreignIdFor(PaymentSplitting::class)->nullable()->constrained()->onDelete('cascade');
+            $table->foreignIdFor(User::class)->nullable()->constrained()->onDelete('set null');
+            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
             $table->timestamps();
         });
     }

@@ -1,23 +1,55 @@
 import { CiClock1 } from "react-icons/ci";
-import { BiSolidMessageRounded } from "react-icons/bi";
 import { BiSolidHeart } from "react-icons/bi";
 import { FaRegEye } from "react-icons/fa";
 
-function NewsCard({
-    backgroundColor = "lf-blue",
-    selected = false,
-    news = null,
-}) {
-    const cardColor = selected ? "bg-white" : `bg-${backgroundColor}`;
-    const textColor = selected ? "lf-blue" : "white";
-    const buttonColor = selected ? "lf-blue" : "white";
-    const buttonTextColor = selected ? "white" : backgroundColor;
-    const CardSizeClasses = selected ? "w-44 h-52" : "w-48 h-48";
+function NewsCard({ news }) {
+    const getCardColorForCategory = () => {
+        if (news.category_id == 1) {
+            return "bg-lf-blue";
+        } else if (news.category_id == 2) {
+            return "bg-lf-orange";
+        } else {
+            return "bg-white";
+        }
+    };
+
+    const getTextColorForCategory = () => {
+        if (news.category_id == 3) {
+            return "lf-blue";
+        } else {
+            return "white";
+        }
+    };
+
+    const getButtonColorForCategory = () => {
+        if (news.category_id == 3) {
+            return "lf-blue";
+        } else {
+            return "white";
+        }
+    };
+
+    const getButtonTextColorForCategory = () => {
+        if (news.category_id == 1) {
+            return "lf-blue";
+        } else if (news.category_id == 2) {
+            return "lf-orange";
+        } else {
+            return "white";
+        }
+    };
+
+    const cardColor = getCardColorForCategory();
+    const textColor = getTextColorForCategory();
+    const buttonColor = getButtonColorForCategory();
+    const buttonTextColor = getButtonTextColorForCategory();
+    const CardSizeClasses = "w-48 h-48";
+    const charLimit = 25;
 
     return (
         <div
             className={
-                `flex flex-col items-center space-y-2 rounded-3xl p-6 ${cardColor} ` +
+                `flex flex-col items-center justify-center space-y-2 rounded-3xl p-6 ${cardColor} ` +
                 CardSizeClasses
             }
         >
@@ -26,37 +58,44 @@ function NewsCard({
             >
                 <CiClock1 />
                 <span className={`font-medium text-xs opacity-50`}>
-                    há 3 minutos atrás
+                    {`
+                    há ${news.time_elapsed}`}
                 </span>
             </div>
             <span
-                className={`text-center font-black text-wrap text-${textColor}`}
+                className={`text-center font-black text-${textColor} break-words`}
+                style={{
+                    overflowWrap: "break-word", // Standard for breaking long words
+                    wordBreak: "break-word", // Fallback for older browsers
+                    wordWrap: "break-word", // Ensures compatibility
+                }}
             >
-                Nova formação desbloqueada
+                {news.title.length > charLimit
+                    ? `${news.title.slice(0, charLimit)}...`
+                    : news.title}
             </span>
 
             <div
                 className={`flex justify-center items-center text-${textColor} opacity-50 space-x-1`}
             >
-                <div className="flex flex-col">
-                    <BiSolidMessageRounded />
-                    <span className="text-xs">2</span>
-                </div>
-                <div className="flex flex-col">
+                <div className="flex flex-col justify-center items-center">
                     <BiSolidHeart />
-                    <span className="text-xs">21</span>
+                    <span className="text-xs">{news.likes}</span>
                 </div>
-                <div className="flex flex-col">
+                <div className="flex flex-col justify-center items-center">
                     <FaRegEye />
-                    <span className="text-xs">40</span>
+                    <span className="text-xs">{news.views}</span>
                 </div>
             </div>
 
-            <button
+            <a
+                href={news.url}
+                target="_blank"
+                rel="noopener noreferrer"
                 className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-xs font-bold px-4 py-2`}
             >
                 Novidades
-            </button>
+            </a>
         </div>
     );
 }

@@ -5,8 +5,8 @@ import SearchInput from "@/Components/SearchInput";
 import EntityDisplay from "@/Components/EntityDisplay";
 import { Link } from "@inertiajs/react";
 
-export default function ReviewProposals({ auth, sectors }) {
-    const items = Array.from({ length: 32 }, (_, index) => index + 1);
+export default function ReviewProposals({ auth, proposals }) {
+    const items = Array.from({ length: 50 }, (_, index) => index + 1);
 
     const isHighlighted = (item) => item === 1 || item === 4;
 
@@ -37,13 +37,13 @@ export default function ReviewProposals({ auth, sectors }) {
 
                 <section className="mt-10 p-10 bg-white rounded-3xl">
                     <div className="grid grid-cols-8 gap-6">
-                        {items.map((item) => (
-                            <Link key={item}
-                                href={route("proposal.review-specific", { id: item })}
+                        {proposals.map((item) => (
+                            <Link key={item.id}
+                                href={route("proposal.review-specific", { id: item.id })}
                             >
                                 <EntityDisplay
-                                    id={`1234${item}`}
-                                    statusColor={colorStatus(item)}
+                                    id={item.id}
+                                    statusColor="bg-yellow-500"
                                 />
                             </Link>
                         ))}

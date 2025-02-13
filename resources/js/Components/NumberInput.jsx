@@ -9,6 +9,7 @@ export default forwardRef(function NumberInput(
         isFocused = false,
         errorMessage = null,
         title = null,
+        titleColor = "text-lf-blue",
         optional = false,
         ...props
     },
@@ -24,18 +25,20 @@ export default forwardRef(function NumberInput(
 
     const handleInputChange = (e) => {
         const newValue = e.target.value;
-        // Allow only digits and a single "+" at the beginning, and ensure a maximum of 9 digits
-        if (
-            /^(\+)?\d*$/.test(newValue) &&
-            newValue.replace(/\D/g, "").length <= 9
-        ) {
+        // Allow only digits
+        if (/^\d*$/.test(newValue)) {
             props.onChange && props.onChange(e);
         }
     };
 
     return (
         <div className="flex flex-col">
-         <TitleWithErrorInput title={title} errorMessage={errorMessage} optional={optional}/>
+            <TitleWithErrorInput
+                title={title}
+                errorMessage={errorMessage}
+                optional={optional}
+                titleColor={titleColor}
+            />
             <input
                 {...props}
                 type={type}

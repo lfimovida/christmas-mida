@@ -9,13 +9,14 @@ export default forwardRef(function MonetaryInput(
         errorMessage = null,
         title = null,
         optional = false,
+        hideEuroIcon = null,
+        disabled = null,
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
     const iconColor = errorMessage ? "text-red-500" : "text-lf-blue";
-
 
     useEffect(() => {
         if (isFocused) {
@@ -37,6 +38,7 @@ export default forwardRef(function MonetaryInput(
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
+                disabled={disabled}
             />
             <div
                 className={
@@ -49,16 +51,19 @@ export default forwardRef(function MonetaryInput(
                 }
             >
                 <div className="inline-flex items-center justify-center">
-                <FaEuroSign className={"ml-3 " + iconColor} />
-                <input
-                    {...props}
-                    type="text"
-                    step="0.0001"
-                    min="0"
-                    ref={input}
-                    className="border-none focus:ring-0 bg-lf-light-gray rounded-3xl"
-                    onChange={handleInputChange}
-                />
+                    {!hideEuroIcon && (
+                        <FaEuroSign className={"ml-3 " + iconColor} />
+                    )}
+                    <input
+                        {...props}
+                        type="text"
+                        step="0.0001"
+                        min="0"
+                        ref={input}
+                        className="border-none focus:ring-0 bg-lf-light-gray rounded-3xl"
+                        onChange={handleInputChange}
+                        disabled={disabled}
+                    />
                 </div>
             </div>
         </div>

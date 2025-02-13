@@ -1,9 +1,11 @@
 <?php
 
 use App\Http\Controllers\CalendarController;
+use App\Http\Controllers\ComissionController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
+use App\Http\Controllers\NewsController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SimulateController;
@@ -18,6 +20,7 @@ Route::get('/', function () {
 Route::get('/welcome', function () {
     return Inertia::render('Welcome');
 })->name('welcome');
+
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 

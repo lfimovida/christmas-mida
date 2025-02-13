@@ -8,6 +8,7 @@ export default forwardRef(function TextInput(
         isFocused = false,
         errorMessage = null,
         title = null,
+        titleColor = "text-lf-blue",
         optional = false,
         ...props
     },
@@ -27,6 +28,7 @@ export default forwardRef(function TextInput(
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
+                titleColor={titleColor}
             />
 
             <input

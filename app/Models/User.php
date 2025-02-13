@@ -67,4 +67,22 @@ class User extends Authenticatable
     {
         return $this->hasMany(User::class, 'supervisor_id');
     }
+
+    public function policies()
+    {
+        return $this->hasMany(Policy::class, 'user_id');
+    }
+
+    public function visiblePolicies()
+    {
+        return !$this->unlock_start_date
+            ? $this->policies
+            : $this->policies()->where('start_date', '>=', $this->unlock_start_date);
+    }
+
+
+    public function proposals()
+    {
+        return $this->hasMany(Proposal::class, 'creator_id');
+    }
 }

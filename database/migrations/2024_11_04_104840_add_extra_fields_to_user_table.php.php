@@ -40,8 +40,25 @@ return new class extends Migration
                 $table->foreignIdFor(CommissionType::class)->nullable()->constrained('commission_types')->onDelete('set null');
             }
 
-            if (!Schema::hasColumn('users', 'wallet_locked')) {
-                $table->boolean('wallet_locked')->nullable();
+            if (!Schema::hasColumn('users', 'wallet_unlocked')) {
+                $table->boolean('wallet_unlocked')->nullable();
+            }
+
+            if (!Schema::hasColumn('users', 'unlock_start_date')) {
+                $table->timestamp('unlock_start_date')->nullable();
+            }
+
+
+            if (!Schema::hasColumn('users', 'team_wallet_unlocked')) {
+                $table->boolean('team_wallet_unlocked')->nullable();
+            }
+
+            if (!Schema::hasColumn('users', 'team_unlock_start_date')) {
+                $table->timestamp('team_unlock_start_date')->nullable();
+            }
+
+            if (!Schema::hasColumn('users', 'api_token')) {
+                $table->string('api_token')->nullable();
             }
         });
     }
@@ -62,7 +79,12 @@ return new class extends Migration
             $table->dropColumn('entry_responsible_id');
             $table->dropForeign(['commission_type_id']);
             $table->dropColumn('commission_type_id');
-            $table->dropColumn('wallet_locked');
+            $table->dropColumn('wallet_unlocked');
+            $table->dropColumn('unlock_start_date');
+
+            $table->dropColumn('team_wallet_unlocked');
+            $table->dropColumn('team_unlock_start_date');
+            $table->dropColumn('api_token');
         });
     }
 };

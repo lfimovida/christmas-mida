@@ -32,9 +32,16 @@ export default function Login({ status, canResetPassword }) {
                 </span>
             </div>
 
+            <div className="flex justify-center">
+                <div className="mt-10  inline-flex justify-center items-center px-4 py-1 mx-auto">
+                    <span className="flex justify-center sm:text-lg text-sm text-center font-bold text-white">
+                        Área reservada para membros L&F
+                    </span>
+                </div>
+            </div>
             <div>
                 <form onSubmit={submit}>
-                    <div className="flex-col mt-10 space-y-6">
+                    <div className="flex-col mt-2 space-y-6">
                         <LoginInput
                             id="email"
                             type="email"
@@ -45,7 +52,6 @@ export default function Login({ status, canResetPassword }) {
                                 setData("email", e.target.value)
                             }
                             errorMessage={errors.email}
-
                         />
 
                         <LoginInput

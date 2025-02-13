@@ -55,7 +55,21 @@ class InsuranceProposal extends Model
         ];
 
         return isset($mapping[$this->insurance_type_id])
-        ? $this->hasOne($mapping[$this->insurance_type_id])
-        : null;
+            ? $this->hasOne($mapping[$this->insurance_type_id])
+            : null;
+    }
+
+    public function loadSpecific()
+    {
+        $mapping = [
+            1 => HealthHolpitalizationProposal::class,
+            2 => HomeLifeProposal::class,
+            3 => PersonalAccidentsProposal::class,
+            4 => FullLifeProposal::class,
+        ];
+
+        if (isset($mapping[$this->insurance_type_id])) {
+            $this->setRelation('specific', $mapping[$this->insurance_type_id]::where('insurance_proposal_id', $this->id)->first());
+        }
     }
 }

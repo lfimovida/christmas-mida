@@ -13,13 +13,18 @@ class PaymentSplittingSeeder extends Seeder
      */
     public function run(): void
     {
-        $payment_splittings_list = collect(['Mensal', 'Trimestral', 'Semestral', 'Anual']);
+        $payment_splittings_list = collect([
+            ['name' => 'Mensal', 'rv_code' => 77],
+            ['name' => 'Trimestral', 'rv_code' => 84],
+            ['name' => 'Semestral', 'rv_code' => 83],
+            ['name' => 'Anual', 'rv_code' => 65]
+        ]);
 
         foreach ($payment_splittings_list as $index => $splitting) {
-            PaymentSplitting::firstOrCreate([
-                'name' => $splitting,
-                'order' => $index
-            ]);
+            PaymentSplitting::updateOrCreate(
+                ['name' => $splitting['name']],
+                ['order' => $index, 'rv_code' => $splitting['rv_code']]
+            );
         }
     }
 }

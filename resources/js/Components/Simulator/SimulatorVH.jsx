@@ -1,25 +1,17 @@
-import { Link } from "@inertiajs/react";
 import { useState } from "react";
-import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser } from "react-icons/fa";
-import { VscSearch } from "react-icons/vsc";
-
-import ApplicationLogo from "@/Components/ApplicationLogo";
-import NewsContainer from "@/Components/NewsContainer";
-import Dropdown from "@/Components/Dropdown";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import TextInput from "@/Components/TextInput";
 import { BiChevronDown } from "react-icons/bi";
-import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
-import TextInput2 from "./TextInput2";
+import CoveragesSelector from "./CoveragesSelector";
+import PaymentSplittingSelector from "./PaymentSplittingSelector";
 
-export default function SimulatorVH({}) {
+export default function SimulatorVH({ paymentSplittings, coverages }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
-    const [campanha, setCampanha] = useState();
     const [isResult, setIsResult] = useState(false);
+    const [paymentSplitting, setPaymentSplitting] = useState("");
 
     return (
         <>
@@ -30,18 +22,22 @@ export default function SimulatorVH({}) {
                             <span className="uppercase font-black text-5xl text-lf-blue">
                                 SIMULADOR
                             </span>
-                            <TextInput
-                                className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center`}
-                                placeholder={"NIF DO TOMADOR"}
-                            ></TextInput>
                         </div>
                     </section>
-                    <section className="mb-8">
+                    <section className="mb-10">
                         <span className="uppercase text-1xl text-lf-orange">
                             SEGURO DE VIDA HABITAÇÃO
                         </span>
                     </section>
-                    <section className="mb-8 pt-8">
+                    <section className="inline-flex mb-8">
+                        <TextInput
+                            title="NIF DO TOMADOR"
+                            className={`bg-white text-lf-blue p-4`}
+                            optional
+                            onChange={(e) => console.log(e)}
+                        ></TextInput>
+                    </section>
+                    <section className="mb-8">
                         <span className="uppercase text-1xl font-bold text-lf-blue">
                             SELECIONE O NÚMERO DE PESSOAS SEGURAS
                             <ButtonStyle1
@@ -69,16 +65,18 @@ export default function SimulatorVH({}) {
                                     1 PESSOA SEGURA
                                 </span>
                             </p>
-                            <div className="bg-lf-blue p-4 mt-8 rounded-3xl">
+                            <div className="flex flex-col space-y-4 bg-lf-blue p-4 mt-8 rounded-3xl">
                                 <TextInput
-                                    className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:text-lf-blue placeholder:font-light`}
-                                    placeholder={
-                                        "Data de nascimento da 1º Pessoa Segura"
-                                    }
+                                    title="Data de nascimento da 1º Pessoa Segura"
+                                    titleColor="text-white"
+                                    className={`bg-white text-lf-blue p-4 uppercase`}
+                                    optional
                                 ></TextInput>
                                 <TextInput
-                                    className={`bg-white text-lf-blue p-4 mt-4 uppercase font-semibold placeholder:text-lf-blue placeholder:font-light`}
-                                    placeholder={"Nome da 1º Pessoa Segura"}
+                                    title="Nome da 1º Pessoa Segura"
+                                    titleColor="text-white"
+                                    className={`bg-white text-lf-blue p-4 uppercase`}
+                                    optional
                                 ></TextInput>
                             </div>
                         </div>
@@ -131,26 +129,20 @@ export default function SimulatorVH({}) {
                                 <div className="space-x-2">
                                     {["SIM", "NÃO"].map((label, index) => {
                                         const isActive =
-                                            (label === "SIM" &&
-                                                capitalAtualizado) ||
-                                            (label === "NÃO" &&
-                                                !capitalAtualizado);
+                                            label === "SIM" &&
+                                            capitalAtualizado;
                                         return (
                                             <ButtonStyle1
                                                 key={label}
                                                 styleDefault={`bg-gray-200 ${
                                                     isActive
-                                                        ? "bg-blue-500 text-white"
-                                                        : "text-gray-700 text-lf-blue"
+                                                        ? "text-white"
+                                                        : "text-gray-400"
                                                 }`}
-                                                click={() =>
-                                                    setCapitalAtualizado(
-                                                        label === "SIM"
-                                                    )
-                                                }
                                                 label={label}
                                                 value={label === "SIM"}
                                                 active={isActive}
+                                                disabled={label === "NÃO"}
                                             />
                                         );
                                     })}
@@ -195,29 +187,12 @@ export default function SimulatorVH({}) {
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">FRACIONAMENTO</div>
-                                <div className="w-2/4 relative">
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
-                                        <BiChevronDown></BiChevronDown>
-                                    </span>
-                                    <TextInput
-                                        className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}
-                                    ></TextInput>
-                                </div>
-                            </div>
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">CAMPANHA</div>
-                                <div className="w-2/4 relative">
-                                    <span className="absolute right-8 top-2/4 transform -translate-y-2/4 text-lf-blue font-bold">
-                                        %
-                                    </span>
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
-                                        <BiChevronDown></BiChevronDown>
-                                    </span>
-                                    <TextInput
-                                        className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}
-                                    ></TextInput>
-                                </div>
+                                <PaymentSplittingSelector
+                                    paymentSplittings={paymentSplittings}
+                                    onChange={(option) =>
+                                        setPaymentSplitting(option)
+                                    }
+                                />
                             </div>
                         </div>
                         <div className="w-1/2 p-4 pt-0">
@@ -247,124 +222,38 @@ export default function SimulatorVH({}) {
                                     ></TextInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">
-                                    PROJEÇÃO{" "}
-                                    <span className="text-red-500">*</span>
-                                </div>
-                                <div className="w-3/4 relative">
-                                    <span className="absolute right-8 top-2/4 transform -translate-y-2/4 text-lf-blue font-bold lowercase">
-                                        anos
-                                    </span>
-                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold">
-                                        <BiChevronDown></BiChevronDown>
-                                    </span>
-                                    <TextInput
-                                        className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}
-                                    ></TextInput>
-                                </div>
-                            </div>
-                            <div className="w-full pb-2 text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">PROJEÇÃO</div>
-                                <div className="w-3/4 relative">
-                                    <div
-                                        className={`text-white bg-lf-blue p-4 rounded-full text-center font-bold placeholder:text-lf-blue`}
-                                    >
-                                        Débito Direto
-                                    </div>
-                                </div>
-                            </div>
                         </div>
                     </div>
                     <div className="w-full uppercase flex p-2 pt-8 font-bold text-lf-blue rounded-3xl">
                         <p>Coberturas</p>
                     </div>
-                    <div className="w-full flex">
-                        <div className="w-1/2 p-2 pl-0 ">
-                            <div className="p-8 bg-white rounded-3xl">
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">Morte</span>
-                                    </div>
+                    <div className="w-full flex p-8 bg-white rounded-3xl">
+                        <div>
+                            <CoveragesSelector
+                                coverages={coverages}
+                                onChange={(data) => console.log(data)}
+                            />
+                            <div className="w-full mt-4 pb-2 uppercase text-lf-orange flex justify-between ">
+                                <div>
+                                    <span>
+                                        para uma maior proteção dos seus
+                                        clientes aconselhamos que subscreva a
+                                        invalidez total e permanente.
+                                    </span>
                                 </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            Morte por acidente (Oferta)
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            Filhos menores a cargo (Oferta)
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            Invalidez absoluta e definitiva
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            Invalidez total e permanente 60%
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="w-full mt-4 pb-2 uppercase text-lf-orange flex justify-between ">
-                                    <div>
-                                        <span>
-                                            para uma maior proteção dos seus
-                                            clientes aconselhamos que subscreva
-                                            a invalidez total e permanente.
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                        <div className="w-1/2 p-2 pr-0 pb-12">
-                            <div className="p-8 bg-white rounded-3xl">
-                                <div className="w-full mt-2 font-bold pb-2 uppercase text-lf-blue flex justify-between ">
-                                    AGRAVAMENTOS
-                                </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            1º Pessoa Segura
-                                        </span>
-                                    </div>
-                                </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between ">
-                                    <div>
-                                        <Checkbox className="bg-gray-100 p-3"></Checkbox>
-                                        <span className="p-4">
-                                            2º Pessoa Segura
-                                        </span>
-                                    </div>
-                                </div>
-                            </div>
-                            <div className="mt-28 text-end">
-                                <Button
-                                    onClick={() => {
-                                        setIsResult(true);
-                                    }}
-                                    className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
-                                >
-                                    SIMULAR
-                                </Button>
                             </div>
                         </div>
                     </div>
+                    <div className="p-10 flex justify-center">
+                        <Button
+                            onClick={() => {
+                                setIsResult(true);
+                            }}
+                            className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
+                        >
+                            SIMULAR
+                        </Button>
+                    </div>{" "}
                 </div>
                 {isResult && (
                     <div className="pt-32 mt-8 pb-12 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">

@@ -4,16 +4,18 @@ export default function TitleWithErrorInput({
     title,
     errorMessage = null,
     optional = false,
+    titleColor= "text-lf-blue",
+    disabled
 }) {
     return (
         <div>
             {title && (
                 <div className="inline-flex">
-                    <span className="text-lf-blue uppercase font-bold">
+                    <span className={`uppercase font-bold ${titleColor} ${disabled && 'opacity-50'}`}>
                         {title}
                     </span>
                     {!optional && (
-                        <span className="text-lf-orange uppercase font-bold">
+                        <span className={`text-lf-orange uppercase font-bold ${disabled && 'opacity-50'}`}>
                             *
                         </span>
                     )}

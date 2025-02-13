@@ -17,6 +17,7 @@ return new class extends Migration
             $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
             $table->string('name')->unique();
             $table->string('slug')->unique();
+            $table->string('rv_code')->unique();
         });
     }
 

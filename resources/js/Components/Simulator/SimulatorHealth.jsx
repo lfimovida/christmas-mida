@@ -8,7 +8,8 @@ import { IoChevronDown } from "react-icons/io5";
 import GuestLayout from "@/Layouts/GuestLayout";
 import TextInput2 from "./TextInput2";
 
-export default function SimulatorHealth({}) {
+export default function SimulatorHealth({ familyRelationships }) {
+    console.log(familyRelationships);
     const [capitalAtualizado, setCapitalAtualizado] = useState("Débito Direto");
     const [isResult, setIsResult] = useState(false);
 
@@ -97,19 +98,25 @@ export default function SimulatorHealth({}) {
                             <span className="uppercase font-black text-5xl text-lf-blue">
                                 SIMULADOR
                             </span>
-                            <TextInput
-                                className={`bg-white text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center`}
-                                placeholder={"NIF DO TOMADOR"}
-                            ></TextInput>
                         </div>
                     </section>
                     <section className="mb-12">
                         <span className="uppercase text-1xl text-lf-orange">
-                            SEGURO DE VIDA HABITAÇÃO
+                            SEGURO DE SAÚDE
                         </span>
                     </section>
+
+                    <div className="w-1/5">
+                        <span className="uppercase text-lf-blue font-semibold">
+                            Nif do Tomador
+                        </span>
+                        <TextInput
+                            className={` bg-white text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center mb-10`}
+                        ></TextInput>
+                    </div>
+
                     <div className="w-full p-8 mb-8 bg-white rounded-3xl">
-                        <div className="p-4 mt-2 pb-2 uppercase text-lf-blue">
+                        <div className="p-4 pb-2 uppercase text-lf-blue">
                             <div>
                                 <Checkbox className="bg-gray-100 p-3 checked:bg-lf-blue"></Checkbox>
                                 <span className="p-4">

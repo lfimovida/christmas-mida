@@ -1,5 +1,5 @@
 import { Link, Head } from "@inertiajs/react";
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
 
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -12,6 +12,8 @@ import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
 import { FaPills } from "react-icons/fa";
 import { FaEuroSign } from "react-icons/fa";
+import { FaPersonFalling } from "react-icons/fa6";
+
 
 function HeaderText({ children }) {
     return (
@@ -24,6 +26,21 @@ function HeaderText({ children }) {
 export default function WelcomePage() {
     const [serviceToShow, setServiceToShow] = useState("");
 
+    // Create references for each service section
+    const vidaHabitacaoRef = useRef(null);
+    const vidaPlenoRef = useRef(null);
+    const seguroSaudeRef = useRef(null);
+
+    useEffect(() => {
+        // Scroll to the relevant section after it has rendered
+        if (serviceToShow === "Vida Habitação" && vidaHabitacaoRef.current) {
+            vidaHabitacaoRef.current.scrollIntoView({ behavior: "smooth" });
+        } else if (serviceToShow === "Vida Pleno" && vidaPlenoRef.current) {
+            vidaPlenoRef.current.scrollIntoView({ behavior: "smooth" });
+        } else if (serviceToShow === "Seguro Saúde" && seguroSaudeRef.current) {
+            seguroSaudeRef.current.scrollIntoView({ behavior: "smooth" });
+        }
+    }, [serviceToShow]);
     return (
         <>
             <Head title="Welcome" />
@@ -43,7 +60,7 @@ export default function WelcomePage() {
                             className="size-20"
                         />
                         <div className="inline-flex items-center space-x-6">
-                            <Dropdown>
+                            {/* <Dropdown>
                                 <Dropdown.Trigger>
                                     <VscSearch className="w-[30px] h-[30px] text-white" />
                                 </Dropdown.Trigger>
@@ -53,13 +70,13 @@ export default function WelcomePage() {
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
-                            </Dropdown>
+                            </Dropdown> */}
 
                             <Link href={route("login")}>
                                 <FaUser className="w-[30px] h-[30px] text-white" />
                             </Link>
 
-                            <Dropdown>
+                            {/* <Dropdown>
                                 <Dropdown.Trigger>
                                     <AiOutlineMenu className="w-[40px] h-[40px] text-white" />
                                 </Dropdown.Trigger>
@@ -69,7 +86,7 @@ export default function WelcomePage() {
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
-                            </Dropdown>
+                            </Dropdown> */}
                         </div>
                     </div>
                     <div className="grid grid-cols-2">
@@ -111,7 +128,8 @@ export default function WelcomePage() {
                         </div>
                         <div className="flex justify-center items-center">
                             <iframe
-                                width={560} height={315}
+                                width={560}
+                                height={315}
                                 src="https://www.youtube.com/embed/mG00rvUZHz0?si=3gjB_Nzg9_GUqQL2"
                             ></iframe>
                         </div>
@@ -167,19 +185,34 @@ export default function WelcomePage() {
                             </div>
                         </div>
 
-                        <div className="flex justify-center space-x-10">
-                            <div
-                                className="group cursor-grab flex flex-col items-center space-y-2"
-                                onClick={() => {
-                                    if (serviceToShow == "Vida Habitação")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Vida Habitação");
-                                }}
-                            >
-                                <BsFillHouseFill className="size-10 text-lf-blue" />
-                                <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                    Vida<br></br>Habitação
-                                </span>
+                        <div className="flex justify-center space-x-14">
+                            <div className="flex flex-col space-y-10">
+                                <div
+                                    className="group cursor-grab flex flex-col items-center space-y-2"
+                                    onClick={() => {
+                                        if (serviceToShow == "Vida Habitação")
+                                            setServiceToShow("");
+                                        else setServiceToShow("Vida Habitação");
+                                    }}
+                                >
+                                    <BsFillHouseFill className="size-10 text-lf-blue" />
+                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                        Vida<br></br>Habitação
+                                    </span>
+                                </div>
+                                <div
+                                    className="group cursor-grab flex flex-col items-center space-y-2"
+                                    onClick={() => {
+                                        if (serviceToShow == "Acidentes Pessoais Global")
+                                            setServiceToShow("");
+                                        else setServiceToShow("Acidentes Pessoais Global");
+                                    }}
+                                >
+                                    <FaPersonFalling className="size-10 text-lf-blue" />
+                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    Acidentes<br></br>Pessoais Global
+                                    </span>
+                                </div>
                             </div>
 
                             <div className="flex flex-col space-y-10">
@@ -199,16 +232,17 @@ export default function WelcomePage() {
                                 <div
                                     className="group cursor-grab flex flex-col items-center space-y-2"
                                     onClick={() => {
-                                        if (serviceToShow == "Imobiliário")
+                                        if (serviceToShow == "Financiamento")
                                             setServiceToShow("");
-                                        else setServiceToShow("Imobiliário");
+                                        else setServiceToShow("Financiamento");
                                     }}
                                 >
-                                    <BsFillHouseFill className="size-10 text-lf-blue" />
+                                    <FaEuroSign className="size-10 text-lf-blue" />
                                     <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Imobiliário
+                                        Financiamento
                                     </span>
                                 </div>
+
                             </div>
 
                             <div className="flex flex-col space-y-10">
@@ -225,33 +259,6 @@ export default function WelcomePage() {
                                         Seguro<br></br>Saúde
                                     </span>
                                 </div>
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (serviceToShow == "Financiamento")
-                                            setServiceToShow("");
-                                        else setServiceToShow("Financiamento");
-                                    }}
-                                >
-                                    <FaEuroSign className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Financiamento
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div
-                                className="group cursor-grab flex flex-col items-center space-y-2"
-                                onClick={() => {
-                                    if (serviceToShow == "Seguro Saúde Único")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Seguro Saúde Único");
-                                }}
-                            >
-                                <FaPills className="size-10 text-lf-blue" />
-                                <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                    Seguro<br></br>Saúde Único
-                                </span>
                             </div>
                         </div>
                     </div>
@@ -259,7 +266,7 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Vida Habitação" && (
                     <>
-                        <section className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section ref={vidaHabitacaoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -311,8 +318,7 @@ export default function WelcomePage() {
                                     <div className="mt-10">
                                         <Link
                                             href={route("simulate.vh")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
-             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -326,7 +332,7 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Vida Pleno" && (
                     <>
-                        <section className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section ref={vidaPlenoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -390,8 +396,7 @@ export default function WelcomePage() {
                                     <div className="mt-10">
                                         <Link
                                             href={route("simulate.vp")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
-             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -405,7 +410,7 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Seguro Saúde" && (
                     <>
-                        <section className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section ref={seguroSaudeRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -463,8 +468,7 @@ export default function WelcomePage() {
                                     <div className="mt-10">
                                         <Link
                                             href={route("simulate.health")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase
-             hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -478,7 +482,7 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Seguro Saúde Único" && (
                     <>
-                        <section className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section ref={seguroSaudeUnicoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">

@@ -30,7 +30,7 @@ export default function GuestLayout({ title, children }) {
                     </span>
                     <div className="inline-flex items-center space-x-6">
                         <div className="inline-flex items-center space-x-6">
-                            <Dropdown>
+                            {/* <Dropdown>
                                 <Dropdown.Trigger>
                                     <VscSearch className="w-[30px] h-[30px] text-white" />
                                 </Dropdown.Trigger>
@@ -40,11 +40,11 @@ export default function GuestLayout({ title, children }) {
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
-                            </Dropdown>
+                            </Dropdown> */}
                             <Link href={route("login")}>
                                 <FaUser className="w-[30px] h-[30px] text-white" />
                             </Link>
-                            <Dropdown>
+                            {/* <Dropdown>
                                 <Dropdown.Trigger>
                                     <AiOutlineMenu className="w-[40px] h-[40px] text-white" />
                                 </Dropdown.Trigger>
@@ -54,7 +54,7 @@ export default function GuestLayout({ title, children }) {
                                         WTV IS NEEDED
                                     </Dropdown.Link>
                                 </Dropdown.Content>
-                            </Dropdown>
+                            </Dropdown> */}
                         </div>
                     </div>
                 </div>

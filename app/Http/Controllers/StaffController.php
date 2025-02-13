@@ -12,9 +12,7 @@ use Spatie\Permission\Models\Role;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Auth\Events\Registered;
 use Carbon\Carbon;
-
-
-
+use Illuminate\Support\Str;
 
 class StaffController extends Controller
 {
@@ -82,7 +80,6 @@ class StaffController extends Controller
     public function store(Request $request)
     {
         $allowed_roles_names = $this->getAllowedRolesToRegister();
-        $allowed_supervisors = $this->getAllowedSupervisors();
 
         $request->validate([
             'name' => 'required|string|max:255',
@@ -90,15 +87,6 @@ class StaffController extends Controller
             'role' => 'required',
             Rule::in($allowed_roles_names->pluck('id')->toArray()),
             'supervisor' => 'required',
-            Rule::in($allowed_supervisors->pluck('id')->toArray()),
-            'commission_type' => [
-                Rule::requiredIf(function () use ($request) {
-                    return $request->role === Role::where('name', 'Consultant')->first()->id;
-                }),
-                'nullable',
-                'string',
-                'exists:commission_types,id'
-            ],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
             'taxpayer_number' => 'required|string',
@@ -110,13 +98,13 @@ class StaffController extends Controller
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make('lfseguros'),
-            'commission_type_id' => $request->commission_type,
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             "taxpayer_number" => $request->taxpayer_number,
             "entry_responsible_id" => $request->responsible_person,
             "birth_date" => $request->birth_date,
-            "iban" => $request->iban
+            "iban" => $request->iban,
+            'api_token' => Str::random(60)
         ]);
 
         if ($request->supervisor) {

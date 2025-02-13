@@ -12,12 +12,16 @@ class PaymentOptionsSeeder extends Seeder
      */
     public function run(): void
     {
-        $payment_options_list = collect(['Débito Directo', 'Multibanco']);
+        $payment_options_list = collect([
+            ['name' => 'Débito Directo', 'rv_code' => 68 ],
+            ['name' => 'Multibanco', 'rv_code' => 77]
+        ]);
 
         foreach ($payment_options_list as $option) {
-            PaymentOption::firstOrCreate([
-                'name' => $option,
-            ]);
+            PaymentOption::updateOrCreate(
+                ['name' => $option['name'] ],
+                ['rv_code' => $option['rv_code']]
+            );
         }
     }
 }

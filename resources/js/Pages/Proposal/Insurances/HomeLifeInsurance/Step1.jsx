@@ -89,7 +89,7 @@ export default function HomeLifeInsuranceStep1Form({
                     <MonetaryInput
                         id="credit_amount"
                         name="credit_amount"
-                        title="Valor do cŕedito em dívida"
+                        title="Valor do crédito em dívida"
                         onChange={(e) =>
                             setData("credit_amount", e.target.value)
                         }
