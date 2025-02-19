@@ -108,7 +108,7 @@ return [
                 '5000' => 1000,
                 '7000' => 1500
             ],
-            'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
+            'insurance_types_slugs' => ['home-life', 'full-life']
         ],
         'TeamDirector' => [
             'values' => [
@@ -118,7 +118,7 @@ return [
                 '24000' => 800,
                 '30000' => 1000
             ],
-            'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
+            'insurance_types_slugs' => ['home-life', 'full-life']
         ]
     ],
 

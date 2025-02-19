@@ -45,7 +45,7 @@ return new class extends Migration
             }
 
             if (!Schema::hasColumn('users', 'unlock_start_date')) {
-                $table->timestamp('unlock_start_date')->nullable();
+                $table->date('unlock_start_date')->nullable();
             }
 
 
@@ -54,7 +54,7 @@ return new class extends Migration
             }
 
             if (!Schema::hasColumn('users', 'team_unlock_start_date')) {
-                $table->timestamp('team_unlock_start_date')->nullable();
+                $table->date('team_unlock_start_date')->nullable();
             }
 
             if (!Schema::hasColumn('users', 'api_token')) {

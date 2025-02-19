@@ -17,6 +17,11 @@ class ProposalStatusHistory extends Model
 
     public function status()
     {
-        return $this->belongsTo(ProposalStatus::class);
+        return $this->belongsTo(ProposalStatus::class, 'proposal_status_id');
+    }
+
+    public function user()
+    {
+        return $this->belongsTo(User::class);
     }
 }

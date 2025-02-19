@@ -63,13 +63,23 @@ class InsuranceProposal extends Model
     {
         $mapping = [
             1 => HealthHolpitalizationProposal::class,
-            2 => HomeLifeProposal::class,
+            2 => HomeLifeProposal::class, // HomeLifeProposal should load 'type'
             3 => PersonalAccidentsProposal::class,
             4 => FullLifeProposal::class,
         ];
 
         if (isset($mapping[$this->insurance_type_id])) {
-            $this->setRelation('specific', $mapping[$this->insurance_type_id]::where('insurance_proposal_id', $this->id)->first());
+            $query = $mapping[$this->insurance_type_id]::where('insurance_proposal_id', $this->id);
+
+            if ($this->insurance_type_id == 1) {
+                $query->with('plan');
+            } else if ($this->insurance_type_id == 2) {
+                $query->with('type');
+            } else if ($this->insurance_type_id == 3) {
+                $query->with(['plan', 'risk']);
+            }
+
+            $this->setRelation('specific', $query->first());
         }
     }
 }

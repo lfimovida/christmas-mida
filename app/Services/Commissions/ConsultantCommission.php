@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Src\Commissions;
+namespace App\Services\Commissions;
 
 use App\Models\Policy;
 use App\Models\User;
@@ -129,27 +129,31 @@ class ConsultantCommission implements CommissionInterface
             ->whereMonth('start_date', $data->month)
             ->where(function ($query) use ($data) {
                 $query->whereNull('cancel_date')
-                    ->orWhere('cancel_date', '>', $data);
+                    ->orWhere(function ($subQuery) use ($data) {
+                        $subQuery->whereYear('cancel_date', '!=', $data->year)
+                            ->whereMonth('cancel_date', '!=', $data->month);
+                    });
             })
             ->get()
             ->sum(fn($policy) => $policy->totalAPI());
     }
 
-    public function policyBelongsToWallet(Policy $policy)
-    {
-        return $policy->start_date->diffInMonths($this->date) + 1 >= 13;
-    }
-
     public function calculateGlobalWalletInAPI()
     {
-        $policies = $this->consultant->visiblePolicies()->where(function ($query) {
-            $query->whereNull('cancel_date')
-                ->orWhere('cancel_date', '>', $this->date);
-        })->get();
+        $policies = $this->consultant->visiblePolicies()
+            ->where(function ($query) {
+                $query->whereNull('cancel_date')
+                    ->orWhere(function ($subQuery) {
+                        $subQuery->whereYear('cancel_date', '>', $this->date->year)
+                            ->orWhere(function ($innerQuery) {
+                                $innerQuery->whereYear('cancel_date', '=', $this->date->year)
+                                    ->whereMonth('cancel_date', '>=', $this->date->month);
+                            });
+                    });
+            })
+            ->get();
 
-        $totalApi = $policies->sum(function ($policy) {
-            return $policy->base_api + $policy->complementary_api;
-        });
+        $totalApi = $policies->sum(fn($policy) => $policy->totalAPI());
 
         return [$policies->count(), $totalApi];
     }
@@ -158,9 +162,8 @@ class ConsultantCommission implements CommissionInterface
     {
         $policies = $this->consultant->visiblePolicies()->where('cancel_date', '<', $this->date)->get();
 
-        $totalApi = $policies->sum(function ($policy) {
-            return $policy->base_api + $policy->complementary_api;
-        });
+        $totalApi = $policies->sum(fn($policy) => $policy->totalAPI());
+
 
         return [$policies->count(), $totalApi];
     }
@@ -193,13 +196,17 @@ class ConsultantCommission implements CommissionInterface
     public function calculateTotalToReceiveInMonth()
     {
         $policies = $this->consultant->visiblePolicies()
-        ->with('insuranceType')
-        ->whereYear('start_date', $this->date->year)
-        ->whereMonth('start_date', $this->date->month)
-        ->where(function ($query) {
-            $query->whereNull('cancel_date')->orWhere('cancel_date', '>', $this->date);
-        })
-        ->get();
+            ->with('insuranceType')
+            ->whereYear('start_date', $this->date->year)
+            ->whereMonth('start_date', $this->date->month)
+            ->where(function ($query) {
+                $query->whereNull('cancel_date')
+                    ->orWhere(function ($subQuery) {
+                        $subQuery->whereYear('cancel_date', '!=', $this->date->year)
+                            ->whereMonth('cancel_date', '!=', $this->date->month);
+                    });
+            })
+            ->get();
 
 
         if ($policies->isEmpty()) {
@@ -211,6 +218,7 @@ class ConsultantCommission implements CommissionInterface
 
         $totalComissao = 0;
         $totalApiForRappel = 0;
+        Log::info("Active policies in month:");
 
         foreach ($policies as $policy) {
             $insuranceSlug = $policy->insuranceType->slug;
@@ -218,13 +226,23 @@ class ConsultantCommission implements CommissionInterface
             $commissionRates = $this->getCommissionRatesForPolicy($policy);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
-            $totalComissao += ($policy->base_api * $baseCommissionRate) +
+            $commission = ($policy->base_api * $baseCommissionRate) +
                 ($policy->complementary_api * $complementaryCommissionRate);
+            $totalComissao += $commission;
+
+            $policyAPI = $policy->base_api + $policy->complementary_api;
 
 
-            if (in_array($insuranceSlug, $allowedRappelSlugs)) {
-                $totalApiForRappel += $policy->base_api + $policy->complementary_api;
+            $currentAPIForRappel = 0;
+            Log::info("INSURANCE SLUG {$insuranceSlug}");
+            Log::info($allowedRappelSlugs);
+            $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
+            if ($allowedForRappel) {
+                $currentAPIForRappel = $policyAPI;
+                $totalApiForRappel += $policyAPI;
             }
+
+            Log::info("Policy {$policy->id} -> API : {($policyAPI)}, Commission: {$commission}, Insurance type: {$policy->insuranceType->name}, Rappel Amount: {$currentAPIForRappel}");
         }
 
         $rappelAReceber = $totalApiForRappel > 0 ? $this->calculateRappel($totalApiForRappel) : 0;
@@ -252,11 +270,6 @@ class ConsultantCommission implements CommissionInterface
     }
 
 
-    public function cancelledLastMonth(Carbon $currentDate, Carbon $dataTermino)
-    {
-        return $dataTermino->year == $currentDate->year && $dataTermino->month == $currentDate->month;
-    }
-
     public function paidMonths(Carbon $startDate, Carbon $dataTermino)
     {
         return (($dataTermino->year - $startDate->year) * 12 + $dataTermino->month - $startDate->month + 1);
@@ -282,15 +295,21 @@ class ConsultantCommission implements CommissionInterface
         $totalCommissionToReturn = 0;
         $totalCancelledPolicies = 0;
 
-        foreach ($this->consultant->visiblePolicies() as $policy) {
-            if (
-                $policy->cancel_date === null ||
-                !$this->cancelledLastMonth($this->date, $policy->cancel_date) ||
-                $this->policyBelongsToWallet($policy)
-            ) {
-                continue;
-            }
+        $policies = $this->consultant->visiblePolicies()
+            ->whereNotNull('cancel_date')
+            ->whereYear('cancel_date', $this->date->year)
+            ->whereMonth('cancel_date', $this->date->month)
+            ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) + 1 < 13', [$this->date])
+            ->get();
 
+        if ($policies->isEmpty()) {
+            return [0, 0];
+        }
+
+        Log::info("Cancelled policies in month:");
+
+
+        foreach ($policies as $policy) {
             $paidMonths = $this->paidMonths($policy->start_date, $policy->cancel_date);
             $cancelledApi = $policy->base_api + $policy->complementary_api;
             $monthsToPay = 12 - $paidMonths;
@@ -306,6 +325,8 @@ class ConsultantCommission implements CommissionInterface
             } else {
                 $rappelByYearMonth[$keyStr]['cancelled'] += $cancelledApi;
             }
+
+            Log::info("Policy {$policy->id} -> Cancelled API : {$cancelledApi}, Months to Return: {$monthsToPay},  Commission to return: {$commissionToReturn}");
 
             $totalCommissionToReturn += $commissionToReturn;
             $totalCancelledPolicies++;

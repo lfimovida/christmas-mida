@@ -51,3 +51,32 @@ input::placeholder {
     box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
     text-align: center;
 }
+
+/* Modal Overlay (Background) */
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0, 0, 0, 0.6); /* Dark background */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50; /* Ensures it is above other elements */
+}
+
+/* Modal Content */
+.modal-content {
+    background: white;
+    padding: 20px;
+    width: 90%;
+    max-width: 800px;
+    border-radius: 8px;
+    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+    max-height: 90vh;
+    overflow-y: auto; /* Allows scrolling inside modal */
+    z-index: 100; /* Ensures modal is on top of overlay */
+    position: relative;
+}
+

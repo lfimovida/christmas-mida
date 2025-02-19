@@ -13,12 +13,21 @@ class PolicyStatusSeeder extends Seeder
      */
     public function run(): void
     {
-        $policy_statuses_list = collect(['Ativa', 'Cancelada']);
+        $policy_statuses_list = collect([
+
+            ['name' => 'Ativa', 'slug' => 'active'],
+            ['name' => 'Cancelada', 'slug' => 'cancelled']
+        ]);
 
         foreach ($policy_statuses_list as $status) {
-            PolicyStatus::firstOrCreate([
-                'name' => $status,
-            ]);
+            PolicyStatus::updateOrCreate(
+                [
+                    'name' => $status['name'],
+                ],
+                [
+                    'slug' => $status['slug']
+                ]
+            );
         }
     }
 }

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
-use App\Models\AccountHolders;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
@@ -173,7 +172,9 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->save();
             $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $proposalDB->proposal_status_id,
-                'user_id' => $proposalDB->creator_id
+                'user_id' => $proposalDB->creator_id,
+                'description' => "Submetida para validação"
+
             ]));
             $proposalDB->save();
             $fundingProposal = new FundingProposal();

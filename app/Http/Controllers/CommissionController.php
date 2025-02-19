@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
-use App\Src\Commissions\CommissionGenerator;
+use App\Services\Commissions\CommissionGenerator;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 

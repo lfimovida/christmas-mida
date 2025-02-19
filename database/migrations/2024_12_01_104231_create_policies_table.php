@@ -19,8 +19,8 @@ return new class extends Migration
         Schema::create('policies', function (Blueprint $table) {
             $table->id();
             $table->string("number");
-            $table->timestamp('start_date');
-            $table->timestamp('cancel_date')->nullable();
+            $table->date('start_date');
+            $table->date('cancel_date')->nullable();
             $table->decimal('base_api', 10, 4);
             $table->decimal('complementary_api', 10, 4);
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');

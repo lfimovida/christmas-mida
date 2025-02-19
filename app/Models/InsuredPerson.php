@@ -15,4 +15,9 @@ class InsuredPerson extends Model
     {
         return $this->belongsTo(InsuranceProposal::class);
     }
+
+    public function gender()
+    {
+        return $this->belongsTo(Gender::class);
+    }
 }

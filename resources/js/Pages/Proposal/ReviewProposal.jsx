@@ -8,8 +8,15 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import MonetaryInput from "@/Components/MonetaryInput";
 import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
+import { useState } from "react";
+import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 
-export default function ReviewProposal({ auth, proposal, statuses }) {
+export default function ReviewProposal({ auth, proposal, businessSectors, insuranceTypes, statuses, statusHistory }) {
+
+    console.log(proposal);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+
+
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
         base_api: "",
@@ -35,9 +42,6 @@ export default function ReviewProposal({ auth, proposal, statuses }) {
         setData("new_status", value);
     };
 
-    console.log(proposal);
-    console.log(statuses);
-
     return (
         <AuthenticatedLayout
             user={auth.user}
@@ -51,14 +55,21 @@ export default function ReviewProposal({ auth, proposal, statuses }) {
 
             <div className="pt-12 px-40">
                 <div className="flex min-h-screen">
+                <StatusHistoryModal statusHistory={statusHistory} isOpen={isModalOpen} onClose={() => setIsModalOpen(false)}/>
+
+
                     {/* Coluna Esquerda */}
                     <div className="w-1/2 pr-8 rounded-lg">
-                        <DetailsProposal proposal_id={proposal.id} />
+                        <DetailsProposal proposal={proposal} insuranceTypes={insuranceTypes} businessSectors={businessSectors} />
                     </div>
+
 
                     <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
+                                <button type="button" className="cursor-pointer text-lf-orange font-semibold text-xs underline text-end" onClick={() => setIsModalOpen(true)}>Ver atualizações de estado</button>
+
+
                                 <div className="space-y-6">
                                     <SingleSelectionInput
                                         title="Atribuir estado"
@@ -66,6 +77,10 @@ export default function ReviewProposal({ auth, proposal, statuses }) {
                                         options={statuses}
                                         onChange={onStatusChanged}
                                         eloquent
+                                        errorMessage={
+                                            errors.new_status &&
+                                            "Insira um estado"
+                                        }
                                     />
 
                                     <TextAreaInput
@@ -75,6 +90,10 @@ export default function ReviewProposal({ auth, proposal, statuses }) {
                                         className="mt-2 rounded-lg bg-gray-100 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
+                                        }
+                                        errorMessage={
+                                            errors.notes &&
+                                            "Insira uma descrição para o estado"
                                         }
                                     />
                                 </div>
@@ -135,17 +154,20 @@ export default function ReviewProposal({ auth, proposal, statuses }) {
                                                     proposal.specific
                                                         .insurance_type.rv_code
                                                 }
-                                                disabled
-                                                className={`mt-2 rounded-lg bg-gray-100 p-3 text-center  border-none w-1/3 ${
-                                                    !statusIsApproved() &&
-                                                    "opacity-50"
+                                                disabled={!statusIsApproved()}
+                                                className={`mt-2 rounded-lg bg-lf-light-gray p-3 text-center w-1/3 ${
+                                                    errors.number
+                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                        : "border-none focus:border-none focus:ring-0"
                                                 }`}
+                                                readOnly
                                             />
                                             <input
                                                 type="text"
-                                                className={`mt-2 rounded-lg bg-gray-100 p-3 w-full border-none focus:border-none focus:ring-0 ${
-                                                    !statusIsApproved() &&
-                                                    "opacity-50"
+                                                className={`mt-2 rounded-lg bg-lf-light-gray p-3 w-full ${
+                                                    errors.number
+                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                        : "border-none focus:border-none focus:ring-0"
                                                 }`}
                                                 onChange={(e) =>
                                                     setData(

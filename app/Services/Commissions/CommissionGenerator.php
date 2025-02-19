@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Src\Commissions;
+namespace App\Services\Commissions;
 
 use App\Models\User;
 use Carbon\Carbon;

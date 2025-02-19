@@ -32,7 +32,13 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
+                'user' => $request->user() ? [
+                    // Spread the existing user data
+                    ...$request->user()->toArray(),
+                    // Modify only the roles and permissions
+                    'roles' => $request->user()->roles->pluck('name')->toArray(),
+                    'permissions' => $request->user()->getAllPermissions()->pluck('name')->toArray(),
+                ] : null,
             ],
         ];
     }

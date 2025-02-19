@@ -3,19 +3,25 @@ import { useState } from "react";
 import OptionsReadOnly from "./OptionsReadOnly";
 import InputReadOnly from "./InputReadOnly";
 
-export default function DetailsProposal({ proposal_id }) {
+export default function DetailsProposal({
+    proposal,
+    businessSectors,
+    insuranceTypes,
+}) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const openModal = () => setIsModalOpen(true);
     const closeModal = () => setIsModalOpen(false);
+    const insuranceNames = insuranceTypes.map((item) => item.name);
+    const businessSectorNames = businessSectors.map((item) => item.name);
 
     return (
-        <>
+        <div className={`relative ${isModalOpen ? "overflow-hidden" : ""}`}>
             <p className="uppercase text-sm text-lf-orange">
                 Detalhes da Proposta
             </p>
             <p className="uppercase font-black text-lg text-lf-orange">
-                Nº {proposal_id}
+                Nº {proposal.id}
             </p>
             <h2 className="uppercase mb-6 mt-6 font-black text-5xl text-lf-blue">
                 Revisão da Proposta
@@ -23,44 +29,55 @@ export default function DetailsProposal({ proposal_id }) {
             <div className="bg-lf-blue text-white p-8 rounded-3xl">
                 <div className="space-y-6">
                     <InputReadOnly
-                        title="NOME OU NÚMERO DE AGENTE (C/ML)"
-                        value="Nome apelido"
+                        title="NOME DE AGENTE"
+                        value={proposal.creator.name}
                     />
                     <InputReadOnly
-                        title="NOME DO DIRETOR DE DISTRITO JÚNIOR"
-                        value="SEM DDJ"
+                        title={
+                            proposal.supervisor
+                                ? proposal.supervisor.role
+                                : "Supervisor"
+                        }
+                        value={
+                            proposal.supervisor
+                                ? proposal.supervisor.name
+                                : "Não tem"
+                        }
                     />
 
                     <OptionsReadOnly
                         title="SETOR DE NEGÓCIO"
-                        options={["SEGUROS", "FINANCIAMENTOS"]}
-                        value="SEGUROS"
+                        options={businessSectorNames}
+                        value={proposal.business_sector.name}
                     />
 
                     <OptionsReadOnly
                         title="TIPO DE SEGURO"
-                        options={[
-                            "SEGURO VIDA HABITAÇÃO",
-                            "SEGURO DE SAÚDE HOSPITALIZAÇÃO",
-                            "SEGURO VIDA PLENO",
-                        ]}
-                        value="SEGURO DE SAÚDE HOSPITALIZAÇÃO"
+                        options={insuranceNames}
+                        value={proposal.specific.insurance_type.name}
                     />
 
                     <OptionsReadOnly
                         title="O TOMADOR É A PRIMEIRA PESSOA SEGURA"
-                        options={["SIM", "NÃO"]}
-                        value="SIM"
+                        options={["Sim", "Não"]}
+                        value={
+                            proposal.specific.policyholder_first_insured
+                                ? "Sim"
+                                : "Não"
+                        }
                     />
 
                     <InputReadOnly
                         title="NOME COMPLETO DO TOMADOR"
-                        value="NOME DO TOMADOR"
+                        value={proposal.specific.policy_holder.name}
                     />
                 </div>
                 <div className="mt-6 flex justify-center">
                     <button
-                        onClick={openModal}
+                        onClick={(e) => {
+                            e.target.blur();
+                            openModal();
+                        }}
                         className="px-6 py-2 text-white font-bold rounded-full bg-lf-orange transition"
                     >
                         Ver mais
@@ -68,7 +85,13 @@ export default function DetailsProposal({ proposal_id }) {
                 </div>
             </div>
 
-            <DetailModal isOpen={isModalOpen} onClose={closeModal} />
-        </>
+            <DetailModal
+                proposal={proposal}
+                businessSectorNames={businessSectorNames}
+                insuranceNames={insuranceNames}
+                isOpen={isModalOpen}
+                onClose={closeModal}
+            />
+        </div>
     );
 }

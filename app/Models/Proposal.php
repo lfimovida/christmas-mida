@@ -49,7 +49,27 @@ class Proposal extends Model
         ];
 
         if (isset($mapping[$this->business_sector_id])) {
-            $this->setRelation('specific', $mapping[$this->business_sector_id]::where('proposal_id', $this->id)->first());
+            $query = $mapping[$this->business_sector_id]::where('proposal_id', $this->id);
+
+            // If the proposal is an InsuranceProposal, load related data
+            if ($this->business_sector_id == 1) {
+                $query->with([
+                    'insuranceType',
+                    'paymentSplitting',
+                    'insuranceCoverages',
+                    'insuredPeople',
+                    'insuredPeople.gender',
+                    'policyHolder',
+                    'policyHolder.gender',
+                ]);
+            }
+
+            // If the proposal is a FundingProposal, load its relationships
+            if ($this->business_sector_id == 2) {
+                $query->with(['accountHolders']);
+            }
+
+            $this->setRelation('specific', $query->first());
         }
     }
 
@@ -83,6 +103,14 @@ class Proposal extends Model
         return self::query()
             ->byBusinessSectorSlug('insurances')
             ->withStatusLike('insurance-pending')
+            ->get();
+    }
+
+    public static function getFundingProposalsWithPendingStatus()
+    {
+        return self::query()
+            ->byBusinessSectorSlug('fundings')
+            ->withStatusLike('funding-pending')
             ->get();
     }
 }

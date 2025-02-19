@@ -17,11 +17,11 @@ class PersonalAccidentsProposal extends Model
 
     public function plan()
     {
-        return $this->belongsTo(InsurancePlan::class);
+        return $this->belongsTo(InsurancePlan::class, 'insurance_plan_id');
     }
 
     public function risk()
     {
-        return $this->belongsTo(InsuranceRisk::class);
+        return $this->belongsTo(InsuranceRisk::class, 'insurance_risk_id');
     }
 }
