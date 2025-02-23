@@ -1,11 +1,11 @@
 <?php
 
+use App\Http\Controllers\AnalisePerformanceController;
 use App\Http\Controllers\CalendarController;
-use App\Http\Controllers\ComissionController;
+use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
-use App\Http\Controllers\NewsController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SimulateController;
@@ -56,6 +56,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/documentos', DocumentsController::class)->name('documents');
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
+
+    Route::get('/analise-performance', AnalisePerformanceController::class)->name('analise.performance');
+    Route::get('/comissoes', ComissoesController::class)->name('comissoes');
+    Route::get('/comissoes/last', [ComissoesController::class, 'last'])->name('comissoes.last');
+    
 
 });
 

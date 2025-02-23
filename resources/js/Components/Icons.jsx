@@ -1,6 +1,6 @@
-import { FaMousePointer, FaEuroSign } from "react-icons/fa";
+import { FaMousePointer, FaEuroSign, FaSearchPlus } from "react-icons/fa";
 import { GiPieChart } from "react-icons/gi";
-import { BsSuitcaseLgFill } from "react-icons/bs";
+import { BsCreditCard2FrontFill, BsSuitcaseLgFill } from "react-icons/bs";
 import { RiOrganizationChart } from "react-icons/ri";
 import { FaUser } from "react-icons/fa";
 import { RiCustomerService2Fill } from "react-icons/ri";
@@ -128,4 +128,12 @@ export function ReceiptIcon({ ...props }) {
 
 export function BooksIcon({ ...props }) {
     return <SiBookstack {...props} />;
+}
+
+export function SearchIcon({ ...props }) {
+    return <FaSearch {...props} />;
+}
+ 
+export function CreditCardIcon({ ...props }) {
+    return <BsCreditCard2FrontFill {...props} />;
 }
