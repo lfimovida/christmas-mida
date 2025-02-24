@@ -522,13 +522,13 @@ class InsuranceProposalEmissionController extends Controller
         }
         $insuranceProposal->iban = $step['iban'];
         $insuranceProposal->payment_splitting_id = $step['payment_splitting'];
-        $proposalDB->specific()->save($insuranceProposal);
+        $proposalDB->proposalDetails()->save($insuranceProposal);
         $proposalDB->save();
     }
 
     private function storeInformationBasedOnInsurance($proposalDB, $steps)
     {
-        $insuranceProposal = $proposalDB->specific;
+        $insuranceProposal = $proposalDB->proposalDetails;
         $insurance = $insuranceProposal->insurance_type_id;
         switch ($insurance) {
             case 1:
@@ -538,7 +538,7 @@ class InsuranceProposalEmissionController extends Controller
                 $specificProposal = new HealthHolpitalizationProposal([
                     'insurance_plan_id' => $step1['coverages_plan']
                 ]);
-                $insuranceProposal->specific()->save($specificProposal);
+                $insuranceProposal->insuranceDetails()->save($specificProposal);
                 $insuranceProposal->insuranceCoverages()->attach($step2['selected_coverages']);
                 break;
             case 2:
@@ -551,7 +551,7 @@ class InsuranceProposalEmissionController extends Controller
                     'policies_number' => $step['policies_number'],
                     'type_id' => $step['type']
                 ]);
-                $insuranceProposal->specific()->save($specificProposal);
+                $insuranceProposal->insuranceDetails()->save($specificProposal);
                 $insuranceProposal->insuranceCoverages()->attach($step['selected_coverages']);
                 break;
             case 3:
@@ -560,7 +560,7 @@ class InsuranceProposalEmissionController extends Controller
                     'insurance_risk_id' => $step['risk'],
                     'insurance_plan_id' => $step['coverages_plan'],
                 ]);
-                $insuranceProposal->specific()->save($specificProposal);
+                $insuranceProposal->insuranceDetails()->save($specificProposal);
                 $insuranceProposal->insuranceCoverages()->attach($step['selected_coverages']);
                 break;
             case 4:
@@ -568,7 +568,7 @@ class InsuranceProposalEmissionController extends Controller
                 $specificProposal = new FullLifeProposal([
                     'insured_amount' => $step['insured_amount'],
                 ]);
-                $insuranceProposal->specific()->save($specificProposal);
+                $insuranceProposal->insuranceDetails()->save($specificProposal);
                 $insuranceProposal->insuranceCoverages()->attach($step['selected_coverages']);
                 break;
                 break;
@@ -594,7 +594,7 @@ class InsuranceProposalEmissionController extends Controller
             $proposalDB = new Proposal();
             $this->storeGenericInsuranceInformation($proposalDB, $steps);
 
-            $insuranceProposal = $proposalDB->specific;
+            $insuranceProposal = $proposalDB->proposalDetails;
 
             $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'];
 

@@ -11,9 +11,9 @@ import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
 import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 
-export default function ReviewProposal({ auth, proposal, businessSectors, insuranceTypes, statuses, statusHistory }) {
+export default function ReviewProposal({ auth, proposal, businessSectors, insuranceTypes, statuses, statusHistory, plans, coverages, risks }) {
 
-    console.log(proposal);
+    console.log(proposal, plans, coverages);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
 
@@ -60,7 +60,7 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
 
                     {/* Coluna Esquerda */}
                     <div className="w-1/2 pr-8 rounded-lg">
-                        <DetailsProposal proposal={proposal} insuranceTypes={insuranceTypes} businessSectors={businessSectors} />
+                        <DetailsProposal proposal={proposal} insuranceTypes={insuranceTypes} businessSectors={businessSectors} plans={plans} coverages={coverages} risks={risks} />
                     </div>
 
 
@@ -151,7 +151,7 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
                                         <div className="flex space-x-2 w-full">
                                             <input
                                                 value={
-                                                    proposal.specific
+                                                    proposal.proposal_details
                                                         .insurance_type.rv_code
                                                 }
                                                 disabled={!statusIsApproved()}

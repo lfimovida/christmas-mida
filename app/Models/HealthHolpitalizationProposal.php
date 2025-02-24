@@ -17,6 +17,6 @@ class HealthHolpitalizationProposal extends Model
 
     public function plan()
     {
-        return $this->belongsTo(InsurancePlan::class);
+        return $this->belongsTo(InsurancePlan::class, 'insurance_plan_id');
     }
 }

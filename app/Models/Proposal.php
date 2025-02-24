@@ -29,7 +29,7 @@ class Proposal extends Model
         return $this->belongsTo(User::class,  'creator_id');
     }
 
-    public function specific()
+    public function proposalDetails()
     {
         $mapping = [
             1 => InsuranceProposal::class,
@@ -41,7 +41,7 @@ class Proposal extends Model
             : null;
     }
 
-    public function loadSpecific()
+    public function loadProposalDetails()
     {
         $mapping = [
             1 => InsuranceProposal::class,
@@ -69,7 +69,7 @@ class Proposal extends Model
                 $query->with(['accountHolders']);
             }
 
-            $this->setRelation('specific', $query->first());
+            $this->setRelation('proposalDetails', $query->first());
         }
     }
 

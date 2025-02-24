@@ -3,6 +3,8 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -73,13 +75,34 @@ class User extends Authenticatable
         return $this->hasMany(Policy::class, 'user_id');
     }
 
-    public function visiblePolicies()
+    public function visiblePolicies($endDate = null)
+    {
+        $query = !$this->unlock_start_date
+        ? $this->policies()->with(['paymentSplitting', 'insuranceType', 'user'])
+        : $this->policies()->with(['paymentSplitting', 'insuranceType', 'user'])->where('start_date', '>=', $this->unlock_start_date);
+
+        if ($endDate) {
+            $query->where('start_date', '<=', $endDate);
+        }
+
+        return $query;
+    }
+
+    public function visiblePoliciesUpToDate(Carbon $date)
     {
         return !$this->unlock_start_date
             ? $this->policies
-            : $this->policies()->where('start_date', '>=', $this->unlock_start_date);
+            : $this->policies()
+            ->where('start_data' ,'<=', $date)
+            ->where('start_date', '>=', $this->unlock_start_date);
     }
 
+    public function lostPolicies()
+    {
+        return !$this->unlock_start_date
+            ? $this->policies()->whereRaw('1 = 0')
+            : $this->policies()->where('start_date', '<', $this->unlock_start_date);
+    }
 
     public function proposals()
     {

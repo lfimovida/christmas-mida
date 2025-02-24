@@ -4,9 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
+use App\Models\HealthHolpitalizationProposal;
+use App\Models\InsuranceCoverage;
 use App\Models\InsurancePlan;
 use App\Models\InsuranceProposal;
+use App\Models\InsuranceRisk;
 use App\Models\InsuranceType;
+use App\Models\PersonalAccidentsProposal;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
@@ -59,35 +63,45 @@ class ProposalsController extends Controller
             'creator',
         ])->where('business_sector_id', $businessSector)->findOrFail($id);
 
-        $proposal->loadSpecific();
+        $proposal->loadProposalDetails();
 
 
         $statuses = null;
         $coverages = null;
         $plans = null;
         $chosenPlan = null;
+        $risks = null;
 
-        if ($proposal->specific->specific) {
-            $proposal->specific->loadSpecific();
+        if ($proposal->proposalDetails->insuranceDetails) {
+            $proposal->proposalDetails->loadInsuranceDetails();
         }
 
-        if ($proposal->specific instanceof InsuranceProposal) {
+        if ($proposal->proposalDetails instanceof InsuranceProposal) {
             $statuses = ProposalStatus::insuranceStatuses();
-            if ($proposal->specific->specific->plan) {
-                $chosenPlan = $proposal->specific->specific->insurance_plan_id;
-                $plans = InsurancePlan::where('insurance_type_id', $proposal->specific->insurance_type_id)->get();
+            if ($proposal->proposalDetails->insuranceDetails->plan) {
+                $chosenPlan = $proposal->proposalDetails->insuranceDetails->insurance_plan_id;
+                $plans = InsurancePlan::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
+            }
+
+            if ($proposal->proposalDetails->insuranceDetails instanceof HealthHolpitalizationProposal) {
+                $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->where('insurance_plan_id', $chosenPlan)->get();
+            } else {
+                $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
+            }
+
+
+            if ($proposal->proposalDetails->insuranceDetails instanceof PersonalAccidentsProposal) {
+                $risks = InsuranceRisk::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
             }
         }
 
-        if ($proposal->specific instanceof FundingProposal) {
+        if ($proposal->proposalDetails instanceof FundingProposal) {
             $statuses = ProposalStatus::fundingStatuses();
         }
         $proposal['supervisor'] = $proposal->creator->supervisor;
         if ($proposal['supervisor']) {
             $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
         }
-
-
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -97,7 +111,7 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        return Inertia::render('Proposal/ReviewProposal', ['proposal' => $proposal, 'businessSectors' => BusinessSector::all(), 'insuranceTypes' => InsuranceType::all(), 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories]);
+        return Inertia::render('Proposal/ReviewProposal', ['proposal' => $proposal, 'businessSectors' => BusinessSector::all(), 'insuranceTypes' => InsuranceType::all(), 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories, 'plans' => $plans, 'coverages' => $coverages, 'risks' => $risks]);
     }
 
     private function validateApprovedStatus($statusId)
@@ -125,16 +139,16 @@ class ProposalsController extends Controller
         $proposal = Proposal::where('id', $id)->first();
 
         if ($newStatus->slug == 'insurance-approved') {
-            $policyNumber = $proposal->specific->insuranceType->rv_code . '/' . $validatedData['number'];
+            $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
 
             Policy::create([
                 'number' => $policyNumber,
                 'start_date' => Carbon::now(),
                 'base_api' => $validatedData['base_api'],
                 'complementary_api' => $validatedData['complementary_api'],
-                'insurance_type_id' => $proposal->specific->insurance_type_id,
+                'insurance_type_id' => $proposal->proposalDetails->insurance_type_id,
                 'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
-                'payment_splitting_id' => $proposal->specific->payment_splitting_id,
+                'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
                 'user_id' => $proposal->creator_id,
                 'proposal_id'  => $proposal->id
             ]);

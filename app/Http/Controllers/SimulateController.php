@@ -39,28 +39,17 @@ class SimulateController extends Controller
 
     private function getSimulationResultForVP($formData, $token)
     {
-        $myData = [
-            "numberOfInsurances" => 2,
-            "date" =>  "2022-12-20T11:52:32.964Z",
-            "birthDay1Insurance" => "1990-01-01T11:52:32.964Z",
-            "birthDay2Insurance" => "2000-01-01T11:52:32.964Z",
-            "capital" =>  100000,
-            "deadLine" => 1,
-            "paymentType" => 68,
-            "parcel" => 65,
-            "risks" => [
-                "0",
-                "3",
-                "18",
-                "19",
-                "55",
-                "56"
-            ],
-            "risk18value" => 50
-        ];
-        Log::info("MYDATA:", $myData);
         Log::info("FORMDATA:", $formData);
 
+        // Fields to filter out
+        $keysToRemove = ["name1", "name2", "policyHolderNIF"];
+
+        if (!in_array("18", $formData["risks"])) {
+            $keysToRemove[] = "risk18value";
+        }
+
+        $filteredFormData = array_diff_key($formData, array_flip($keysToRemove));
+        Log::info($filteredFormData);
 
         $url = 'https://sims.realvidaseguros.pt/sims/fulllife/8/71';
         try {

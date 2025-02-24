@@ -9,6 +9,7 @@ Route::middleware('api')->group(function () {
 
     Route::post('/generate/comission', [CommissionController::class, 'generateCommission'])->name('generate-commission');
 
+    Route::post('/wallet/unlock', [CommissionController::class, 'verifyWalletUnlock'])->name('verify-wallet-unlock');
 
     Route::middleware('auth')->group(function () {
         Route::get('/news', [NewsController::class, 'index'])->name('news');
