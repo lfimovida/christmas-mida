@@ -11,13 +11,15 @@ export default forwardRef(function MonetaryInput(
         optional = false,
         hideEuroIcon = null,
         disabled = null,
+        titleColor = 'text-lf-blue',
+        iconColor = 'text-lf-blue',
         onChange, // Parent function to handle final value
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
-    const iconColor = errorMessage ? "text-red-500" : "text-lf-blue";
+    const finalIconColor = errorMessage ? "text-red-500" : iconColor;
     const [displayValue, setDisplayValue] = useState("");
 
     useEffect(() => {
@@ -72,6 +74,7 @@ export default forwardRef(function MonetaryInput(
                 errorMessage={errorMessage}
                 optional={optional}
                 disabled={disabled}
+                titleColor={titleColor}
             />
             <div
                 className={
@@ -85,7 +88,7 @@ export default forwardRef(function MonetaryInput(
             >
                 <div className="inline-flex items-center justify-center">
                     {!hideEuroIcon && (
-                        <FaEuroSign className={"ml-3 " + iconColor} />
+                        <FaEuroSign className={"ml-3 " + finalIconColor} />
                     )}
                     <input
                         {...props}
@@ -93,7 +96,7 @@ export default forwardRef(function MonetaryInput(
                         step="0.0001"
                         min="0"
                         ref={input}
-                        className="border-none focus:ring-0 bg-lf-light-gray rounded-3xl"
+                        className="border-none bg-transparent focus:ring-0 outline-none"
                         value={displayValue}
                         onChange={handleInputChange}
                         onBlur={handleBlur}

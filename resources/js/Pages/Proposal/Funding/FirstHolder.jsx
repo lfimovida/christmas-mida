@@ -86,7 +86,6 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                     <MonetaryInput
                         id="requested_capital"
                         name="requested_capital"
-                        value={data.requested_capital}
                         title="CAPITAL REQUISITADO"
                         onChange={(e) =>
                             setData("requested_capital", e.target.value)

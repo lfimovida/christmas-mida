@@ -9,6 +9,7 @@ export default forwardRef(function TextAreaInput(
         errorMessage = null,
         title = null,
         optional = false,
+        titleColor = "text-lf-blue",
         ...props
     },
     ref
@@ -27,6 +28,7 @@ export default forwardRef(function TextAreaInput(
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
+                titleColor={titleColor}
             />
 
             <textarea
