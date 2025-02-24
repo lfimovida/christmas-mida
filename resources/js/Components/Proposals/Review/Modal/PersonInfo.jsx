@@ -3,13 +3,13 @@ import { useState } from "react";
 import InputReadOnly from "../InputReadOnly";
 import AreaInputReadOnly from "../AreaInputReadOnly";
 
-export default function PersonInfo({ person }) {
+export default function PersonInfo({ title, person }) {
     const [showInfo, setShowInfo] = useState(false);
     return (
         <>
             <div className="flex justify-between">
                 <span className="uppercase text-md font-semibold mb-2">
-                    Dados Tomador
+                    {title}
                 </span>
                 {!showInfo && (
                     <SlArrowDown onClick={() => setShowInfo(!showInfo)} />

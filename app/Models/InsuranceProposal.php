@@ -45,7 +45,7 @@ class InsuranceProposal extends Model
         return $this->hasOne(Policyholder::class);
     }
 
-    public function specific()
+    public function insuranceDetails()
     {
         $mapping = [
             1 => HealthHolpitalizationProposal::class,
@@ -59,7 +59,7 @@ class InsuranceProposal extends Model
             : null;
     }
 
-    public function loadSpecific()
+    public function loadInsuranceDetails()
     {
         $mapping = [
             1 => HealthHolpitalizationProposal::class,
@@ -79,7 +79,7 @@ class InsuranceProposal extends Model
                 $query->with(['plan', 'risk']);
             }
 
-            $this->setRelation('specific', $query->first());
+            $this->setRelation('insuranceDetails', $query->first());
         }
     }
 }

@@ -5,6 +5,18 @@ import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
 export default function AuthenticatedLayout({ user, children, news = true }) {
+    const formatUserName = (fullName) => {
+        if (!fullName) return ""; // Handle empty cases
+
+        const nameParts = fullName.trim().split(" "); // Split by space
+
+        const firstName = nameParts[0]; // First word
+        const lastNameLastLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].slice(-1) : ""; // Last letter of last name
+
+        return lastNameLastLetter ? `${firstName} ${lastNameLastLetter}.` : firstName; // Format output
+    };
+
+
     return (
         <div className="outline w-full min-h-screen bg-lf-gray">
             <header
@@ -24,7 +36,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
                         />
                     </Link>
                     <span className="uppercase font-black text-6xl text-white">
-                        Olá {user.name}
+                        Olá {formatUserName(user.name)}
                     </span>
                     <div className="inline-flex items-center space-x-6">
                         <Dropdown>

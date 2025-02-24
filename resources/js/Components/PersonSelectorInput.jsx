@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useRef } from "react";
+import TitleWithErrorInput from "./TitleWithErrorInput";
 
 export default forwardRef(function PersonSelectorInput(
     {
@@ -7,6 +8,7 @@ export default forwardRef(function PersonSelectorInput(
         showRole = false,
         isFocused = false,
         optional = false,
+        errorMessage = null,
         ...props
     },
     ref
@@ -21,18 +23,8 @@ export default forwardRef(function PersonSelectorInput(
 
     return (
         <div className="flex flex-col">
-            {title && (
-                <div className="inline-flex">
-                    <span className="text-lf-blue uppercase font-bold">
-                        {title}
-                    </span>
-                    {!optional && (
-                        <span className="text-lf-orange uppercase font-bold">
-                            *
-                        </span>
-                    )}
-                </div>
-            )}
+            <TitleWithErrorInput title={title} optional={optional} errorMessage={errorMessage}/>
+
 
             <select
                 {...props}

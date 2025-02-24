@@ -9,7 +9,7 @@ export default function OptionsReadOnly ({ title, options, value }) {
                     <CheckBox
                         key={item}
                         label={item}
-                        checked={value === item}
+                        checked={Array.isArray(value) ? value.includes(item) : value === item}
                         className="uppercase"
                     />
                 ))}

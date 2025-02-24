@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'api_for_wallet_unlock' => [
+        'Consultant' => 20000,
+        'TeamDirector' => 55000
+    ],
+
 
     'first_year_commissions' => [
         'Consultant' => [
@@ -36,7 +41,7 @@ return [
             [
                 'base_commission' => 0.02,
                 'complementary_commission' => 0.02,
-                'insurance_types_slugs' => ['home-life', 'full-life']
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
             ]
 
         ],
@@ -49,7 +54,7 @@ return [
             [
                 'base_commission' => 0.02,
                 'complementary_commission' => 0.02,
-                'insurance_types_slugs' => ['home-life', 'full-life']
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
             ]
         ],
         'OperationsDirector' => [
@@ -61,7 +66,7 @@ return [
             [
                 'base_commission' => 0.01,
                 'complementary_commission' => 0.01,
-                'insurance_types_slugs' => ['home-life', 'full-life']
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
             ]
         ]
     ],
@@ -96,6 +101,46 @@ return [
             ]
 
         ],
+    ],
+
+    'global_commissions' => [
+        'JuniorDistrictDirector' => [
+            [
+                'base_commission' => 0.06,
+                'complementary_commission' => 0.06,
+                'insurance_types_slugs' => ['home-life', 'full-life']
+            ],
+            [
+                'base_commission' => 0.02,
+                'complementary_commission' => 0.02,
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
+            ]
+
+        ],
+        'Coordinator' => [
+            [
+                'base_commission' => 0.04,
+                'complementary_commission' => 0.04,
+                'insurance_types_slugs' => ['home-life', 'full-life']
+            ],
+            [
+                'base_commission' => 0.02,
+                'complementary_commission' => 0.02,
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
+            ]
+        ],
+        'OperationsDirector' => [
+            [
+                'base_commission' => 0.02,
+                'complementary_commission' => 0.02,
+                'insurance_types_slugs' => ['home-life', 'full-life']
+            ],
+            [
+                'base_commission' => 0.01,
+                'complementary_commission' => 0.01,
+                'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
+            ]
+        ]
     ],
 
     'rappel' => [

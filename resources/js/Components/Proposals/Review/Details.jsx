@@ -3,17 +3,11 @@ import { useState } from "react";
 import OptionsReadOnly from "./OptionsReadOnly";
 import InputReadOnly from "./InputReadOnly";
 
-export default function DetailsProposal({
-    proposal,
-    businessSectors,
-    insuranceTypes,
-}) {
+export default function DetailsProposal({ proposal }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const openModal = () => setIsModalOpen(true);
     const closeModal = () => setIsModalOpen(false);
-    const insuranceNames = insuranceTypes.map((item) => item.name);
-    const businessSectorNames = businessSectors.map((item) => item.name);
 
     return (
         <div className={`relative ${isModalOpen ? "overflow-hidden" : ""}`}>
@@ -45,23 +39,20 @@ export default function DetailsProposal({
                         }
                     />
 
-                    <OptionsReadOnly
+                    <InputReadOnly
                         title="SETOR DE NEGÓCIO"
-                        options={businessSectorNames}
                         value={proposal.business_sector.name}
                     />
 
-                    <OptionsReadOnly
+                    <InputReadOnly
                         title="TIPO DE SEGURO"
-                        options={insuranceNames}
-                        value={proposal.specific.insurance_type.name}
+                        value={proposal.proposal_details.insurance_type.name}
                     />
 
-                    <OptionsReadOnly
+                    <InputReadOnly
                         title="O TOMADOR É A PRIMEIRA PESSOA SEGURA"
-                        options={["Sim", "Não"]}
                         value={
-                            proposal.specific.policyholder_first_insured
+                            proposal.proposal_details.policyholder_first_insured
                                 ? "Sim"
                                 : "Não"
                         }
@@ -69,7 +60,7 @@ export default function DetailsProposal({
 
                     <InputReadOnly
                         title="NOME COMPLETO DO TOMADOR"
-                        value={proposal.specific.policy_holder.name}
+                        value={proposal.proposal_details.policy_holder.name}
                     />
                 </div>
                 <div className="mt-6 flex justify-center">
@@ -87,8 +78,6 @@ export default function DetailsProposal({
 
             <DetailModal
                 proposal={proposal}
-                businessSectorNames={businessSectorNames}
-                insuranceNames={insuranceNames}
                 isOpen={isModalOpen}
                 onClose={closeModal}
             />

@@ -13,12 +13,4 @@ class UserPolicyService
             ->get()
             ->sum(fn($policy) => $policy->totalAPI());
     }
-
-    public function getTotalAPIInDate(User $user, Carbon $date): float
-    {
-        return $user->visiblePolicies()
-            ->get()
-            ->sum(fn($policy) => $policy->totalAPI());
-    }
-}
 }

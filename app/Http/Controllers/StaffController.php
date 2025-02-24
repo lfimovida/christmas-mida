@@ -86,26 +86,38 @@ class StaffController extends Controller
             'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
             'role' => 'required',
             Rule::in($allowed_roles_names->pluck('id')->toArray()),
-            'supervisor' => 'required',
             'birth_date' => 'required|date',
             'iban' => 'required|string',
             'taxpayer_number' => 'required|string',
-            'phone_number' => 'required|string'
+            'phone_number' => 'required|string',
+            'register_date' => 'required|date',
         ]);
 
 
-        $user = User::create([
+        $data = [
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make('lfseguros'),
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
-            "taxpayer_number" => $request->taxpayer_number,
-            "entry_responsible_id" => $request->responsible_person,
-            "birth_date" => $request->birth_date,
-            "iban" => $request->iban,
-            'api_token' => Str::random(60)
-        ]);
+            'taxpayer_number' => $request->taxpayer_number,
+            'entry_responsible_id' => $request->responsible_person,
+            'birth_date' => $request->birth_date,
+            'iban' => $request->iban,
+            'api_token' => Str::random(60),
+            'register_date' => $request->register_date,
+        ];
+
+        $role_name = Role::where('id', $request->role)->first()->name;
+        if ($role_name == 'Consultant') {
+            $data['unlock_start_date'] = $request->register_date;
+        } else if ($role_name == 'TeamDirector') {
+            $data['unlock_start_date'] = $request->register_date;
+            $data['team_unlock_start_date'] = $request->register_date;
+        }
+
+
+        $user = User::create($data);
 
         if ($request->supervisor) {
             Supervision::create([
@@ -116,7 +128,6 @@ class StaffController extends Controller
             ]);
         }
 
-        $role_name = Role::where('id', $request->role)->first()->name;
         $user->assignRole($role_name);
 
         event(new Registered($user));

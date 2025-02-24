@@ -62,13 +62,13 @@ export default function CalendarDisplay({ auth }) {
                     </div>
 
                     <div className="mt-10 grid grid-cols-4 gap-x-2 gap-y-5">
-                        <HourCard hour="09h00" /> <HourCard hour="09h10" />
-                        <HourCard hour="09h20" />
-                        <HourCard hour="09h30" />
-                        <HourCard hour="09h50" />
+                        <HourCard hour="07h00" />
+                        <HourCard hour="08h00" />
+                        <HourCard hour="09h00" />
                         <HourCard hour="10h00" />
-                        <HourCard hour="10h10" />
-                        <HourCard hour="10h20" />
+                        <HourCard hour="11h00" />
+                        <HourCard hour="12h00" />
+                        <HourCard hour="13h00" />
                     </div>
 
                     <div className="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>
@@ -85,12 +85,12 @@ export default function CalendarDisplay({ auth }) {
 
                     <div className="mt-10 grid grid-cols-4 gap-x-2 gap-y-5">
                         <HourCard hour="14h00" />
-                        <HourCard hour="14h20" />
-                        <HourCard hour="14h30" />
-                        <HourCard hour="14h50" />
                         <HourCard hour="15h00" />
-                        <HourCard hour="15h10" />
-                        <HourCard hour="15h20" />
+                        <HourCard hour="16h00" />
+                        <HourCard hour="17h00" />
+                        <HourCard hour="18h00" />
+                        <HourCard hour="19h00" />
+                        <HourCard hour="20h00" />
                     </div>
 
                     <div className="mt-10 w-full border-t-2 border-lf-blue opacity-50"></div>

@@ -10,6 +10,8 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import { format } from 'date-fns';
+
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors }) => {
     return (
@@ -85,6 +87,7 @@ export default function Create({
         supervisor: "",
         responsible_person: "",
         documents: [],
+        register_date: format(new Date(), 'yyyy-MM-dd')
     });
 
     const submit = (e) => {
@@ -131,6 +134,17 @@ export default function Create({
         return role.name == "Consultant";
     }
 
+    console.log(possibleResponsiblePersons);
+
+    const getMailError = () => {
+            if (data.email) {
+                return 'Email já está registado na plataforma';
+            } else {
+                return 'Insira o email';
+            }
+
+    }
+
     return (
         <GenericResponsibilityLayout
             auth={auth}
@@ -159,7 +173,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("name", e.target.value)
                                     }
-                                    errorMessage={errors.name}
+                                    errorMessage={errors.name && 'Insira o nome' }
                                 />
 
                                 <DateInput
@@ -169,6 +183,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("birth_date", e.target.value)
                                     }
+                                    errorMessage={errors.birth_date && "Insira a data de nascimento"}
                                 />
 
                                 <TextInput
@@ -182,7 +197,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("email", e.target.value)
                                     }
-                                    errorMessage={errors.email}
+                                    errorMessage={errors.email && getMailError()}
                                 />
 
                                 <PhoneNumberInput
@@ -192,6 +207,8 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
                                     }
+                                    errorMessage={errors.phone_number && 'Insira o contato telefónico'}
+
                                 />
 
                                 <TextInput
@@ -203,6 +220,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("iban", e.target.value)
                                     }
+                                    errorMessage={errors.iban && 'Insira o IBAN'}
                                 />
 
                                 <NumberInput
@@ -217,18 +235,22 @@ export default function Create({
                                             e.target.value
                                         )
                                     }
+                                    errorMessage={errors.taxpayer_number && 'Insira o NIF'}
                                 />
 
                                 <PersonSelectorInput
                                     title="Supervisor"
+                                    showRole
                                     onChange={(e) =>
                                         setData("supervisor", e.target.value)
                                     }
                                     people={possibleSupervisors}
+                                    optional={true}
                                 />
 
                                 <PersonSelectorInput
                                     title="Responsável pela entrada"
+                                    showRole
                                     onChange={(e) =>
                                         setData(
                                             "responsible_person",
@@ -237,6 +259,15 @@ export default function Create({
                                     }
                                     people={possibleResponsiblePersons}
                                     optional={true}
+                                />
+
+                                <DateInput
+                                    title="Data de Entrada"
+                                    name="birth_date"
+                                    value={data.register_date}
+                                    onChange={(e) =>
+                                        setData("register_date", e.target.value)
+                                    }
                                 />
 
                                 <DocumentsUploaderInput

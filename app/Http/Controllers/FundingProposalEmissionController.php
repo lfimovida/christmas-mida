@@ -179,7 +179,7 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->save();
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $steps['proposal.first-holder']['requested_capital'];
-            $proposalDB->specific()->save($fundingProposal);
+            $proposalDB->proposalDetails()->save($fundingProposal);
 
 
             foreach ($steps as $key => $step) {
@@ -191,7 +191,7 @@ class FundingProposalEmissionController extends Controller
                     $fundingProposal->accountHolders()->save($person);
                 }
             }
-            $proposalDB->specific()->save($fundingProposal);
+            $proposalDB->proposalDetails()->save($fundingProposal);
             $proposalDB->save();
 
             DB::commit();
