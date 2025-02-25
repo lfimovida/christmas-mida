@@ -57,10 +57,13 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/analise-performance', AnalisePerformanceController::class)->name('analise.performance');
+    Route::get('/analise-performance', [AnalisePerformanceController::class, 'index'])->name('analise.performance');
+    Route::post('/analise-performance/pessoal/post', [ AnalisePerformanceController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
+
+
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/last', [ComissoesController::class, 'last'])->name('comissoes.last');
-    
+
 
 });
 
