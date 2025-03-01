@@ -6,6 +6,11 @@ export default function PaymentsCard({ ...props }) {
         <ResponsibilityCard
             Icon={PaymentsIcon}
             title="Pagamentos"
+            onClick={
+                props.specificRoute
+                    ? route(props.specificRoute)
+                    : route("dashboard")
+            }
             {...props}
         />
     );

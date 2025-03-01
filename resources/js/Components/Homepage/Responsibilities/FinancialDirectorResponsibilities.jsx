@@ -50,8 +50,9 @@ export default function FinancialDirectorResponsibilities() {
                 <PaymentsCard
                     title={getConsultantPaymentsTitle()}
                     invertColors
+                    specificRoute="payments.consultant"
                 />
-                <PaymentsCard title={getStaffPaymentsTitle()} invertColors />
+                <PaymentsCard title={getStaffPaymentsTitle()} invertColors specificRoute="payments.internal" />
                 <DocumentsCard invertColors />
             </ResponsibilityContainer>
 

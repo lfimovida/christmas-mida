@@ -6,6 +6,7 @@ use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
+use App\Http\Controllers\PaymentsController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SimulateController;
@@ -63,8 +64,11 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/last', [ComissoesController::class, 'last'])->name('comissoes.last');
-
-
+ 
+    Route::group(['prefix' => 'payments'], function () {
+        Route::get('/internal', [PaymentsController::class, 'internal'])->name('payments.internal');
+        Route::get('/consultant', [PaymentsController::class, 'consultant'])->name('payments.consultant');
+    });
 });
 
 require __DIR__ . '/auth.php';
