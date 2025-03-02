@@ -40,7 +40,6 @@ const buildFileTree = (files) => {
         parts.forEach((part, index) => {
             if (index === parts.length - 1) {
                 // If it's the last part, it's a file with size and URL
-                console.log(file);
                 current[part] = {
                     type: "file",
                     size: file.size,

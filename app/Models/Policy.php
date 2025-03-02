@@ -11,7 +11,7 @@ class Policy extends Model
     use HasFactory;
 
     protected $guarded = [];
- 
+
     public function insuranceType()
     {
         return $this->belongsTo(InsuranceType::class);
@@ -47,8 +47,106 @@ class Policy extends Model
         return $this->start_date->diffInMonths($currentDate) >= $months;
     }
 
-    public function totalApi()
+    public function totalApi() : float
     {
         return $this->base_api + $this->complementary_api;
     }
+
+
+    public function getChargedBaseAmount(): float
+    {
+        return $this->base_api / $this->getSplittingFactorForCommission();
+    }
+
+    public function getChargedComplementaryAmount(): float
+    {
+        return $this->complementary_api / $this->getSplittingFactorForCommission();
+    }
+
+
+    public function getTotalChargedAmount(): float
+    {
+        return $this->getChargedBaseAmount() + $this->getChargedComplementaryAmount();
+    }
+
+    /// First Year commission
+    public function getBaseCommission(float $baseCommissionRate): float
+    {
+        return ($this->base_api * $baseCommissionRate);
+    }
+
+    public function getComplementaryCommission(float $complementaryCommissionRate): float
+    {
+        return ($this->complementary_api * $complementaryCommissionRate);
+    }
+
+    public function getTotalCommission(float $baseCommissionRate, float $complementaryCommissionRate): float
+    {
+        return ($this->base_api * $baseCommissionRate + $this->complementary_api * $complementaryCommissionRate);
+    }
+
+    public function getBaseCommissionToReturn(float $baseCommissionRate, int $monthsToPay): float
+    {
+        /// Avoid numerical error
+        if ($monthsToPay == 12) {
+            return $this->base_api * $baseCommissionRate;
+        }
+
+        return ($this->base_api / 12) * $monthsToPay * $baseCommissionRate;
+    }
+
+    public function getComplementaryCommissionToReturn(float $complementaryCommissionRate, int $monthsToPay): float
+    {
+        /// Avoid numerical error
+        if ($monthsToPay == 12) {
+            return $this->complementary_api * $complementaryCommissionRate;
+        }
+
+        return ($this->complementary_api / 12) * $monthsToPay * $complementaryCommissionRate;
+    }
+
+    public function getTotalCommissionToReturn(float $baseCommissionRate, float $complementaryCommissionRate, int $monthsToPay): float
+    {
+        return $this->getBaseCommissionToReturn($baseCommissionRate, $monthsToPay) + $this->getComplementaryCommissionToReturn($complementaryCommissionRate, $monthsToPay);
+    }
+
+    /// Wallet
+    public function getWalletBaseCommission(float $baseCommissionRate): float
+    {
+        return ($this->base_api * $baseCommissionRate) / $this->getSplittingFactorForCommission();
+    }
+
+    public function getWalletComplementaryCommission(float $complementaryCommissionRate): float
+    {
+        return ($this->complementary_api * $complementaryCommissionRate) / $this->getSplittingFactorForCommission();
+    }
+
+    public function getWalletTotalCommission(float $baseCommissionRate, float $complementaryCommissionRate): float
+    {
+        return $this->getWalletBaseCommission($baseCommissionRate) + $this->getWalletComplementaryCommission($complementaryCommissionRate);
+    }
+
+
+    public function getSplittingFactorForMonthsToPay(): int
+    {
+        $factorsList = config('commissions.splitting_factor_for_months_to_pay');
+
+        if (!$this->paymentSplitting) {
+            return 1;
+        }
+
+        return $factorsList[$this->paymentSplitting->name] ?? 1;
+    }
+
+    public function getSplittingFactorForCommission(): int
+    {
+        $factorsList = config('commissions.splitting_factor_for_comission');
+
+        if (!$this->paymentSplitting) {
+            return 1;
+        }
+
+        return $factorsList[$this->paymentSplitting->name] ?? 1;
+    }
+
 }

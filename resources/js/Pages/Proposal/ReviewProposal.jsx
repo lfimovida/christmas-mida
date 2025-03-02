@@ -13,7 +13,6 @@ import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistor
 
 export default function ReviewProposal({ auth, proposal, businessSectors, insuranceTypes, statuses, statusHistory, plans, coverages, risks }) {
 
-    console.log(proposal, plans, coverages);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
 

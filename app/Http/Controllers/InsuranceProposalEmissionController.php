@@ -80,10 +80,9 @@ class InsuranceProposalEmissionController extends Controller
             $currentIndex = array_search($proposal['current_route'], $stepKeys);
 
             if ($currentIndex !== false) {
-                // Check if the user chooses to stop adding more people
-                // Remove all steps for future people (second-insured-person, third-insured-person, etc.)
-                $proposal['steps'] = array_filter($steps, function ($key) use ($currentRoute) {
-                    return strpos($key, 'insured-person') === false || $key === $currentRoute;
+                // Remove all steps that have an index greater than the current route
+                $proposal['steps'] = array_filter($steps, function ($key) use ($stepKeys, $currentIndex) {
+                    return array_search($key, $stepKeys, true) <= $currentIndex;
                 }, ARRAY_FILTER_USE_KEY);
 
                 // Update the session with cleaned steps
@@ -241,6 +240,8 @@ class InsuranceProposalEmissionController extends Controller
         $proposal['steps'][$proposal['current_route']] = $validated;
         session()->put('proposal', $proposal);
 
+
+
         if ($request->input('add_new_insured_person')) {
             return redirect()->intended(route('proposal.second-insured-person'));
         }
@@ -268,6 +269,7 @@ class InsuranceProposalEmissionController extends Controller
         $validated = $request->validated();
 
         $proposal = session()->get('proposal');
+
         $proposal['steps'][$proposal['current_route']] = $validated;
         session()->put('proposal', $proposal);
 
@@ -587,7 +589,6 @@ class InsuranceProposalEmissionController extends Controller
         if (!isset($steps)) {
             abort(404);
         }
-
         try {
             DB::beginTransaction();
 

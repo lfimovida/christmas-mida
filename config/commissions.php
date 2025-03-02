@@ -117,7 +117,7 @@ return [
             ]
 
         ],
-        'Coordinator' => [
+        'NationalCoordinator' => [
             [
                 'base_commission' => 0.04,
                 'complementary_commission' => 0.04,

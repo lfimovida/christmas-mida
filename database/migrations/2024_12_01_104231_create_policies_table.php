@@ -23,6 +23,7 @@ return new class extends Migration
             $table->date('cancel_date')->nullable();
             $table->decimal('base_api', 10, 4);
             $table->decimal('complementary_api', 10, 4);
+            $table->string("taxpayer_number");
             $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
             $table->foreignIdFor(PaymentSplitting::class)->nullable()->constrained()->onDelete('cascade');

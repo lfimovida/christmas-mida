@@ -52,7 +52,6 @@ const HomeLifeInsurance = ({ proposal }) => {
 };
 
 export default function DetailModal({ proposal, isOpen, onClose }) {
-    console.log(proposal);
     useEscapeKey(onClose);
 
     useEffect(() => {
@@ -158,12 +157,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                         return null;
                                                     }
 
-                                                    const adjustedIndex =
-                                                        proposal
-                                                            .proposal_details
-                                                            .policyholder_first_insured
-                                                            ? i
-                                                            : i + 1;
+                                                    const adjustedIndex = i + 1;
 
                                                     return (
                                                         <div key={person.id}>

@@ -111,6 +111,7 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
+
         return Inertia::render('Proposal/ReviewProposal', ['proposal' => $proposal, 'businessSectors' => BusinessSector::all(), 'insuranceTypes' => InsuranceType::all(), 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories, 'plans' => $plans, 'coverages' => $coverages, 'risks' => $risks]);
     }
 
@@ -130,7 +131,12 @@ class ProposalsController extends Controller
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
             'base_api' => [$this->validateApprovedStatus($request->input('new_status'))],
-            'complementary_api' => [$this->validateApprovedStatus($request->input('new_status'))],
+            'complementary_api' => array_filter([
+                'nullable',
+                'numeric',
+                'min:0',
+                $this->validateApprovedStatus($request->input('new_status'))
+            ]),
             'number' => [$this->validateApprovedStatus($request->input('new_status'))],
             'notes' => 'nullable|string'
         ]);
@@ -150,7 +156,8 @@ class ProposalsController extends Controller
                 'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
                 'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
                 'user_id' => $proposal->creator_id,
-                'proposal_id'  => $proposal->id
+                'proposal_id'  => $proposal->id,
+                'taxpayer_number' => $proposal->proposalDetails->policyholder->taxpayer_number
             ]);
         }
         $proposal->proposal_status_id = $newStatus->id;

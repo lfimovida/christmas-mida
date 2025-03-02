@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('api')->group(function () {
 
-    Route::post('/generate/comission', [CommissionController::class, 'generateCommission'])->name('generate-commission');
+    Route::post('/generate/comission', [CommissionController::class, 'generateCommissionForUser'])->name('generate-commission');
 
     Route::post('/wallet/unlock', [CommissionController::class, 'verifyWalletUnlock'])->name('verify-wallet-unlock');
 

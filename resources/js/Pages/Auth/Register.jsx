@@ -6,6 +6,8 @@ import InputLabel from "@/Components/InputLabel";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
 import { Head, Link, useForm } from "@inertiajs/react";
+import DateInput from "@/Components/DateInput";
+import { format } from "date-fns";
 
 const GenericInputLabel = ({ htmlFor, value }) => {
     return (
@@ -24,6 +26,7 @@ export default function Register({ roles }) {
         password: "",
         password_confirmation: "",
         role: "",
+        register_date: format(new Date(), "yyyy-MM-dd"),
     });
 
     const submit = (e) => {
@@ -135,14 +138,29 @@ export default function Register({ roles }) {
                     </select>
                 </div>
 
-                <div className="flex items-center justify-end mt-4">
-                    <Link
-                        href={route("login")}
-                        className="underline text-sm text-white hover:text-gray-900 rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
-                    >
-                        Already registered?
-                    </Link>
+                <div className="mt-4">
+                    <GenericInputLabel
+                        htmlFor="register_date"
+                        value="Data de entrada"
+                    />
 
+                    <DateInput
+                        optional
+                        id="register_date"
+                        name="register_date"
+                        value={data.register_date}
+                        onChange={(e) =>
+                            setData("register_date", e.target.value)
+                        }
+                    />
+
+                    <InputError
+                        message={errors.register_date}
+                        className="mt-2"
+                    />
+                </div>
+
+                <div className="flex items-center justify-end mt-4">
                     <PrimaryButton
                         className="bg-lf-orange ms-4"
                         disabled={processing}

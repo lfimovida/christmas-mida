@@ -15,9 +15,9 @@ class InsuranceTypeSeeder extends Seeder
     {
         $insurance_type_list = collect([
             ['name' => 'Seguro de Saúde e Hospitalização', 'slug' => 'health-hospitalization', 'rv_code' => '91'],
-            ['name' => 'Seguro de Vida Habitação', 'slug' => 'home-life', 'rv_code' => '07'],
+            ['name' => 'Seguro de Vida Habitação', 'slug' => 'home-life', 'rv_code' => '7'],
             ['name' => 'Seguro de Acidentes Pessoais Global', 'slug' => 'personal-accidents', 'rv_code' => '93'],
-            ['name' => 'Seguro de Vida Pleno', 'slug' => 'full-life', 'rv_code' => '08']
+            ['name' => 'Seguro de Vida Pleno', 'slug' => 'full-life', 'rv_code' => '8']
         ]);
 
         foreach ($insurance_type_list as $insurance) {

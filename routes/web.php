@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\ComissionController;
+use App\Http\Controllers\CommissionController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
@@ -50,6 +51,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
         Route::get('/charges', [DashboardController::class, 'charges'])->name('dashboard.charges');
     });
+
+    Route::group(['prefix' => 'commissions'], function () {
+        Route::get('/generate', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
+        Route::post('/generate-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
+    });
+
 
     Route::get('/apolices', PolicyController::class)->name('policies');
 

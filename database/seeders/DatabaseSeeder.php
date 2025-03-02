@@ -34,7 +34,8 @@ class DatabaseSeeder extends Seeder
             PersonalAccidentsInsuranceCoverageSeeder::class,
             FullLifeInsuranceCoverageSeeder::class,
             FamilyRelationshipSeeder::class,
-            APITokenSeeder::class
+            APITokenSeeder::class,
+            CommissionStatusSeeder::class,
         ]);
     }
 }

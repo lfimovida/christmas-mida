@@ -14,7 +14,6 @@ const HistoryEntry = ({ title, text }) => {
 };
 
 const HistoryInfo = ({ history }) => {
-    console.log(history);
     return (
         <div className="p-3 rounded-xl bg-white flex flex-col space-y-2">
             <HistoryEntry

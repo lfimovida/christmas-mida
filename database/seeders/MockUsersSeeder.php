@@ -47,6 +47,8 @@ class MockUsersSeeder extends Seeder
 
 
             #Consultores
+            ['email' => 'lf@consultor.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2022-01-01')],
+
             ['email' => 'lf@consultor1.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@de1.com'],
             ['email' => 'lf@consultor2.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],
             ['email' => 'lf@consultor3.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],

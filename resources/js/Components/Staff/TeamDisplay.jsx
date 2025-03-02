@@ -11,9 +11,9 @@ export default function TeamDisplay({ title, people }) {
                         <MemberDisplay
                             key={i}
                             Avatar={
-                                <Avatar
-                                    className="w-32 h-32"
-                                    {...genConfig()}
+                                <img
+                                    className="w-24 h-24 rounded-full object-cover"
+                                    src="img/default-avatar.png"
                                 />
                             }
                             user={person}

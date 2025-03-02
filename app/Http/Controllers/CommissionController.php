@@ -7,6 +7,12 @@ use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
+use Inertia\Inertia;
+use Maatwebsite\Excel\Facades\Excel;
+use App\Imports\CancelledDataImport;
+use Illuminate\Support\Facades\Storage;
+
+
 
 class CommissionController extends Controller
 {
@@ -20,15 +26,29 @@ class CommissionController extends Controller
         $this->wallet_unlock_verifier = $wallet_unlock_verifier;
     }
 
+    public function generateCommissions() {
+        return Inertia::render('Commissions/Generate');
+    }
 
-    public function generateCommission(Request $request) {
+    public function generateCommissionsPost(Request $request) {
 
-        $validated = $request->validate([
-            'current_date' => 'nullable|date',
-            'user_id' => 'required|integer|exists:users,id',
+         $request->validate([
+            'file' => 'required|mimes:xls,xlsx|max:2048'
         ]);
 
-        $currentDate = Carbon::parse($request->input('current_date')) ?? Carbon::now();
+        Excel::import(new CancelledDataImport, $request->file('file'));
+
+        return redirect()->intended(route('homepage'));
+
+    }
+
+    public function generateCommissionForUser(Request $request) {
+
+        $validated = $request->validate([
+            'month' => 'required|integer',
+            'year' => 'required|integer',
+            'user_id' => 'required|integer|exists:users,id',
+        ]);
 
         $user = User::where('id', $request->input('user_id'))->first();
         if (!$user) {
@@ -37,7 +57,7 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
-        dd($this->commission_generator->generateCommission($user, $currentDate));
+        dd($this->commission_generator->generateCommission($user, $request->month, $request->year));
     }
 
     public function verifyWalletUnlock(Request $request) {
