@@ -71,10 +71,6 @@ class MockUsersSeeder extends Seeder
                 $registerDate = Carbon::now();
             }
 
-
-
-
-
             $userNew = User::updateOrCreate(
                 ['email' => $user['email']],
                 [
