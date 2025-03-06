@@ -1,7 +1,7 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import ConsultantDashboard from "@/Components/Dashboard/Consultant";
 import AnalisePerformanceLayout from "@/Layouts/AnalisePerformanceLayout";
-import AnalisePerformancePessoal from "@/Components/AnalisePerformance/AnalisePerformancePessoal";
+import AnalisePerformancePessoal from "@/Components/PerformanceAnalysis/Display";
 import NavButton from "@/Components/Dashboard/NavButton";
 
 export default function AnalisePerfromanceConsultant({ auth, reference }) {
@@ -9,8 +9,8 @@ export default function AnalisePerfromanceConsultant({ auth, reference }) {
         <AnalisePerformanceLayout auth={auth} news={true}>
 
             <div className="flex justify-end">
-            <NavButton label="Equipa" path="analise.performance-team" active={reference === 'team'} />
-                <NavButton label="Pessoal" path="analise.performance" active={reference === 'personal'} />
+            <NavButton label="Equipa" path="performance.analysis-team" active={reference === 'team'} />
+                <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
             </div>
 
             <AnalisePerformancePessoal team={reference === 'team'} />

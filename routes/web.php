@@ -1,12 +1,12 @@
 <?php
 
-use App\Http\Controllers\AnalisePerformanceController;
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
 use App\Http\Controllers\PaymentsController;
+use App\Http\Controllers\PerformanceAnalysisController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SimulateController;
@@ -58,11 +58,16 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/analise-performance', [AnalisePerformanceController::class, 'index'])->name('analise.performance');
 
-    Route::get('/analise-performance-equipa', [AnalisePerformanceController::class, 'teamPerformanceAnalysis'])->name('analise.performance-team');
+    Route::group(['prefix' => 'analise-performance'], function () {
+        Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis-personal');
 
-    Route::post('/analise-performance/pessoal/post', [ AnalisePerformanceController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
+        Route::get('/equipa', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-team');
+
+        Route::post('/pessoal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
+
+        Route::post('/team/post', [ PerformanceAnalysisController::class, 'teamPerformanceAnalysisPost'])->name('performance.team-analysis-post');
+    });
 
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');

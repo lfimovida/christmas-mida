@@ -4,7 +4,7 @@ import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
 import TextAreaInput from "../TextAreaInput";
 
-export default function AnalisePerformancePessoal({ teamObjectives }) {
+export default function PerformanceAnalysis({ teamObjectives }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         api: "",
         rgpds: "",
@@ -12,6 +12,8 @@ export default function AnalisePerformancePessoal({ teamObjectives }) {
         improvements: "",
         personal: true,
     });
+
+    console.log(teamObjectives);
 
     const submit = (e) => {
         e.preventDefault();
@@ -21,24 +23,22 @@ export default function AnalisePerformancePessoal({ teamObjectives }) {
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <form onSubmit={submit}>
-                <div className="grid grid-cols-2">
+                <div className={`grid grid-cols-2`}>
                     <div>
                         <MonetaryInput
                             name="api"
                             title="1. INDIQUE O SEU COMPROMISSO EM API"
-                            className={`!bg-lf-blue text-white px-1 py-1.5 max-w-md font-semibold placeholder:font-light placeholder:text-lf-blue`}
+                            className={`!bg-lf-blue text-white p-4  font-semibold placeholder:font-medium placeholder:text-white`}
                             titleColor={"text-gray-600"}
                             onChange= {(e) => setData('api', e.target.value)}
                             placeholder="Preencher aqui"
-                            hideEuroIcon
-
                         ></MonetaryInput>
                         <br />
                         <NumberInput
                             name="rgpds"
                             value={data.rgpds}
                             title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
-                            className={`!bg-lf-blue text-white p-4 max-w-md font-semibold placeholder:font-light placeholder:text-white`}
+                            className={`!bg-lf-blue text-white p-4 max-w-md font-semibold placeholder:font-medium placeholder:text-white`}
                             titleColor={"text-gray-600"}
                             placeholder="Preencher aqui"
                             onChange= {(e) => setData('rgpds', e.target.value)}
@@ -69,20 +69,21 @@ export default function AnalisePerformancePessoal({ teamObjectives }) {
                         name="challenges"
                         title="3. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
                         value={data.challenges}
-                        className={`!bg-lf-blue text-white p-4 font-semibold`}
+                        className={`!bg-lf-blue text-white p-4 font-semibold placeholder:font-medium placeholder:text-white`}
                         titleColor={"text-gray-600"}
                         onChange={(e) => setData('challenges', e.target.value)}
-                    ></TextAreaInput>
+                        placeholder="Preencher aqui"
+                    />
                     <br />
                     <TextAreaInput
                         name="improvements"
                         value={data.improvements}
                         title="4. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
-                        className={`!bg-lf-blue text-white p-4 font-semibold`}
+                        className={`!bg-lf-blue text-white p-4 font-semibold placeholder:font-medium placeholder:text-white`}
                         titleColor={"text-gray-600"}
                         onChange={(e) => setData('improvements', e.target.value)}
-
-                    ></TextAreaInput>
+                        placeholder="Preencher aqui"
+                    />
                     <br />
                     <PrimaryButton
                         disabled={processing}

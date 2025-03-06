@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Auth;
 
 use Inertia\Inertia;
 
-class AnalisePerformanceController extends Controller
+class PerformanceAnalysisController extends Controller
 {
     public function index()
     {
@@ -17,7 +17,7 @@ class AnalisePerformanceController extends Controller
             'reference' => 'personal'
         ];
 
-        return Inertia::render('AnalisePerformance/' . $user_role, $props);
+        return Inertia::render('PerformanceAnalysis/' . $user_role, $props);
     }
 
     public function personalPerformanceAnalysisPost(Request $request)
@@ -32,6 +32,6 @@ class AnalisePerformanceController extends Controller
         $props = [
             'reference' => 'team'
         ];
-        return Inertia::render('AnalisePerformance/' . $user_role, $props);
+        return Inertia::render('PerformanceAnalysis/' . $user_role, $props);
     }
 }

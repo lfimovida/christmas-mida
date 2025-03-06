@@ -6,7 +6,7 @@ import BackButton from "@/Components/BackButton";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
-import MonetaryInput from "@/Components/MonetaryInput";
+import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
 
 export default function FirstHolder({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -83,7 +83,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         }
                     />
 
-                    <MonetaryInput
+                    <MonetaryInputWithEuro
                         id="requested_capital"
                         name="requested_capital"
                         title="CAPITAL REQUISITADO"

@@ -105,8 +105,7 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
                                 <div className="space-y-6">
                                     <MonetaryInput
                                         title="Atribuir API Base"
-                                        hideEuroIcon
-                                        className="mt-2 rounded-lg p-1"
+                                        className="mt-2 rounded-lg p-3"
                                         onChange={(e) =>
                                             setData("base_api", e.target.value)
                                         }
@@ -121,8 +120,7 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
 
                                     <MonetaryInput
                                         title="Atribuir API Complementar"
-                                        hideEuroIcon
-                                        className="mt-2 rounded-lg p-1"
+                                        className="mt-2 rounded-lg p-3"
                                         onChange={(e) =>
                                             setData(
                                                 "complementary_api",

@@ -11,8 +11,8 @@ export default forwardRef(function MonetaryInput(
         optional = false,
         hideEuroIcon = null,
         disabled = null,
-        titleColor = 'text-lf-blue',
-        iconColor = 'text-lf-blue',
+        titleColor = "text-lf-blue",
+        iconColor = "text-lf-blue",
         onChange, // Parent function to handle final value
         ...props
     },
@@ -31,8 +31,10 @@ export default forwardRef(function MonetaryInput(
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {
         if (!value) return "";
-        return parseFloat(value)
-            .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+        return parseFloat(value).toLocaleString("de-DE", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 4,
+        });
     };
 
     // Convert to programmatic format before submission
@@ -76,34 +78,26 @@ export default forwardRef(function MonetaryInput(
                 disabled={disabled}
                 titleColor={titleColor}
             />
-            <div
+
+            <input
+                {...props}
+                type="text"
+                step="0.0001"
+                min="0"
+                ref={input}
                 className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    className +
+                    " rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black" +
+                    " " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : "border-none focus:border-none focus:ring-0 ") +
-                    " " +
-                    className
+                        : "border-none focus:border-none focus:ring-0 ")
                 }
-            >
-                <div className="inline-flex items-center justify-center">
-                    {!hideEuroIcon && (
-                        <FaEuroSign className={"ml-3 " + finalIconColor} />
-                    )}
-                    <input
-                        {...props}
-                        type="text"
-                        step="0.0001"
-                        min="0"
-                        ref={input}
-                        className="border-none bg-transparent focus:ring-0 outline-none"
-                        value={displayValue}
-                        onChange={handleInputChange}
-                        onBlur={handleBlur}
-                        disabled={disabled}
-                    />
-                </div>
-            </div>
+                value={displayValue}
+                onChange={handleInputChange}
+                onBlur={handleBlur}
+                disabled={disabled}
+            />
         </div>
     );
 });
