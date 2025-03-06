@@ -26,9 +26,10 @@ export default function AnalisePerformancePessoal({ teamObjectives }) {
                         <MonetaryInput
                             name="api"
                             title="1. INDIQUE O SEU COMPROMISSO EM API"
-                            className={`!bg-lf-blue text-white px-1 py-1.5 max-w-md font-semibold`}
+                            className={`!bg-lf-blue text-white px-1 py-1.5 max-w-md font-semibold placeholder:font-light placeholder:text-lf-blue`}
                             titleColor={"text-gray-600"}
                             onChange= {(e) => setData('api', e.target.value)}
+                            placeholder="Preencher aqui"
                             hideEuroIcon
 
                         ></MonetaryInput>
@@ -37,8 +38,9 @@ export default function AnalisePerformancePessoal({ teamObjectives }) {
                             name="rgpds"
                             value={data.rgpds}
                             title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
-                            className={`!bg-lf-blue text-white p-4 max-w-md font-semibold`}
+                            className={`!bg-lf-blue text-white p-4 max-w-md font-semibold placeholder:font-light placeholder:text-white`}
                             titleColor={"text-gray-600"}
+                            placeholder="Preencher aqui"
                             onChange= {(e) => setData('rgpds', e.target.value)}
                         ></NumberInput>
                         <br />

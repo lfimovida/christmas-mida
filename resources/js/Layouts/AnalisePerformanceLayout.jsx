@@ -6,6 +6,7 @@ export default function AnalisePerformanceLayout({ auth, children, news = true }
             auth={auth}
             headerTitle="Performance"
             title="Performance"
+            subtitle="Indica os teus objetivos para este mês"
             news={news}
         >
             {children}
