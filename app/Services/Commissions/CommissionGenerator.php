@@ -32,6 +32,8 @@ class CommissionGenerator
         // Format the output
         Log::info("Compute comission for " . $monthYearName);
         // Calculate commission
-        return $commissionCalculator->calculate($user, $currentDate);
+        $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
+        CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);
+
     }
 }

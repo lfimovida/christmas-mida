@@ -107,7 +107,6 @@ class TeamDirectorCommission implements CommissionInterface
                 'complementary_rate' => 0.,
                 'complementary_commission' => 0.,
             ];
-            $policySummary = ['policy' => $policy];
             $teamWallet->addCancelledPolicy($policySummary);
             $totalAPICancelled += $policy->totalAPI();
             $totalCancelledCharged += $policy->getTotalChargedAmount();
@@ -378,43 +377,13 @@ class TeamDirectorCommission implements CommissionInterface
         Log::info("Total apólices da carteira global da equipa: " . $totalGlobalWalletPolicies);
 
 
-
         $this->calculateCancelledGlobalWalletAPI();
         Log::info("Total carteira global cancelado da equipa em API: {$teamWallet->cancelled_api}");
         Log::info("Total apólices canceladas da equipa da carteira global: " . $teamWallet->nrCancelledPolicies());
 
-
         $this->calculateTotalToReceiveFromWallet();
 
         Log::info("Total comissão a receber da carteira da equipa: {$teamWallet->commission_receivable}");
-
-        $totalAPI = $teamMonth->active_api - $teamMonth->cancelled_api;
-
-        $grossCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund + $teamWallet->commission_receivable;
-
-        $this->commissionsSummary->total_api = $totalAPI;
-        $this->commissionsSummary->gross_commission = $grossCommission;
-        $this->commissionsSummary->commission_refund_total = $teamMonth->commission_refund;
-        $this->commissionsSummary->total_charged = $teamMonth->active_charged - $teamMonth->cancelled_charged;
-
-        Log::info("Comissão bruta total de equipa: {$grossCommission}");
-
-        if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * config('commissions.retention_fund_percentage');
-            $finalCommission = $grossCommission - $retentionFundCommission;
-            Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
-            Log::info("Comissão final do mês: {$finalCommission}");
-            $this->commissionsSummary->retention_fund = $retentionFundCommission;
-
-            if ($finalCommission < 0.0) {
-                $this->commissionsSummary->net_amount = $finalCommission;
-            } else {
-                $this->commissionsSummary->net_amount = $finalCommission;
-            }
-        } else {
-            Log::info("Comissão final do mês (a devolver): {$grossCommission}");
-            $this->commissionsSummary->net_amount = $grossCommission;
-        }
 
         /// Temporary
         $this->teamDirector->team_wallet_unlocked = $unlockResult['initialUnlockStatus'];
@@ -449,7 +418,7 @@ class TeamDirectorCommission implements CommissionInterface
         Log::info("Total de carteira a receber da pessoal no mês atual: {$personalWallet->commission_receivable}");
 
 
-        $totalAPI = $personalMonth->active_api - $personalMonth->cancelled_api + $teamMonth->active_api - $teamMonth->cancelled_api;
+        $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
 
         $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable;
 
@@ -469,8 +438,8 @@ class TeamDirectorCommission implements CommissionInterface
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
 
-            if ($finalCommission < 0.0) {
-                $this->commissionsSummary->net_amount = $finalCommission;
+            if ($finalCommission <= 0.0) {
+                $this->commissionsSummary->net_amount = $grossCommission;
             } else {
                 $this->commissionsSummary->net_amount = $finalCommission;
             }

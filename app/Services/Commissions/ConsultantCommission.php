@@ -117,7 +117,6 @@ class ConsultantCommission implements CommissionInterface
                 'complementary_rate' => 0.,
                 'complementary_commission' => 0.,
             ];
-            $policySummary = ['policy' => $policy];
             $personalWallet->addCancelledPolicy($policySummary);
             $totalAPICancelled += $policy->totalAPI();
             $totalCancelledCharged += $policy->getTotalChargedAmount();
@@ -427,7 +426,7 @@ class ConsultantCommission implements CommissionInterface
         Log::info("Total comissão a receber carteira: {$personalWallet->commission_receivable}");
         Log::info("Total cobrado da carteira: {$personalWallet->active_charged}");
 
-        $totalAPI = $personalMonth->active_api - $personalMonth->cancelled_api;
+        $totalAPI = $personalMonth->active_api;
 
         $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable;
 
@@ -443,8 +442,8 @@ class ConsultantCommission implements CommissionInterface
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
 
-            if ($finalCommission < 0.0) {
-                $this->commissionsSummary->net_amount = $finalCommission;
+            if ($finalCommission <= 0.0) {
+                $this->commissionsSummary->net_amount = $grossCommission;
             } else {
                 $this->commissionsSummary->net_amount = $finalCommission;
             }

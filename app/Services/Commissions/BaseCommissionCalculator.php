@@ -140,8 +140,8 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
 
-            if ($finalCommission < 0.0) {
-                $this->commissionsSummary->net_amount = $finalCommission;
+            if ($finalCommission <= 0.0) {
+                $this->commissionsSummary->net_amount = $grossCommission;
             } else {
                 $this->commissionsSummary->net_amount = $finalCommission;
             }

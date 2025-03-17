@@ -14,15 +14,26 @@ class InsuranceTypeSeeder extends Seeder
     public function run(): void
     {
         $insurance_type_list = collect([
-            ['name' => 'Seguro de Saúde e Hospitalização', 'slug' => 'health-hospitalization', 'rv_code' => '91'],
-            ['name' => 'Seguro de Vida Habitação', 'slug' => 'home-life', 'rv_code' => '7'],
-            ['name' => 'Seguro de Acidentes Pessoais Global', 'slug' => 'personal-accidents', 'rv_code' => '93'],
-            ['name' => 'Seguro de Vida Pleno', 'slug' => 'full-life', 'rv_code' => '8']
+            ['name' => 'Seguro de Saúde e Hospitalização', 'slug' => 'health-hospitalization', 'rv_code' => '91', 'acronym' => 'SH'],
+            ['name' => 'Seguro de Vida Habitação', 'slug' => 'home-life', 'rv_code' => '7', 'acronym' => 'VH'],
+            ['name' => 'Seguro de Acidentes Pessoais Global', 'slug' => 'personal-accidents', 'rv_code' => '93',  'acronym' => 'APS'],
+            ['name' => 'Seguro de Vida Pleno', 'slug' => 'full-life', 'rv_code' => '8', 'acronym' => 'VP']
         ]);
 
         foreach ($insurance_type_list as $insurance) {
             $business_sector = BusinessSector::where('slug', 'insurances')->first();
-            InsuranceType::firstOrCreate(['name' => $insurance['name'], 'slug' => $insurance['slug'], 'business_sector_id' => $business_sector->id, 'rv_code' => $insurance['rv_code']]);
+
+            InsuranceType::updateOrCreate(
+                [
+                    'name' => $insurance['name'],
+                ],
+                [
+                    'slug' => $insurance['slug'],
+                    'business_sector_id' => $business_sector->id,
+                    'rv_code' => $insurance['rv_code'],
+                    'acronym' => $insurance['acronym'],
+                ]
+            );
         }
     }
 }
