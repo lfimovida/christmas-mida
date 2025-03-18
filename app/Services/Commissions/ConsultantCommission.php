@@ -42,7 +42,7 @@ class ConsultantCommission implements CommissionInterface
 
     private function getWalletCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.unlocked_wallet_commitions.Consultant");
+        $configFile = config("commissions.unlocked_wallet_commissions.Consultant");
 
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
@@ -283,7 +283,7 @@ class ConsultantCommission implements CommissionInterface
         }
 
         return collect($rappelValues)
-            ->filter(fn($value, $key) => $totalApi >= (float) $key)
+            ->filter(fn($value, $key) => $totalApi >= $key)
             ->max() ?? 0;
     }
 

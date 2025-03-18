@@ -11,10 +11,20 @@ import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
 import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 
-export default function ReviewProposal({ auth, proposal, businessSectors, insuranceTypes, statuses, statusHistory, plans, coverages, risks }) {
+export default function ReviewProposal({
+    auth,
+    proposal,
+    businessSectors,
+    insuranceTypes,
+    statuses,
+    statusHistory,
+    plans,
+    coverages,
+    risks,
+}) {
+    console.log(statusHistory[0].description);
 
     const [isModalOpen, setIsModalOpen] = useState(false);
-
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
@@ -54,20 +64,34 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
 
             <div className="pt-12 px-40">
                 <div className="flex min-h-screen">
-                <StatusHistoryModal statusHistory={statusHistory} isOpen={isModalOpen} onClose={() => setIsModalOpen(false)}/>
-
+                    <StatusHistoryModal
+                        statusHistory={statusHistory}
+                        isOpen={isModalOpen}
+                        onClose={() => setIsModalOpen(false)}
+                    />
 
                     {/* Coluna Esquerda */}
                     <div className="w-1/2 pr-8 rounded-lg">
-                        <DetailsProposal proposal={proposal} insuranceTypes={insuranceTypes} businessSectors={businessSectors} plans={plans} coverages={coverages} risks={risks} />
+                        <DetailsProposal
+                            proposal={proposal}
+                            insuranceTypes={insuranceTypes}
+                            businessSectors={businessSectors}
+                            plans={plans}
+                            coverages={coverages}
+                            risks={risks}
+                        />
                     </div>
-
 
                     <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
-                                <button type="button" className="cursor-pointer text-lf-orange font-semibold text-xs underline text-end" onClick={() => setIsModalOpen(true)}>Ver atualizações de estado</button>
-
+                                <button
+                                    type="button"
+                                    className="cursor-pointer text-lf-orange font-semibold text-xs underline text-end"
+                                    onClick={() => setIsModalOpen(true)}
+                                >
+                                    Ver atualizações de estado
+                                </button>
 
                                 <div className="space-y-6">
                                     <SingleSelectionInput
@@ -85,7 +109,10 @@ export default function ReviewProposal({ auth, proposal, businessSectors, insura
                                     <TextAreaInput
                                         title="Notas"
                                         optional
-                                        placeholder="SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                        placeholder={
+                                            statusHistory[0].description ??
+                                            "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                        }
                                         className="mt-2 rounded-lg bg-gray-100 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
