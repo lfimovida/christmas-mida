@@ -20,7 +20,6 @@ export default function LoginInput({
 
     return (
         <div>
-            <InputError message={errorMessage} />
             <div
                 className={
                     "w-full inline-flex items-center bg-white rounded-3xl " +
@@ -45,6 +44,7 @@ export default function LoginInput({
                     onChange={onChangeCallback}
                 />
             </div>
+            <InputError className="mt-2 text-center" message={errorMessage} />
         </div>
     );
 }

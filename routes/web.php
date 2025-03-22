@@ -22,6 +22,10 @@ Route::get('/welcome', function () {
     return Inertia::render('Welcome');
 })->name('welcome');
 
+Route::get('/about', function () {
+    return Inertia::render('About');
+})->name('about');
+
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 

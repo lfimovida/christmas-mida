@@ -44,7 +44,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function getWalletCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.unlocked_wallet_commitions.TeamDirector");
+        $configFile = config("commissions.unlocked_wallet_commissions.TeamDirector");
 
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
