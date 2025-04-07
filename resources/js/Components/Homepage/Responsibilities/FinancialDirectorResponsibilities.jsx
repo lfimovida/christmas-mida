@@ -7,6 +7,7 @@ import VouchersAndAwardsCard from "../ResponsibilityCards/VouchersAndAwards";
 import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
 import InvoiceReceiptAcademyCard from "../ResponsibilityCards/InvoiceReceiptAcademy";
+import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -62,6 +63,10 @@ export default function FinancialDirectorResponsibilities() {
                 <VouchersAndAwardsCard invertColors />
                 <CalendarCard invertColors />
                 <WalletsCard invertColors />
+            </ResponsibilityContainer>
+
+            <ResponsibilityContainer isOpen>
+                <GenerateCommissionsCard invertColors />
             </ResponsibilityContainer>
         </div>
     );

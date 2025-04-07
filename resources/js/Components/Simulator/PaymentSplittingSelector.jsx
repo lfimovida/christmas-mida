@@ -31,7 +31,6 @@ export default function PaymentSplittingSelector({
     };
 
     const handleOptionClick = (option) => {
-        console.log("Selected option:", option); // Handle selection logic here
         setPaymentSplitting(option.name);
         setIsDropdownOpen(false); // Close dropdown after selection
         onChange(option.rv_code);

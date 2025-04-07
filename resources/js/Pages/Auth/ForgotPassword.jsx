@@ -1,48 +1,73 @@
-import GuestLayout from '@/Layouts/LoginLayout';
-import InputError from '@/Components/InputError';
-import PrimaryButton from '@/Components/PrimaryButton';
-import TextInput from '@/Components/TextInput';
-import { Head, useForm } from '@inertiajs/react';
+import GuestLayout from "@/Layouts/LoginLayout";
+import InputError from "@/Components/InputError";
+import TextInput from "@/Components/TextInput";
+import { Head, useForm } from "@inertiajs/react";
+import LoginButton from "@/Components/Login/LoginButton";
+import { IoIosMail } from "react-icons/io";
 
 export default function ForgotPassword({ status }) {
     const { data, setData, post, processing, errors } = useForm({
-        email: '',
+        email: "",
     });
 
     const submit = (e) => {
         e.preventDefault();
 
-        post(route('password.email'));
+        post(route("password.email"));
     };
+
+    const hasErrorMessage = errors.mail != null;
+    const errorClasses = hasErrorMessage
+        ? "border-2 border-red-500"
+        : "border-none";
+    const iconColor = hasErrorMessage ? "text-red-500" : "text-lf-blue";
 
     return (
         <GuestLayout>
             <Head title="Forgot Password" />
 
-            <div className="mb-4 text-sm text-gray-600">
-                Forgot your password? No problem. Just let us know your email address and we will email you a password
-                reset link that will allow you to choose a new one.
+            <div className="text-lg text-white sm:mt-20 mt-10 font-semibold text-center">
+                Oops! Esqueceu a senha? Não se preocupe, acontece aos melhores!
+                Basta digitar o seu e-mail e, como magia, enviaremos um link
+                para você redefinir sua senha.
             </div>
 
-            {status && <div className="mb-4 font-medium text-sm text-green-600">{status}</div>}
+            <form className="mt-4" onSubmit={submit}>
+                <div
+                    className={
+                        "w-full inline-flex items-center bg-white rounded-3xl " +
+                        errorClasses
+                    }
+                >
+                    <div className="ml-3">
+                        <IoIosMail className={iconColor} size={25} />
+                    </div>
 
-            <form onSubmit={submit}>
-                <TextInput
-                    id="email"
-                    type="email"
-                    name="email"
-                    value={data.email}
-                    className="mt-1 block w-full"
-                    isFocused={true}
-                    onChange={(e) => setData('email', e.target.value)}
+                    <TextInput
+                        id="email"
+                        type="email"
+                        name="email"
+                        value={data.email}
+                        className="bg-white"
+                        onChange={(e) => setData("email", e.target.value)}
+                    />
+                </div>
+
+                <InputError
+                    message={errors.email}
+                    className="mt-2 text-center"
                 />
 
-                <InputError message={errors.email} className="mt-2" />
+                {status && (
+                    <div className="mt-2 font-medium text-sm text-green-400">
+                        {status}
+                    </div>
+                )}
 
-                <div className="flex items-center justify-end mt-4">
-                    <PrimaryButton className="ms-4" disabled={processing}>
-                        Email Password Reset Link
-                    </PrimaryButton>
+                <div className="flex mt-4 justify-center">
+                    <LoginButton disabled={processing}>
+                        Enviar Email
+                    </LoginButton>
                 </div>
             </form>
         </GuestLayout>

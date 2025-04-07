@@ -14,7 +14,6 @@ import { FaPills } from "react-icons/fa";
 import { FaEuroSign } from "react-icons/fa";
 import { FaPersonFalling } from "react-icons/fa6";
 
-
 function HeaderText({ children }) {
     return (
         <span className="font-black uppercase text-white text-7xl">
@@ -111,13 +110,13 @@ export default function WelcomePage() {
                     <div className="grid grid-cols-2">
                         <div className="flex justify-center items-center">
                             <div className="flex flex-col w-3/4">
-                                <span className="font-black uppercase text-4xl text-lf-blue">
+                                <span className="font-black uppercase text-4xl text-lf-blue text-center">
                                     Seguros vida habitação
                                 </span>
-                                <span className="mt-6 font-semibold text-xl">
+                                <span className="mt-6 font-semibold text-xl text-center">
                                     Porque devo aderir ao seguro de vida?
                                 </span>
-                                <span className="mt-2 font-regular text-lg text-balance">
+                                <span className="mt-2 font-regular text-lg text-center">
                                     Aderir ao seguro de vida ao fazer um crédito
                                     habitação oferece proteção à sua família em
                                     caso de falecimento ou invalidez,
@@ -143,14 +142,14 @@ export default function WelcomePage() {
                         </div>
                         <div className="flex justify-center items-center ">
                             <div className="flex flex-col w-3/4">
-                                <span className="font-black uppercase text-3xl text-white">
+                                <span className="font-black uppercase text-3xl text-white text-center">
                                     Quem
                                     <span className="font-black uppercase text-3xl text-lf-orange">
                                         &nbsp;somos
                                     </span>
                                     ?
                                 </span>
-                                <span className="mt-6 font-regular text-lg text-balance text-white">
+                                <span className="mt-6 font-semibold text-lg text-center text-white">
                                     Estamos aqui para cuidar do que é mais
                                     importante: A sua vida e a segurança dos
                                     seus entes queridos. A nossa equipa
@@ -162,11 +161,14 @@ export default function WelcomePage() {
                                     orientações sobre o assunto.
                                 </span>
 
-                                <div className="mt-10">
+                                <Link
+                                    className="mt-10 flex justify-center"
+                                    href={route("about")}
+                                >
                                     <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
                                         Sobre nós
                                     </button>
-                                </div>
+                                </Link>
                             </div>
                         </div>
                     </div>
@@ -174,7 +176,7 @@ export default function WelcomePage() {
 
                 <section className="py-20 relative">
                     <div className="grid grid-cols-2">
-                        <div className="flex justify-center">
+                        <div className="flex justify-center items-center">
                             <div className="flex flex-col space-y-2">
                                 <span className="font-black uppercase text-7xl text-lf-blue">
                                     Produtos
@@ -203,14 +205,20 @@ export default function WelcomePage() {
                                 <div
                                     className="group cursor-grab flex flex-col items-center space-y-2"
                                     onClick={() => {
-                                        if (serviceToShow == "Acidentes Pessoais Global")
+                                        if (
+                                            serviceToShow ==
+                                            "Acidentes Pessoais Global"
+                                        )
                                             setServiceToShow("");
-                                        else setServiceToShow("Acidentes Pessoais Global");
+                                        else
+                                            setServiceToShow(
+                                                "Acidentes Pessoais Global"
+                                            );
                                     }}
                                 >
                                     <FaPersonFalling className="size-10 text-lf-blue" />
                                     <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                    Acidentes<br></br>Pessoais Global
+                                        Acidentes<br></br>Pessoais Global
                                     </span>
                                 </div>
                             </div>
@@ -242,7 +250,6 @@ export default function WelcomePage() {
                                         Financiamento
                                     </span>
                                 </div>
-
                             </div>
 
                             <div className="flex flex-col space-y-10">
@@ -266,7 +273,10 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Vida Habitação" && (
                     <>
-                        <section ref={vidaHabitacaoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section
+                            ref={vidaHabitacaoRef}
+                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                        >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -332,7 +342,10 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Vida Pleno" && (
                     <>
-                        <section ref={vidaPlenoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section
+                            ref={vidaPlenoRef}
+                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                        >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -410,7 +423,10 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Seguro Saúde" && (
                     <>
-                        <section ref={seguroSaudeRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section
+                            ref={seguroSaudeRef}
+                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                        >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">
@@ -482,7 +498,10 @@ export default function WelcomePage() {
 
                 {serviceToShow == "Seguro Saúde Único" && (
                     <>
-                        <section ref={seguroSaudeUnicoRef} className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500">
+                        <section
+                            ref={seguroSaudeUnicoRef}
+                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                        >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-3/4 space-y-20 ">
                                     <div className="flex flex-col space-y-6">

@@ -9,6 +9,8 @@ export default function DetailsProposal({ proposal }) {
     const openModal = () => setIsModalOpen(true);
     const closeModal = () => setIsModalOpen(false);
 
+    console.log(proposal);
+
     return (
         <div className={`relative ${isModalOpen ? "overflow-hidden" : ""}`}>
             <p className="uppercase text-sm text-lf-orange">

@@ -9,7 +9,6 @@ import GuestLayout from "@/Layouts/GuestLayout";
 import TextInput2 from "./TextInput2";
 
 export default function SimulatorHealth({ familyRelationships }) {
-    console.log(familyRelationships);
     const [capitalAtualizado, setCapitalAtualizado] = useState("Débito Direto");
     const [isResult, setIsResult] = useState(false);
 

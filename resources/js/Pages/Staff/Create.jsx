@@ -134,8 +134,6 @@ export default function Create({
         return role.name == "Consultant";
     }
 
-    console.log(possibleResponsiblePersons);
-
     const getMailError = () => {
             if (data.email) {
                 return 'Email já está registado na plataforma';

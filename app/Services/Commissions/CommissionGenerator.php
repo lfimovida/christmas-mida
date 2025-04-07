@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 class CommissionGenerator
 {
-    public function generateCommission(User $user, Carbon $date = null)
+    public function generateCommission(User $user, $month, $year)
     {
         $currentDate = $date ?? Carbon::now();
 
@@ -21,18 +21,19 @@ class CommissionGenerator
         }
 
         // Instantiate the correct class dynamically
-        $commissionCalculator = new $commissionClasses[$role]($user, $date);
+        $commissionCalculator = new $commissionClasses[$role]($user, $month, $year);
 
         // Ensure the class implements CommissionInterface
         if (!$commissionCalculator instanceof CommissionInterface) {
             throw new InvalidArgumentException("The class must implement CommissionInterface");
         }
 
-        $nextMonth = $currentDate->copy()->addMonthNoOverflow();
+        $monthYearName = Carbon::createFromDate($year, $month, 1)->format('F Y');
         // Format the output
-        $formattedNextMonth = $nextMonth->format('F Y');
-        Log::info("Compute comission for " . $formattedNextMonth);
+        Log::info("Compute comission for " . $monthYearName);
         // Calculate commission
-        return $commissionCalculator->calculate($user, $currentDate);
+        $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
+        CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);
+
     }
 }

@@ -14,24 +14,13 @@ class GenericCommissionMethods
             'Consultant'             => ConsultantCommission::class,
             'TeamDirector'           => TeamDirectorCommission::class,
             'JuniorDistrictDirector' => JuniorDistrictDirectorCommission::class,
+            'NationalCoordinator' => NationalCoordinatorCommission::class,
+            'OperationsDirector' => OperationsDirectorCommission::class
         ];
     }
 
-    public static function getSplittingFactorForMonthsToPayFromPolicy($policy)
+    public static function getDateForLastDayOfMonth($month, $year): Carbon
     {
-        $factors_list = config('commissions.splitting_factor_for_months_to_pay');
-        if (!$policy->paymentSplitting) {
-            return 1;
-        }
-        return $factors_list[$policy->paymentSplitting->name] ?? 1;
-    }
-
-    public static function getSplittingFactorForCommissionFromPolicy($policy)
-    {
-        $factors_list = config('commissions.splitting_factor_for_comission');
-        if (!$policy->paymentSplitting) {
-            return 1;
-        }
-        return $factors_list[$policy->paymentSplitting->name] ?? 1;
+        return Carbon::createFromDate($year, $month, 1)->endOfMonth();
     }
 }

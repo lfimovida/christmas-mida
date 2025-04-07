@@ -71,7 +71,7 @@ return [
         ]
     ],
 
-    'unlocked_wallet_commitions' => [
+    'unlocked_wallet_commissions' => [
         'Consultant' => [
             [
                 'base_commission' =>  0.10,
@@ -117,7 +117,7 @@ return [
             ]
 
         ],
-        'Coordinator' => [
+        'NationalCoordinator' => [
             [
                 'base_commission' => 0.04,
                 'complementary_commission' => 0.04,
@@ -146,22 +146,22 @@ return [
     'rappel' => [
         'Consultant' => [
             'values' => [
-                '1000' => 100,
-                '2000' => 250,
-                '3000' => 500,
-                '4000' => 700,
-                '5000' => 1000,
-                '7000' => 1500
+                1000 => 100,
+                2000 => 250,
+                3000 => 500,
+                4000 => 700,
+                5000 => 1000,
+                7000 => 1500
             ],
             'insurance_types_slugs' => ['home-life', 'full-life']
         ],
         'TeamDirector' => [
             'values' => [
-                '6000' => 150,
-                '12000' => 300,
-                '18000' => 500,
-                '24000' => 800,
-                '30000' => 1000
+                6000 => 150,
+                12000 => 300,
+                18000 => 500,
+                24000 => 800,
+                30000 => 1000
             ],
             'insurance_types_slugs' => ['home-life', 'full-life']
         ]
@@ -180,6 +180,31 @@ return [
         'Anual'  => 1
     ],
 
-    'retention_fund_percentage' => 0.05
+    'retention_fund_percentage' => 0.05,
+
+    'royal' => [
+        'Consultant' => [
+            'percentage_below' => 0.3,
+            'percentage_qualified' => 0.1,
+            'values' => [
+                130000 => 400,
+                250000 => 900,
+                400000 => 1400,
+                600000 => 2000,
+                750000 => 3000
+            ]
+        ],
+        'TeamDirector' => [
+            'percentage_below' => 0.1,
+            'percentage_qualified' => 0.05,
+            'values' => [
+                300000 => 300,
+                600000 => 600,
+                1000000 => 1200,
+                1600000 => 2000,
+                2500000 => 4000
+            ]
+        ]
+    ],
 
 ];

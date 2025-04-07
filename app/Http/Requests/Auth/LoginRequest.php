@@ -49,6 +49,21 @@ class LoginRequest extends FormRequest
             ]);
         }
 
+        // Retrieve authenticated user
+        $user = Auth::user();
+
+        // Check if user has the "inactive" role (Spatie role check)
+        if ($user->hasRole('Inactive')) {
+            Auth::logout(); // Logout the user immediately
+
+            throw ValidationException::withMessages([
+                'email' => 'O seu user está inativo, contate o suporte',
+            ]);
+        }
+
+        // Clear rate limiter on successful login
+        RateLimiter::clear($this->throttleKey());
+
         RateLimiter::clear($this->throttleKey());
     }
 
@@ -80,6 +95,6 @@ class LoginRequest extends FormRequest
      */
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('email')).'|'.$this->ip());
+        return Str::transliterate(Str::lower($this->string('email')) . '|' . $this->ip());
     }
 }

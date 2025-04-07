@@ -4,7 +4,6 @@ import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "./CardSingle";
 
 export default function ChargesPanel({ resultados }) {
-    console.log(resultados)
     const apolices_recibo_cobranca = resultados?.apolices_recibo_cobranca || [];
     const apolices_anulacao = resultados?.apolices_anulacao || [];
     const recibos_cobrados = resultados?.recibos_cobrados || [];

@@ -108,4 +108,14 @@ class User extends Authenticatable
     {
         return $this->hasMany(Proposal::class, 'creator_id');
     }
+
+    public function commissionPolicies()
+    {
+        return $this->hasMany(CommissionPolicy::class);
+    }
+
+    public function commissions()
+    {
+        return $this->hasMany(Commission::class);
+    }
 }

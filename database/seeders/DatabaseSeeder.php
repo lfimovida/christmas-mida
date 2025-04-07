@@ -17,6 +17,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             RolesSeeder::class,
             CommissionTypeSeeder::class,
+            UsersSeeder::class,
             BusinessSectorSeeder::class,
             InsuranceTypeSeeder::class,
             PaymentOptionsSeeder::class,
@@ -34,7 +35,8 @@ class DatabaseSeeder extends Seeder
             PersonalAccidentsInsuranceCoverageSeeder::class,
             FullLifeInsuranceCoverageSeeder::class,
             FamilyRelationshipSeeder::class,
-            APITokenSeeder::class
+            APITokenSeeder::class,
+            CommissionStatusSeeder::class,
         ]);
     }
 }

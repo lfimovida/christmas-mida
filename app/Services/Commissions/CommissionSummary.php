@@ -2,125 +2,114 @@
 
 namespace App\Services\Commissions;
 
+use Illuminate\Support\Collection;
+
 class CommissionSummary
 {
-    protected CommissionCollection $personal;
-    protected CommissionCollection $team;
+    public function __construct(
+        public int $month,
+        public int $year,
+        public float $total_api = 0.0,
+        public float $gross_commission = 0.0,
+        public float $retention_fund = 0.0,
+        public float $net_amount = 0.0,
+        public float $commission_refund_total = 0.0,
+        public float $total_charged = 0.0,
+        protected CommissionDetail $personal = new CommissionDetail(),
+        protected CommissionDetail $team = new CommissionDetail(),
+        protected CommissionDetail $personalWallet = new CommissionDetail(),
+        protected CommissionDetail $teamWallet = new CommissionDetail(),
+    ) {}
 
-    public function __construct()
-    {
-        $this->personal = new CommissionCollection();
-        $this->team     = new CommissionCollection();
-    }
-
-    public function getPersonal(): CommissionCollection
+    public function getPersonal(): CommissionDetail
     {
         return $this->personal;
     }
 
-    public function getTeam(): CommissionCollection
+    public function setPersonal(CommissionDetail $personal)
+    {
+        return $this->personal = $personal;
+    }
+
+    public function getTeam(): CommissionDetail
     {
         return $this->team;
     }
 
-    public function setPersonal(CommissionCollection $personal)
+    public function getPersonalWallet(): CommissionDetail
     {
-        $this->personal = $personal;
+        return $this->personalWallet;
     }
 
-    public function setTeam(CommissionCollection $team)
+    public function setPersonalWallet(CommissionDetail $personalWallet)
     {
-        $this->team = $team;
-    }
-}
-
-class CommissionCollection
-{
-    protected array $summaries = [];
-
-    public function __construct()
-    {
-        $this->summaries['month'] = new CommissionDetail();
-        $this->summaries['wallet'] = new CommissionDetail();
+        return $this->personalWallet = $personalWallet;
     }
 
-    public function getDetail(string $type): CommissionDetail
+    public function getTeamWallet(): CommissionDetail
     {
-        if (!isset($this->summaries[$type])) {
-            $this->summaries[$type] = new CommissionDetail();
-        }
-        return $this->summaries[$type];
+        return $this->teamWallet;
+    }
+
+    public function setTeamWallet(CommissionDetail $teamWallet)
+    {
+        return $this->teamWallet = $teamWallet;
     }
 }
 
 class CommissionDetail
 {
-    protected array $activePolicies = [];
-    protected $totalAPI = 0;
-    protected $commissionToReceiveFromAPI = 0;
-    protected $totalAPICancelled = 0;
-    protected $comissionToReturnFromAPI = 0;
-    protected $rappelCommissionToReceive = 0;
-    protected $rappelCommissionToReturn = 0;
+    protected Collection $active_policies;
+    protected Collection $cancelled_policies;
 
-    protected array $cancelledPolicies = [];
+    public float $active_api = 0.0;
+    public float $active_charged = 0.0;
+    public float $commission_receivable = 0.0;
+    public float $bonus_receivable = 0.0;
+    public float $cancelled_api = 0.0;
+    public float $cancelled_charged = 0.0;
+    public float $commission_refund = 0.0;
+    public float $bonus_refund = 0.0;
 
-    public function __construct() {}
-
-
-    public function addActivePolicy($policy)
+    public function __construct()
     {
-        $this->activePolicies[] = $policy;
+        $this->active_policies = collect();
+        $this->cancelled_policies = collect();
     }
 
-    public function addCancelledPolicy($policy)
+    public function addActivePolicy($policy): void
     {
-        $this->cancelledPolicies[] = $policy;
+        $this->active_policies->push($policy);
     }
 
-    public function getActivePolicies()
+    public function nrActivePolicies(): int
     {
-        return $this->activePolicies;
+        return $this->active_policies->count();
     }
 
-    public function getCancelledPolicies()
+    public function addCancelledPolicy($policy): void
     {
-        return $this->cancelledPolicies;
+        $this->cancelled_policies->push($policy);
     }
 
-    public function getTotalAPI() {
-        return $this->totalAPI;
+    public function nrCancelledPolicies(): int
+    {
+        return $this->cancelled_policies->count();
     }
 
-    public function getTotalCommissionToReceive() {
-        return $this->commissionToReceiveFromAPI + $this->rappelCommissionToReceive;
+    public function getActivePolicies(): Collection
+    {
+        return $this->active_policies;
     }
 
-    public function getTotalCommissionToReturn() {
-        return $this->comissionToReturnFromAPI +  $this->rappelCommissionToReturn;
+    public function getCancelledPolicies(): Collection
+    {
+        return $this->cancelled_policies;
     }
 
-    public function addTotalAPI($totalAPI) {
-        $this->totalAPI = $totalAPI;
-    }
-
-    public function addCommissionToReceiveFromAPI($commissionToReceiveFromAPI) {
-        $this->commissionToReceiveFromAPI = $commissionToReceiveFromAPI;
-    }
-
-    public function addTotalAPICancelled($totalAPICancelled) {
-        $this->totalAPICancelled = $totalAPICancelled;
-    }
-
-    public function addRappelCommissionToReceive($rappelCommissionToReceive) {
-        $this->rappelCommissionToReceive = $rappelCommissionToReceive;
-    }
-
-    public function addComissionToReturnFromAPI($comissionToReturnFromAPI) {
-        $this->comissionToReturnFromAPI = $comissionToReturnFromAPI;
-    }
-
-    public function addRappelCommissionToReturn($rappelCommissionToReturn) {
-        $this->rappelCommissionToReturn = $rappelCommissionToReturn;
+    public function isEmpty(): bool
+    {
+        return $this->nrActivePolicies() === 0 &&
+            $this->nrCancelledPolicies() === 0;
     }
 }

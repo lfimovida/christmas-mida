@@ -23,6 +23,11 @@ class RegisteredUserController extends Controller
      */
     public function create(): Response
     {
+        $user_role = auth()->user()->getRoleNames()->first();
+        if ($user_role != 'SuperAdmin') {
+            abort(404);
+        }
+
         return Inertia::render('Auth/Register', ['roles' => Role::all()]);
     }
 
@@ -41,19 +46,28 @@ class RegisteredUserController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
-            'role' => 'required', Rule::in($roles_names)
+            'role' => 'required', Rule::in($roles_names),
+            'register_date' => 'required'
         ]);
 
 
-        $user = User::create([
+        $data = [
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'api_token' => Str::random(60)
-        ]);
+            'api_token' => Str::random(60),
+            'register_date' => $request->register_date
+        ];
 
+        if ($request->role == 'Consultant') {
+            $data['unlock_start_date'] = $request->register_date;
+        } else if ($request->role == 'TeamDirector') {
+            $data['unlock_start_date'] = $request->register_date;
+            $data['team_unlock_start_date'] = $request->register_date;
+        }
+
+
+        $user = User::create($data);
         $user->assignRole($request->role);
-
-        event(new Registered($user));
     }
 }
