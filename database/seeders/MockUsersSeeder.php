@@ -18,43 +18,43 @@ class MockUsersSeeder extends Seeder
     public function run(): void
     {
         $mockUsers = [
-            ['email' => 'lf@admin.com', 'password' => 'lfseguros', 'role' => 'SuperAdmin'],
+            ['email' => 'lf@admin.com', 'password' => 'lfseguros2025', 'role' => 'SuperAdmin'],
 
-            ['email' => 'lf@coordenador.com', 'password' => 'lfseguros', 'role' => 'Coordinator'],
-            ['email' => 'lf@ncoordinator.com', 'password' => 'lfseguros', 'role' => 'NationalCoordinator'],
+            ['email' => 'lf@coordenador.com', 'password' => 'lfseguros2025', 'role' => 'Coordinator'],
+            ['email' => 'lf@ncoordinator.com', 'password' => 'lfseguros2025', 'role' => 'NationalCoordinator'],
 
-            ['email' => 'lf@financial.com', 'password' => 'lfseguros', 'role' => 'FinancialDirector'],
+            ['email' => 'lf@financial.com', 'password' => 'lfseguros2025', 'role' => 'FinancialDirector'],
 
-            ['email' => 'lf@do.com', 'password' => 'lfseguros', 'role' => 'OperationsDirector'],
+            ['email' => 'lf@do.com', 'password' => 'lfseguros2025', 'role' => 'OperationsDirector'],
 
-            ['email' => 'lf@administrativa.com', 'password' => 'lfseguros', 'role' => 'AdministrativeCoordinator'],
+            ['email' => 'lf@administrativa.com', 'password' => 'lfseguros2025', 'role' => 'AdministrativeCoordinator'],
 
-            ['email' => 'lf@marketing.com', 'password' => 'lfseguros', 'role' => 'MarketingDirector'],
+            ['email' => 'lf@marketing.com', 'password' => 'lfseguros2025', 'role' => 'MarketingDirector'],
 
-            ['email' => 'lf@ceo.com', 'password' => 'lfseguros', 'role' => 'CEO'],
+            ['email' => 'lf@ceo.com', 'password' => 'lfseguros2025', 'role' => 'CEO'],
 
-            ['email' => 'lf@academia.com', 'password' => 'lfseguros', 'role' => 'AcademyDirector'],
+            ['email' => 'lf@academia.com', 'password' => 'lfseguros2025', 'role' => 'AcademyDirector'],
 
-            ['email' => 'lf@credito.com', 'password' => 'lfseguros', 'role' => 'CreditManager'],
+            ['email' => 'lf@credito.com', 'password' => 'lfseguros2025', 'role' => 'CreditManager'],
 
             #DDJs
-            ['email' => 'lf@ddj.com', 'password' => 'lfseguros', 'role' => 'JuniorDistrictDirector'],
-            ['email' => 'lf@ddj1.com', 'password' => 'lfseguros', 'role' => 'JuniorDistrictDirector', 'register_date' =>  Carbon::parse('2023-01-01')],
+            ['email' => 'lf@ddj.com', 'password' => 'lfseguros2025', 'role' => 'JuniorDistrictDirector'],
+            ['email' => 'lf@ddj1.com', 'password' => 'lfseguros2025', 'role' => 'JuniorDistrictDirector', 'register_date' =>  Carbon::parse('2023-01-01')],
 
             #DEs
-            ['email' => 'lf@de1.com', 'password' => 'lfseguros', 'role' => 'TeamDirector', 'unlock_start_date' =>  Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@ddj1.com'],
-            ['email' => 'lf@de2.com', 'password' => 'lfseguros', 'role' => 'TeamDirector', 'unlock_start_date' => Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@ddj1.com'],
+            ['email' => 'lf@de1.com', 'password' => 'lfseguros2025', 'role' => 'TeamDirector', 'unlock_start_date' =>  Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@ddj1.com'],
+            ['email' => 'lf@de2.com', 'password' => 'lfseguros2025', 'role' => 'TeamDirector', 'unlock_start_date' => Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@ddj1.com'],
 
 
             #Consultores
-            ['email' => 'lf@consultor.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2022-01-01')],
+            ['email' => 'lf@consultor.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2022-01-01')],
 
-            ['email' => 'lf@consultor1.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@de1.com'],
-            ['email' => 'lf@consultor2.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],
-            ['email' => 'lf@consultor3.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],
-            ['email' => 'lf@consultor4.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-03-10'), 'supervisor_email' => 'lf@de1.com'],
-            ['email' => 'lf@consultor5.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' =>  Carbon::parse('2024-04-10'), 'supervisor_email' => 'lf@de1.com'],
-            ['email' => 'lf@consultor6.com', 'password' => 'lfseguros', 'role' => 'Consultant', 'unlock_start_date' =>  Carbon::parse('2023-12-01'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor1.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-01'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor2.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor3.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-01-10'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor4.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' => Carbon::parse('2023-03-10'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor5.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' =>  Carbon::parse('2024-04-10'), 'supervisor_email' => 'lf@de1.com'],
+            ['email' => 'lf@consultor6.com', 'password' => 'lfseguros2025', 'role' => 'Consultant', 'unlock_start_date' =>  Carbon::parse('2023-12-01'), 'supervisor_email' => 'lf@de1.com'],
         ];
 
         $faker = Faker::create();

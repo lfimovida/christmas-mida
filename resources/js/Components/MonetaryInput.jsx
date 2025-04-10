@@ -11,15 +11,13 @@ export default forwardRef(function MonetaryInput(
         optional = false,
         hideEuroIcon = null,
         disabled = null,
-        titleColor = "text-lf-blue",
-        iconColor = "text-lf-blue",
         onChange, // Parent function to handle final value
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
-    const finalIconColor = errorMessage ? "text-red-500" : iconColor;
+    const iconColor = errorMessage ? "text-red-500" : "text-lf-blue";
     const [displayValue, setDisplayValue] = useState("");
 
     useEffect(() => {
@@ -31,10 +29,8 @@ export default forwardRef(function MonetaryInput(
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {
         if (!value) return "";
-        return parseFloat(value).toLocaleString("de-DE", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 4,
-        });
+        return parseFloat(value)
+            .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     };
 
     // Convert to programmatic format before submission
@@ -52,19 +48,17 @@ export default forwardRef(function MonetaryInput(
         if (value.includes(",")) {
             let parts = value.split(",");
             if (parts.length > 2) {
-                value = parts[0] + "," + parts.slice(1).join(""); // Keep only first comma
+                value = parts[0] + "," + parts.slice(1).join("");
             }
         }
 
-        // Update display with localized format
         setDisplayValue(value);
     };
 
-    // Convert value when losing focus
     const handleBlur = () => {
         if (displayValue) {
             const backendValue = formatForBackend(displayValue);
-            setDisplayValue(formatForDisplay(backendValue)); // Keep UI format
+            setDisplayValue(formatForDisplay(backendValue));
             onChange && onChange({ target: { value: backendValue } }); // Send backend format
         }
     };
@@ -76,28 +70,35 @@ export default forwardRef(function MonetaryInput(
                 errorMessage={errorMessage}
                 optional={optional}
                 disabled={disabled}
-                titleColor={titleColor}
             />
-
-            <input
-                {...props}
-                type="text"
-                step="0.0001"
-                min="0"
-                ref={input}
+            <div
                 className={
-                    className +
-                    " rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black" +
-                    " " +
+                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : "border-none focus:border-none focus:ring-0 ")
+                        : "border-none focus:border-none focus:ring-0 ") +
+                    " " +
+                    className
                 }
-                value={displayValue}
-                onChange={handleInputChange}
-                onBlur={handleBlur}
-                disabled={disabled}
-            />
+            >
+                <div className={`inline-flex items-center justify-center ${disabled && 'opacity-50'}`}>
+                    {!hideEuroIcon && (
+                        <FaEuroSign disabled={disabled} className={"ml-3 " + iconColor} />
+                    )}
+                    <input
+                        {...props}
+                        type="text"
+                        step="0.0001"
+                        min="0"
+                        ref={input}
+                        className="border-none focus:ring-0 bg-lf-light-gray rounded-3xl opacity-50"
+                        value={displayValue}
+                        onChange={handleInputChange}
+                        onBlur={handleBlur}
+                        disabled={disabled}
+                    />
+                </div>
+            </div>
         </div>
     );
 });

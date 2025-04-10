@@ -97,7 +97,7 @@ class StaffController extends Controller
         $data = [
             'name' => $request->name,
             'email' => $request->email,
-            'password' => Hash::make('lfseguros'),
+            'password' => Hash::make('lfseguros2025'),
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,

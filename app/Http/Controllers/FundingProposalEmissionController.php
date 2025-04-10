@@ -173,7 +173,7 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $proposalDB->proposal_status_id,
                 'user_id' => $proposalDB->creator_id,
-                'description' => "Submetida para validação"
+                'description' => "Submetido para validação"
 
             ]));
             $proposalDB->save();

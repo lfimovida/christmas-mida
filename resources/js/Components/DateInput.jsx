@@ -9,6 +9,7 @@ export default forwardRef(function DateInput(
         title = null,
         titleColor = "text-lf-blue",
         optional = false,
+        disabled = null,
         ...props
     },
     ref
@@ -28,6 +29,7 @@ export default forwardRef(function DateInput(
                 errorMessage={errorMessage}
                 optional={optional}
                 titleColor={titleColor}
+                disabled={disabled}
             />
             <input
                 {...props}
@@ -38,10 +40,11 @@ export default forwardRef(function DateInput(
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +
                     " " +
-                    className
+                    className + (disabled && ' text-opacity-50')
                 }
                 ref={input}
                 placeholder={errorMessage || props.placeholder}
+                disabled={disabled}
 
             />
         </div>

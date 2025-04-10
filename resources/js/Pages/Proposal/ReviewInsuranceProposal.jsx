@@ -11,19 +11,12 @@ import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
 import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 
-export default function ReviewProposal({
+export default function ReviewInsuranceProposal({
     auth,
     proposal,
-    businessSectors,
-    insuranceTypes,
     statuses,
     statusHistory,
-    plans,
-    coverages,
-    risks,
 }) {
-    console.log(statusHistory[0].description);
-
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const { data, setData, post, processing, errors } = useForm({
@@ -36,7 +29,7 @@ export default function ReviewProposal({
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.review-specific-post", { id: proposal.id }));
+        post(route("proposal.review-insurance-specific-post", { id: proposal.id }));
     };
 
     const statusIsApproved = () => {
@@ -72,14 +65,7 @@ export default function ReviewProposal({
 
                     {/* Coluna Esquerda */}
                     <div className="w-1/2 pr-8 rounded-lg">
-                        <DetailsProposal
-                            proposal={proposal}
-                            insuranceTypes={insuranceTypes}
-                            businessSectors={businessSectors}
-                            plans={plans}
-                            coverages={coverages}
-                            risks={risks}
-                        />
+                        <DetailsProposal proposal={proposal} />
                     </div>
 
                     <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
@@ -131,7 +117,8 @@ export default function ReviewProposal({
                                 <div className="space-y-6">
                                     <MonetaryInput
                                         title="Atribuir API Base"
-                                        className="mt-2 rounded-lg p-3"
+                                        hideEuroIcon
+                                        className="mt-2 rounded-lg"
                                         onChange={(e) =>
                                             setData("base_api", e.target.value)
                                         }
@@ -146,7 +133,8 @@ export default function ReviewProposal({
 
                                     <MonetaryInput
                                         title="Atribuir API Complementar"
-                                        className="mt-2 rounded-lg p-3"
+                                        hideEuroIcon
+                                        className="mt-2 rounded-lg"
                                         onChange={(e) =>
                                             setData(
                                                 "complementary_api",
@@ -179,7 +167,7 @@ export default function ReviewProposal({
                                                         .insurance_type.rv_code
                                                 }
                                                 disabled={!statusIsApproved()}
-                                                className={`mt-2 rounded-lg bg-lf-light-gray p-3 text-center w-1/3 ${
+                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-1/3 ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -188,7 +176,7 @@ export default function ReviewProposal({
                                             />
                                             <input
                                                 type="text"
-                                                className={`mt-2 rounded-lg bg-lf-light-gray p-3 w-full ${
+                                                className={`mt-2 rounded-lg bg-lf-light-gray w-full ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"

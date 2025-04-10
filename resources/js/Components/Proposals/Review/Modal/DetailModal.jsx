@@ -4,8 +4,8 @@ import InputReadOnly from "../InputReadOnly";
 import OptionsReadOnly from "../OptionsReadOnly";
 import { useEffect } from "react";
 import useEscapeKey from "@/Components/useEscapeKey";
-import PersonInfo from "./PersonInfo";
 import AreaInputReadOnly from "../AreaInputReadOnly";
+import InsurancePersonInfo from "./InsurancePersonInfo";
 
 const HomeLifeInsurance = ({ proposal }) => {
     return (
@@ -137,7 +137,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                         }
                                     />
 
-                                    <PersonInfo
+                                    <InsurancePersonInfo
                                         title="Dados Tomador"
                                         person={
                                             proposal.proposal_details
@@ -161,7 +161,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
 
                                                     return (
                                                         <div key={person.id}>
-                                                            <PersonInfo
+                                                            <InsurancePersonInfo
                                                                 title={`Dados
                                                                  da ${adjustedIndex}ª pessoa segura`}
                                                                 person={person}

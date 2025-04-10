@@ -24,7 +24,8 @@ export default {
                 "lf-light-blue": "#B8E6F5",
                 "lf-green": "#00FF00",
                 "lf-red": "#FF0000",
-                "lf-yellow": "#FCEE21"
+                "lf-yellow": "#FCEE21",
+                "lf-background-blue": "#E1F9FF"
             },
             boxShadow: {
                 right: "10px 0 15px -3px rgba(0, 0, 0, 0.1)",

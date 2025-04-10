@@ -12,13 +12,28 @@ export default function TopWorkers({ type }) {
             </div>
             <div className="mt-5 flex justify-between">
                 <TopWorker
-                    Avatar={<Avatar className="w-24 h-24" {...genConfig()} />}
+                    Avatar={
+                        <img
+                            className="w-24 h-24 rounded-full object-cover"
+                            src="img/default-avatar.png"
+                        />
+                    }
                 />
                 <TopWorker
-                    Avatar={<Avatar className="w-24 h-24" {...genConfig()} />}
+                    Avatar={
+                        <img
+                            className="w-24 h-24 rounded-full object-cover"
+                            src="img/default-avatar.png"
+                        />
+                    }
                 />
                 <TopWorker
-                    Avatar={<Avatar className="w-24 h-24" {...genConfig()} />}
+                    Avatar={
+                        <img
+                            className="w-24 h-24 rounded-full object-cover"
+                            src="img/default-avatar.png"
+                        />
+                    }
                 />
             </div>
         </div>

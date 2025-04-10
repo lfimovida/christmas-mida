@@ -2,15 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Bank;
 use App\Models\BusinessSector;
-use App\Models\FundingProposal;
-use App\Models\HealthHolpitalizationProposal;
-use App\Models\InsuranceCoverage;
-use App\Models\InsurancePlan;
-use App\Models\InsuranceProposal;
-use App\Models\InsuranceRisk;
-use App\Models\InsuranceType;
-use App\Models\PersonalAccidentsProposal;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
@@ -22,8 +15,8 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
-
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 
 class ProposalsController extends Controller
@@ -32,72 +25,40 @@ class ProposalsController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $proposals = null;
-        if ($user_role == 'AdministrativeCoordinator') {
-            $proposals = Proposal::getInsurancesProposalsWithPendingStatus();
-        } else if ($user_role == 'CreditManager') {
-            $proposals = Proposal::getFundingProposalsWithPendingStatus();
-        } else {
-            abort(404);
-        }
-
-        return Inertia::render('Proposal/ReviewProposals', ['proposals' => $proposals]);
-    }
-
-    public function reviewProposal($id): Response
-    {
-
-        $user_role = Auth::user()->getRoleNames()->first();
         $businessSector = null;
         if ($user_role == 'AdministrativeCoordinator') {
-            $businessSector = BusinessSector::where('slug', 'insurances')->first()->id;
+            $proposals = Proposal::getInsurancesProposalsWithPendingStatus();
+            $businessSector = BusinessSector::where('slug', 'insurances')->first();
         } else if ($user_role == 'CreditManager') {
-            $businessSector = BusinessSector::where('slug', 'fundings')->first()->id;
+            $proposals = Proposal::getFundingProposalsWithPendingStatus();
+            $businessSector = BusinessSector::where('slug', 'fundings')->first();
         } else {
             abort(404);
         }
 
+        return Inertia::render('Proposal/ReviewProposals', ['proposals' => $proposals, 'businessSector' => $businessSector]);
+    }
+
+    public function reviewInsuranceProposal($id): Response
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        if (!in_array($user_role, ['AdministrativeCoordinator'])) {
+            abort(404);
+        }
 
         $proposal = Proposal::with([
             'businessSector',
             'status',
             'creator',
-        ])->where('business_sector_id', $businessSector)->findOrFail($id);
+        ])->findOrFail($id);
 
         $proposal->loadProposalDetails();
 
 
-        $statuses = null;
-        $coverages = null;
-        $plans = null;
-        $chosenPlan = null;
-        $risks = null;
-
-        if ($proposal->proposalDetails->insuranceDetails) {
-            $proposal->proposalDetails->loadInsuranceDetails();
-        }
-
-        if ($proposal->proposalDetails instanceof InsuranceProposal) {
-            $statuses = ProposalStatus::insuranceStatuses();
-            if ($proposal->proposalDetails->insuranceDetails->plan) {
-                $chosenPlan = $proposal->proposalDetails->insuranceDetails->insurance_plan_id;
-                $plans = InsurancePlan::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
-            }
-
-            if ($proposal->proposalDetails->insuranceDetails instanceof HealthHolpitalizationProposal) {
-                $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->where('insurance_plan_id', $chosenPlan)->get();
-            } else {
-                $coverages = InsuranceCoverage::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
-            }
+        $statuses =  ProposalStatus::insuranceStatuses();
+        $proposal->proposalDetails->loadInsuranceDetails();
 
 
-            if ($proposal->proposalDetails->insuranceDetails instanceof PersonalAccidentsProposal) {
-                $risks = InsuranceRisk::where('insurance_type_id', $proposal->proposalDetails->insurance_type_id)->get();
-            }
-        }
-
-        if ($proposal->proposalDetails instanceof FundingProposal) {
-            $statuses = ProposalStatus::fundingStatuses();
-        }
         $proposal['supervisor'] = $proposal->creator->supervisor;
         if ($proposal['supervisor']) {
             $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
@@ -111,8 +72,7 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-
-        return Inertia::render('Proposal/ReviewProposal', ['proposal' => $proposal, 'businessSectors' => BusinessSector::all(), 'insuranceTypes' => InsuranceType::all(), 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories, 'plans' => $plans, 'coverages' => $coverages, 'risks' => $risks]);
+        return Inertia::render("Proposal/ReviewInsuranceProposal", ['proposal' => $proposal, 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories]);
     }
 
     private function validateApprovedStatus($statusId)
@@ -126,7 +86,7 @@ class ProposalsController extends Controller
     }
 
 
-    public function reviewProposalPost(Request $request, $id)
+    public function reviewInsuranceProposalPost(Request $request, $id)
     {
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
@@ -171,5 +131,73 @@ class ProposalsController extends Controller
 
 
         return redirect()->intended(route('proposal.review'));
+    }
+
+
+    public function reviewFundingProposal($id): Response
+    {
+
+        $user_role = Auth::user()->getRoleNames()->first();
+        if (!in_array($user_role, ['CreditManager'])) {
+            abort(404);
+        }
+
+        $proposal = Proposal::with([
+            'businessSector',
+            'status',
+            'creator',
+        ])->findOrFail($id);
+
+        $proposal->loadProposalDetails();
+
+
+        $statuses =  ProposalStatus::fundingStatuses();
+
+
+        $proposal['supervisor'] = $proposal->creator->supervisor;
+        if ($proposal['supervisor']) {
+            $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
+        }
+
+        $proposalStatusHistories = $proposal->proposalStatusHistory()
+            ->with([
+                'status',
+                'user.roles',
+            ])
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        return Inertia::render("Proposal/ReviewFundingProposal", ['proposal' => $proposal, 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories, 'banks' =>
+        Bank::all()]);
+    }
+
+
+    public function reviewFundingProposalPost(Request $request, $id)
+    {
+        dd("HERE");
+    }
+
+
+    public function generateProposalNumber(Request $request)
+    {
+        $month = Carbon::now()->format('m');
+        $prefix = "LFS." . $month . ".";
+        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
+            ->first();
+
+        $nextNumber = 1; // default
+
+        if ($lastProposal) {
+            // Extract the last segment and increment
+            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
+            $nextNumber = $lastNumber + 1;
+        }
+
+        $suffix = $month . "." . $nextNumber;
+
+        return response()->json([
+            'number' => $suffix
+        ]);
     }
 }

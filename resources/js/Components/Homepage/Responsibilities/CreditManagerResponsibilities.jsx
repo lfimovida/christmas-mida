@@ -5,6 +5,7 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import ClientsCard from "../ResponsibilityCards/Clients";
 import SimulationComparisonCard from "../ResponsibilityCards/SimulationComparison";
 import CreditIntermediationCard from "../ResponsibilityCards/CreditIntermediation";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 
 export default function CreditManagerResponsibilities() {
     return (
@@ -13,6 +14,7 @@ export default function CreditManagerResponsibilities() {
                 <DashboardCard invertColors />
                 <ClientsCard invertColors />
                 <CreditIntermediationCard invertColors />
+                <ReviewProposalsCard title="Rever Financiamentos" invertColors />
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen>

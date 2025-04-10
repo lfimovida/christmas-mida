@@ -24,11 +24,15 @@ class ProposalStatusSeeder extends Seeder
                 ['name' => 'Recusada', 'slug' => 'insurance-refused'],
             ],
             'Financiamentos' => [
+                ['name' => 'Pendente de Validação', 'slug' => 'funding-pending-validation'],
+                ['name' => 'Pendente de Documentos', 'slug' => 'funding-documentation'],
+                ['name' => 'Pendente de Aceitação', 'slug' => 'funding-pending-acceptance'],
+                ['name' => 'Pendente de Aprovação', 'slug' => 'funding-pending-approval'],
+                ['name' => 'Pendente de Avaliação', 'slug' => 'funding-evaluation'],
+                ['name' => 'Pendente de Assinatura de Documentação', 'slug' => 'funding-pending-document-signing'],
+                ['name' => 'Escritura Pedente', 'slug' => 'funding-pending-deed'],
                 ['name' => 'Escriturado', 'slug' => 'funding-deeded'],
                 ['name' => 'Descontinuado', 'slug' => 'funding-discontinued'],
-                ['name' => 'Pendente de Validação', 'slug' => 'funding-pending-validation'],
-                ['name' => 'Pendente de Aceitação', 'slug' => 'funding-pending-acceptance'],
-                ['name' => 'Pendente por Motivos Genéricos', 'slug' => 'funding-pending-generic'],
 
             ],
         ]);

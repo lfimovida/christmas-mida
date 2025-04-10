@@ -18,7 +18,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
 
 
     return (
-        <div className="outline w-full min-h-screen bg-lf-gray">
+        <div className="outline w-full min-h-screen bg-lf-background-blue">
             <header
                 style={{
                     backgroundImage: "url(img/login/background.png)",
@@ -41,7 +41,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
                     <div className="inline-flex items-center space-x-6">
                         <Dropdown>
                             <Dropdown.Trigger>
-                                <AiOutlineMenu className="w-[30px] h-[30px] text-white" />
+                                <AiOutlineMenu className="w-[30px] h-[30px] text-white cursor-pointer" />
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>

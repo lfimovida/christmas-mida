@@ -37,6 +37,7 @@ class DatabaseSeeder extends Seeder
             FamilyRelationshipSeeder::class,
             APITokenSeeder::class,
             CommissionStatusSeeder::class,
+            BankSeeder::class,
         ]);
     }
 }

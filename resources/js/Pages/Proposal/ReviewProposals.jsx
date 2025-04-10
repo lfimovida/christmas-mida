@@ -5,13 +5,17 @@ import SearchInput from "@/Components/SearchInput";
 import EntityDisplay from "@/Components/EntityDisplay";
 import { Link } from "@inertiajs/react";
 
-export default function ReviewProposals({ auth, proposals }) {
-    const items = Array.from({ length: 50 }, (_, index) => index + 1);
+export default function ReviewProposals({ auth, proposals, businessSector }) {
+    const title = `Revisão de<br>${
+        businessSector.slug === "insurances" ? "Propostas" : "Financiamentos"
+    }`;
 
-    const isHighlighted = (item) => item === 1 || item === 4;
-
-    const colorStatus = (item) => {
-        return isHighlighted(item) ? "bg-yellow-500" : "bg-green-500";
+    const getTargetRoute = (sector) => {
+        const target =
+            sector === 1
+                ? "proposal.review-insurance-specific"
+                : "proposal.review-funding-specific";
+        return target;
     };
 
     return (
@@ -23,27 +27,44 @@ export default function ReviewProposals({ auth, proposals }) {
                 </h2>
             }
         >
-            <Head title="Revisão de Propostas" />
+            <Head
+                title={`Revisão de ${
+                    businessSector.slug === "insurances"
+                        ? "Propostas"
+                        : "Financiamentos"
+                }`}
+            />
 
             <div className="pt-12 px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex justify-between items-center">
-                        <span className="uppercase font-black text-5xl text-lf-blue">
-                            Revisão de Propostas
-                        </span>
+                        <span
+                            dangerouslySetInnerHTML={{ __html: title }}
+                            className="uppercase font-black text-5xl text-lf-blue"
+                        ></span>
                         <SearchInput />
                     </div>
                 </section>
 
                 <section className="mt-10 p-10 bg-white rounded-3xl">
+                    {proposals.length == 0 && (
+                        <span>Não existem processos pedentes de revisão.</span>
+                    )}
                     <div className="grid grid-cols-8 gap-6">
                         {proposals.map((item) => (
-                            <Link key={item.id}
-                                href={route("proposal.review-specific", { id: item.id })}
+                            <Link
+                                key={item.id}
+                                href={route(
+                                    getTargetRoute(item.business_sector_id),
+                                    {
+                                        id: item.id,
+                                    }
+                                )}
                             >
                                 <EntityDisplay
                                     id={item.id}
                                     statusColor="bg-yellow-500"
+                                    defaultColor={item.business_sector_id === 1 ?"#00A4DF" : "#FE690A"}
                                 />
                             </Link>
                         ))}

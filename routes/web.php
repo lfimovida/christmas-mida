@@ -20,7 +20,7 @@ Route::get('/', function () {
 })->name('home');
 
 Route::get('/welcome', function () {
-    return Inertia::render('Welcome');
+    return Auth::check() ? redirect('homepage') : Inertia::render('Welcome');
 })->name('welcome');
 
 Route::get('/about', function () {

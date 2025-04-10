@@ -4,7 +4,6 @@ import { BsCreditCard2FrontFill, BsSuitcaseLgFill } from "react-icons/bs";
 import { RiOrganizationChart } from "react-icons/ri";
 import { FaUser } from "react-icons/fa";
 import { RiCustomerService2Fill } from "react-icons/ri";
-import { GoChecklist } from "react-icons/go";
 import { FaHandshake } from "react-icons/fa";
 import { PiRanking } from "react-icons/pi";
 import { FaSearch } from "react-icons/fa";
@@ -23,7 +22,7 @@ import { BsFillCreditCardFill } from "react-icons/bs";
 import { IoWallet } from "react-icons/io5";
 import { IoReceiptSharp } from "react-icons/io5";
 import { SiBookstack } from "react-icons/si";
-
+import { SiTodoist } from "react-icons/si";
 
 
 export function SimulationIcon({ ...props }) {
@@ -59,7 +58,7 @@ export function CustomerSupport({ ...props }) {
 }
 
 export function ReviewProposals({ ...props }) {
-    return <GoChecklist {...props} />;
+    return <SiTodoist {...props} />;
 }
 
 export function ContractsIcon({ ...props }) {

@@ -5,7 +5,7 @@ export default function ReviewProposalsCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={ReviewProposals}
-            title="Rever Propostas"
+            title={props.title ? props.title : "Rever Propostas"}
             onClick={route("proposal.review")}
             {...props}
         />

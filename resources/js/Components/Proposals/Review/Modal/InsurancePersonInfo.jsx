@@ -3,7 +3,7 @@ import { useState } from "react";
 import InputReadOnly from "../InputReadOnly";
 import AreaInputReadOnly from "../AreaInputReadOnly";
 
-export default function PersonInfo({ title, person }) {
+export default function InsurancePersonInfo({ title, person }) {
     const [showInfo, setShowInfo] = useState(false);
     return (
         <>
@@ -22,7 +22,7 @@ export default function PersonInfo({ title, person }) {
             {showInfo && (
                 <div className="flex flex-col space-y-2">
                     <InputReadOnly
-                        title="NOME COMPLETO DO TOMADOR"
+                        title="NOME COMPLETO"
                         value={person.name}
                     />
 
