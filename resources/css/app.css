@@ -79,4 +79,9 @@ input::placeholder {
     z-index: 100; /* Ensures modal is on top of overlay */
     position: relative;
 }
+@layer base {
+  :root {
+        --radius: 0.5rem;
+    }
+}
 
