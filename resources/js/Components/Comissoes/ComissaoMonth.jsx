@@ -1,4 +1,4 @@
-import { FaFileAlt, FaSpinner } from "react-icons/fa";
+import { FaSpinner } from "react-icons/fa";
 import { IoMdArrowDropdown } from "react-icons/io";
 import { useForm } from "@inertiajs/react";
 import { FaSearch } from "react-icons/fa";
@@ -124,17 +124,17 @@ export default function ComissaoMonth() {
         mutationKey: ['create-group-comission'],
         mutationFn: createCommissionGroup,
         onSuccess: () => {
-          queryClient.refetchQueries({
-            queryKey: ['group-receipt-list'],
-          });
+            queryClient.refetchQueries({
+                queryKey: ['group-receipt-list'],
+            });
         }
-      })
+    })
 
     // Salvar o agrupamento
     const handleSaveGroup = async () => {
         if (!nameComissionGroup.trim()) {
 
-            handleToast({message: "Por favor, informe um nome para o agrupamento", type: 'info'});
+            handleToast({ message: "Por favor, informe um nome para o agrupamento", type: 'info' });
             return;
         }
 
@@ -154,7 +154,7 @@ export default function ComissaoMonth() {
             setIsGroupDialogOpen(false);
 
             // Mostrar alguma notificação de sucesso aqui
-             handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Recibos para ver ao agrupamento.' });
+            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Recibos para ver ao agrupamento.' });
         } catch (error) {
             console.error("Erro ao criar agrupamento:", error);
             // Mostrar notificação de erro
@@ -191,8 +191,8 @@ export default function ComissaoMonth() {
     };
 
 
-    
-    
+
+
 
 
 
@@ -354,6 +354,7 @@ export default function ComissaoMonth() {
                                                                                 isChecked={selectedCommissionIds.includes(item.id)}
                                                                                 onCheckedChange={() => handleToggleCommission(item.id)}
                                                                                 idSelected={item.id}
+                                                                                data={item}
                                                                             />)
                                                                     }
 

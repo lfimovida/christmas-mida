@@ -97,8 +97,8 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                     ) : (
                       <div key={`page-${pageIndex}`} className="space-y-4 w-full">
                         {item?.data.map((item, index) => {
-                            return (
-                              <CardComissionGroup
+                          return (
+                            <CardComissionGroup
                               id={`comission-${index + item.id}`}
                               date={item.publication_date}
                               name={item.name}
@@ -116,30 +116,30 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                 {/* BUTTON LOADMORE */}
                 {groupComission.pages[0].pagination.totalPages && groupComission.pages[0].pagination.totalPages > 0 ? (
                   <div className="w-full mt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size={"lg"}
-                    onClick={() => fetchNextPage()}
-                    className="w-full h-10 hover:bg-gray-50"
-                    disabled={!hasNextPage || isFetchingNextPage}
-                  >
-                    {isFetchingNextPage ? (
-                      <div className="flex items-center justify-center gap-2">
-                        <CircleNotch
-                          size={24}
-                          className="animate-spin text-nr-slate-100"
-                        />
-                        <span>Carregando mais..</span>
-                      </div>
-                    ) : hasNextPage ? (
-                      <span>Carregar mais</span>
-                    ) : (
-                      <span>Não tem o que carregar...</span>
-                    )}
-                  </Button>
-                </div>
-                ):(
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size={"lg"}
+                      onClick={() => fetchNextPage()}
+                      className="w-full h-10 hover:bg-gray-50"
+                      disabled={!hasNextPage || isFetchingNextPage}
+                    >
+                      {isFetchingNextPage ? (
+                        <div className="flex items-center justify-center gap-2">
+                          <CircleNotch
+                            size={24}
+                            className="animate-spin text-nr-slate-100"
+                          />
+                          <span>Carregando mais..</span>
+                        </div>
+                      ) : hasNextPage ? (
+                        <span>Carregar mais</span>
+                      ) : (
+                        <span>Não tem o que carregar...</span>
+                      )}
+                    </Button>
+                  </div>
+                ) : (
                   ''
                 )}
               </div>

@@ -1,0 +1,625 @@
+// PdfGenerator.jsx
+// InvoicePdfGenerator.jsx - PARTE 1 DE 2
+import React, { useState } from 'react';
+import { Document, Page, Text, View, StyleSheet, pdf, Image } from '@react-pdf/renderer';
+import { saveAs } from 'file-saver';
+import { formatarCurrency } from '@/lib/format-currency';
+import { formatDatePt } from '@/lib/formatPtDate';
+import { Button } from '@/Components/ui/button';
+import { Card } from '@/Components/ui/card';
+import { Eye, Download, Save, FileText } from 'lucide-react';
+import { FaSpinner } from 'react-icons/fa';
+import { handleToast } from '@/Components/toast';
+import LogoLF from '../../../../../public/img/logo.png'
+import axios from 'axios';
+
+// Definindo estilos para o PDF no estilo Liberty
+const styles = StyleSheet.create({
+  page: {
+    padding: 0,
+    backgroundColor: '#2A2A2A',
+    color: 'white',
+    fontFamily: 'Helvetica',
+  },
+  header: {
+    padding: 40,
+    paddingBottom: 20,
+  },
+  pageBackground: {
+    position: 'absolute',
+    minWidth: '100%',
+    minHeight: '100%',
+    display: 'block',
+    height: '100%',
+    width: '100%',
+  },
+  faturaTitle: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    marginBottom: 20,
+  },
+  faturaNumber: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    marginBottom: 40,
+  },
+  infoSection: {
+    marginBottom: 15,
+  },
+  infoTitle: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    marginBottom: 2,
+  },
+  infoValue: {
+    fontSize: 14,
+  },
+  consultorSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    width: '40%',
+  },
+  financialSection: {
+    display: 'flex',
+    flexDirection: 'column',
+    width: '40%',
+    marginLeft: 'auto',
+    textAlign: 'left',
+  },
+  financialTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 5,
+  },
+  financialValue: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 15,
+  },
+  tableHeader: {
+    flexDirection: 'row',
+    borderBottomColor: '#FFB100',
+    backgroundColor: '#FFB100',
+    borderBottomWidth: 1,
+    padding: 8,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: '#444',
+    padding: 8,
+  },
+  tableHeaderText: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  tableRowText: {
+    fontSize: 12,
+    color: 'white',
+  },
+  tableCol1: { width: '12%' },
+  tableCol2: { width: '12%' },
+  tableCol3: { width: '14%' },
+  tableCol4: { width: '12%' },
+  tableCol5: { width: '15%' },
+  tableCol6: { width: '12%' },
+  tableCol7: { width: '12%' },
+  tableCol8: { width: '11%' },
+  summaryRow: {
+    flexDirection: 'row',
+    padding: 8,
+    backgroundColor: '#333',
+  },
+  summaryLabel: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: 'white',
+    width: '75%',
+    textAlign: 'right',
+    paddingRight: 10,
+  },
+  summaryValue: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: 'white',
+    width: '25%',
+  },
+  cancelSection: {
+    marginTop: 5,
+    marginBottom: 5,
+  },
+  cancelTitle: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: 'white',
+    marginBottom: 3,
+    textAlign: 'right',
+  },
+  cancelRow: {
+    flexDirection: 'row',
+    backgroundColor: '#444',
+    padding: 8,
+  },
+  totalSection: {
+    marginTop: 30,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  totalColumn: {
+    width: '25%',
+    marginLeft: 10,
+  },
+  totalLabel: {
+    fontSize: 12,
+    color: 'white',
+    marginBottom: 5,
+    textAlign: 'right',
+  },
+  totalValue: {
+    fontSize: 12,
+    color: 'white',
+    marginBottom: 5,
+    textAlign: 'right',
+    fontWeight: 'bold',
+  },
+  totalFinal: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: 'white',
+    marginTop: 10,
+    textAlign: 'right',
+  },
+  logoSection: {
+    position: 'absolute',
+    top: 24,
+    right: 40,
+    width: 60,
+    height: 90,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logoPlaceholder: {
+    width: 60,
+    height: 90,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#FFB100',
+    backgroundColor: 'transparent',
+  },
+  logoText: {
+    fontSize: 16,
+    color: '#FFB100',
+    fontWeight: 'bold',
+    textAlign: 'center',
+    marginTop: -90,
+  },
+  footer: {
+    position: 'absolute',
+    bottom: 30,
+    left: 0,
+    right: 0,
+    textAlign: 'center',
+    fontSize: 10,
+    color: '#888',
+  },
+  flexRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  carteiraTitulo: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 15,
+    marginTop: 40,
+  },
+});
+
+// Componente para o conteúdo do PDF
+const InvoiceDocument = ({ groupData, commissions, logoUrl = null }) => {
+  // Calcular valores para o recibo
+  const totalComissao = commissions.reduce((sum, item) => sum + item.total_commission, 0);
+  const totalApi = commissions.reduce((sum, item) => sum + item.total_api, 0);
+
+  // Formatar data do documento
+  const formatarData = () => {
+    const data = new Date();
+    const mes = data.toLocaleString('pt-PT', { month: 'long' });
+    const ano = data.getFullYear();
+    return `${mes.charAt(0).toUpperCase() + mes.slice(1)}, ${ano}`;
+  };
+
+  return (
+    <Document>
+      <Page size="A4" style={styles.page} orientation='landscape'>
+        {/* Cabeçalho */}
+        <View style={styles.header}>
+          <View style={styles.flexRow}>
+            <View>
+              <Text style={styles.faturaTitle}>FATURA</Text>
+              <Text style={styles.faturaNumber}>#{groupData.id.toString().padStart(3, '0')}</Text>
+            </View>
+
+            {/* Seção para o logo */}
+            <View style={styles.logoSection}>
+              {logoUrl ? (
+                <Image src={logoUrl} style={{ width: 150 }} />
+              ) : (
+                <View style={styles.logoPlaceholder}>
+                  <Text style={styles.logoText}>GRUPO L&F</Text>
+                </View>
+              )}
+            </View>
+          </View>
+
+          <View style={styles.flexRow}>
+            {/* Informações do consultor */}
+            <View style={styles.consultorSection}>
+              <View style={styles.infoSection}>
+                <Text style={styles.infoTitle}>Data:</Text>
+                <Text style={styles.infoValue}>{formatarData()}</Text>
+              </View>
+
+              <View style={styles.infoSection}>
+                <Text style={styles.infoTitle}>Nome do Consultor:</Text>
+                <Text style={styles.infoValue}>Nome e Apelido</Text>
+              </View>
+
+              <View style={styles.infoSection}>
+                <Text style={styles.infoTitle}>ID do consultor:</Text>
+                <Text style={styles.infoValue}>{groupData.id.toString().padStart(3, '0')}</Text>
+              </View>
+
+              <View style={styles.infoSection}>
+                <Text style={styles.infoTitle}>Contrato:</Text>
+                <Text style={styles.infoValue}>Consultor - {groupData.commissions && groupData.commissions.length > 0 ? groupData.commissions[0].type : 'Exclusivo'}</Text>
+              </View>
+            </View>
+
+            {/* Informações financeiras */}
+            <View style={styles.financialSection}>
+              <View style={styles.infoSection}>
+                <Text style={styles.financialTitle}>Retenção (5%):</Text>
+                <Text style={styles.financialValue}>{formatarCurrency(totalComissao * 0.05).replace(' €', '€')}</Text>
+              </View>
+
+              <View style={styles.infoSection}>
+                <Text style={styles.financialTitle}>Carteira Gerada do Consultor:</Text>
+                <Text style={styles.financialValue}>{formatarCurrency(totalApi).replace(' €', '€')}</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Tabela de comissões */}
+        <View style={{ padding: '0 40px' }}>
+          <View style={styles.tableHeader}>
+            <Text style={[styles.tableHeaderText, styles.tableCol1]}>Nº Apólice</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol2]}>Dia de Início</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol3]}>Tipo de Apólice</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol4]}>NIF</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol5]}>Fracionamento</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol6]}>Valor Cobrado</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol7]}>Total Anualizado</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol8]}>Comissão</Text>
+          </View>
+
+          {commissions.map((commission, index) => (
+            <View key={index} style={styles.tableRow}>
+              <Text style={[styles.tableRowText, styles.tableCol1]}>{commission.policy_number}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(commission.charged_base_ammount)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(commission.total_api)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(commission.total_commission)}</Text>
+            </View>
+          ))}
+
+          {/* Linha de Rappel (se aplicável) */}
+          <View style={styles.tableRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>100,00€</Text>
+          </View>
+
+          {/* Linha de comissão individual */}
+          <View style={styles.summaryRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>Comissão Individual</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(groupData.total_amount || totalComissao)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(totalApi)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(totalComissao)}</Text>
+          </View>
+        </View>
+
+        {/* Seção de cancelados */}
+        <View style={{ padding: '0 40px' }}>
+          <View style={styles.cancelSection}>
+            <Text style={styles.cancelTitle}>Cancelado de Produção Pessoal</Text>
+            <View style={styles.cancelRow}>
+              <Text style={[styles.tableRowText, styles.tableCol1]}>-</Text>
+              <Text style={[styles.tableRowText, styles.tableCol2]}>-</Text>
+              <Text style={[styles.tableRowText, styles.tableCol3]}>-</Text>
+              <Text style={[styles.tableRowText, styles.tableCol4]}>-</Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>-</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+            </View>
+          </View>
+
+          <View style={styles.cancelSection}>
+            <View style={styles.cancelRow}>
+              <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>Cancelado</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Segunda página */}
+        <View style={{ marginTop: 50, padding: '0 40px' }}>
+          <Text style={styles.carteiraTitulo}>CARTEIRA DE CLIENTES</Text>
+
+          <View style={styles.tableHeader}>
+            <Text style={[styles.tableHeaderText, styles.tableCol1]}>Nº Apólice</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol2]}>Dia de Início</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol3]}>Tipo de Apólice</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol4]}>NIF</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol5]}>Fracionamento</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol6]}>Valor Cobrado</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol7]}>Total Anualizado</Text>
+            <Text style={[styles.tableHeaderText, styles.tableCol8]}>Comissão</Text>
+          </View>
+
+          {/* Linhas em branco da carteira de clientes */}
+          <View style={styles.tableRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+          </View>
+          <View style={styles.tableRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>-</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+          </View>
+
+          {/* Linha de comissão individual */}
+          <View style={styles.summaryRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>Comissão Individual</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+          </View>
+
+          {/* Linha de Total Brutos */}
+          <View style={styles.summaryRow}>
+            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>Total Brutos</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(totalComissao)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(totalApi)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(totalComissao)}</Text>
+          </View>
+
+          {/* Resumo final */}
+          <View style={styles.totalSection}>
+            <View style={styles.totalColumn}>
+              <Text style={styles.totalLabel}>API:</Text>
+              <Text style={styles.totalLabel}>Total Bruto:</Text>
+              <Text style={styles.totalLabel}>IRS:</Text>
+            </View>
+            <View style={styles.totalColumn}>
+              <Text style={styles.totalValue}>{formatarCurrency(totalApi)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
+              <Text style={styles.totalValue}>- €</Text>
+            </View>
+            <View style={styles.totalColumn}>
+              <Text style={styles.totalLabel}>Comissão a devolver:</Text>
+              <Text style={styles.totalLabel}>Saldo dos cancelados:</Text>
+              <Text style={styles.totalLabel}>Cobrados:</Text>
+              <Text style={styles.totalFinal}>Total Líquido:</Text>
+            </View>
+            <View style={styles.totalColumn}>
+              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(0)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(totalComissao * 0.95)}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Rodapé */}
+        <Text style={styles.footer}>Francisco Barbosa Lda.</Text>
+      </Page>
+    </Document>
+  );
+};
+
+const ComissionPdfGenerator = ({ groupData, commissions }) => {
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [pdfBlob, setPdfBlob] = useState(null);
+  const [pdfUrl, setPdfUrl] = useState(null);
+
+  // Gerar nome do arquivo baseado nos dados do grupo
+  const getFilename = () => {
+    const dateStr = new Date().toISOString().split('T')[0];
+    const groupId = groupData?.id || 'grupo';
+    const groupName = groupData?.name?.replace(/[^a-zA-Z0-9]/g, '_') || 'comissao';
+    return `recibo_${groupName}_${groupId}_${dateStr}.pdf`;
+  };
+
+  const handlePreviewPdf = async () => {
+    if (pdfUrl) {
+      window.open(pdfUrl, '_blank');
+      return;
+    }
+
+    setIsGenerating(true);
+    try {
+      // Gerar o PDF
+      const blob = await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} logoUrl={LogoLF} />).toBlob();
+
+      const url = URL.createObjectURL(blob);
+      setPdfBlob(blob);
+      setPdfUrl(url);
+
+      window.open(url, '_blank');
+
+      handleToast({
+        message: 'PDF gerado com sucesso!',
+        type: 'success',
+        description: 'O PDF foi gerado e aberto em uma nova aba.'
+      });
+    } catch (error) {
+      console.error('Erro ao gerar o PDF:', error);
+      handleToast({
+        message: 'Erro ao gerar o PDF',
+        type: 'error',
+        description: 'Ocorreu um erro ao gerar o PDF. Tente novamente.'
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    setIsGenerating(true);
+    try {
+
+      const blob = pdfBlob || await pdf(<ReceiptDocument groupData={groupData} commissions={commissions} />).toBlob();
+
+      if (!pdfBlob) {
+        setPdfBlob(blob);
+        const url = URL.createObjectURL(blob);
+        setPdfUrl(url);
+      }
+
+      saveAs(blob, getFilename());
+
+      handleToast({
+        message: 'PDF baixado com sucesso!',
+        type: 'success',
+        description: 'O PDF foi baixado para o seu dispositivo.'
+      });
+    } catch (error) {
+      console.error('Erro ao baixar o PDF:', error);
+      handleToast({
+        message: 'Erro ao baixar o PDF',
+        type: 'error',
+        description: 'Ocorreu um erro ao baixar o PDF. Tente novamente.'
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+
+
+  return (
+    <div className="flex flex-col space-y-6 px-4 py-2">
+      <Card className="p-6 bg-white border-0 ">
+        <div className="flex flex-col space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-base font-semibold text-lf-blue">Recibo de Comissões</h3>
+            <span className="text-sm text-slate-500">
+              Total: {formatarCurrency(groupData?.total_value || 0)}
+            </span>
+          </div>
+
+          <div className="bg-slate-50 p-4 rounded-md border border-slate-200">
+            <p className="text-sm text-slate-600 mb-4">
+              Gere o recibo deste grupo de comissões em formato PDF para download, visualização ou salvamento no sistema.
+            </p>
+
+            <div className="flex flex-col items-start justify-start ">
+              <div className="text-sm">
+                <p className="font-medium text-lf-blue">Grupo: {groupData?.name}</p>
+                <p className="text-slate-500">Comissões: {commissions?.length || 0}</p>
+                <p className="text-slate-500">Data: {formatDatePt(groupData?.publication_date || new Date())}</p>
+              </div>
+
+              <div className="flex gap-2 flex-col w-full mt-4">
+                <Button
+                  onClick={handlePreviewPdf}
+                  disabled={isGenerating}
+                  className="bg-lf-blue hover:bg-blue-600 text-white"
+                  size="sm"
+                >
+                  {isGenerating ? (
+                    <>
+                      <FaSpinner className="mr-2 h-4 w-4 animate-spin" />
+                      Gerando...
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="mr-2 h-4 w-4" />
+                      Visualizar
+                    </>
+                  )}
+                </Button>
+
+                <Button
+                  onClick={handleDownloadPdf}
+                  disabled={isGenerating}
+                  className="bg-green-600 hover:bg-green-700 text-white"
+                  size="sm"
+                >
+                  <Download className="mr-2 h-4 w-4" />
+                  Download
+                </Button>
+
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-blue-50 p-4 rounded-md border border-blue-200">
+            <div className="flex items-start space-x-3">
+
+              <div>
+                <h4 className="text-sm font-medium text-lf-blue">Informação</h4>
+                <p className="text-xs text-slate-600 mt-1">
+                  Este recibo contém todas as comissões agrupadas neste grupo. Após gerar o recibo,
+                  você pode visualizá-lo, baixá-lo ou salvá-lo no sistema para referência futura.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+export default ComissionPdfGenerator;

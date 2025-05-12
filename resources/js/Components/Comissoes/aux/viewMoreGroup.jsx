@@ -19,6 +19,7 @@ import { uploadCommissionReceiptGroup } from "@/services/uploadReceiptGroup/uplo
 import { deleteCommissionReceiptGroup } from "@/services/uploadReceiptGroup/delete-receipt";
 import { getCommissionReceiptsGroup } from "@/services/uploadReceiptGroup/get-receipt";
 import { Popover, PopoverContent, PopoverTrigger } from "@/Components/ui/popover";
+import ComissionPdfGenerator from "./pdfGenerator";
 
 export function ViewMoreGroup({ children, comissionName, date, status, value, id }) {
   const queryClient = useQueryClient();
@@ -28,7 +29,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
   const [uploadedFile, setUploadedFile] = useState(null);
   const [loadingDeleteReceipt, setLoadingDeleteReceipt] = useState('');
 
-  
+
 
   const { data: comissionGroupDetail, isLoading } = useQuery({
     queryKey: ["show-comission-group-detail", id],
@@ -334,7 +335,20 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
                 </ScrollArea>
               </div>
             </TabsContent>
-            <TabsContent value="receipt">
+            <TabsContent value="generate-receipt">
+              {isLoading ? (
+                <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
+                  <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                  <span className="text-sm text-center">Carregando dados para o recibo...</span>
+                </div>
+              ) : (
+                comissionGroupDetail && (
+                  <ComissionPdfGenerator
+                    groupData={comissionGroupDetail}
+                    commissions={comissionGroupDetail.commissions}
+                  />
+                )
+              )}
             </TabsContent>
             <TabsContent value="upload">
               <div className="flex flex-col space-y-4 px-4">
@@ -435,16 +449,16 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
                                   disabled={loadingDeleteReceipt === receipt.id}
                                   className="h-8 w-32 px-2 bg-red-500 text-white  flex items-center hover:bg-red-600 hover:text-white"
                                 >
-                                    {loadingDeleteReceipt === receipt.id ? (
-                                <>
-                                    <FaSpinner size={16} className="mr-2 animate-spin" />
-                                    Apagando...
-                                </>
-                            ) : (
-                                <>
-                                    <Trash2 size={16} className="mr-2" /> Apagar 
-                                </>
-                            )}
+                                  {loadingDeleteReceipt === receipt.id ? (
+                                    <>
+                                      <FaSpinner size={16} className="mr-2 animate-spin" />
+                                      Apagando...
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Trash2 size={16} className="mr-2" /> Apagar
+                                    </>
+                                  )}
 
                                 </Button>
                               </PopoverContent>

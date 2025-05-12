@@ -15,21 +15,24 @@ import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, Trash, Trash2, User, Wa
 import { useState } from "react";
 import { useDropzone } from 'react-dropzone';
 import { FaSpinner } from "react-icons/fa";
+import InvoicePdfGeneratorSingle from "./pdfGeneratorSingle";
 
-export function ViewMore({ children, comissionName, date, status, value, id }) {
+export function ViewMore({ children, comissionName, date, status, value, id, data }) {
 
 
   const queryClient = useQueryClient();
   const [isUploading, setIsUploading] = useState(false);
+
   const [uploadedFile, setUploadedFile] = useState(null);
   const [loadingDeleteReceipt, setLoadingDeleteReceipt] = useState('');
 
 
 
-  const { data: receipts, refetch: refetchReceipts } = useQuery({
+  const { data: receipts, refetch: refetchReceipts, isLoading } = useQuery({
     queryKey: ["commission-receipts-single", id],
     queryFn: () => getCommissionReceipts(id),
   });
+
 
 
 
@@ -170,9 +173,9 @@ export function ViewMore({ children, comissionName, date, status, value, id }) {
             <h2 className="text-2xl font-medium text-white">Detalhes da comissão</h2>
             <span className="mt-4 uppercase bg-white p-2 text-xs text-lf-orange font-bold rounded-md w-full max-w-[200px]">
               {status}
-              </span>
+            </span>
           </div>
-         
+
         </SheetHeader>
 
         <Tabs defaultValue="detail" className="w-full border-0 mt-4">
@@ -265,130 +268,143 @@ export function ViewMore({ children, comissionName, date, status, value, id }) {
               </div>
             </div>
           </TabsContent>
-          <TabsContent value="receipt">
+          <TabsContent value="generate-receipt">
+
+            {isLoading ? (
+              <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
+                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                <span className="text-sm text-center">Carregando dados para o recibo...</span>
+              </div>
+            ) : (
+              data && (
+                <InvoicePdfGeneratorSingle
+                  policyData={data}
+                />
+              )
+            )}
           </TabsContent>
           <TabsContent value="upload">
-              <div className="flex flex-col space-y-4 px-4">
+            <div className="flex flex-col space-y-4 px-4">
 
-                <div className="bg-slate-50 rounded-lg p-6 border border-dashed border-slate-300">
-                  {isUploading ? (
-                    <div className="flex flex-col items-center justify-center py-6">
-                      <FaSpinner size={32} className="text-lf-blue animate-spin mb-4" />
-                      <p className="text-sm text-slate-500">Enviando recibo...</p>
+              <div className="bg-slate-50 rounded-lg p-6 border border-dashed border-slate-300">
+                {isUploading ? (
+                  <div className="flex flex-col items-center justify-center py-6">
+                    <FaSpinner size={32} className="text-lf-blue animate-spin mb-4" />
+                    <p className="text-sm text-slate-500">Enviando recibo...</p>
+                  </div>
+                ) : uploadedFile ? (
+                  <div className="flex flex-col items-center justify-center py-4">
+                    <div className="bg-green-100 p-3 rounded-full mb-3">
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                      </svg>
                     </div>
-                  ) : uploadedFile ? (
-                    <div className="flex flex-col items-center justify-center py-4">
-                      <div className="bg-green-100 p-3 rounded-full mb-3">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-green-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                        </svg>
-                      </div>
-                      <p className="text-sm font-medium mb-1">{uploadedFile.name}</p>
-                      <p className="text-xs text-slate-500 mb-3">{formatFileSize(uploadedFile.size)}</p>
-                      <div className="flex space-x-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setUploadedFile(null)}
-                          className="text-red-500 hover:text-red-600"
-                        >
-                          Remover
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="bg-lf-blue hover:bg-blue-600"
-                          onClick={handleUploadFile}
-                        >
-                          Enviar Recibo
-                        </Button>
-                      </div>
+                    <p className="text-sm font-medium mb-1">{uploadedFile.name}</p>
+                    <p className="text-xs text-slate-500 mb-3">{formatFileSize(uploadedFile.size)}</p>
+                    <div className="flex space-x-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setUploadedFile(null)}
+                        className="text-red-500 hover:text-red-600"
+                      >
+                        Remover
+                      </Button>
+                      <Button
+                        size="sm"
+                        className="bg-lf-blue hover:bg-blue-600"
+                        onClick={handleUploadFile}
+                      >
+                        Enviar Recibo
+                      </Button>
                     </div>
-                  ) : (
-                    <div
-                      {...getRootProps()}
-                      className="flex flex-col items-center justify-center cursor-pointer py-6 transition-colors hover:bg-slate-100"
-                    >
-                      <input {...getInputProps()} />
-                      <div className="p-3 bg-sky-100 rounded-full mb-3">
-                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                        </svg>
-                      </div>
-                      <p className="text-base font-medium text-lf-blue mb-1">Clique para selecionar</p>
-                      <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
-                      <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 5MB)</p>
+                  </div>
+                ) : (
+                  <div
+                    {...getRootProps()}
+                    className="flex flex-col items-center justify-center cursor-pointer py-6 transition-colors hover:bg-slate-100"
+                  >
+                    <input {...getInputProps()} />
+                    <div className="p-3 bg-sky-100 rounded-full mb-3">
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                      </svg>
                     </div>
-                  )}
-                </div>
-
-                {receipts && receipts.length > 0 && (
-                  <div className="mt-6 px-2">
-                    <h4 className="text-sm font-medium text-lf-blue mb-3">Recibos enviados</h4>
-                    <div className="space-y-2">
-                      {receipts.map((receipt) => (
-                        <div key={receipt.id} className="flex items-center justify-between p-3 bg-white border rounded-lg">
-                          <div className="flex items-center space-x-3">
-                            <div className="p-2 bg-slate-100 rounded-md">
-                              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                              </svg>
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium">{receipt.file_name}</p>
-                              <p className="text-xs text-slate-500">
-                                Enviado em {formatDatePt(receipt.created_at)}
-                              </p>
-                            </div>
-                          </div>
-                          <div className="flex space-x-2">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => window.open(`${receipt.path}`, '_blank')}
-                              className="h-8 px-2 text-lf-blue"
-                            >
-                              <Eye />
-                            </Button>
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="h-8 px-2 text-red-500 hover:text-red-600"
-                                >
-                                  <Trash />
-                                </Button>
-                              </PopoverTrigger>
-                              <PopoverContent className='flex flex-col gap-2 mr-8'>
-                                <span className="text-xs">Deseja realmente apagar esse recibo?</span>
-                                <Button
-                                  onClick={() => handleDeleteReceipt(receipt.id)}
-                                  disabled={loadingDeleteReceipt === receipt.id}
-                                  className="h-8 w-32 px-2 bg-red-500 text-white  flex items-center hover:bg-red-600 hover:text-white"
-                                >
-                                    {loadingDeleteReceipt === receipt.id ? (
-                                <>
-                                    <FaSpinner size={16} className="mr-2 animate-spin" />
-                                    Apagando...
-                                </>
-                            ) : (
-                                <>
-                                    <Trash2 size={16} className="mr-2" /> Apagar 
-                                </>
-                            )}
-
-                                </Button>
-                              </PopoverContent>
-                            </Popover>
-
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <p className="text-base font-medium text-lf-blue mb-1">Clique para selecionar</p>
+                    <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
+                    <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 5MB)</p>
                   </div>
                 )}
               </div>
-            </TabsContent>
+
+              {receipts && receipts.length > 0 && (
+                <div className="mt-6 px-2">
+                  <h4 className="text-sm font-medium text-lf-blue mb-3">Recibos enviados</h4>
+                  <div className="space-y-2">
+                    {receipts.map((receipt) => (
+                      <div key={receipt.id} className="flex items-center justify-between p-3 bg-white border rounded-lg">
+                        <div className="flex items-center space-x-3">
+                          <div className="p-2 bg-slate-100 rounded-md">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                            </svg>
+                          </div>
+                          <div>
+                            <p className="text-sm font-medium">{receipt.file_name}</p>
+                            <p className="text-xs text-slate-500">
+                              Enviado em {formatDatePt(receipt.created_at)}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex space-x-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => window.open(`${receipt.path}`, '_blank')}
+                            className="h-8 px-2 text-lf-blue"
+                          >
+                            <Eye />
+                          </Button>
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 px-2 text-red-500 hover:text-red-600"
+                              >
+                                <Trash />
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent className='flex flex-col gap-2 mr-8'>
+                              <span className="text-xs">Deseja realmente apagar esse recibo?</span>
+                              <Button
+                                onClick={() => handleDeleteReceipt(receipt.id)}
+                                disabled={loadingDeleteReceipt === receipt.id}
+                                className="h-8 w-32 px-2 bg-red-500 text-white  flex items-center hover:bg-red-600 hover:text-white"
+                              >
+                                {loadingDeleteReceipt === receipt.id ? (
+                                  <>
+                                    <FaSpinner size={16} className="mr-2 animate-spin" />
+                                    Apagando...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Trash2 size={16} className="mr-2" /> Apagar
+                                  </>
+                                )}
+
+                              </Button>
+                            </PopoverContent>
+                          </Popover>
+
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </TabsContent>
         </Tabs>
 
 
