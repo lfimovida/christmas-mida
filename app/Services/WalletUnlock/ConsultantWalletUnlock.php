@@ -11,10 +11,10 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
     protected User $consultant;
     protected Carbon $date;
 
-    public function __construct(User $consultant, Carbon $date = null)
+    public function __construct(User $consultant, $month, $year)
     {
         $this->consultant = $consultant;
-        $this->date = $date ?? Carbon::now();
+        $this->date = Carbon::createFromDate($year, $month, 1)->endOfMonth();
     }
 
     public function calculateTotalAPIForWalletUnlock(Carbon $referenceDate)
@@ -45,7 +45,7 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = config('commissions.api_for_wallet_unlock.Consultant');
+        $apiForWalletUnlock = config("commissions.insurances.api_for_wallet_unlock.Consultant");
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->consultant->unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->consultant->unlock_start_date);

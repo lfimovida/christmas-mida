@@ -2,10 +2,8 @@ import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
-import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
-import MonetaryInput from "@/Components/MonetaryInput";
 import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
 import { useState } from "react";
@@ -13,6 +11,7 @@ import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistor
 import DateInput from "@/Components/DateInput";
 import FundingDetailsProposal from "@/Components/Proposals/Review/FundingDetails";
 import PrimaryButton from "@/Components/PrimaryButton";
+import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
 
 export default function ReviewFundingProposal({
     auth,
@@ -21,13 +20,15 @@ export default function ReviewFundingProposal({
     statusHistory,
     banks,
 }) {
+    console.log(proposal);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
-        number: "",
+        number: proposal.number || "",
         notes: "",
-        amount_deeded: "",
+        deed_amount: "",
+        deed_date: "",
         bank: "",
     });
 
@@ -50,26 +51,16 @@ export default function ReviewFundingProposal({
         setData("new_status", value);
     };
 
-
     const getProposalNumber = async () => {
-        const csrfToken = document
-        .querySelector('meta[name="csrf-token"]')
-        .getAttribute("content");
-
         try {
-            const response = await fetch(route("generate-proposal-number"), {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken,
-                },
-            });
+            const response = await fetch(route("generate-proposal-number"));
             if (!response.ok) {
                 setLoading(false);
                 throw new Error(`Error: ${response.statusText}`);
             }
 
             const result = await response.json();
+            setData("number", result.number);
         } catch (error) {}
     };
 
@@ -139,47 +130,40 @@ export default function ReviewFundingProposal({
                                     />
                                     <div className="w-full">
                                         <TitleWithErrorInput
-                                            title="Atribuir Número do Processo"
+                                            title={`${
+                                                !proposal.number
+                                                    ? "Atribuir "
+                                                    : ""
+                                            }Número do Processo`}
                                             optional={!statusIsApproved()}
                                             errorMessage={
                                                 errors.number &&
-                                                "Insira o número do processo"
+                                                "Gere o número do processo"
                                             }
                                         />
                                         <div className="flex space-x-2 w-full">
                                             <input
-                                                value={`LFS.`}
-                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-1/3 ${
+                                                value={data.number}
+                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-full  ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
                                                 }`}
                                                 readOnly
                                             />
-                                            <input
-                                                type="text"
-                                                className={`mt-2 rounded-lg bg-lf-light-gray w-full ${
-                                                    errors.number
-                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                        : "border-none focus:border-none focus:ring-0"
-                                                }`}
-                                                onChange={(e) =>
-                                                    setData(
-                                                        "number",
-                                                        e.target.value
-                                                    )
-                                                }
-                                            />
                                         </div>
                                     </div>
                                 </div>
-
-                                <div
-                                    className="flex justify-end mt-2"
-                                    onClick={getProposalNumber}
-                                >
-                                    <PrimaryButton type="button">Gerar número</PrimaryButton>
-                                </div>
+                                {!proposal.number && (
+                                    <div
+                                        className="flex justify-end mt-2"
+                                        onClick={getProposalNumber}
+                                    >
+                                        <PrimaryButton type="button">
+                                            Gerar número
+                                        </PrimaryButton>
+                                    </div>
+                                )}
 
                                 <span className="mt-10 underline font-bold text-lf-blue mb-5 uppercase">
                                     Preencher em caso de escriturado
@@ -191,24 +175,32 @@ export default function ReviewFundingProposal({
                                         title="Data da Escritura"
                                         disabled={!statusIsApproved()}
                                         optional={!statusIsApproved()}
+                                        onChange={(e) =>
+                                            setData("deed_date", e.target.value)
+                                        }
+                                        value={data.deed_date}
+                                        errorMessage={
+                                            errors.deed_date &&
+                                            "Insira a data da escritura"
+                                        }
                                     />
 
-                                    <MonetaryInput
+                                    <MonetaryInputWithEuro
                                         title="Valor escriturado"
                                         className="mt-2 rounded-lg"
                                         onChange={(e) =>
                                             setData(
-                                                "amount_deeded",
+                                                "deed_amount",
                                                 e.target.value
                                             )
                                         }
                                         errorMessage={
-                                            errors.amount_deeded &&
+                                            errors.deed_amount &&
                                             "Insira o valor escriturado"
                                         }
                                         disabled={!statusIsApproved()}
                                         optional={!statusIsApproved()}
-                                        value={data.amount_deeded}
+                                        value={data.deed_amount}
                                     />
                                     <div>
                                         <TitleWithErrorInput
@@ -221,8 +213,16 @@ export default function ReviewFundingProposal({
                                         />
 
                                         <select
-                                            className={`border-none focus:ring-0 rounded-lg h-full block w-full bg-lf-light-gray text-black disabled:opacity-100`}
+                                            className={`rounded-lg h-full block w-full bg-lf-light-gray text-black disabled:opacity-100 ${
+                                                errors.bank
+                                                    ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
+                                                    : "border-none focus:border-none focus:ring-0 "
+                                            }`}
                                             disabled={!statusIsApproved()}
+                                            onChange={(e) =>
+                                                setData("bank", e.target.value)
+                                            }
+                                            value={data.bank}
                                         >
                                             <option value=""></option>
                                             {banks.map((banks, i) => (

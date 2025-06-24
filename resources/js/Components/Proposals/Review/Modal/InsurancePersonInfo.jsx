@@ -2,6 +2,7 @@ import { SlArrowDown, SlArrowUp } from "react-icons/sl";
 import { useState } from "react";
 import InputReadOnly from "../InputReadOnly";
 import AreaInputReadOnly from "../AreaInputReadOnly";
+import dayjs from "dayjs";
 
 export default function InsurancePersonInfo({ title, person }) {
     const [showInfo, setShowInfo] = useState(false);
@@ -33,7 +34,7 @@ export default function InsurancePersonInfo({ title, person }) {
 
                     <InputReadOnly
                         title="Data de nascimento"
-                        value={person.birth_date}
+                        value={dayjs(person.birth_date).format("DD/MM/YYYY")}
                     />
                     <InputReadOnly
                         title="Número do C.C"
@@ -41,7 +42,7 @@ export default function InsurancePersonInfo({ title, person }) {
                     />
                     <InputReadOnly
                         title="Validade do C.C"
-                        value={person.citizen_card_expiration}
+                        value={dayjs(person.citizen_card_expiration).format("DD/MM/YYYY")}
                     />
                     <InputReadOnly
                         title="Nacionalidade"

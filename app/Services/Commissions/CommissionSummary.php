@@ -15,49 +15,99 @@ class CommissionSummary
         public float $net_amount = 0.0,
         public float $commission_refund_total = 0.0,
         public float $total_charged = 0.0,
-        protected CommissionDetail $personal = new CommissionDetail(),
-        protected CommissionDetail $team = new CommissionDetail(),
-        protected CommissionDetail $personalWallet = new CommissionDetail(),
-        protected CommissionDetail $teamWallet = new CommissionDetail(),
+        protected InsuranceCommissionDetail $personal = new InsuranceCommissionDetail(),
+        protected InsuranceCommissionDetail $team = new InsuranceCommissionDetail(),
+        protected InsuranceCommissionDetail $personalWallet = new InsuranceCommissionDetail(),
+        protected InsuranceCommissionDetail $teamWallet = new InsuranceCommissionDetail(),
+        protected FundingCommissionDetail $teamFunding = new FundingCommissionDetail(),
+        protected FundingCommissionDetail $personalFunding = new FundingCommissionDetail(),
     ) {}
 
-    public function getPersonal(): CommissionDetail
+    public function getPersonal(): InsuranceCommissionDetail
     {
         return $this->personal;
     }
 
-    public function setPersonal(CommissionDetail $personal)
+    public function setPersonal(InsuranceCommissionDetail $personal)
     {
         return $this->personal = $personal;
     }
 
-    public function getTeam(): CommissionDetail
+    public function getTeam(): InsuranceCommissionDetail
     {
         return $this->team;
     }
 
-    public function getPersonalWallet(): CommissionDetail
+    public function getPersonalWallet(): InsuranceCommissionDetail
     {
         return $this->personalWallet;
     }
 
-    public function setPersonalWallet(CommissionDetail $personalWallet)
+    public function setPersonalWallet(InsuranceCommissionDetail $personalWallet)
     {
         return $this->personalWallet = $personalWallet;
     }
 
-    public function getTeamWallet(): CommissionDetail
+    public function getTeamWallet(): InsuranceCommissionDetail
     {
         return $this->teamWallet;
     }
 
-    public function setTeamWallet(CommissionDetail $teamWallet)
+    public function setTeamWallet(InsuranceCommissionDetail $teamWallet)
     {
         return $this->teamWallet = $teamWallet;
     }
+
+    public function getPersonalFunding()
+    {
+        return $this->personalFunding;
+    }
+
+    public function setPersonalFunding(FundingCommissionDetail $personalFunding)
+    {
+        return $this->personalFunding = $personalFunding;
+    }
+
+    public function getTeamFunding()
+    {
+        return $this->teamFunding;
+    }
+
+    public function setTeamFunding(FundingCommissionDetail $teamFunding)
+    {
+        return $this->teamFunding = $teamFunding;
+    }
 }
 
-class CommissionDetail
+class FundingCommissionDetail
+{
+    protected Collection $fundings;
+    public float $commission_receivable = 0.0;
+    public float $royal_receivable = 0.0;
+    public float $total_deed_amount = 0.0;
+
+    public function __construct()
+    {
+        $this->fundings = collect();
+    }
+
+    public function addFunding($funding): void
+    {
+        $this->fundings->add($funding);
+    }
+
+    public function getFundings(): Collection
+    {
+        return $this->fundings;
+    }
+
+    public function isEmpty(): bool
+    {
+        return $this->fundings->isEmpty();
+    }
+};
+
+class InsuranceCommissionDetail
 {
     protected Collection $active_policies;
     protected Collection $cancelled_policies;

@@ -5,6 +5,7 @@ export default function TitleWithErrorInput({
     errorMessage = null,
     optional = false,
     titleColor= "text-lf-blue",
+    hideError = false,
     disabled
 }) {
     return (
@@ -21,7 +22,9 @@ export default function TitleWithErrorInput({
                     )}
                 </div>
             )}
-            <InputError message={errorMessage} />
+            {!hideError &&
+                <InputError message={errorMessage} />
+            }
         </div>
     );
 }

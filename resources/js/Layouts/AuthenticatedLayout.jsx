@@ -26,7 +26,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
                 }}
-                className="w-full pb-10 lg:pt-12 lg:px-12"
+                className="w-full h-[450px] pb-10 lg:pt-12 lg:px-12"
             >
                 <div className="flex justify-between items-center">
                     <Link href={route('homepage')}>

@@ -20,9 +20,14 @@ class Commission extends Model
         return $this->belongsTo(User::class);
     }
 
-    public function commissionTotals()
+    public function commissionInsuranceTotals()
     {
-        return $this->hasMany(CommissionTotal::class);
+        return $this->hasMany(CommissionInsuranceTotal::class);
+    }
+
+    public function commissionFundingTotals()
+    {
+        return $this->hasMany(CommissionFundingTotal::class);
     }
 
 }

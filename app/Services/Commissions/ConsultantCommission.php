@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\Funding;
 use App\Models\Policy;
 use App\Models\User;
 use App\Services\WalletUnlock\ConsultantWalletUnlock;
@@ -29,7 +30,7 @@ class ConsultantCommission implements CommissionInterface
 
     private function getCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.first_year_commissions.Consultant");
+        $configFile = config("commissions.insurances.first_year_commissions.Consultant");
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
             ->first(fn($rate) => in_array($policy->insuranceType->slug, $rate['insurance_types_slugs']));
@@ -42,7 +43,7 @@ class ConsultantCommission implements CommissionInterface
 
     private function getWalletCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.unlocked_wallet_commissions.Consultant");
+        $configFile = config("commissions.insurances.unlocked_wallet_commissions.Consultant");
 
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
@@ -211,7 +212,7 @@ class ConsultantCommission implements CommissionInterface
             return [0, 0, 0];
         }
 
-        $allowedRappelSlugs = config("commissions.rappel.Consultant.insurance_types_slugs") ?? [];
+        $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
 
         $totalCommission = 0;
         $totalAPIForRappel = 0;
@@ -276,7 +277,7 @@ class ConsultantCommission implements CommissionInterface
             return 0;
         }
 
-        $rappelValues = config("commissions.rappel.Consultant.values") ?? [];
+        $rappelValues = config("commissions.insurances.rappel.Consultant.values") ?? [];
 
         if (empty($rappelValues)) {
             return 0;
@@ -385,15 +386,79 @@ class ConsultantCommission implements CommissionInterface
         $personalMonth->bonus_refund = $rappelAmountToReturn;
     }
 
+    public function calculateRoyal(float $totalDeedAmount): float
+    {
+        if ($totalDeedAmount == 0) {
+            return 0;
+        }
+
+        $royalValues = config("commissions.fundings.royal.Consultant.values") ?? [];
+
+        if (empty($royalValues)) {
+            return 0;
+        }
+
+        return collect($royalValues)
+            ->filter(fn($value, $key) => $totalDeedAmount >= $key)
+            ->max() ?? 0;
+    }
+
+    public function calculateTotalToReceiveFromFundingsInMonth()
+    {
+        $configFile = config("commissions.fundings.royal.Consultant");
+
+        $fundings = $this->consultant->fundings()
+            ->whereYear('deed_date', $this->date->year)
+            ->whereMonth('deed_date', $this->date->month)->get();
+
+        if ($fundings->isEmpty()) {
+            return;
+        }
+        $personalFunding = $this->commissionsSummary->getPersonalFunding();
+
+        $totalAmountInFundings = $fundings->sum(fn($funding) => $funding->deed_amount);
+
+        $percentageToReceive = $totalAmountInFundings <= $configFile['threshold'] ? $configFile['percentage_below'] : $configFile['percentage_qualified'];
+
+        $totalCommissionToReceive = 0.;
+        $totalDeedAmount = 0.;
+        foreach ($fundings as $funding) {
+            $commissionForFunding = $percentageToReceive * $funding->deed_amount;
+
+            $totalDeedAmount += $funding->deed_amount;
+            $totalCommissionToReceive += $commissionForFunding;
+
+            $fundingSummary = [
+                'funding' => $funding,
+                'commission_rate' => $percentageToReceive,
+                'commission' => $commissionForFunding,
+            ];
+            $personalFunding->addFunding($fundingSummary);
+        }
+
+
+        $needsRoyalCalculation = $percentageToReceive == $configFile['percentage_qualified'];
+        $royalToReceive = $needsRoyalCalculation ? $this->calculateRoyal($totalAmountInFundings) : 0.;
+
+        $personalFunding->commission_receivable = $totalCommissionToReceive + $royalToReceive;
+        $personalFunding->total_deed_amount = $totalDeedAmount;
+        $personalFunding->royal_receivable = $royalToReceive;
+    }
+
 
     public function calculate()
     {
-        $walletUnlockVerifier = new ConsultantWalletUnlock($this->consultant, $this->date);
+        $walletUnlockVerifier = new ConsultantWalletUnlock(
+            $this->consultant,
+            $this->month,
+            $this->year
+        );
         $unlockResult = $walletUnlockVerifier->verify();
 
         Log::info("\n--------------------------------------------------");
         $this->calculateTotalToReceiveInMonth();
         $this->calculateTotalCancelledInMonth();
+        $this->calculateTotalToReceiveFromFundingsInMonth();
 
 
         $personalMonth = $this->commissionsSummary->getPersonal();
@@ -428,7 +493,10 @@ class ConsultantCommission implements CommissionInterface
 
         $totalAPI = $personalMonth->active_api;
 
-        $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable;
+
+        $personalFunding = $this->commissionsSummary->getPersonalFunding();
+
+        $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
@@ -436,7 +504,7 @@ class ConsultantCommission implements CommissionInterface
         $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged;
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * config('commissions.retention_fund_percentage');
+            $retentionFundCommission = $grossCommission * config("commissions.retention_fund_percentage");
             $finalCommission = $grossCommission - $retentionFundCommission;
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
@@ -453,10 +521,9 @@ class ConsultantCommission implements CommissionInterface
         }
 
         /// Temporary
-        $this->consultant->wallet_unlocked = $unlockResult['initialUnlockStatus'];
-        $this->consultant->unlock_start_date = $unlockResult['initialUnlockStartDate'];
-        $this->consultant->save();
-
+        // $this->consultant->wallet_unlocked = $unlockResult['initialUnlockStatus'];
+        // $this->consultant->unlock_start_date = $unlockResult['initialUnlockStartDate'];
+        // $this->consultant->save();
 
         return $this->commissionsSummary;
     }

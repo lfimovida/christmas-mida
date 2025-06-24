@@ -22,7 +22,13 @@ class PerformanceAnalysisController extends Controller
 
     public function personalPerformanceAnalysisPost(Request $request)
     {
-        return Inertia::render('AnalisePerformance/Consultor');
+        $validatedData = $request->validate([
+            "api" => 'required|numeric',
+            "rgpds" => 'required|numeric',
+            "challenges" => 'required|string',
+            "improvements" => 'required|string',
+            "personal" => 'required|boolean'
+        ]);
     }
 
     public function teamPerformanceAnalysis()

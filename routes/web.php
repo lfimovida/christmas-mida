@@ -11,6 +11,7 @@ use App\Http\Controllers\PerformanceAnalysisController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SimulateController;
+use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -32,10 +33,14 @@ Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verifie
 
 Route::group(['prefix' => 'simulate'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
-    Route::get('/vp', [SimulateController::class, 'vp'])->name('simulate.vp');
-    Route::get('/vh', [SimulateController::class, 'vh'])->name('simulate.vh');
-    Route::get('/health', [SimulateController::class, 'health'])->name('simulate.health');
+    Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
+    Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
+    Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+    Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
+    Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+
 });
+
 
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');

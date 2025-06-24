@@ -129,7 +129,7 @@ class Policy extends Model
 
     public function getSplittingFactorForMonthsToPay(): int
     {
-        $factorsList = config('commissions.splitting_factor_for_months_to_pay');
+        $factorsList = config("commissions.insurances.splitting_factor_for_months_to_pay");
 
         if (!$this->paymentSplitting) {
             return 1;
@@ -140,7 +140,7 @@ class Policy extends Model
 
     public function getSplittingFactorForCommission(): int
     {
-        $factorsList = config('commissions.splitting_factor_for_comission');
+        $factorsList = config("commissions.insurances.splitting_factor_for_comission");
 
         if (!$this->paymentSplitting) {
             return 1;

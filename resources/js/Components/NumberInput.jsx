@@ -11,6 +11,7 @@ export default forwardRef(function NumberInput(
         title = null,
         titleColor = "text-lf-blue",
         optional = false,
+        errorPositionBottom = false,
         ...props
     },
     ref
@@ -38,6 +39,7 @@ export default forwardRef(function NumberInput(
                 errorMessage={errorMessage}
                 optional={optional}
                 titleColor={titleColor}
+                hideError={errorPositionBottom}
             />
             <input
                 {...props}
@@ -53,6 +55,10 @@ export default forwardRef(function NumberInput(
                 ref={input}
                 onChange={handleInputChange}
             />
+
+            {errorPositionBottom &&
+                <InputError message={errorMessage} />
+            }
         </div>
     );
 });

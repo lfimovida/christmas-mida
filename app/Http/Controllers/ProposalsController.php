@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Bank;
 use App\Models\BusinessSector;
+use App\Models\Funding;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
@@ -15,7 +16,6 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 
@@ -75,29 +75,49 @@ class ProposalsController extends Controller
         return Inertia::render("Proposal/ReviewInsuranceProposal", ['proposal' => $proposal, 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories]);
     }
 
-    private function validateApprovedStatus($statusId)
+    private function validateApprovedStatus($statusId, $type = null)
     {
-        return function ($attribute, $value, $fail) use ($statusId) {
+        return function ($attribute, $value, $fail) use ($statusId, $type) {
             $status = ProposalStatus::find($statusId);
-            if ($status && str_contains($status->slug, 'approved') && empty($value)) {
-                $fail("The $attribute field is required when the status is approved.");
+
+            $isApproved = $status && (
+                str_contains($status->slug, 'approved') ||
+                str_contains($status->slug, 'deeded')
+            );
+
+            if ($isApproved && empty($value)) {
+                return $fail("The $attribute field is required when the status is approved.");
+            }
+
+            if (!$isApproved && is_null($value)) {
+                return;
+            }
+
+            if ($type === 'string' && !is_string($value)) {
+                return $fail("The $attribute must be a string.");
+            }
+
+            if ($type === 'numeric' && !is_numeric($value)) {
+                return $fail("The $attribute must be a number.");
+            }
+
+            if ($type === 'date') {
+                try {
+                    Carbon::parse($value);
+                } catch (\Exception $e) {
+                    return $fail("The $attribute must be a valid date.");
+                }
             }
         };
     }
-
 
     public function reviewInsuranceProposalPost(Request $request, $id)
     {
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
-            'base_api' => [$this->validateApprovedStatus($request->input('new_status'))],
-            'complementary_api' => array_filter([
-                'nullable',
-                'numeric',
-                'min:0',
-                $this->validateApprovedStatus($request->input('new_status'))
-            ]),
-            'number' => [$this->validateApprovedStatus($request->input('new_status'))],
+            'base_api' => [$this->validateApprovedStatus($request->input('new_status'), 'numeric')],
+            'complementary_api' => [$this->validateApprovedStatus($request->input('new_status'), 'numeric')],
+            'number' => [$this->validateApprovedStatus($request->input('new_status'), 'string')],
             'notes' => 'nullable|string'
         ]);
 
@@ -149,10 +169,7 @@ class ProposalsController extends Controller
         ])->findOrFail($id);
 
         $proposal->loadProposalDetails();
-
-
         $statuses =  ProposalStatus::fundingStatuses();
-
 
         $proposal['supervisor'] = $proposal->creator->supervisor;
         if ($proposal['supervisor']) {
@@ -174,7 +191,39 @@ class ProposalsController extends Controller
 
     public function reviewFundingProposalPost(Request $request, $id)
     {
-        dd("HERE");
+        $validatedData = $request->validate([
+            'new_status' => 'required|exists:proposal_statuses,id',
+            'notes' => 'nullable|string',
+            'number' => [$this->validateApprovedStatus($request->input('new_status'), 'string')],
+            'deed_amount' => [$this->validateApprovedStatus($request->input('new_status'), 'numeric')],
+            'deed_date' => [$this->validateApprovedStatus($request->input('new_status'), 'date')],
+            'bank' => [$this->validateApprovedStatus($request->input('new_status'), 'string')],
+        ]);
+
+        $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
+        $proposal = Proposal::where('id', $id)->first();
+        if (!empty($validatedData['number'])) {
+            $proposal->number = $validatedData['number'];
+        }
+        $proposal->proposal_status_id = $newStatus->id;
+        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+            'proposal_status_id' => $newStatus->id,
+            'user_id' => auth()->user()->id,
+            'description' => $validatedData['notes']
+        ]));
+        $proposal->save();
+
+        if ($newStatus->slug == 'funding-deeded') {
+            Funding::create([
+                'number' => $validatedData['number'],
+                'user_id' => $proposal->creator_id,
+                'deed_date' => Carbon::parse($validatedData['deed_date']),
+                'deed_amount' => $validatedData['deed_amount'],
+                'proposal_id'  => $proposal->id,
+            ]);
+        }
+
+        return redirect()->intended(route('proposal.review'));
     }
 
 
@@ -186,18 +235,18 @@ class ProposalsController extends Controller
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
             ->first();
 
-        $nextNumber = 1; // default
+        $nextNumber = 1;
 
         if ($lastProposal) {
-            // Extract the last segment and increment
             $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
             $nextNumber = $lastNumber + 1;
         }
 
-        $suffix = $month . "." . $nextNumber;
+        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+        $number = $prefix . $nextNumberFormat;
 
         return response()->json([
-            'number' => $suffix
+            'number' => $number
         ]);
     }
 }

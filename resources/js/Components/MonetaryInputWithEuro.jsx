@@ -2,14 +2,13 @@ import { forwardRef, useEffect, useRef, useState } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import { FaEuroSign } from "react-icons/fa";
 
-export default forwardRef(function MonetaryInput(
+export default forwardRef(function MonetaryInputWithEuro(
     {
         className = "",
         isFocused = false,
         errorMessage = null,
         title = null,
         optional = false,
-        hideEuroIcon = null,
         disabled = null,
         titleColor = 'text-lf-blue',
         iconColor = 'text-lf-blue',
@@ -63,7 +62,7 @@ export default forwardRef(function MonetaryInput(
         if (displayValue) {
             const backendValue = formatForBackend(displayValue);
             setDisplayValue(formatForDisplay(backendValue)); // Keep UI format
-            onChange && onChange({ target: { value: backendValue } }); // Send backend format
+            onChange && onChange({ target: { name: props.name, value: backendValue } }); // Send backend format
         }
     };
 
@@ -87,9 +86,7 @@ export default forwardRef(function MonetaryInput(
                 }
             >
                 <div className="inline-flex items-center justify-center">
-                    {!hideEuroIcon && (
-                        <FaEuroSign className={"ml-3 " + finalIconColor} />
-                    )}
+                    <FaEuroSign className={"ml-3 " + finalIconColor} />
                     <input
                         {...props}
                         type="text"

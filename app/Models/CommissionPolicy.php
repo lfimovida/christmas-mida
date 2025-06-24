@@ -28,7 +28,7 @@ class CommissionPolicy extends Model
 
     public function policyType()
     {
-        $types = ['T' => 'Team', 'P' => 'Personal', 'W' => 'Wallet'];
+        $types = ['T' => 'Team', 'P' => 'Personal', 'WP' => 'Personal Wallet', 'WT' => 'Team Wallet'];
         return $types[$this->type] ?? 'Unknown';
     }
 

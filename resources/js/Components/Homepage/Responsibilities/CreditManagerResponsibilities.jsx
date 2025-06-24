@@ -13,7 +13,6 @@ export default function CreditManagerResponsibilities() {
             <ResponsibilityContainer isOpen>
                 <DashboardCard invertColors />
                 <ClientsCard invertColors />
-                <CreditIntermediationCard invertColors />
                 <ReviewProposalsCard title="Rever Financiamentos" invertColors />
             </ResponsibilityContainer>
 

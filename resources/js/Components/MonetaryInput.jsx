@@ -1,6 +1,5 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
-import { FaEuroSign } from "react-icons/fa";
 
 export default forwardRef(function MonetaryInput(
     {
@@ -9,7 +8,6 @@ export default forwardRef(function MonetaryInput(
         errorMessage = null,
         title = null,
         optional = false,
-        hideEuroIcon = null,
         disabled = null,
         onChange, // Parent function to handle final value
         ...props
@@ -17,7 +15,6 @@ export default forwardRef(function MonetaryInput(
     ref
 ) {
     const input = ref ? ref : useRef();
-    const iconColor = errorMessage ? "text-red-500" : "text-lf-blue";
     const [displayValue, setDisplayValue] = useState("");
 
     useEffect(() => {
@@ -29,8 +26,10 @@ export default forwardRef(function MonetaryInput(
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {
         if (!value) return "";
-        return parseFloat(value)
-            .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+        return parseFloat(value).toLocaleString("de-DE", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 4,
+        });
     };
 
     // Convert to programmatic format before submission
@@ -71,7 +70,13 @@ export default forwardRef(function MonetaryInput(
                 optional={optional}
                 disabled={disabled}
             />
-            <div
+
+            <input
+                {...props}
+                type="text"
+                step="0.0001"
+                min="0"
+                ref={input}
                 className={
                     "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
                     (errorMessage
@@ -80,25 +85,11 @@ export default forwardRef(function MonetaryInput(
                     " " +
                     className
                 }
-            >
-                <div className={`inline-flex items-center justify-center ${disabled && 'opacity-50'}`}>
-                    {!hideEuroIcon && (
-                        <FaEuroSign disabled={disabled} className={"ml-3 " + iconColor} />
-                    )}
-                    <input
-                        {...props}
-                        type="text"
-                        step="0.0001"
-                        min="0"
-                        ref={input}
-                        className="border-none focus:ring-0 bg-lf-light-gray rounded-3xl opacity-50"
-                        value={displayValue}
-                        onChange={handleInputChange}
-                        onBlur={handleBlur}
-                        disabled={disabled}
-                    />
-                </div>
-            </div>
+                value={displayValue}
+                onChange={handleInputChange}
+                onBlur={handleBlur}
+                disabled={disabled}
+            />
         </div>
     );
 });

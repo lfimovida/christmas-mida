@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\Funding;
 use App\Models\Policy;
 use App\Models\User;
 use App\Services\WalletUnlock\ConsultantWalletUnlock;
@@ -30,7 +31,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function getCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.first_year_commissions.TeamDirector");
+        $configFile = config("commissions.insurances.first_year_commissions.TeamDirector");
 
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
@@ -44,7 +45,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function getWalletCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.unlocked_wallet_commissions.TeamDirector");
+        $configFile = config("commissions.insurances.unlocked_wallet_commissions.TeamDirector");
 
         $commissionRates = $configFile ?? [];
         $commissionData = collect($commissionRates)
@@ -64,6 +65,12 @@ class TeamDirectorCommission implements CommissionInterface
             ->with('insuranceType', 'paymentSplitting', 'user')
             ->where('start_date', '>=', $this->teamDirector->team_unlock_start_date)
             ->where('start_date', '<=', $this->date);
+    }
+
+    private function teamFundings()
+    {
+        return Funding::whereIn('user_id', $this->teamDirector->subordinates()->pluck('id'))
+            ->with('user');
     }
 
     public function calculateGlobalWalletAPI()
@@ -209,7 +216,7 @@ class TeamDirectorCommission implements CommissionInterface
         $teamMonth = $this->commissionsSummary->getTeam();
 
 
-        $allowedRappelSlugs = config("commissions.rappel.TeamDirector.insurance_types_slugs") ?? [];
+        $allowedRappelSlugs = config("commissions.insurances.rappel.TeamDirector.insurance_types_slugs") ?? [];
 
         $totalCommission = 0;
         $totalAPIForRappel = 0;
@@ -274,7 +281,7 @@ class TeamDirectorCommission implements CommissionInterface
             return 0;
         }
 
-        $rappelValues = config("commissions.rappel.TeamDirector.values") ?? [];
+        $rappelValues = config("commissions.insurances.rappel.TeamDirector.values") ?? [];
 
         if (empty($rappelValues)) {
             return 0;
@@ -340,15 +347,73 @@ class TeamDirectorCommission implements CommissionInterface
         return [$policies->count(), $totalAPICancelled, $totalCommissionToReturn];
     }
 
+    public function calculateRoyal(float $totalDeedAmount): float
+    {
+        if ($totalDeedAmount == 0) {
+            return 0;
+        }
+
+        $royalValues = config("commissions.fundings.royal.TeamDirector.values") ?? [];
+
+        if (empty($royalValues)) {
+            return 0;
+        }
+
+        return collect($royalValues)
+            ->filter(fn($value, $key) => $totalDeedAmount >= $key)
+            ->max() ?? 0;
+    }
+
+    public function calculateTotalToReceiveFromFundingsInMonth()
+    {
+        $configFile = config("commissions.fundings.royal.TeamDirector");
+        $fundings = $this->teamFundings()
+            ->whereYear('deed_date', $this->date->year)
+            ->whereMonth('deed_date', $this->date->month)->get();
+
+        if ($fundings->isEmpty()) {
+            return;
+        }
+        $teamFunding = $this->commissionsSummary->getTeamFunding();
+
+        $totalAmountInFundings = $fundings->sum(fn($funding) => $funding->deed_amount);
+
+        $percentageToReceive = $totalAmountInFundings <= $configFile['threshold'] ? $configFile['percentage_below'] : $configFile['percentage_qualified'];
+
+        $totalCommissionToReceive = 0.;
+        $totalDeedAmount = 0.;
+        foreach ($fundings as $funding) {
+            $commissionForFunding = $percentageToReceive * $funding->deed_amount;
+
+            $totalDeedAmount += $funding->deed_amount;
+            $totalCommissionToReceive += $commissionForFunding;
+
+            $fundingSummary = [
+                'funding' => $funding,
+                'commission_rate' => $percentageToReceive,
+                'commission' => $commissionForFunding,
+            ];
+            $teamFunding->addFunding($fundingSummary);
+        }
+
+
+        $needsRoyalCalculation = $percentageToReceive == $configFile['percentage_qualified'];
+        $royalToReceive = $needsRoyalCalculation ? $this->calculateRoyal($totalAmountInFundings) : 0.;
+
+        $teamFunding->commission_receivable = $totalCommissionToReceive + $royalToReceive;
+        $teamFunding->total_deed_amount = $totalDeedAmount;
+        $teamFunding->royal_receivable = $royalToReceive;
+    }
+
     public function calculateTeamCommission()
     {
         foreach ($this->teamDirector->subordinates()->get() as $consultant) {
 
-            $consultantWalletUnlockVerifier = new ConsultantWalletUnlock($consultant, $this->date);
+            $consultantWalletUnlockVerifier = new ConsultantWalletUnlock($consultant, $this->month, $this->year);
             $consultantWalletUnlockVerifier->verify();
         }
 
-        $walletUnlockVerifier = new TeamDirectorWalletUnlock($this->teamDirector, $this->date);
+        $walletUnlockVerifier = new TeamDirectorWalletUnlock($this->teamDirector, $this->month, $this->year);
         $unlockResult = $walletUnlockVerifier->verify();
 
 
@@ -356,6 +421,7 @@ class TeamDirectorCommission implements CommissionInterface
 
         $this->calculateTotalToReceiveInMonth();
         $this->calculateTotalCancelledInMonth();
+        $this->calculateTotalToReceiveFromFundingsInMonth();
         Log::info("Total API Equipa no mês atual: {$teamMonth->active_api}");
         Log::info("Total apólices feitas pela equipa no mês atual: {$teamMonth->nrActivePolicies()}");
 
@@ -385,10 +451,10 @@ class TeamDirectorCommission implements CommissionInterface
 
         Log::info("Total comissão a receber da carteira da equipa: {$teamWallet->commission_receivable}");
 
-        /// Temporary
-        $this->teamDirector->team_wallet_unlocked = $unlockResult['initialUnlockStatus'];
-        $this->teamDirector->team_unlock_start_date = $unlockResult['initialUnlockStartDate'];
-        $this->teamDirector->save();
+        // /// Temporary
+        // $this->teamDirector->team_wallet_unlocked = $unlockResult['initialUnlockStatus'];
+        // $this->teamDirector->team_unlock_start_date = $unlockResult['initialUnlockStartDate'];
+        // $this->teamDirector->save();
     }
 
     public function computeTotalComission()
@@ -417,12 +483,15 @@ class TeamDirectorCommission implements CommissionInterface
         Log::info("Total da carteira global em API de pessoal {$personalWallet->active_api}");
         Log::info("Total de carteira a receber da pessoal no mês atual: {$personalWallet->commission_receivable}");
 
+        $personalFunding = $this->commissionsSummary->getPersonalFunding();
+        $teamFunding = $this->commissionsSummary->getTeamFunding();
+
 
         $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
 
-        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable;
+        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
 
-        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund + $teamWallet->commission_receivable;
+        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund + $teamWallet->commission_receivable +  $teamFunding->commission_receivable;
         $grossCommission = $grossPersonalCommission + $grossTeamCommission;
 
 
@@ -432,7 +501,7 @@ class TeamDirectorCommission implements CommissionInterface
         $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged;
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * config('commissions.retention_fund_percentage');
+            $retentionFundCommission = $grossCommission * config("commissions.retention_fund_percentage");
             $finalCommission = $grossCommission - $retentionFundCommission;
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
@@ -462,6 +531,7 @@ class TeamDirectorCommission implements CommissionInterface
         $consultantResult = $consultantCommission->calculate();
         $this->commissionsSummary->setPersonal($consultantResult->getPersonal());
         $this->commissionsSummary->setPersonalWallet($consultantResult->getPersonalWallet());
+        $this->commissionsSummary->setPersonalFunding($consultantResult->getPersonalFunding());
         return $this->computeTotalComission();
     }
 }

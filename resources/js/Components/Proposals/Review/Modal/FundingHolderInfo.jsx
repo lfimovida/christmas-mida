@@ -1,6 +1,7 @@
 import { SlArrowDown, SlArrowUp } from "react-icons/sl";
 import { useState } from "react";
 import InputReadOnly from "../InputReadOnly";
+import dayjs from "dayjs";
 
 export default function FundingHolderInfo({ title, person }) {
     const [showInfo, setShowInfo] = useState(false);
@@ -27,7 +28,7 @@ export default function FundingHolderInfo({ title, person }) {
 
                     <InputReadOnly
                         title="Data de nascimento"
-                        value={person.birth_date}
+                        value={dayjs(person.birth_date).format("DD/MM/YYYY")}
                     />
                     <InputReadOnly title="Email" value={person.email} />
                 </div>

@@ -12,10 +12,10 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_totals', function (Blueprint $table) {
+        Schema::create('commission_insurance_totals', function (Blueprint $table) {
             $table->id();
             $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
-            $table->enum('type', ['T', 'P', 'WP', 'WT']); // Team (T), Personal (P), Team Wallet(WT), Personal Wallet(PT)
+            $table->enum('type', ['T', 'P', 'WP', 'WT']); // Team (T), Personal (P), Team Wallet(WT), Personal Wallet (WP)
             $table->decimal('active_api', 10, 4)->default(0.0);
             $table->decimal('active_charged', 10, 4)->default(0.0);
             $table->decimal('commission_receivable', 10, 4)->default(0.0);
@@ -33,6 +33,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('commission_totals');
+        Schema::dropIfExists('commission_insurance_totals');
     }
 };

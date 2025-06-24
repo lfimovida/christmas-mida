@@ -25,10 +25,10 @@ class ProposalStatusSeeder extends Seeder
             ],
             'Financiamentos' => [
                 ['name' => 'Pendente de Validação', 'slug' => 'funding-pending-validation'],
-                ['name' => 'Pendente de Documentos', 'slug' => 'funding-documentation'],
+                ['name' => 'Pendente de Documentos', 'slug' => 'funding-pending-documentation'],
                 ['name' => 'Pendente de Aceitação', 'slug' => 'funding-pending-acceptance'],
                 ['name' => 'Pendente de Aprovação', 'slug' => 'funding-pending-approval'],
-                ['name' => 'Pendente de Avaliação', 'slug' => 'funding-evaluation'],
+                ['name' => 'Pendente de Avaliação', 'slug' => 'funding-pending-evaluation'],
                 ['name' => 'Pendente de Assinatura de Documentação', 'slug' => 'funding-pending-document-signing'],
                 ['name' => 'Escritura Pedente', 'slug' => 'funding-pending-deed'],
                 ['name' => 'Escriturado', 'slug' => 'funding-deeded'],

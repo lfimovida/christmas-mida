@@ -4,17 +4,16 @@ import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
 import TextAreaInput from "../TextAreaInput";
 
-export default function PerformanceAnalysis({ teamObjectives }) {
+export default function PerformanceAnalysis({ team, teamObjectives }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         api: "",
         rgpds: "",
         challenges: "",
         improvements: "",
-        personal: true,
+        personal: team,
     });
 
-    console.log(teamObjectives);
-
+    console.log(team);
     const submit = (e) => {
         e.preventDefault();
         post(route("performance.personal-analysis-post"));
@@ -28,20 +27,20 @@ export default function PerformanceAnalysis({ teamObjectives }) {
                         <MonetaryInput
                             name="api"
                             title="1. INDIQUE O SEU COMPROMISSO EM API"
-                            className={`!bg-lf-blue text-white p-4  font-semibold placeholder:font-medium placeholder:text-white`}
-                            titleColor={"text-gray-600"}
+                            className={`p-4 !placeholder:font-medium  max-w-md`}
                             onChange= {(e) => setData('api', e.target.value)}
                             placeholder="Preencher aqui"
+                            errorMessage={errors.api && "Introduza o API"}
                         ></MonetaryInput>
                         <br />
                         <NumberInput
                             name="rgpds"
                             value={data.rgpds}
                             title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
-                            className={`!bg-lf-blue text-white p-4 max-w-md font-semibold placeholder:font-medium placeholder:text-white`}
-                            titleColor={"text-gray-600"}
+                            className={`p-4 max-w-md !placeholder:font-medium`}
                             placeholder="Preencher aqui"
                             onChange= {(e) => setData('rgpds', e.target.value)}
+                            errorMessage={errors.rgpds && "Introduza o compromisso de RGPDs"}
                         ></NumberInput>
                         <br />
                     </div>
@@ -69,20 +68,20 @@ export default function PerformanceAnalysis({ teamObjectives }) {
                         name="challenges"
                         title="3. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
                         value={data.challenges}
-                        className={`!bg-lf-blue text-white p-4 font-semibold placeholder:font-medium placeholder:text-white`}
-                        titleColor={"text-gray-600"}
+                        className={`p-4 !placeholder:font-medium`}
                         onChange={(e) => setData('challenges', e.target.value)}
                         placeholder="Preencher aqui"
+                        errorMessage={errors.challenges && "Introduza os desafios/dificuldades"}
                     />
                     <br />
                     <TextAreaInput
                         name="improvements"
                         value={data.improvements}
                         title="4. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
-                        className={`!bg-lf-blue text-white p-4 font-semibold placeholder:font-medium placeholder:text-white`}
-                        titleColor={"text-gray-600"}
+                        className={`p-4 !placeholder:font-medium`}
                         onChange={(e) => setData('improvements', e.target.value)}
                         placeholder="Preencher aqui"
+                        errorMessage={errors.improvements && "Introduza as suas sugestões"}
                     />
                     <br />
                     <PrimaryButton

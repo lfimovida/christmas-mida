@@ -13,17 +13,15 @@ class WalletUnlockVerifier
         'TeamDirector' => TeamDirectorWalletUnlock::class,
     ];
 
-    public function verifyWalletUnlock(User $user, Carbon $date = null)
+    public function verifyWalletUnlock(User $user, $month, $year)
     {
-        $currentDate = $date ?? Carbon::now();
-
         $role = $user->getRoleNames()->first();
 
         if (!isset($this->walletUnlockClasses[$role])) {
             throw new InvalidArgumentException("No wallet unlock verifier found for role: " . $role);
         }
 
-        $walletUnlockVerifier = new $this->walletUnlockClasses[$role]($user, $currentDate);
+        $walletUnlockVerifier = new $this->walletUnlockClasses[$role]($user, $month, $year);
 
         if (!$walletUnlockVerifier instanceof WalletUnlockInterface) {
             throw new InvalidArgumentException("The class must implement WalletUnlockInterface");

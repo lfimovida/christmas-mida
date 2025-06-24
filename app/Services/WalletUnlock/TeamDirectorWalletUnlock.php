@@ -12,10 +12,10 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
     protected User $teamDirector;
     protected Carbon $date;
 
-    public function __construct(User $teamDirector, Carbon $date = null)
+    public function __construct(User $teamDirector, $month, $year)
     {
         $this->teamDirector = $teamDirector;
-        $this->date = $date ?? Carbon::now();
+        $this->date = Carbon::createFromDate($year, $month, 1)->endOfMonth();
     }
 
     private function teamPolicies()
@@ -53,7 +53,7 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = config('commissions.api_for_wallet_unlock.TeamDirector');
+        $apiForWalletUnlock = config("commissions.insurances.api_for_wallet_unlock.TeamDirector");
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->teamDirector->team_unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->teamDirector->team_unlock_start_date);

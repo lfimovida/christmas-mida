@@ -94,9 +94,9 @@ export default function SimulatorVP({
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken, // Include the CSRF token in the request
+                    "X-CSRF-TOKEN": csrfToken,
                 },
-                body: JSON.stringify(updatedFormData), // Convert formData to JSON
+                body: JSON.stringify(updatedFormData)
             });
 
             if (!response.ok) {

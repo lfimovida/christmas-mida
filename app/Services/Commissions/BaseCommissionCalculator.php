@@ -28,7 +28,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     protected function getCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.global_commissions." . $this->getCommissionRole());
+        $configFile = config("commissions.insurances.global_commissions." . $this->getCommissionRole());
         $commissionRates = $configFile ?? [];
 
         $commissionData = collect($commissionRates)
@@ -40,7 +40,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         ];
     }
 
-    protected function computeAmount($userCommissionSummary, $isCancelled = false)
+    protected function computeInsuranceAmount($userCommissionSummary, $isCancelled = false)
     {
         $totalCommission = 0;
         $totalAPI = 0;
@@ -89,14 +89,48 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         return [$totalAPI, $totalCommission, $totalCharged];
     }
 
+    public function computeFundingAmount($userCommissionSummary) {
+
+        $percentageToReceive = config("commissions.fundings.global_commissions." . $this->getCommissionRole());
+
+        $teamFunding = $this->commissionsSummary->getTeamFunding();
+        $totalUserDeedAmount = 0.;
+        $totalUserCommissionToReceive = 0.;
+
+
+        foreach (['getPersonalFunding', 'getTeamFunding'] as $getter) {
+            $fundingsObj = $userCommissionSummary->$getter()->getFundings();
+            foreach($fundingsObj as $fundingObj) {
+                $funding = $fundingObj['funding'];
+                $commissionForFunding = $funding->deed_amount * $percentageToReceive;
+
+                $totalUserDeedAmount += $funding->deed_amount;
+                $totalUserCommissionToReceive += $commissionForFunding;
+
+                $fundingSummary = [
+                    'funding' => $funding,
+                    'commission_rate' => $percentageToReceive,
+                    'commission' => $commissionForFunding,
+                ];
+                $teamFunding->addFunding($fundingSummary);
+            }
+        }
+
+        return [$totalUserDeedAmount, $totalUserCommissionToReceive];
+
+    }
+
     public function calculate()
     {
-        $totalAPI = 0;
-        $totalActiveCharged = 0;
-        $totalCommissionToReceive = 0;
-        $totalAPICancelled = 0;
-        $totalCommissionToReturn = 0;
-        $totalCancelledCharged = 0;
+        $totalAPI = 0.;
+        $totalActiveCharged = 0.;
+        $totalCommissionToReceive = 0.;
+        $totalAPICancelled = 0.;
+        $totalCommissionToReturn = 0.;
+        $totalCancelledCharged = 0.;
+
+        $totalDeedAmount = 0.;
+        $totalCommissionToReceiveFromFundings = 0.;
 
         foreach ($this->user->subordinates()->get() as $subordinate) {
             $role = $subordinate->getRoleNames()->first();
@@ -104,8 +138,10 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             $commissionCalculator = new $commissionClasses[$role]($subordinate, $this->month, $this->year);
             $userCommissionSummary = $commissionCalculator->calculate();
 
-            [$totalAPIUser, $totalCommissionToReceiveUser, $totalActiveChargedUser] = $this->computeAmount($userCommissionSummary, false);
-            [$totalCancelledAPIUser, $totalCommissionToReturnUser, $totalCancelledChargedUser] = $this->computeAmount($userCommissionSummary, true);
+            [$totalAPIUser, $totalCommissionToReceiveUser, $totalActiveChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, false);
+            [$totalCancelledAPIUser, $totalCommissionToReturnUser, $totalCancelledChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, true);
+
+
 
             $totalAPI += $totalAPIUser;
             $totalCommissionToReceive += $totalCommissionToReceiveUser;
@@ -114,6 +150,12 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             $totalAPICancelled += $totalCancelledAPIUser;
             $totalCommissionToReturn += $totalCommissionToReturnUser;
             $totalCancelledCharged += $totalCancelledChargedUser;
+
+            if ($this->getCommissionRole() === 'JuniorDistrictDirector') {
+                [$totalUserDeedAmount, $totalUserCommissionToReceive] = $this->computeFundingAmount($userCommissionSummary);
+                $totalDeedAmount += $totalUserDeedAmount;
+                $totalCommissionToReceiveFromFundings += $totalUserCommissionToReceive;
+            }
         }
 
         $teamMonth = $this->commissionsSummary->getTeam();
@@ -125,7 +167,11 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $teamMonth->cancelled_charged = $totalCancelledCharged;
         $teamMonth->commission_refund = $totalCommissionToReturn;
 
-        $grossCommission = $totalCommissionToReceive - $totalCommissionToReturn;
+        $teamFunding = $this->commissionsSummary->getTeamFunding();
+        $teamFunding->commission_receivable = $totalCommissionToReceiveFromFundings;
+        $teamFunding->total_deed_amount = $totalDeedAmount;
+
+        $grossCommission = $totalCommissionToReceive - $totalCommissionToReturn+ $teamFunding->commission_receivable;
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
@@ -134,7 +180,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         Log::info("Comissão bruta: {$grossCommission}");
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * config('commissions.retention_fund_percentage');
+            $retentionFundCommission = $grossCommission * config("commissions.retention_fund_percentage");
             $finalCommission = $grossCommission - $retentionFundCommission;
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");

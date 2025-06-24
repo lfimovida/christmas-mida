@@ -14,11 +14,6 @@ Route::middleware('api')->group(function () {
 
     Route::middleware('auth')->group(function () {
         Route::get('/news', [NewsController::class, 'index'])->name('news');
-        Route::post('/generate/proposal/number', [ProposalsController::class, 'generateProposalNumber'])->name('generate-proposal-number');
+        Route::get('/generate/proposal/number', [ProposalsController::class, 'generateProposalNumber'])->name('generate-proposal-number');
     });
-
-    Route::post('/simulate/vp', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
-
-
-
 });

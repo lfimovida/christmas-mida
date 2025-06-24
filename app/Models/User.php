@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Spatie\Permission\Traits\HasRoles;
+use App\Notifications\CustomResetPasswordNotification;
+
 
 class User extends Authenticatable
 {
@@ -42,6 +44,11 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function sendPasswordResetNotification($token)
+    {
+        $this->notify(new CustomResetPasswordNotification($token));
     }
 
     public function entryResponsible()
@@ -112,6 +119,10 @@ class User extends Authenticatable
     public function commissionPolicies()
     {
         return $this->hasMany(CommissionPolicy::class);
+    }
+
+    public function fundings() {
+        return $this->hasMany(Funding::class);
     }
 
     public function commissions()

@@ -3,9 +3,12 @@
 namespace App\Services\Commissions;
 
 use App\Models\Commission;
-use App\Models\CommissionTotal;
+use App\Models\CommissionFunding;
+use App\Models\CommissionInsuranceTotal;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
+use App\Models\CommissionFundingTotal;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use App\Services\Commissions\CommissionSummary;
 
@@ -13,6 +16,11 @@ class CommissionToDBConverter
 {
     public static function saveToDatabase(CommissionSummary $commissionSummary, int $userId)
     {
+        // $commission = Commission::where('year', $commissionSummary->year)->where('month', $commissionSummary->month)->where('user_id', $userId)->first();
+        // if ($commission) {
+        //     return;
+        // }
+
         DB::transaction(function () use ($commissionSummary, $userId) {
             $commission = Commission::create([
                 'month' => $commissionSummary->month,
@@ -27,16 +35,41 @@ class CommissionToDBConverter
                 'total_charged' => $commissionSummary->total_charged,
             ]);
 
+            $user = User::where('id', $userId)->first();
+            $role = $user->getRoleNames()->first();
+
             foreach (['P', 'T', 'WP', 'WT'] as $type) {
-                self::saveCommissionTotals($commission, $commissionSummary, $type);
+
+                if (in_array($type, ['T', 'WT']) && $role == 'Consultant') {
+                    continue;
+                }
+
+                if ($type === "WP" && !$user->wallet_unlocked) {
+                    continue;
+                }
+
+                if ($type === "WT" && !$user->team_wallet_unlocked) {
+                    continue;
+                }
+                self::saveCommissionInsuranceTotals($commission, $commissionSummary, $type);
                 self::savePolicies($commission, $commissionSummary, $type, $userId);
+            }
+
+            foreach (['P', 'T'] as $type) {
+
+                if ($type === 'T' && $role == 'Consultant') {
+                    continue;
+                }
+
+                self::saveCommissionFundingTotals($commission, $commissionSummary, $type);
+                self::saveFundings($commission, $commissionSummary, $type, $userId);
             }
         });
     }
 
-    private static function createCommissionTotal(Commission $commission, $data, string $type)
+    private static function createCommissionInsuranceTotal(Commission $commission, $data, string $type)
     {
-        CommissionTotal::create([
+        CommissionInsuranceTotal::create([
             'commission_id' => $commission->id,
             'type' => $type,
             'active_api' => $data->active_api,
@@ -50,7 +83,34 @@ class CommissionToDBConverter
         ]);
     }
 
-    private static function saveCommissionTotals(Commission $commission, CommissionSummary $summary, string $type)
+    private static function saveCommissionFundingTotals(Commission $commission, CommissionSummary $summary, string $type)
+    {
+        $commissionSources = [
+            'P' => ['type' => 'P', 'data' => $summary->getPersonalFunding()],
+            'T' => ['type' => 'T', 'data' => $summary->getTeamFunding()]
+        ];
+
+        if (!isset($commissionSources[$type])) {
+            return;
+        }
+
+        if (!$commissionSources[$type]['data']->isEmpty()) {
+            self::createCommissionFundingTotal($commission, $commissionSources[$type]['data'], $commissionSources[$type]['type']);
+        }
+    }
+
+    private static function createCommissionFundingTotal(Commission $commission, $data, string $type)
+    {
+        CommissionFundingTotal::create([
+            'commission_id' => $commission->id,
+            'type' => $type,
+            'total_deed_amount' => $data->total_deed_amount,
+            'commission_receivable' => $data->commission_receivable,
+            'royal_receivable' => $data->royal_receivable,
+        ]);
+    }
+
+    private static function saveCommissionInsuranceTotals(Commission $commission, CommissionSummary $summary, string $type)
     {
         $commissionSources = [
             'P' => ['type' => 'P', 'data' => $summary->getPersonal()],
@@ -63,7 +123,9 @@ class CommissionToDBConverter
             return;
         }
 
-        self::createCommissionTotal($commission, $commissionSources[$type]['data'], $commissionSources[$type]['type']);
+        if (!$commissionSources[$type]['data']->isEmpty()) {
+            self::createCommissionInsuranceTotal($commission, $commissionSources[$type]['data'], $commissionSources[$type]['type']);
+        }
     }
 
     private static function savePolicies(Commission $commission, CommissionSummary $summary, string $type, int $userId)
@@ -110,6 +172,41 @@ class CommissionToDBConverter
             'complementary_rate' => $policy['complementary_rate'] ?? 0,
             'complementary_commission' => $policy['complementary_commission'] ?? 0,
             'months_paid' => $policy['months_paid'] ?? 0,
+            'user_id' => $userId,
+        ]);
+    }
+
+
+    private static function saveFundings(Commission $commission, CommissionSummary $summary, string $type, int $userId)
+    {
+        $fundingSources = [
+            'P' => ['type' => 'P', 'data' => $summary->getPersonalFunding()->getFundings()],
+            'T' => ['type' => 'T', 'data' => $summary->getTeamFunding()->getFundings()]
+        ];
+
+
+        if (!isset($fundingSources[$type])) {
+            return;
+        }
+
+        $fundings = $fundingSources[$type]['data'];
+        foreach ($fundings as $funding) {
+            self::createFunding($commission, $funding, $type, $userId);
+        }
+
+    }
+
+    private static function createFunding(Commission $commission, $funding, string $type, int $userId)
+    {
+        $fundingDBData = $funding['funding'];
+        CommissionFunding::create([
+            'commission_id' => $commission->id,
+            'type' => $type,
+            'number' => $fundingDBData->number,
+            'deed_date' => $fundingDBData->deed_date,
+            'deed_amount' => $fundingDBData->deed_amount,
+            'commission_rate' => $funding['commission_rate'],
+            'commission' => $funding['commission'],
             'user_id' => $userId,
         ]);
     }

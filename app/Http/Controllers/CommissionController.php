@@ -10,7 +10,6 @@ use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
 use App\Imports\CancelledDataImport;
-use Illuminate\Support\Facades\Storage;
 
 
 
@@ -63,11 +62,10 @@ class CommissionController extends Controller
     public function verifyWalletUnlock(Request $request) {
 
         $validated = $request->validate([
-            'current_date' => 'nullable|date',
+            'month' => 'required|integer',
+            'year' => 'required|integer',
             'user_id' => 'required|integer|exists:users,id',
         ]);
-
-        $currentDate = Carbon::parse($request->input('current_date')) ?? Carbon::now();
 
         $user = User::where('id', $request->input('user_id'))->first();
         if (!$user) {
@@ -76,7 +74,7 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
-        $this->wallet_unlock_verifier->verifyWalletUnlock($user, $currentDate);
+        $this->wallet_unlock_verifier->verifyWalletUnlock($user, $request->month, $request->year);
     }
 
 
