@@ -80,9 +80,8 @@ export default function GenerateCommissions({ auth }) {
 
                             <label
                                 htmlFor="fileInput"
-                                className={`flex flex-col space-y-2 cursor-pointer ${
-                                    data.skipFile ? "opacity-50 cursor-not-allowed" : ""
-                                }`}
+                                className={`flex flex-col space-y-2 cursor-pointer ${data.skipFile ? "opacity-50 cursor-not-allowed" : ""
+                                    }`}
                             >
                                 <div className="flex items-center space-x-2">
                                     <FiUploadCloud size={40} className="text-lf-blue" />
