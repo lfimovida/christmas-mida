@@ -1,0 +1,17 @@
+import AnalisePerformanceLayout from "@/Layouts/AnalisePerformanceLayout";
+import AnalisePerformancePessoal from "@/Components/PerformanceAnalysis/Display";
+import NavButton from "@/Components/Dashboard/NavButton";
+
+export default function AnalisePerfromanceNationalCoordinator({ auth, reference }) {
+    return (
+        <AnalisePerformanceLayout auth={auth} news={true}>
+
+            <div className="flex justify-end">
+                <NavButton label="Equipa" path="performance.analysis-team" active={reference === 'team'} />
+                <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
+            </div>
+
+            <AnalisePerformancePessoal team={reference === 'team'} />
+        </AnalisePerformanceLayout>
+    );
+}
