@@ -502,9 +502,12 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
-      const logoToUse = logoUrl || LogoLF;
+      console.log('Iniciando download do PDF...', { policyData });
+      
       // Se já temos o blob do PDF, use-o. Caso contrário, gere um novo.
-      const blob = pdfBlob || await pdf(<SingleCommissionDocument commission={policyData} logoUrl={logoToUse} />).toBlob();
+      const blob = pdfBlob || await pdf(<SingleCommissionDocument commission={policyData} logoUrl={LogoLF} />).toBlob();
+      
+      console.log('PDF gerado com sucesso', { blobSize: blob.size });
 
       if (!pdfBlob) {
         setPdfBlob(blob);
@@ -512,8 +515,24 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
         setPdfUrl(url);
       }
 
-      // Baixar o arquivo usando FileSaver
-      saveAs(blob, getFilename());
+      const filename = getFilename();
+      console.log('Nome do arquivo:', filename);
+
+      // Baixar o arquivo usando FileSaver ou método nativo
+      try {
+        saveAs(blob, filename);
+      } catch (saveError) {
+        console.warn('FileSaver falhou, tentando método nativo:', saveError);
+        // Fallback para método nativo
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
 
       handleToast({
         message: 'Fatura baixada com sucesso!',
@@ -522,10 +541,16 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       });
     } catch (error) {
       console.error('Erro ao baixar a fatura:', error);
+      console.error('Detalhes do erro:', {
+        message: error.message,
+        stack: error.stack,
+        policyData: policyData
+      });
+      
       handleToast({
         message: 'Erro ao baixar a fatura',
         type: 'error',
-        description: 'Ocorreu um erro ao baixar a fatura. Tente novamente.'
+        description: `Ocorreu um erro ao baixar a fatura: ${error.message}`
       });
     } finally {
       setIsGenerating(false);

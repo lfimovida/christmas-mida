@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\CommissionPolicy;
+use App\Models\CommissionStatus;
 use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
@@ -77,6 +80,100 @@ class CommissionController extends Controller
         $this->wallet_unlock_verifier->verifyWalletUnlock($user, $request->month, $request->year);
     }
 
+    public function getCommissionPolicies(Request $request)
+    {
+        $user = Auth::user();
+        
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'error' => 'User not authenticated',
+            ], 401);
+        }
+        
+        $query = CommissionPolicy::with(['commission.commissionStatus', 'user'])
+            ->where('user_id', $user->id);
 
+        if ($request->has('status') && $request->status !== '') {
+            $status = $request->status;
+            
+            $commissionStatus = CommissionStatus::where('slug', $status)->first();
+            if ($commissionStatus) {
+                $query->whereHas('commission', function ($q) use ($commissionStatus) {
+                    $q->where('commission_status_id', $commissionStatus->id);
+                });
+            }
+        }
+
+        if ($request->has('policy_number') && $request->policy_number !== '') {
+            $query->where('policy_number', 'like', '%' . $request->policy_number . '%');
+        }
+
+        $page = $request->get('page', 1);
+        $limit = $request->get('limit', 10);
+        $offset = ($page - 1) * $limit;
+
+        $total = $query->count();
+        $commissionPolicies = $query->offset($offset)
+            ->limit($limit)
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        $transformedData = $commissionPolicies->map(function ($policy) {
+            return [
+                'id' => $policy->id,
+                'commission_id' => $policy->commission_id,
+                'status' => $policy->commission->commissionStatus->slug ?? 'pending-receipt',
+                'type' => $this->mapTypeToFrontend($policy->type),
+                'policy_number' => $policy->policy_number,
+                'start_date' => $policy->start_date,
+                'cancel_date' => $policy->cancel_date,
+                'nif' => $policy->nif,
+                'insurance_type' => $policy->insurance_type,
+                'payment_splitting' => $policy->payment_splitting,
+                'total_api' => (float) $policy->total_api,
+                'total_commission' => (float) $policy->total_commission,
+                'charged_base_ammount' => (float) $policy->charged_base_ammount,
+                'base_api' => (float) $policy->base_api,
+                'base_rate' => (float) $policy->base_rate,
+                'base_commission' => (float) $policy->base_commission,
+                'charged_complementary_ammount' => (float) $policy->charged_complementary_ammount,
+                'complementary_api' => (float) $policy->complementary_api,
+                'complementary_rate' => (float) $policy->complementary_rate,
+                'complementary_commission' => (float) $policy->complementary_commission,
+                'months_paid' => $policy->months_paid,
+                'user_id' => $policy->user_id,
+                'created_at' => $policy->created_at,
+                'updated_at' => $policy->updated_at,
+            ];
+        });
+
+        return response()->json([
+            'data' => $transformedData,
+            'pagination' => [
+                'total' => $total,
+                'totalPages' => ceil($total / $limit),
+                'currentPage' => (int) $page,
+                'limit' => (int) $limit
+            ]
+        ]);
+    }
+
+
+    private function mapTypeToFrontend($type)
+    {
+        switch ($type) {
+            case 'P':
+                return 'Exclusivo';
+            case 'T':
+                return 'Ligado';
+            case 'WP':
+                return 'Personal Wallet';
+            case 'WT':
+                return 'Team Wallet';
+            default:
+                return 'Exclusivo';
+        }
+    }
 
 }

@@ -9,8 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { useCallback, useState } from "react";
 import { FileX, FolderPlus, Save, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getAllComissions } from "@/services/comissions/get-all-comissions";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "../ui/skeleton";
 import { CardComission } from "./aux/cardCarmission";
 import { TabContentGroup } from "./aux/tabContentGroupList";
@@ -27,7 +26,7 @@ const OPTIONSFILTER = [
     { id: 'pending-payment', label: 'Pendente de Pagamento', value: 'PENDENTE DE PAGAMENTO' },
 ];
 
-export default function ComissaoMonth() {
+export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [] }) {
     const queryClient = useQueryClient();
     const [searchStatus, setSearchStatus] = useState('');
     const [searchPolicy, setSearchPolicy] = useState('');
@@ -67,31 +66,40 @@ export default function ComissaoMonth() {
     }
 
 
-    //FETCH ALL COMISSION
-    const {
-        status,
-        data: comissions,
-        error,
-        isLoading,
-        fetchNextPage,
-        hasNextPage,
-        isFetchingNextPage,
-    } = useInfiniteQuery({
-        queryKey: ['comission-list', searchPolicy, searchStatus],
-        queryFn: ({ pageParam }) => getAllComissions({
-            page: pageParam,
-            status: searchStatus || '',
-            policyNumber: searchPolicy || '',
-        }),
-        staleTime: Infinity,
-        initialPageParam: 1,
-        getNextPageParam: (lastPage) => {
-            if (!lastPage) return undefined;
-            const nextPage = lastPage.currentPage + 1;
-            return nextPage <= lastPage.totalPages ? nextPage : undefined;
-        },
-        refetchInterval: 6000,
-    });
+    // Filtrar dados localmente baseado no status selecionado
+    const getFilteredCommissions = () => {
+        let dataToFilter = commissionPolicies;
+        
+        // Filtrar por status
+        if (searchStatus) {
+            switch (searchStatus) {
+                case 'pending-receipt':
+                    dataToFilter = pendingReceipt;
+                    break;
+                case 'pending-payment':
+                    dataToFilter = pendingPayment;
+                    break;
+                case 'paid':
+                    dataToFilter = paid;
+                    break;
+                default:
+                    dataToFilter = commissionPolicies;
+            }
+        }
+        
+        // Filtrar por número da apólice
+        if (searchPolicy) {
+            dataToFilter = dataToFilter.filter(commission => 
+                commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+            );
+        }
+        
+        return dataToFilter;
+    };
+
+    const filteredCommissions = getFilteredCommissions();
+    const isLoading = false; // Não há loading pois os dados vêm das props
+    const status = 'success'; // Sempre sucesso pois os dados vêm das props
 
     const handleToggleCommission = (commissionId) => {
         setSelectedCommissionIds(prev => {
@@ -106,10 +114,7 @@ export default function ComissaoMonth() {
 
 
     const getSelectedCommissions = () => {
-        if (!comissions) return [];
-
-        const allCommissions = comissions.pages.flatMap(page => page.data);
-        return allCommissions.filter(commission =>
+        return filteredCommissions.filter(commission =>
             selectedCommissionIds.includes(commission.id)
         );
     };
@@ -309,13 +314,13 @@ export default function ComissaoMonth() {
                                                 {status === "pending" ? (
                                                     <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
                                                         {[...Array(6)].map((_, index) => (
-                                                            <div className="flex w-full items-center justify-between gap-4">
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
+                                                            <div key={`skeleton-${index}`} className="flex w-full items-center justify-between gap-4">
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
                                                             </div>
                                                         ))}
                                                     </div>
@@ -327,69 +332,36 @@ export default function ComissaoMonth() {
                                                         </span>
                                                     </div>
                                                 ) : (
-                                                    comissions?.pages.flatMap((item, pageIndex) =>
-                                                        item?.data.length === 0 ? (
-                                                            <div
-                                                                key={item.data.length}
-                                                                className="flex flex-col items-center justify-center w-full gap-2 mt-4"
-                                                            >
-                                                                <FileX size={64} className="text-slate-400 " />
-                                                                <span className="py-2 text-base text-slate-400">
-                                                                    Não tem comissões!!
-                                                                </span>
-                                                            </div>
-                                                        ) : (
-                                                            <div key={`page-${pageIndex}`} className="space-y-4 w-full">
-                                                                {item?.data.map((item, index) => {
-
-                                                                    if (item.status !== 'paid') {
-                                                                        return (
-                                                                            <CardComission
-                                                                                id={`comission-${index + item.id}`}
-                                                                                onCheckBoxSelected={() => handleToggleCommission(item.id)}
-                                                                                date={item.created_at}
-                                                                                name={item.policy_number}
-                                                                                value={item.total_commission}
-                                                                                statusSelected={item.status}
-                                                                                isChecked={selectedCommissionIds.includes(item.id)}
-                                                                                onCheckedChange={() => handleToggleCommission(item.id)}
-                                                                                idSelected={item.id}
-                                                                                data={item}
-                                                                            />)
-                                                                    }
-
-
-                                                                })}
-                                                            </div>
-                                                        )
+                                                    filteredCommissions.length === 0 ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {filteredCommissions.map((item, index) => {
+                                                                if (item.status !== 'paid') {
+                                                                    return (
+                                                                        <CardComission
+                                                                            key={`comission-${index + item.id}`}
+                                                                            id={`comission-${index + item.id}`}
+                                                                            onCheckBoxSelected={() => handleToggleCommission(item.id)}
+                                                                            date={item.created_at}
+                                                                            name={item.policy_number}
+                                                                            value={item.total_commission}
+                                                                            statusSelected={item.status}
+                                                                            isChecked={selectedCommissionIds.includes(item.id)}
+                                                                            onCheckedChange={() => handleToggleCommission(item.id)}
+                                                                            idSelected={item.id}
+                                                                            data={item}
+                                                                        />)
+                                                                }
+                                                                return null;
+                                                            })}
+                                                        </div>
                                                     )
-                                                )}
-                                                {/* BUTTON LOADMORE */}
-                                                {comissions.pages[0].pagination.totalPages && comissions.pages[0].pagination.totalPages > 0 && status === "success" && (
-                                                    <div className="w-full mt-2">
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size={"lg"}
-                                                            onClick={() => fetchNextPage()}
-                                                            className="w-full h-10 hover:bg-gray-50"
-                                                            disabled={!hasNextPage || isFetchingNextPage}
-                                                        >
-                                                            {isFetchingNextPage ? (
-                                                                <div className="flex items-center justify-center gap-2">
-                                                                    <CircleNotch
-                                                                        size={24}
-                                                                        className="animate-spin text-nr-slate-100"
-                                                                    />
-                                                                    <span>Carregando mais..</span>
-                                                                </div>
-                                                            ) : hasNextPage ? (
-                                                                "Carregar mais"
-                                                            ) : (
-                                                                "Não tem o que carregar..."
-                                                            )}
-                                                        </Button>
-                                                    </div>
                                                 )}
                                             </div>
                                         )
@@ -421,15 +393,15 @@ export default function ComissaoMonth() {
                                                 {status === "pending" ? (
                                                     <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
                                                         {[...Array(6)].map((_, index) => (
-                                                            <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
-                                                                {[...Array(6)].map((_, index) => (
-                                                                    <div className="flex w-full items-center justify-between gap-4">
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
+                                                            <div key={`skeleton-outer-${index}`} className="flex flex-col w-full gap-4 max-[870px]:mt-12">
+                                                                {[...Array(6)].map((_, innerIndex) => (
+                                                                    <div key={`skeleton-inner-${index}-${innerIndex}`} className="flex w-full items-center justify-between gap-4">
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
                                                                     </div>
                                                                 ))}
                                                             </div>
@@ -443,60 +415,31 @@ export default function ComissaoMonth() {
                                                         </span>
                                                     </div>
                                                 ) : (
-                                                    comissions?.pages.flatMap((item, pageIndex) =>
-                                                        item?.data.length === 0 ? (
-                                                            <div
-                                                                key={item.data.length}
-                                                                className="flex flex-col items-center justify-center w-full gap-2 mt-4"
-                                                            >
-                                                                <FileX size={64} className="text-slate-400 " />
-                                                                <span className="py-2 text-base text-slate-400">
-                                                                    Não tem comissões!!
-                                                                </span>
-                                                            </div>
-                                                        ) : (
-                                                            <div key={`page-${pageIndex}`} className="space-y-4 w-full">
-                                                                {item?.data.map((item, index) => {
-                                                                    return (<CardComission
-                                                                        id={`comission-${index + item.id}`}
-                                                                        onCheckBoxSelected={() => { }}
-                                                                        date={item.created_at}
-                                                                        name={item.policy_number}
-                                                                        value={item.total_commission}
-                                                                        statusSelected={item.status}
-                                                                    />)
-
-                                                                })}
-                                                            </div>
-                                                        )
+                                                    paid.length === 0 ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {paid.map((item, index) => {
+                                                                return (<CardComission
+                                                                    key={`comission-${index + item.id}`}
+                                                                    id={`comission-${index + item.id}`}
+                                                                    onCheckBoxSelected={() => { }}
+                                                                    date={item.created_at}
+                                                                    name={item.policy_number}
+                                                                    value={item.total_commission}
+                                                                    statusSelected={item.status}
+                                                                    isChecked={false}
+                                                                    idSelected={item.id}
+                                                                    data={item}
+                                                                />)
+                                                            })}
+                                                        </div>
                                                     )
-                                                )}
-                                                {/* BUTTON LOADMORE */}
-                                                {comissions.pages[0].pagination.totalPages && comissions.pages[0].pagination.totalPages > 0 && status === "success" && (
-                                                    <div className="w-full mt-2">
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size={"lg"}
-                                                            onClick={() => fetchNextPage()}
-                                                            className="w-full h-10 hover:bg-gray-50"
-                                                            disabled={!hasNextPage || isFetchingNextPage}
-                                                        >
-                                                            {isFetchingNextPage ? (
-                                                                <div className="flex items-center justify-center gap-2">
-                                                                    <CircleNotch
-                                                                        size={24}
-                                                                        className="animate-spin text-nr-slate-100"
-                                                                    />
-                                                                    <span>Carregando mais..</span>
-                                                                </div>
-                                                            ) : hasNextPage ? (
-                                                                "Carregar mais"
-                                                            ) : (
-                                                                "Não tem o que carregar..."
-                                                            )}
-                                                        </Button>
-                                                    </div>
                                                 )}
                                             </div>
                                         )
