@@ -11,13 +11,19 @@ class PerformanceAnalysisController extends Controller
 {
     public function index()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = Auth::user()->roles->first()?->name;
 
         $props = [
             'reference' => 'personal'
         ];
 
-        return Inertia::render('PerformanceAnalysis/' . $user_role, $props);
+        // Define which roles have specific pages
+        $availablePages = ['Consultant', 'TeamDirector'];
+        
+        // Use specific page if available, otherwise use default
+        $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
+
+        return Inertia::render('PerformanceAnalysis/' . $page, $props);
     }
 
     public function personalPerformanceAnalysisPost(Request $request)
@@ -33,11 +39,18 @@ class PerformanceAnalysisController extends Controller
 
     public function teamPerformanceAnalysis()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = Auth::user()->roles->first()?->name;
 
         $props = [
             'reference' => 'team'
         ];
-        return Inertia::render('PerformanceAnalysis/' . $user_role, $props);
+
+        // Define which roles have specific pages
+        $availablePages = ['Consultant', 'TeamDirector'];
+        
+        // Use specific page if available, otherwise use default
+        $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
+
+        return Inertia::render('PerformanceAnalysis/' . $page, $props);
     }
 }

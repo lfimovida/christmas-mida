@@ -10,6 +10,11 @@ export default function StaffEvaluationCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={HandPointIcon}
+            onClick={
+                props.specificRoute
+                    ? route(props.specificRoute)
+                    : route("performance.analysis-personal")
+            }
             title={getTitle()}
             {...props}
         />
