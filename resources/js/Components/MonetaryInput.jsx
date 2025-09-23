@@ -37,8 +37,8 @@ export default forwardRef(function MonetaryInput(
     const formatForDisplay = (value) => {
         if (!value) return "";
         return parseFloat(value).toLocaleString("de-DE", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 4,
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 2,
         });
     };
 

@@ -62,4 +62,80 @@ class PerformanceAnalysis extends Model
     {
         return $query->where('personal', true);
     }
+
+    /**
+     * Get team performance data for multiple users
+     */
+    public static function getTeamPerformance($userIds, $year = null, $month = null)
+    {
+        $year = $year ?? now()->year;
+        $month = $month ?? now()->month;
+
+        return self::whereIn('user_id', $userIds)
+            ->forMonth($year, $month)
+            ->with('user')
+            ->get();
+    }
+
+    /**
+     * Get top performers from a team
+     */
+    public static function getTopPerformers($userIds, $year = null, $month = null, $limit = 3)
+    {
+        $year = $year ?? now()->year;
+        $month = $month ?? now()->month;
+
+        return self::whereIn('user_id', $userIds)
+            ->forMonth($year, $month)
+            ->with('user')
+            ->orderBy('api', 'desc')
+            ->limit($limit)
+            ->get();
+    }
+
+    /**
+     * Get team objectives (totals)
+     */
+    public static function getTeamObjectives($userIds, $year = null, $month = null)
+    {
+        $year = $year ?? now()->year;
+        $month = $month ?? now()->month;
+
+        $teamData = self::whereIn('user_id', $userIds)
+            ->forMonth($year, $month)
+            ->get();
+
+        return [
+            'api' => $teamData->sum('api'),
+            'rgpds' => $teamData->sum('rgpds'),
+            'member_count' => $teamData->count(),
+            'submitted_count' => $teamData->count()
+        ];
+    }
+
+    /**
+     * Get previous month comparison data
+     */
+    public static function getPreviousMonthComparison($userIds, $currentYear, $currentMonth)
+    {
+        $previousMonth = $currentMonth - 1;
+        $previousYear = $currentYear;
+        
+        if ($previousMonth < 1) {
+            $previousMonth = 12;
+            $previousYear = $currentYear - 1;
+        }
+
+        $currentData = self::getTeamObjectives($userIds, $currentYear, $currentMonth);
+        $previousData = self::getTeamObjectives($userIds, $previousYear, $previousMonth);
+
+        return [
+            'current' => $currentData,
+            'previous' => $previousData,
+            'api_variance' => $previousData['api'] > 0 ? 
+                (($currentData['api'] - $previousData['api']) / $previousData['api']) * 100 : 0,
+            'rgpds_variance' => $previousData['rgpds'] > 0 ? 
+                (($currentData['rgpds'] - $previousData['rgpds']) / $previousData['rgpds']) * 100 : 0
+        ];
+    }
 }

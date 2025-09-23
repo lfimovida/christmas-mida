@@ -7,7 +7,7 @@ import TextAreaInput from "../TextAreaInput";
 import PerformanceDatePicker from "./DatePicker";
 import { handleToast } from "../toast";
 
-export default function PerformanceAnalysis({ team, teamObjectives, currentAnalysis, currentMonth, currentYear, readonly = false, isHistorical = false }) {
+export default function PerformanceAnalysis({ team, teamObjectives, currentAnalysis, currentMonth, currentYear, readonly = false, isHistorical = false, teamMember = null }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         api: currentAnalysis?.api || "",
         rgpds: currentAnalysis?.rgpds || "",
@@ -46,8 +46,37 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
         }
     };
 
+    const getInitials = (name) => {
+        return name.split(' ').map(word => word[0]).join('').toUpperCase().slice(0, 2);
+    };
+
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+            {/* Team Member Info - only show in team view */}
+            {teamMember && (
+                <div className="mb-6 bg-gray-50 rounded-lg p-6">
+                    <div className="flex items-center space-x-4 mb-4">
+                        {teamMember.photo ? (
+                            <img 
+                                src={teamMember.photo} 
+                                alt={teamMember.name}
+                                className="w-16 h-16 rounded-full object-cover"
+                            />
+                        ) : (
+                            <div className="w-16 h-16 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold text-xl">
+                                {getInitials(teamMember.name)}
+                            </div>
+                        )}
+                        
+                        <div>
+                            <h1 className="text-2xl font-bold text-gray-900">{teamMember.name}</h1>
+                            <p className="text-gray-600">{teamMember.role}</p>
+                            <p className="text-sm text-gray-500">{teamMember.email}</p>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {/* Date Picker for Historical Viewing */}
             {(isHistorical || readonly) && (
                 <PerformanceDatePicker

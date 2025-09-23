@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use App\Models\PerformanceAnalysis;
+use App\Models\User;
 use Inertia\Inertia;
 
 class PerformanceAnalysisController extends Controller
@@ -76,7 +77,7 @@ class PerformanceAnalysisController extends Controller
         return redirect()->route('performance.analysis-personal');
     }
 
-    public function teamPerformanceAnalysis()
+    public function teamPerformanceAnalysis(Request $request)
     {
         $user_role = Auth::user()->roles->first()?->name;
         $user = Auth::user();
@@ -86,11 +87,57 @@ class PerformanceAnalysisController extends Controller
             ->forCurrentMonth()
             ->first();
 
+        // Get team data for the EQUIPA tab
+        $teamMembers = $user->getTeamMembers();
+        $teamMemberIds = $teamMembers->pluck('id')->toArray();
+        
+        $teamPerformance = PerformanceAnalysis::getTeamPerformance($teamMemberIds, now()->year, now()->month);
+        $topPerformers = PerformanceAnalysis::getTopPerformers($teamMemberIds, now()->year, now()->month, 3);
+        $teamObjectives = PerformanceAnalysis::getTeamObjectives($teamMemberIds, now()->year, now()->month);
+        $monthlyComparison = PerformanceAnalysis::getPreviousMonthComparison($teamMemberIds, now()->year, now()->month);
+
+        // Combine team members with their performance data
+        $teamMembersWithPerformance = $teamMembers->map(function ($member) use ($teamPerformance) {
+            $memberPerformance = $teamPerformance->where('user_id', $member->id)->first();
+            
+            return [
+                'id' => $member->id,
+                'name' => $member->name,
+                'email' => $member->email,
+                'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'photo' => null, // TODO: Add photo handling
+                'current_performance' => $memberPerformance,
+                'api_goal' => $memberPerformance?->api ?? 0,
+                'rgpds_goal' => $memberPerformance?->rgpds ?? 0,
+                'has_submitted' => $memberPerformance !== null
+            ];
+        });
+
+        // Check if a specific member is selected
+        $selectedMemberId = $request->get('member');
+        $selectedMember = null;
+        $selectedMemberPerformance = null;
+        
+        if ($selectedMemberId) {
+            $selectedMember = $teamMembersWithPerformance->firstWhere('id', $selectedMemberId);
+            if ($selectedMember) {
+                $selectedMemberPerformance = $selectedMember['current_performance'];
+            }
+        }
+
         $props = [
             'reference' => 'team',
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => now()->month,
-            'currentYear' => now()->year
+            'currentYear' => now()->year,
+            // Team data for EQUIPA tab
+            'teamMembers' => $teamMembersWithPerformance,
+            'topPerformers' => $topPerformers,
+            'teamObjectives' => $teamObjectives,
+            'monthlyComparison' => $monthlyComparison,
+            // Selected member data
+            'selectedMember' => $selectedMember,
+            'selectedMemberPerformance' => $selectedMemberPerformance
         ];
 
         // Define which roles have specific pages
