@@ -411,12 +411,12 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>API:</Text>
               <Text style={styles.totalLabel}>Total Bruto:</Text>
-              <Text style={styles.totalLabel}>IRS:</Text>
+              {/* <Text style={styles.totalLabel}>IRS:</Text> */}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(commission?.total_api || 0)}</Text>
               <Text style={styles.totalValue}>{formatarCurrency(commission?.total_commission || 0)}</Text>
-              <Text style={styles.totalValue}>- €</Text>
+              {/* <Text style={styles.totalValue}>- €</Text> */}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Comissão Base:</Text>

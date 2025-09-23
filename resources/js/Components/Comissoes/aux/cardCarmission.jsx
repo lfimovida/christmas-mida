@@ -9,7 +9,7 @@ import { pt } from 'date-fns/locale';
 import { formatarCurrency } from "@/lib/format-currency";
 import { Checkbox } from "@/Components/ui/checkbox";
 
-export function CardComission({ id, onCheckBoxSelected, date, name, value, statusSelected, isChecked, idSelected, data }) {
+export function CardComission({ id, onCheckBoxSelected, date, name, value, statusSelected, isChecked, idSelected, data, hideCheckbox = false }) {
 
 
   const stateActualy = (value) => {
@@ -42,7 +42,7 @@ export function CardComission({ id, onCheckBoxSelected, date, name, value, statu
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             {
-              statusSelected === 'pending-receipt' && (
+              !hideCheckbox && statusSelected === 'pending-receipt' && (
                 <Checkbox
                   id={`commission-${id}`}
                   className="border-orange-500 data-[state=checked]:bg-orange-500 data-[state=checked]:border-none"
