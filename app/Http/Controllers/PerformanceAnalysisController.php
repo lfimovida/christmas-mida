@@ -3,8 +3,7 @@
 namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-
-
+use App\Models\PerformanceAnalysis;
 use Inertia\Inertia;
 
 class PerformanceAnalysisController extends Controller
@@ -12,9 +11,18 @@ class PerformanceAnalysisController extends Controller
     public function index()
     {
         $user_role = Auth::user()->roles->first()?->name;
+        $user = Auth::user();
+
+        // Get current month's personal analysis if it exists
+        $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+            ->forCurrentMonth()
+            ->first();
 
         $props = [
-            'reference' => 'personal'
+            'reference' => 'personal',
+            'currentAnalysis' => $currentAnalysis,
+            'currentMonth' => now()->month,
+            'currentYear' => now()->year
         ];
 
         // Define which roles have specific pages
@@ -35,14 +43,92 @@ class PerformanceAnalysisController extends Controller
             "improvements" => 'required|string',
             "personal" => 'required|boolean'
         ]);
+
+        $user = Auth::user();
+        $currentYear = now()->year;
+        $currentMonth = now()->month;
+
+        // Check if user already has a submission for current month
+        $existingAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+            ->forMonth($currentYear, $currentMonth)
+            ->first();
+
+        $data = [
+            'user_id' => $user->id,
+            'year' => $currentYear,
+            'month' => $currentMonth,
+            'api' => $validatedData['api'],
+            'rgpds' => $validatedData['rgpds'],
+            'challenges' => $validatedData['challenges'],
+            'improvements' => $validatedData['improvements'],
+            'personal' => $validatedData['personal'],
+            'team' => false
+        ];
+
+        if ($existingAnalysis) {
+            // Update existing analysis
+            $existingAnalysis->update($data);
+        } else {
+            // Create new analysis
+            PerformanceAnalysis::create($data);
+        }
+
+        return redirect()->route('performance.analysis-personal');
     }
 
     public function teamPerformanceAnalysis()
     {
         $user_role = Auth::user()->roles->first()?->name;
+        $user = Auth::user();
+
+        // Get current month's personal analysis if it exists
+        $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+            ->forCurrentMonth()
+            ->first();
 
         $props = [
-            'reference' => 'team'
+            'reference' => 'team',
+            'currentAnalysis' => $currentAnalysis,
+            'currentMonth' => now()->month,
+            'currentYear' => now()->year
+        ];
+
+        // Define which roles have specific pages
+        $availablePages = ['Consultant', 'TeamDirector'];
+        
+        // Use specific page if available, otherwise use default
+        $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
+
+        return Inertia::render('PerformanceAnalysis/' . $page, $props);
+    }
+
+    public function historicalAnalysis($year, $month)
+    {
+        $user_role = Auth::user()->roles->first()?->name;
+        $user = Auth::user();
+
+        // Validate year and month
+        if ($month < 1 || $month > 12) {
+            abort(404, 'Mês inválido');
+        }
+
+        $currentYear = now()->year;
+        if ($year > $currentYear || ($year === $currentYear && $month > now()->month)) {
+            abort(404, 'Não é possível visualizar análises futuras');
+        }
+
+        // Get historical analysis for the specified month/year
+        $historicalAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+            ->forMonth($year, $month)
+            ->first();
+
+        $props = [
+            'reference' => 'personal',
+            'currentAnalysis' => $historicalAnalysis,
+            'currentMonth' => $month,
+            'currentYear' => $year,
+            'readonly' => true,
+            'isHistorical' => true
         ];
 
         // Define which roles have specific pages

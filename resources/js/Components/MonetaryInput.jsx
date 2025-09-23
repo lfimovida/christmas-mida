@@ -9,6 +9,7 @@ export default forwardRef(function MonetaryInput(
         title = null,
         optional = false,
         disabled = null,
+        value = "",
         onChange, // Parent function to handle final value
         ...props
     },
@@ -22,6 +23,15 @@ export default forwardRef(function MonetaryInput(
             input.current.focus();
         }
     }, [isFocused]);
+
+    // Initialize display value when value prop changes
+    useEffect(() => {
+        if (value && value !== "") {
+            setDisplayValue(formatForDisplay(value));
+        } else {
+            setDisplayValue("");
+        }
+    }, [value]);
 
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {

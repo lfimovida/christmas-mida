@@ -80,6 +80,8 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/equipa', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-team');
 
+        Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
+
         Route::post('/pessoal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
 
         Route::post('/team/post', [ PerformanceAnalysisController::class, 'teamPerformanceAnalysisPost'])->name('performance.team-analysis-post');
