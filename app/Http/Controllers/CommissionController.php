@@ -33,14 +33,62 @@ class CommissionController extends Controller
     }
 
     public function generateCommissionsPost(Request $request) {
+        \Log::info("Commission generation request received", $request->all());
 
-         $request->validate([
-            'file' => 'required|mimes:xls,xlsx|max:2048'
+        $request->validate([
+            'file' => 'nullable|mimes:xls,xlsx|max:2048',
+            'skipFile' => 'nullable|in:true,false,1,0,"true","false"',
+            'month' => 'required|integer|min:1|max:12',
+            'year' => 'required|integer|min:2020|max:2030'
         ]);
 
-        Excel::import(new CancelledDataImport, $request->file('file'));
+        // Only import cancelled data if file is provided and skipFile is false
+        if (!$request->boolean('skipFile') && $request->hasFile('file')) {
+            Excel::import(new CancelledDataImport, $request->file('file'));
+        }
 
-        return redirect()->intended(route('homepage'));
+        // Generate commissions for all users
+        $month = $request->input('month');
+        $year = $request->input('year');
+        
+        \Log::info("Generating commissions for month: $month, year: $year");
+        
+        // Get all users with commission-generating roles
+        $users = User::whereHas('roles', function($query) {
+            $query->whereIn('name', [
+                'Consultant', 
+                'TeamDirector', 
+                'JuniorDistrictDirector', 
+                'Coordinator', 
+                'NationalCoordinator', 
+                'OperationsDirector'
+            ]);
+        })->get();
+
+        \Log::info("Found " . $users->count() . " users for commission generation");
+
+        $generatedCount = 0;
+        $errors = [];
+
+        foreach ($users as $user) {
+            try {
+                \Log::info("Generating commission for user: {$user->name} (ID: {$user->id})");
+                $this->commission_generator->generateCommission($user, $month, $year);
+                $generatedCount++;
+                \Log::info("Successfully generated commission for user: {$user->name}");
+            } catch (\Exception $e) {
+                $errorMsg = "Erro ao gerar comissões para {$user->name}: " . $e->getMessage();
+                $errors[] = $errorMsg;
+                \Log::error($errorMsg);
+            }
+        }
+
+        $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if (!empty($errors)) {
+            $message .= " Erros: " . implode(', ', $errors);
+        }
+
+        return redirect()->intended(route('homepage'))->with('success', $message);
 
     }
 

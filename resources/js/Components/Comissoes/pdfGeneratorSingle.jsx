@@ -8,7 +8,7 @@ import { Card } from '@/Components/ui/card';
 import { Eye, Download } from 'lucide-react';
 import { FaSpinner } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
-import LogoLF from '../../../../../public/img/logo.png'; // Altere para o caminho do seu logo
+// Logo will be referenced as a URL string
 import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
 
 import { formatDatePt } from '@/lib/formatPtDate';
@@ -447,8 +447,12 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfUrl, setPdfUrl] = useState(null);
 
+  // Debug: Log the policyData to see what we're receiving
+  console.log('InvoicePdfGeneratorSingle - policyData:', policyData);
+
   // Verificação se os dados existem
   if (!policyData) {
+    console.log('InvoicePdfGeneratorSingle - No policyData provided');
     return (
       <div className="p-6 text-center">
         <p className="text-red-500">Dados da comissão não encontrados.</p>
@@ -465,6 +469,8 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
 
   // Função para visualizar PDF
   const handlePreviewPdf = async () => {
+    console.log('handlePreviewPdf called with policyData:', policyData);
+    
     if (pdfUrl) {
       window.open(pdfUrl, '_blank');
       return;
@@ -472,8 +478,12 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
 
     setIsGenerating(true);
     try {
+      console.log('Starting PDF generation...');
+      
       // Usar LogoLF como padrão, mas se logoUrl estiver definido, usar logoUrl
-      const blob = await pdf(<SingleCommissionDocument commission={policyData} logoUrl={LogoLF} />).toBlob();
+      const blob = await pdf(<SingleCommissionDocument commission={policyData} logoUrl="/img/logo.png" />).toBlob();
+      
+      console.log('PDF generated successfully, blob size:', blob.size);
 
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
@@ -488,10 +498,16 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       });
     } catch (error) {
       console.error('Erro ao gerar a fatura:', error);
+      console.error('Error details:', {
+        message: error.message,
+        stack: error.stack,
+        policyData: policyData
+      });
+      
       handleToast({
         message: 'Erro ao gerar a fatura',
         type: 'error',
-        description: 'Ocorreu um erro ao gerar a fatura. Tente novamente.'
+        description: `Ocorreu um erro ao gerar a fatura: ${error.message}`
       });
     } finally {
       setIsGenerating(false);
@@ -505,7 +521,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       console.log('Iniciando download do PDF...', { policyData });
       
       // Se já temos o blob do PDF, use-o. Caso contrário, gere um novo.
-      const blob = pdfBlob || await pdf(<SingleCommissionDocument commission={policyData} logoUrl={LogoLF} />).toBlob();
+      const blob = pdfBlob || await pdf(<SingleCommissionDocument commission={policyData} logoUrl="/img/logo.png" />).toBlob();
       
       console.log('PDF gerado com sucesso', { blobSize: blob.size });
 
@@ -576,7 +592,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-semibold text-lf-blue">Gerar Fatura da Comissão</h3>
             <span className="text-sm text-slate-500">
-              Apólice: {policyData.policy_number} | Valor: {formatarCurrency(policyData.total_commission || 0)}
+              Apólice: {policyData?.policy_number || 'N/A'} | Valor: {formatarCurrency(policyData?.total_commission || 0)}
             </span>
           </div>
 

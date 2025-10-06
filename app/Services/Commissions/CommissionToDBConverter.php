@@ -22,11 +22,17 @@ class CommissionToDBConverter
         // }
 
         DB::transaction(function () use ($commissionSummary, $userId) {
+            $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
+            
+            if (!$pendingReceiptStatus) {
+                throw new \Exception("Commission status 'pending-receipt' not found. Please run database seeders.");
+            }
+            
             $commission = Commission::create([
                 'month' => $commissionSummary->month,
                 'year' => $commissionSummary->year,
                 'user_id' => $userId,
-                'commission_status_id' => CommissionStatus::where('slug', 'pending-receipt')->first()->id,
+                'commission_status_id' => $pendingReceiptStatus->id,
                 'total_api' => $commissionSummary->total_api,
                 'gross_commission' => $commissionSummary->gross_commission,
                 'retention_fund' => $commissionSummary->retention_fund,

@@ -17,7 +17,8 @@ class CommissionStatusSeeder extends Seeder
 
             ['name' => 'Pendente de Recibo', 'slug' => 'pending-receipt'],
             ['name' => 'Pendente de Pagamento', 'slug' => 'pending-payment'],
-            ['name' => 'Pago', 'slug' => 'paid']
+            ['name' => 'Pago', 'slug' => 'paid'],
+            ['name' => 'Cancelado', 'slug' => 'cancelled']
         ]);
 
         foreach ($policy_statuses_list as $status) {

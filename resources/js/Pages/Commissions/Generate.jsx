@@ -2,7 +2,7 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React from "react";
 import TitleInput from "@/Components/TitleInput";
 import PrimaryButton from "@/Components/PrimaryButton";
-import Checkbox from "@/Components/Checkbox";
+import CheckboxInput from "@/Components/CheckboxInput";
 import { FiUploadCloud } from "react-icons/fi";
 import { useForm } from "@inertiajs/react";
 import DatePicker from "react-datepicker";
@@ -10,6 +10,8 @@ import { registerLocale } from "react-datepicker";
 import { pt } from "date-fns/locale";
 import "react-datepicker/dist/react-datepicker.css";
 import styled from "styled-components";
+import { handleToast } from "@/Components/toast";
+import { useEffect, useState } from "react";
 
 // Register Portuguese Locale
 registerLocale("pt", pt);
@@ -28,12 +30,28 @@ const StyledDatePicker = styled(DatePicker)`
 
 export default function GenerateCommissions({ auth }) {
     const currentDate = new Date();
+    const [skipFile, setSkipFile] = useState(false);
 
     const { data, setData, post, processing } = useForm({
         file: null,
         skipFile: false,
         month: currentDate, // Default to current month
         year: currentDate, // Default to current year
+    }, {
+        onSuccess: (page) => {
+            handleToast({
+                message: 'Comissões geradas com sucesso!',
+                type: 'success',
+                description: 'As comissões foram calculadas e guardadas na base de dados.'
+            });
+        },
+        onError: (errors) => {
+            handleToast({
+                message: 'Erro ao gerar comissões',
+                type: 'error',
+                description: 'Ocorreu um erro durante o processamento. Tente novamente.'
+            });
+        }
     });
 
     const handleFileChange = (event) => {
@@ -44,15 +62,84 @@ export default function GenerateCommissions({ auth }) {
     };
 
     const handleCheckboxChange = (event) => {
-        setData("skipFile", event.target.checked);
-        if (event.target.checked) {
+        const isChecked = event.target.checked;
+        console.log("Checkbox changed:", isChecked);
+        
+        setSkipFile(isChecked);
+        if (isChecked) {
             setData("file", null);
         }
     };
 
-    const handleSubmit = (event) => {
+
+
+    const handleSubmit = async (event) => {
         event.preventDefault();
-        post(route("commissions.generate-post"));
+        console.log("Form submit triggered!");
+        
+        // Convert dates to integers immediately
+        const monthValue = data.month ? data.month.getMonth() + 1 : new Date().getMonth() + 1;
+        const yearValue = data.year ? data.year.getFullYear() : new Date().getFullYear();
+        
+        console.log("Month value:", data.month);
+        console.log("Year value:", data.year);
+        console.log("Converted month:", monthValue);
+        console.log("Converted year:", yearValue);
+        console.log("SkipFile value:", skipFile);
+        
+        // Prepare the form data manually
+        const formData = new FormData();
+        formData.append('month', parseInt(monthValue));
+        formData.append('year', parseInt(yearValue));
+        formData.append('skipFile', skipFile);
+        
+        if (!skipFile && data.file) {
+            formData.append('file', data.file);
+        }
+        
+        console.log("Form data prepared:", {
+            month: parseInt(monthValue),
+            year: parseInt(yearValue),
+            skipFile: skipFile,
+            file: skipFile ? null : data.file
+        });
+        
+        try {
+            console.log("Sending request to:", route("commissions.generate-post"));
+            
+            const response = await fetch(route("commissions.generate-post"), {
+                method: 'POST',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content'),
+                },
+                body: formData
+            });
+            
+            if (response.ok) {
+                console.log("Request successful");
+                handleToast({
+                    message: 'Comissões geradas com sucesso!',
+                    type: 'success',
+                    description: 'As comissões foram calculadas e guardadas na base de dados.'
+                });
+            } else {
+                const errorData = await response.json();
+                console.log("Request failed", errorData);
+                handleToast({
+                    message: 'Erro ao gerar comissões',
+                    type: 'error',
+                    description: 'Ocorreu um erro durante o processamento. Tente novamente.'
+                });
+            }
+        } catch (error) {
+            console.log("Request error", error);
+            handleToast({
+                message: 'Erro ao gerar comissões',
+                type: 'error',
+                description: 'Ocorreu um erro durante o processamento. Tente novamente.'
+            });
+        }
     };
 
     return (
@@ -75,12 +162,12 @@ export default function GenerateCommissions({ auth }) {
                                 id="fileInput"
                                 className="hidden"
                                 onChange={handleFileChange}
-                                disabled={data.skipFile}
+                                disabled={skipFile}
                             />
 
                             <label
                                 htmlFor="fileInput"
-                                className={`flex flex-col space-y-2 cursor-pointer ${data.skipFile ? "opacity-50 cursor-not-allowed" : ""
+                                className={`flex flex-col space-y-2 cursor-pointer ${skipFile ? "opacity-50 cursor-not-allowed" : ""
                                     }`}
                             >
                                 <div className="flex items-center space-x-2">
@@ -97,12 +184,16 @@ export default function GenerateCommissions({ auth }) {
 
                         {/* Checkbox */}
                         <div className="inline-flex items-center space-x-2">
-                            <Checkbox
-                                checked={data.skipFile}
+                            <input
+                                type="checkbox"
+                                id="skipFile"
+                                checked={skipFile}
                                 onChange={handleCheckboxChange}
-                                className="bg-gray-100 p-3 checked:bg-lf-blue"
+                                className="w-4 h-4 text-lf-blue bg-gray-100 border-gray-300 rounded focus:ring-lf-blue focus:ring-2"
                             />
-                            <span>Sem ficheiro de cancelados</span>
+                            <label htmlFor="skipFile" className="text-sm font-medium text-gray-700 cursor-pointer">
+                                Sem ficheiro de cancelados
+                            </label>
                         </div>
                     </div>
 

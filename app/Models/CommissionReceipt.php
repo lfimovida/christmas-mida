@@ -15,7 +15,7 @@ class CommissionReceipt extends Model
         return $this->belongsTo(User::class);
     }
 
-    public function commmission()
+    public function commission()
     {
         return $this->belongsTo(Commission::class);
     }

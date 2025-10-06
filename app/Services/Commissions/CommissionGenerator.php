@@ -11,7 +11,7 @@ class CommissionGenerator
 {
     public function generateCommission(User $user, $month, $year)
     {
-        $currentDate = $date ?? Carbon::now();
+        $currentDate = Carbon::now();
 
         $role = $user->getRoleNames()->first();
         $commissionClasses = GenericCommissionMethods::getCommissionClasses();

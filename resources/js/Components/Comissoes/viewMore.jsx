@@ -269,17 +269,21 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
             </div>
           </TabsContent>
           <TabsContent value="generate-receipt">
-
             {isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
                 <FaSpinner size={32} className="text-lf-blue animate-spin" />
                 <span className="text-sm text-center">Carregando dados para o recibo...</span>
               </div>
             ) : (
-              data && (
+              data ? (
                 <InvoicePdfGeneratorSingle
                   policyData={data}
                 />
+              ) : (
+                <div className="p-6 text-center">
+                  <p className="text-red-500">Dados da comissão não encontrados.</p>
+                  <p className="text-sm text-gray-500 mt-2">Debug: data = {JSON.stringify(data)}</p>
+                </div>
               )
             )}
           </TabsContent>
