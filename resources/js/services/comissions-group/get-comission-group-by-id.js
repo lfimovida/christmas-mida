@@ -3,7 +3,8 @@ import { axiosClient } from "@/lib/axios";
 export async function getCommissionGroupWithDetails(groupId) {
   try {
 
-    const groupResponse = await axiosClient.get(`/api/mock/commission_groups/${groupId}`);
+    // For now, return null since commission groups functionality is not implemented yet
+    const groupResponse = { data: null };
     const group = groupResponse.data;
 
 

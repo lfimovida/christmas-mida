@@ -2,8 +2,8 @@ import { axiosClient } from "@/lib/axios";
 
 export async function getCommissionReceiptsGroup(commission_id) {
   try {
-    const response = await axiosClient.get(`/api/mock/commission_receipts_groups?commission_group=${commission_id}`);
-    return response.data;
+    // For now, return empty array since commission receipts functionality is not implemented yet
+    return [];
   } catch (error) {
     console.error("Erro ao buscar recibos:", error);
     throw error;
