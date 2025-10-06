@@ -12,6 +12,7 @@ class PerformanceAnalysisController extends Controller
     public function index()
     {
         $user_role = Auth::user()->roles->first()?->name;
+        /** @var User $user */
         $user = Auth::user();
 
         // Get current month's personal analysis if it exists
@@ -23,11 +24,12 @@ class PerformanceAnalysisController extends Controller
             'reference' => 'personal',
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => now()->month,
-            'currentYear' => now()->year
+            'currentYear' => now()->year,
+            'userRole' => $user_role
         ];
 
         // Define which roles have specific pages
-        $availablePages = ['Consultant', 'TeamDirector'];
+        $availablePages = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
         
         // Use specific page if available, otherwise use default
         $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
@@ -80,6 +82,7 @@ class PerformanceAnalysisController extends Controller
     public function teamPerformanceAnalysis(Request $request)
     {
         $user_role = Auth::user()->roles->first()?->name;
+        /** @var User $user */
         $user = Auth::user();
 
         // Get current month's personal analysis if it exists
@@ -90,6 +93,13 @@ class PerformanceAnalysisController extends Controller
         // Get team data for the EQUIPA tab
         $teamMembers = $user->getTeamMembers();
         $teamMemberIds = $teamMembers->pluck('id')->toArray();
+
+        // Optionally include the Team Director themself in stats (toggle in UI)
+        $includeDirector = $request->boolean('includeDirector');
+        if ($user_role === 'TeamDirector' && $includeDirector) {
+            $teamMemberIds[] = $user->id;
+            $teamMemberIds = array_values(array_unique($teamMemberIds));
+        }
         
         $teamPerformance = PerformanceAnalysis::getTeamPerformance($teamMemberIds, now()->year, now()->month);
         $topPerformers = PerformanceAnalysis::getTopPerformers($teamMemberIds, now()->year, now()->month, 3);
@@ -105,6 +115,9 @@ class PerformanceAnalysisController extends Controller
                 'name' => $member->name,
                 'email' => $member->email,
                 'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'role_name' => $member->roles->first()?->name ?? null,
+                'role_display_name' => $member->roles->first()?->display_name ?? null,
+                'supervisor_id' => $member->supervisor_id,
                 'photo' => null, // TODO: Add photo handling
                 'current_performance' => $memberPerformance,
                 'api_goal' => $memberPerformance?->api ?? 0,
@@ -130,6 +143,7 @@ class PerformanceAnalysisController extends Controller
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => now()->month,
             'currentYear' => now()->year,
+            'userRole' => $user_role,
             // Team data for EQUIPA tab
             'teamMembers' => $teamMembersWithPerformance,
             'topPerformers' => $topPerformers,
@@ -137,11 +151,23 @@ class PerformanceAnalysisController extends Controller
             'monthlyComparison' => $monthlyComparison,
             // Selected member data
             'selectedMember' => $selectedMember,
-            'selectedMemberPerformance' => $selectedMemberPerformance
+            'selectedMemberPerformance' => $selectedMemberPerformance,
+            // UI flags
+            'includeDirector' => $includeDirector,
         ];
 
+        // For JDD custom tabs, set reference accordingly based on path
+        if ($user_role === 'JuniorDistrictDirector') {
+            $path = request()->path();
+            if (str_contains($path, 'consultores')) {
+                $props['reference'] = 'consultants';
+            } elseif (str_contains($path, 'diretores')) {
+                $props['reference'] = 'directors';
+            }
+        }
+
         // Define which roles have specific pages
-        $availablePages = ['Consultant', 'TeamDirector'];
+        $availablePages = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
         
         // Use specific page if available, otherwise use default
         $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
@@ -179,7 +205,7 @@ class PerformanceAnalysisController extends Controller
         ];
 
         // Define which roles have specific pages
-        $availablePages = ['Consultant', 'TeamDirector'];
+        $availablePages = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
         
         // Use specific page if available, otherwise use default
         $page = in_array($user_role, $availablePages) ? $user_role : 'Default';

@@ -1,8 +1,8 @@
 import { Link } from "@inertiajs/react";
 
-export default function NavButton({ label, path, reference, active = false }) {
+export default function NavButton({ label, path, reference, params = {}, active = false }) {
     return (
-        <Link href={route(path)} method="get" preserveScroll>
+        <Link href={route(path, params)} method="get" preserveScroll>
             <div
                 className={`
             cursor-pointer py-3 text-xs px-10 flex justify-center

@@ -26,7 +26,7 @@ export default function JuniorDistrictDirectorResponsibilities() {
                 <RecruitmentCard invertColors />
                 <OrganizationalChartCard invertColors />
                 <PerformanceEvaluationCard invertColors />
-                <EvaluationAnalysisCard invertColors />
+                <EvaluationAnalysisCard invertColors specificRoute="performance.analysis-consultants" />
             </ResponsibilityContainer>
         </div>
     );

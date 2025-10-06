@@ -52,6 +52,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
                                     href={route("logout")}
                                     method="post"
                                     as="button"
+                                    onClick={() => {}}
                                 >
                                     Log Out
                                 </Dropdown.Link>

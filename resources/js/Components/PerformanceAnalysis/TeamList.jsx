@@ -1,6 +1,7 @@
 import TeamMemberCard from "./TeamMemberCard";
 import TeamMemberIndividualView from "./TeamMemberIndividualView";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { router } from "@inertiajs/react";
 
 export default function TeamList({ 
     teamMembers, 
@@ -10,22 +11,65 @@ export default function TeamList({
     selectedMember,
     selectedMemberPerformance,
     currentYear,
-    currentMonth
+    currentMonth,
+    userRole,
+    includeDirector = false,
+    directorPerformance = null,
+    directorUser = null
 }) {
     const [viewMode, setViewMode] = useState(selectedMember ? 'individual' : 'list');
+    const [selectedDirectorId, setSelectedDirectorId] = useState(null);
+    const [directorIndex, setDirectorIndex] = useState(0);
+    const [searchQuery, setSearchQuery] = useState('');
+
+    // Build role-based collections (hooks must be before any early return)
+    const teamDirectors = useMemo(() => teamMembers.filter(m => m.role_name === 'TeamDirector'), [teamMembers]);
+    const consultants = useMemo(() => teamMembers.filter(m => m.role_name === 'Consultant'), [teamMembers]);
+
+    const consultantsOfSelectedDirector = useMemo(() => {
+        const dirId = selectedDirectorId ?? teamDirectors[directorIndex]?.id;
+        if (!dirId) return [];
+        return consultants.filter(c => c.supervisor_id === dirId);
+    }, [consultants, selectedDirectorId, teamDirectors, directorIndex]);
+
+    const currentDirector = useMemo(() => {
+        if (selectedDirectorId) return teamDirectors.find(td => td.id === selectedDirectorId) || null;
+        return teamDirectors[directorIndex] || null;
+    }, [teamDirectors, selectedDirectorId, directorIndex]);
+
+    const goPrevDirector = () => setDirectorIndex(idx => (idx - 1 + teamDirectors.length) % Math.max(teamDirectors.length, 1));
+    const goNextDirector = () => setDirectorIndex(idx => (idx + 1) % Math.max(teamDirectors.length, 1));
+
+    const normalize = (s) => (s || '').toString().toLowerCase();
+    const filteredTeamMembers = useMemo(() => {
+        if (!searchQuery) return teamMembers;
+        const q = normalize(searchQuery);
+        return teamMembers.filter(m => normalize(m.name).includes(q));
+    }, [teamMembers, searchQuery]);
+
+    const filteredConsultantsOfSelectedDirector = useMemo(() => {
+        if (!searchQuery) return consultantsOfSelectedDirector;
+        const q = normalize(searchQuery);
+        return consultantsOfSelectedDirector.filter(c => normalize(c.name).includes(q));
+    }, [consultantsOfSelectedDirector, searchQuery]);
 
     const handleMemberSelect = (memberId) => {
-        const url = new URL(window.location);
-        url.searchParams.set('member', memberId);
-        window.history.pushState({}, '', url);
-        window.location.reload();
+        // Scroll to top to emphasize navigation and open consultant details
+        try { window.scrollTo({ top: 0, left: 0, behavior: 'smooth' }); } catch (_) { try { window.scrollTo(0, 0); } catch (_) {} }
+        // Navigate to the current tab base path with member param
+        const path = (typeof window !== 'undefined' && window.location && window.location.pathname) ? window.location.pathname : '';
+        const isDirectors = path.includes('/analise-performance/diretores');
+        const destination = isDirectors ? 'performance.analysis-directors' : 'performance.analysis-consultants';
+        router.get(route(destination, { member: memberId }), {}, { preserveScroll: false, preserveState: true });
     };
 
     const handleBackToList = () => {
-        const url = new URL(window.location);
-        url.searchParams.delete('member');
-        window.history.pushState({}, '', url);
-        window.location.reload();
+        try {
+            const path = window.location.pathname || '/';
+            router.visit(path, { method: 'get', preserveScroll: true, preserveState: true, replace: true });
+        } catch (_) {
+            router.get(route('performance.analysis-consultants'), {}, { preserveScroll: true, preserveState: true });
+        }
     };
     // If a member is selected, show individual view
     if (selectedMember) {
@@ -42,6 +86,10 @@ export default function TeamList({
                 readonly={true}
                 onBackToList={handleBackToList}
                 onMemberChange={handleMemberSelect}
+                includeDirector={includeDirector}
+                directorPerformance={directorPerformance}
+                directorUser={directorUser}
+                userRole={userRole}
             />
         );
     }
@@ -63,80 +111,81 @@ export default function TeamList({
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6">
             {/* Header */}
-            <div className="text-center mb-4">
-                <h2 className="text-2xl font-bold text-gray-900 mb-2">Seleciona a pessoa que queres avaliar</h2>
-                <p className="text-gray-600">Clique numa pessoa para ver a sua análise de performance</p>
+            <div className="mb-2">
+                {userRole === 'JuniorDistrictDirector' ? (
+                    selectedMember ? null : (
+                        <>
+                            <h2 className="text-2xl font-bold text-gray-900">Seleciona o consultor que queres avaliar</h2>
+                            <p className="text-gray-600">Clica nas setas para rolar entre equipas</p>
+                            <div className="mt-3">
+                                <input
+                                    type="text"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    placeholder="Procurar por nome..."
+                                    className="w-full max-w-md px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                />
+                            </div>
+                        </>
+                    )
+                ) : (
+                    <>
+                        <h2 className="text-2xl font-bold text-gray-900">Seleciona a pessoa que queres avaliar</h2>
+                        <p className="text-gray-600">Clique numa pessoa para ver a sua análise de performance</p>
+                        <div className="mt-3">
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Procurar por nome..."
+                                className="w-full max-w-md px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            />
+                        </div>
+                    </>
+                )}
             </div>
-
-            {/* Team Stats Summary */}
-            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-4 md:p-6">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    <div className="text-center">
-                        <div className="text-2xl font-bold text-blue-600">
-                            {parseFloat(teamObjectives.api).toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}€
-                        </div>
-                        <div className="text-sm text-gray-600">API Total</div>
-                        {monthlyComparison.api_variance !== 0 && (
-                            <div className={`text-xs ${monthlyComparison.api_variance > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                {monthlyComparison.api_variance > 0 ? '+' : ''}{monthlyComparison.api_variance.toFixed(1)}% vs mês anterior
-                            </div>
-                        )}
-                    </div>
-                    
-                    <div className="text-center">
-                        <div className="text-2xl font-bold text-green-600">
-                            {teamObjectives.rgpds}
-                        </div>
-                        <div className="text-sm text-gray-600">RGPDs Total</div>
-                        {monthlyComparison.rgpds_variance !== 0 && (
-                            <div className={`text-xs ${monthlyComparison.rgpds_variance > 0 ? 'text-green-600' : 'text-red-600'}`}>
-                                {monthlyComparison.rgpds_variance > 0 ? '+' : ''}{monthlyComparison.rgpds_variance.toFixed(1)}% vs mês anterior
-                            </div>
-                        )}
-                    </div>
-                    
-                    <div className="text-center">
-                        <div className="text-2xl font-bold text-purple-600">
-                            {teamMembers.length}
-                        </div>
-                        <div className="text-sm text-gray-600">Membros da Equipa</div>
-                        <div className="text-xs text-gray-500">
-                            {teamMembers.filter(m => m.has_submitted).length} submetidos
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Top Performers Preview */}
-            {topPerformers.length > 0 && (
-                <div className="bg-yellow-50 rounded-lg p-4">
-                    <h3 className="text-lg font-semibold text-yellow-800 mb-3">🏆 TOP 3 Performance</h3>
-                    <div className="flex space-x-4">
-                        {topPerformers.map((performer, index) => (
-                            <div key={performer.id} className="flex items-center space-x-2">
-                                <div className="w-8 h-8 bg-yellow-400 rounded-full flex items-center justify-center text-white font-bold text-sm">
-                                    {index + 1}
-                                </div>
-                                <div>
-                                    <div className="font-medium text-yellow-800 text-sm">
-                                        {performer.user.name.split(' ')[0]}
-                                    </div>
-                                    <div className="text-xs text-yellow-600">
-                                        {parseFloat(performer.api).toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}€ API
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
 
             {/* Team Members Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {teamMembers.map((member) => (
-                    <TeamMemberCard key={member.id} member={member} onMemberSelect={handleMemberSelect} />
-                ))}
-            </div>
+            {userRole === 'JuniorDistrictDirector' ? (
+                <div className="grid grid-cols-1 xl:grid-cols-5 gap-6 items-start">
+                    {/* Left: current director card with arrows */}
+                    <div className="xl:col-span-1">
+                        <div className="flex items-center justify-between mb-3">
+                            <button onClick={goPrevDirector} className="p-2 text-blue-500 hover:text-blue-700">◀</button>
+                            <button onClick={goNextDirector} className="p-2 text-blue-500 hover:text-blue-700">▶</button>
+                        </div>
+                        {currentDirector && (
+                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={true} variant="tile" />
+                        )}
+                    </div>
+                    {/* Right: consultants grid */}
+                    <div className="xl:col-span-4">
+                        {filteredConsultantsOfSelectedDirector.length === 0 ? (
+                            <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
+                                Nenhum resultado para a pesquisa.
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                                {filteredConsultantsOfSelectedDirector.map(c => (
+                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} variant="tile" />
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            ) : (
+                filteredTeamMembers.length === 0 ? (
+                    <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
+                        Nenhum resultado para a pesquisa.
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                        {filteredTeamMembers.map((member) => (
+                            <TeamMemberCard key={member.id} member={member} onMemberSelect={handleMemberSelect} />
+                        ))}
+                    </div>
+                )
+            )}
         </div>
     );
 }

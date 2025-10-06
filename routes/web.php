@@ -78,7 +78,9 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'analise-performance'], function () {
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis-personal');
 
-        Route::get('/equipa', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-team');
+        // JuniorDistrictDirector and unified views
+        Route::get('/consultores', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-consultants');
+        Route::get('/diretores', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-directors');
 
         Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
 

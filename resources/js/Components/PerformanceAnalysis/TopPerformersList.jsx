@@ -1,27 +1,13 @@
 export default function TopPerformersList({ topPerformers }) {
-    const getInitials = (name) => {
-        return name.split(' ').map(word => word[0]).join('').toUpperCase().slice(0, 2);
+    const getInitials = (fullName) => {
+        if (!fullName) return '';
+        const parts = fullName.trim().split(/\s+/);
+        const first = parts[0]?.[0] || '';
+        const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
+        return `${first}${last}`.toUpperCase();
     };
 
-    const getRankColor = (rank) => {
-        switch (rank) {
-            case 1: return 'bg-yellow-400 text-white';
-            case 2: return 'bg-gray-300 text-gray-800';
-            case 3: return 'bg-orange-400 text-white';
-            default: return 'bg-gray-200 text-gray-600';
-        }
-    };
-
-    const getRankIcon = (rank) => {
-        switch (rank) {
-            case 1: return '🥇';
-            case 2: return '🥈';
-            case 3: return '🥉';
-            default: return rank;
-        }
-    };
-
-    if (topPerformers.length === 0) {
+    if (!topPerformers || topPerformers.length === 0) {
         return (
             <div className="text-center py-6">
                 <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
@@ -35,67 +21,36 @@ export default function TopPerformersList({ topPerformers }) {
         );
     }
 
+    const top3Raw = topPerformers.slice(0, 3);
+    // Arrange so #1 is centered, #2 left, #3 right
+    const top3 = top3Raw.length === 3
+        ? [top3Raw[1], top3Raw[0], top3Raw[2]]
+        : top3Raw;
+
     return (
-        <div className="space-y-4">
+        <div className="space-y-6">
             <div className="text-center">
                 <h3 className="text-lg font-semibold text-gray-900 mb-2">TOP 3</h3>
                 <p className="text-sm text-gray-600">Melhores performances da equipa</p>
             </div>
 
-            <div className="space-y-3">
-                {topPerformers.map((performer, index) => {
-                    const rank = index + 1;
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 justify-items-center">
+                {top3.map((performer) => {
+                    const name = performer.user?.name || '';
+                    const initials = getInitials(name);
+                    const api = parseFloat(performer.api || 0);
                     return (
-                        <div key={performer.id} className="flex items-center space-x-3 p-3 bg-white rounded-lg border border-gray-200 hover:border-blue-300 transition-colors">
-                            {/* Rank Badge */}
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm ${getRankColor(rank)}`}>
-                                {getRankIcon(rank)}
+                        <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
+                            <div className="w-24 h-24 rounded-full bg-blue-600 flex items-center justify-center">
+                                <span className="text-white font-bold text-xl sm:text-2xl md:text-3xl lg:text-4xl select-none">{initials}</span>
                             </div>
-
-                            {/* Photo/Placeholder */}
-                            <div className="flex-shrink-0">
-                                {performer.user.photo ? (
-                                    <img 
-                                        src={performer.user.photo} 
-                                        alt={performer.user.name}
-                                        className="w-10 h-10 rounded-full object-cover"
-                                    />
-                                ) : (
-                                    <div className="w-10 h-10 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold text-sm">
-                                        {getInitials(performer.user.name)}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Performance Info */}
-                            <div className="flex-grow min-w-0">
-                                <div className="font-medium text-gray-900 truncate">
-                                    {performer.user.name}
-                                </div>
-                                <div className="text-sm text-gray-500">
-                                    {performer.user.roles?.first()?.display_name || 'N/A'}
-                                </div>
-                            </div>
-
-                            {/* Performance Score */}
-                            <div className="flex-shrink-0 text-right">
-                                <div className="text-lg font-bold text-blue-600">
-                                    {parseFloat(performer.api).toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}€
-                                </div>
-                                <div className="text-xs text-gray-500">
-                                    {performer.rgpds} RGPDs
-                                </div>
+                            <div className="mt-3 text-base font-semibold text-gray-900 w-full truncate">{name}</div>
+                            <div className="mt-1 text-sky-500 font-medium text-sm md:text-base">
+                                {api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API
                             </div>
                         </div>
                     );
                 })}
-            </div>
-
-            {/* Performance Legend */}
-            <div className="bg-blue-50 rounded-lg p-3 text-center">
-                <div className="text-xs text-blue-700">
-                    <span className="font-medium">Ranking baseado em:</span> API (€) → RGPDs
-                </div>
             </div>
         </div>
     );

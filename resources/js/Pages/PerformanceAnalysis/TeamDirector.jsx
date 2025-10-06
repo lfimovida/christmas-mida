@@ -19,13 +19,15 @@ export default function AnalisePerfromanceConsultant({
     teamObjectives = { api: 0, rgpds: 0, member_count: 0, submitted_count: 0 },
     monthlyComparison = { api_variance: 0, rgpds_variance: 0 },
     selectedMember = null,
-    selectedMemberPerformance = null
+    selectedMemberPerformance = null,
+    userRole,
+    includeDirector = false
 }) {
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
 
             <div className="flex justify-end">
-                <NavButton label="Equipa" path="performance.analysis-team" active={reference === 'team'} />
+                <NavButton label="Consultores" path="performance.analysis-consultants" active={reference === 'team'} />
                 <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
             </div>
 
@@ -39,6 +41,10 @@ export default function AnalisePerfromanceConsultant({
                     selectedMemberPerformance={selectedMemberPerformance}
                     currentYear={currentYear}
                     currentMonth={currentMonth}
+                    userRole={userRole}
+                    includeDirector={includeDirector}
+                    directorPerformance={currentAnalysis}
+                    directorUser={auth?.user}
                 />
             ) : (
                 <AnalisePerformancePessoal 
