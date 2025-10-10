@@ -1,7 +1,7 @@
 import PerformanceAnalysis from "./Display";
 import TopPerformersList from "./TopPerformersList";
-import TeamObjectivesGauge from "./TeamObjectivesGauge";
-import { useEffect, useMemo, useState } from "react";
+import TotalObjectivesCircular from "./TotalObjectivesCircular";
+import { useMemo } from "react";
 import { router } from "@inertiajs/react";
 
 export default function TeamMemberIndividualView({ 
@@ -16,10 +16,11 @@ export default function TeamMemberIndividualView({
     teamMembers = [],
     onBackToList,
     onMemberChange,
-    includeDirector = false,
-    directorPerformance = null,
-    directorUser = null,
-    userRole
+    userRole,
+    showDirectorsDropdown = false,
+    allDirectors = [],
+    onDirectorSelect = null,
+    showConsultantsTop3 = false
 }) {
 
     const getInitials = (name) => {
@@ -37,27 +38,13 @@ export default function TeamMemberIndividualView({
         }
     };
 
-    // Local state for including director without URL/localStorage
-    const [includeDirectorLocal, setIncludeDirectorLocal] = useState(!!includeDirector);
-
     // Compute a combined top performers list
     const effectiveTopPerformers = useMemo(() => {
         let base = topPerformers || [];
 
-        // Case 1: TeamDirector self-view toggle (no URL/localStorage)
-        if (userRole === 'TeamDirector' && includeDirectorLocal && directorPerformance && directorUser) {
-            const directorEntry = {
-                id: `director-${directorUser.id}`,
-                user: { id: directorUser.id, name: directorUser.name },
-                api: directorPerformance.api ?? 0,
-                rgpds: directorPerformance.rgpds ?? 0,
-            };
-            const alreadyIn = base.some(tp => tp.user?.id === directorUser.id);
-            base = alreadyIn ? base : [directorEntry, ...base];
-        }
-
-        // Case 2: JuniorDistrictDirector viewing a TeamDirector details — include that director
-        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'TeamDirector' && performance) {
+        // Case 1: JuniorDistrictDirector viewing a TeamDirector details — include that director
+        // BUT NOT when showing directors dropdown (topPerformers already contains team totals)
+        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'TeamDirector' && performance && !showDirectorsDropdown) {
             const directorEntry = {
                 id: `director-${teamMember.id}`,
                 user: { id: teamMember.id, name: teamMember.name },
@@ -68,8 +55,10 @@ export default function TeamMemberIndividualView({
             base = alreadyIn ? base : [directorEntry, ...base];
         }
 
-        // Case 3: JuniorDistrictDirector viewing a Consultant — include that consultant's director
-        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'Consultant') {
+        // Case 2: JuniorDistrictDirector viewing a Consultant — include that consultant's director
+        // BUT NOT when showing consultants top 3 (showConsultantsTop3 is true)
+        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'Consultant' && !showConsultantsTop3) {
+            console.log('Case 2');
             const directorId = teamMember.supervisor_id;
             const director = teamMembers.find(m => m.id === directorId && m.role_name === 'TeamDirector');
             const directorPerf = director?.current_performance;
@@ -89,7 +78,7 @@ export default function TeamMemberIndividualView({
             .slice()
             .sort((a, b) => (parseFloat(b.api || 0) - parseFloat(a.api || 0)))
             .slice(0, 3);
-    }, [topPerformers, userRole, includeDirectorLocal, directorPerformance, directorUser, teamMember, performance]);
+    }, [topPerformers, userRole, teamMember, performance, showDirectorsDropdown]);
 
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -113,27 +102,45 @@ export default function TeamMemberIndividualView({
                         {/* Member Dropdown */}
                         <div className="flex items-center space-x-4">
                             {(() => {
-                                // Only show the selected director and their consultants
-                                const currentIsDirector = teamMember?.role_name === 'TeamDirector';
-                                const directorId = currentIsDirector ? teamMember.id : teamMember?.supervisor_id;
-                                const directorOption = teamMembers.find(m => m.id === directorId);
-                                const consultantOptions = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
-                                const options = [];
-                                if (directorOption) options.push(directorOption);
-                                options.push(...consultantOptions);
-                                return (
-                                    <select
-                                        value={teamMember.id}
-                                        onChange={(e) => handleMemberChangeLocal(e.target.value)}
-                                        className="border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
-                                    >
-                                        {options.map((member) => (
-                                            <option key={member.id} value={member.id}>
-                                                {(member.role_name === 'TeamDirector' ? '👤 Diretor: ' : '👥 Consultor: ') + member.name}
-                                            </option>
-                                        ))}
-                                    </select>
-                                );
+                                if (showDirectorsDropdown && allDirectors.length > 0) {
+                                    // Show all directors dropdown
+                                    return (
+                                        <select
+                                            value={teamMember.id}
+                                            onChange={(e) => onDirectorSelect ? onDirectorSelect(e.target.value) : handleMemberChangeLocal(e.target.value)}
+                                            className="border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                        >
+                                            {allDirectors.map((director) => (
+                                                <option key={director.id} value={director.id}>
+                                                    👤 Diretor: {director.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    );
+                                } else {
+                                    // Original behavior - show selected director and their consultants
+                                    const currentIsDirector = teamMember?.role_name === 'TeamDirector';
+                                    const directorId = currentIsDirector ? teamMember.id : teamMember?.supervisor_id;
+                                    const directorOption = teamMembers.find(m => m.id === directorId);
+                                    const consultantOptions = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
+                                    const options = [];
+                                    // Only add director to dropdown if we're on the directors page (showDirectorsDropdown is true)
+                                    if (directorOption && showDirectorsDropdown) options.push(directorOption);
+                                    options.push(...consultantOptions);
+                                    return (
+                                        <select
+                                            value={teamMember.id}
+                                            onChange={(e) => handleMemberChangeLocal(e.target.value)}
+                                            className="border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                        >
+                                            {options.map((member) => (
+                                                <option key={member.id} value={member.id}>
+                                                    {(member.role_name === 'TeamDirector' ? '👤 Diretor: ' : '👥 Consultor: ') + member.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    );
+                                }
                             })()}
                         </div>
                     </div>
@@ -151,33 +158,17 @@ export default function TeamMemberIndividualView({
                 </div>
 
                 {/* Right Side - Team Stats */}
-                <div className="space-y-6 lg:col-span-5">
+                <div className="space-y-10 lg:col-span-5 px-6">
                     
                     {/* Top Performers */}
-                    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                        <div className="flex items-center justify-between mb-4">
-                            {userRole === 'TeamDirector' && (
-                                <label className="inline-flex items-center space-x-2 text-sm text-gray-700">
-                                    <input
-                                        type="checkbox"
-                                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                                        checked={includeDirectorLocal}
-                                        onChange={(e) => setIncludeDirectorLocal(e.target.checked)}
-                                    />
-                                    <span>Incluir o meu desempenho no TOP 3</span>
-                                </label>
-                            )}
-                        </div>
-                        <TopPerformersList topPerformers={effectiveTopPerformers} />
-                    </div>
-
-                    {/* Team Objectives */}
-                    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                        <TeamObjectivesGauge 
-                            teamObjectives={teamObjectives}
-                            monthlyComparison={monthlyComparison}
-                        />
-                    </div>
+                    <TopPerformersList 
+                        topPerformers={effectiveTopPerformers} 
+                        title={showDirectorsDropdown ? "TOP 3 DIRETORES DE EQUIPA" : showConsultantsTop3 ? "TOP 3 CONSULTORES" : "TOP 3"}
+                        subtitle="COM O RESPETIVO API"
+                    />
+                    
+                    {/* Total Objectives Circular */}
+                    <TotalObjectivesCircular teamObjectives={teamObjectives} />
                 </div>
             </div>
         </div>

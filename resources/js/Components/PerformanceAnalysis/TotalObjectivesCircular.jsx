@@ -1,0 +1,126 @@
+import React from 'react';
+
+export default function TotalObjectivesCircular({ teamObjectives = {} }) {
+    const { api = 0, rgpds = 0, member_count = 0 } = teamObjectives;
+
+    // Calculate progress percentages (assuming max values for visualization)
+    // These can be adjusted based on your business requirements
+    const maxApi = 10; // Maximum API for 100% progress
+    const maxRgpds = 10; // Maximum RGPDs for 100% progress  
+    const maxRecruitment = 10; // Maximum team members for 100% progress
+
+    const apiProgress = Math.min((api / maxApi) * 100, 100);
+    const rgpdsProgress = Math.min((rgpds / maxRgpds) * 100, 100);
+    const recruitmentProgress = Math.min((member_count / maxRecruitment) * 100, 100);
+
+    const CircularProgress = ({ progress, value, label, color = "blue" }) => {
+        const circleRadius = 67; // This is the 'r' attribute for the circles
+        const strokeWidthBg = 8;
+        const strokeWidthProgress = 10; // strokeWidth + 2 from before
+
+        const svgSize = (circleRadius * 2) + strokeWidthProgress; // 134 + 10 = 144
+        const center = svgSize / 2; // 72
+
+        const circumference = circleRadius * 2 * Math.PI;
+        const strokeDasharray = `${circumference} ${circumference}`;
+        const strokeDashoffset = circumference - (progress / 100) * circumference;
+
+        return (
+            <div className="flex flex-col items-center">
+                {/* Label */}
+                <span className="text-sm font-medium text-[#00A4DF] mt-3 uppercase tracking-wide">
+                    {label}
+                </span>
+                <div className="relative">
+                    <svg
+                        height={svgSize}
+                        width={svgSize}
+                        className="transform -rotate-90"
+                    >
+                        {/* Background circle - light blue */}
+                        <circle
+                            stroke="#B8E6F5"
+                            fill="transparent"
+                            strokeWidth={strokeWidthBg}
+                            r={circleRadius}
+                            cx={center}
+                            cy={center}
+                        />
+                        {/* Progress circle - darker blue */}
+                        <circle
+                            stroke="#00A4DF"
+                            fill="transparent"
+                            strokeWidth={strokeWidthProgress}
+                            strokeDasharray={strokeDasharray}
+                            style={{ strokeDashoffset }}
+                            strokeLinecap="round"
+                            r={circleRadius}
+                            cx={center}
+                            cy={center}
+                        />
+                    </svg>
+                    {/* Value in center */}
+                    <div className="absolute inset-0 flex items-center justify-center">
+                        <span className="text-4xl font-bold text-[#FE690A]">
+                            {value}
+                        </span>
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div>
+            <div className="mb-2">
+                <h2 className="text-xl font-bold text-gray-900 uppercase">
+                    OBJETIVOS TOTAIS
+                </h2>
+            </div>
+            
+            {/* Desktop layout: horizontal */}
+            <div className="hidden xl:grid grid-cols-3 gap-6 justify-items-center">
+                <CircularProgress
+                    progress={rgpdsProgress}
+                    value={rgpds}
+                    label="RGPD's"
+                    color="blue"
+                />
+                <CircularProgress
+                    progress={recruitmentProgress}
+                    value={member_count}
+                    label="RECRUTAMENTO"
+                    color="blue"
+                />
+                <CircularProgress
+                    progress={apiProgress}
+                    value={api}
+                    label="PRODUÇÃO"
+                    color="blue"
+                />
+            </div>
+
+            {/* Mobile layout: vertical */}
+            <div className="xl:hidden flex flex-col items-center space-y-8">
+                <CircularProgress
+                    progress={rgpdsProgress}
+                    value={rgpds}
+                    label="RGPD's"
+                    color="blue"
+                />
+                <CircularProgress
+                    progress={recruitmentProgress}
+                    value={member_count}
+                    label="RECRUTAMENTO"
+                    color="blue"
+                />
+                <CircularProgress
+                    progress={apiProgress}
+                    value={api}
+                    label="PRODUÇÃO"
+                    color="blue"
+                />
+            </div>
+        </div>
+    );
+}

@@ -15,7 +15,11 @@ export default function TeamList({
     userRole,
     includeDirector = false,
     directorPerformance = null,
-    directorUser = null
+    directorUser = null,
+    showDirectorsDropdown = false,
+    allDirectors = [],
+    onDirectorSelect = null,
+    showConsultantsTop3 = false
 }) {
     const [viewMode, setViewMode] = useState(selectedMember ? 'individual' : 'list');
     const [selectedDirectorId, setSelectedDirectorId] = useState(null);
@@ -90,6 +94,10 @@ export default function TeamList({
                 directorPerformance={directorPerformance}
                 directorUser={directorUser}
                 userRole={userRole}
+                showDirectorsDropdown={showDirectorsDropdown}
+                allDirectors={allDirectors}
+                onDirectorSelect={onDirectorSelect}
+                showConsultantsTop3={showConsultantsTop3}
             />
         );
     }
@@ -114,58 +122,62 @@ export default function TeamList({
             <div className="mb-2">
                 {userRole === 'JuniorDistrictDirector' ? (
                     selectedMember ? null : (
-                        <>
-                            <h2 className="text-2xl font-bold text-gray-900">Seleciona o consultor que queres avaliar</h2>
-                            <p className="text-gray-600">Clica nas setas para rolar entre equipas</p>
-                            <div className="mt-3">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                            <div className="col-span-1 lg:col-span-6">
+                                <h2 className="text-2xl font-bold text-gray-900">Seleciona o consultor que queres avaliar</h2>
+                                <p className="text-gray-600">Clica nas setas para rolar entre equipas</p>
+                            </div>
+                            <div className="col-span-1 lg:col-span-6">
                                 <input
                                     type="text"
                                     value={searchQuery}
                                     onChange={(e) => setSearchQuery(e.target.value)}
-                                    placeholder="Procurar por nome..."
-                                    className="w-full max-w-md px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                    placeholder="Procurar consultor por nome..."
+                                    className="w-full px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                                 />
                             </div>
-                        </>
+                        </div>
                     )
                 ) : (
-                    <>
-                        <h2 className="text-2xl font-bold text-gray-900">Seleciona a pessoa que queres avaliar</h2>
-                        <p className="text-gray-600">Clique numa pessoa para ver a sua análise de performance</p>
-                        <div className="mt-3">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                        <div className="col-span-1 lg:col-span-6">
+                            <h2 className="text-2xl font-bold text-gray-900">Seleciona a pessoa que queres avaliar</h2>
+                            <p className="text-gray-600">Clique numa pessoa para ver a sua análise de performance</p>
+                        </div>
+                        <div className="col-span-1 lg:col-span-6">
                             <input
                                 type="text"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Procurar por nome..."
-                                className="w-full max-w-md px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                                placeholder="Procurar consultor por nome..."
+                                className="w-full px-4 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                             />
                         </div>
-                    </>
+                    </div>
                 )}
             </div>
 
             {/* Team Members Grid */}
             {userRole === 'JuniorDistrictDirector' ? (
-                <div className="grid grid-cols-1 xl:grid-cols-5 gap-6 items-start">
+                <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
                     {/* Left: current director card with arrows */}
-                    <div className="xl:col-span-1">
+                    <div className="lg:col-span-1">
                         <div className="flex items-center justify-between mb-3">
                             <button onClick={goPrevDirector} className="p-2 text-blue-500 hover:text-blue-700">◀</button>
                             <button onClick={goNextDirector} className="p-2 text-blue-500 hover:text-blue-700">▶</button>
                         </div>
                         {currentDirector && (
-                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={true} variant="tile" />
+                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={showDirectorsDropdown} variant="tile" />
                         )}
                     </div>
                     {/* Right: consultants grid */}
-                    <div className="xl:col-span-4">
+                    <div className="lg:col-span-4">
                         {filteredConsultantsOfSelectedDirector.length === 0 ? (
                             <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
                                 Nenhum resultado para a pesquisa.
                             </div>
                         ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                                 {filteredConsultantsOfSelectedDirector.map(c => (
                                     <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} variant="tile" />
                                 ))}
@@ -179,7 +191,7 @@ export default function TeamList({
                         Nenhum resultado para a pesquisa.
                     </div>
                 ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                         {filteredTeamMembers.map((member) => (
                             <TeamMemberCard key={member.id} member={member} onMemberSelect={handleMemberSelect} />
                         ))}

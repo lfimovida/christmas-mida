@@ -1,9 +1,25 @@
 
+import { FaUser } from 'react-icons/fa';
+
 export default function TeamMemberCard({ member, onMemberSelect, clickable, variant = 'tile', highlightDirector = true, apiOverride }) {
-    const getInitials = (name) => {
-        const parts = name.trim().split(/\s+/);
-        if (parts.length === 1) return parts[0][0]?.toUpperCase() || '';
-        return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+    const renderAvatar = () => {
+        // Check if backend provides avatar image
+        if (member.avatar_img) {
+            return (
+                <img 
+                    src={member.avatar_img} 
+                    alt={member.name}
+                    className="w-40 h-40 rounded-full object-cover"
+                />
+            );
+        }
+        
+        // Fallback to icon avatar
+        return (
+            <div className="w-40 h-40 rounded-full bg-[#05a3df] flex items-center justify-center">
+                <FaUser className="w-20 h-20" style={{ color: '#C1F2FF' }} />
+            </div>
+        );
     };
 
     const getStatusDisplay = (hasSubmitted) => {
@@ -40,27 +56,27 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, vari
         : `${apiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API`;
 
     const isDirector = member.role_name === 'TeamDirector' && highlightDirector;
+    const defaultClickable = member.has_submitted;
+    const isClickable = clickable !== undefined ? clickable : defaultClickable;
+    
     const tileBg = isDirector
         ? 'bg-gradient-to-br bg-lf-orange border border-lf-orange hover:border-lf-orange-light text-white'
-        : member.has_submitted
-            ? 'bg-gradient-to-br from-emerald-100 to-green-100 border border-emerald-200 hover:border-emerald-300'
-            : 'bg-gradient-to-br from-cyan-100 to-blue-100 border border-cyan-200 hover:border-cyan-300';
-    const avatarBg = isDirector ? 'bg-white/20' : (member.has_submitted ? 'bg-emerald-500/90' : 'bg-blue-500/90');
-
-    const defaultClickable = isDirector ? true : member.has_submitted;
-    const isClickable = clickable !== undefined ? clickable : defaultClickable;
+        : isClickable 
+            ? 'bg-[#C1F2FF] border border-[#C1F2FF] hover:bg-[#2EC8FF] hover:border-[#2EC8FF] transition-colors duration-200'
+            : 'bg-[#C1F2FF] border border-[#C1F2FF] transition-colors duration-200';
+    const avatarBg = isDirector ? 'bg-white/20' : 'bg-blue-500/90';
 
     const cardContent = (
         variant === 'tile' ? (
-            <div className={`p-6 rounded-3xl ${tileBg} transition-colors ${isClickable ? 'cursor-pointer' : 'cursor-default opacity-60'} text-center ${isDirector ? 'min-h-[360px]' : ''}`}> 
-                <div className={`mx-auto mb-5 w-32 h-32 rounded-full ${avatarBg} ${isDirector ? 'text-white' : 'text-white'} flex items-center justify-center text-4xl font-extrabold`}>
-                    {getInitials(member.name)}
+            <div className={`p-6 rounded-3xl h-full ${tileBg} transition-colors ${isClickable ? 'cursor-pointer' : 'cursor-default'} ${!isClickable && !isDirector ? 'opacity-60' : ''} text-center ${isDirector ? 'min-h-[360px]' : ''}`}> 
+                <div className="mx-auto mb-5 flex justify-center">
+                    {renderAvatar()}
                 </div>
                 <div className="space-y-1">
-                    <div className={`text-base md:text-lg font-extrabold ${isDirector ? 'text-white' : 'text-gray-900'}`}>
+                    <div className={`text-base md:text-lg font-extrabold ${isDirector ? 'text-white' : 'text-[#000000]'}`}>
                         {member.name}
                     </div>
-                    <div className={`text-sm md:text-base ${isDirector ? 'text-white/90' : (member.has_submitted ? 'text-emerald-700' : 'text-sky-700')} font-semibold`}>
+                    <div className={`text-sm md:text-base ${isDirector ? 'text-white/90' : 'text-[#00A4DF]'} font-semibold`}>
                         {apiDisplay}
                     </div>
                 </div>
@@ -69,9 +85,17 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, vari
             <div className={`block p-4 rounded-lg border-2 hover:border-blue-400 transition-colors cursor-pointer ${statusDisplay.bgColor} ${statusDisplay.borderColor}`}>
                 <div className="flex items-center space-x-4">
                     <div className="flex-shrink-0">
-                        <div className="w-12 h-12 bg-blue-500 rounded-full flex items-center justify-center text-white font-bold text-lg">
-                            {getInitials(member.name)}
-                        </div>
+                        {member.avatar_img ? (
+                            <img 
+                                src={member.avatar_img} 
+                                alt={member.name}
+                                className="w-12 h-12 rounded-full object-cover"
+                            />
+                        ) : (
+                            <div className="w-12 h-12 bg-blue-500 rounded-full flex items-center justify-center">
+                                <FaUser className="w-6 h-6" style={{ color: '#C1F2FF' }} />
+                            </div>
+                        )}
                     </div>
                     <div className="flex-grow min-w-0">
                         <h3 className="text-lg font-semibold text-gray-900 truncate">{member.name}</h3>

@@ -21,7 +21,8 @@ export default function AnalisePerformanceJDD({
     monthlyComparison = { api_variance: 0, rgpds_variance: 0 },
     selectedMember = null,
     selectedMemberPerformance = null,
-    userRole
+    userRole,
+    globalTopPerformers = null
 }) {
 
     const handleMemberSelect = (memberId) => {
@@ -71,13 +72,14 @@ export default function AnalisePerformanceJDD({
                             member_count: directorConsultants.length,
                             submitted_count: submittedConsultants.length,
                         };
+                        console.log(scopedObjectives);
 
-                        // Build Top 3: include director (if has performance) + consultants, ordered by API
-                        const directorEntry = directorPerf ? [{ id: `director-${directorId}`, api: parseFloat(directorPerf.api) || 0, user: { id: directorId, name: director?.name || '' } }] : [];
-                        const consultantEntries = submittedConsultants.map(c => ({ id: c.id, api: parseFloat(c.current_performance?.api) || 0, user: { id: c.id, name: c.name } }));
-                        const scopedTop = [...directorEntry, ...consultantEntries]
-                            .sort((a, b) => b.api - a.api)
-                            .slice(0, 3);
+                        // Build Top 3: TOP 3 CONSULTORES - use global top performers (all consultants from platform)
+                        const scopedTop = globalTopPerformers ? globalTopPerformers.map(performer => ({
+                            id: performer.id,
+                            api: parseFloat(performer.api) || 0,
+                            user: { id: performer.user.id, name: performer.user.name }
+                        })) : [];
 
                         const scopedMonthly = { api_variance: 0, rgpds_variance: 0 };
 
@@ -92,6 +94,7 @@ export default function AnalisePerformanceJDD({
                                 currentYear={currentYear}
                                 currentMonth={currentMonth}
                                 userRole={userRole}
+                                showConsultantsTop3={true}
                             />
                         );
                     })()
@@ -123,15 +126,22 @@ export default function AnalisePerformanceJDD({
                             member_count: directorConsultants.length,
                             submitted_count: submitted.length,
                         };
-                        const scopedTop = submitted
-                            .map(c => ({ id: c.id, api: parseFloat(c.current_performance?.api) || 0, user: { name: c.name } }))
-                            .sort((a, b) => b.api - a.api)
-                            .slice(0, 3);
+                        
+                        // TOP 3 DIRETORES DE EQUIPA - use global top performers (all team directors from platform)
+                        const directorsWithPerformance = globalTopPerformers ? globalTopPerformers.map(performer => ({
+                            id: performer.id,
+                            api: parseFloat(performer.api) || 0,
+                            user: { id: performer.user.id, name: performer.user.name }
+                        })) : [];
+                        
+                        // Keep allDirectors for dropdown functionality
+                        const allDirectors = teamMembers.filter(m => m.role_name === 'TeamDirector');
+                        
                         const scopedMonthly = { api_variance: 0, rgpds_variance: 0 };
                         return (
                             <TeamList
                                 teamMembers={teamMembers}
-                                topPerformers={scopedTop}
+                                topPerformers={directorsWithPerformance}
                                 teamObjectives={scopedObjectives}
                                 monthlyComparison={scopedMonthly}
                                 selectedMember={selectedMember}
@@ -139,15 +149,20 @@ export default function AnalisePerformanceJDD({
                                 currentYear={currentYear}
                                 currentMonth={currentMonth}
                                 userRole={userRole}
+                                showDirectorsDropdown={true}
+                                allDirectors={allDirectors}
+                                onDirectorSelect={handleMemberSelect}
                             />
                         );
                     })()
                 ) : (
                     <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none">
-                        <div className="mb-6">
-                            <h2 className="text-2xl font-bold text-gray-900">Seleciona o diretor de equipa que queres avaliar</h2>
-                            <p className="text-gray-600">O API indicado é o total da equipa</p>
-                            <div className="mt-3 max-w-lg">
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center mb-6">
+                            <div className="col-span-1 lg:col-span-6">
+                                <h2 className="text-2xl font-bold text-gray-900">Seleciona o diretor de equipa que queres avaliar</h2>
+                                <p className="text-gray-600">O API indicado é o total da equipa</p>
+                            </div>
+                            <div className="col-span-1 lg:col-span-6">
                                 <input
                                     type="text"
                                     value={directorSearch}
@@ -166,7 +181,16 @@ export default function AnalisePerformanceJDD({
                                 {filteredTeamDirectors.map(td => {
                                 const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
                                 const submitted = consultants.filter(c => c.has_submitted);
-                                const totalApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                
+                                // Director's own API
+                                const directorApi = parseFloat(td.current_performance?.api) || 0;
+                                
+                                // Consultants' API
+                                const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                
+                                // Team total (director + consultants)
+                                const teamTotalApi = directorApi + consultantsApi;
+                                
                                 return (
                                     <TeamMemberCard
                                         key={td.id}
@@ -175,7 +199,7 @@ export default function AnalisePerformanceJDD({
                                         clickable={true}
                                         variant="tile"
                                         highlightDirector={false}
-                                        apiOverride={totalApi}
+                                        apiOverride={teamTotalApi}
                                     />
                                 );
                                 })}

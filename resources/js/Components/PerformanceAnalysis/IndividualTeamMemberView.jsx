@@ -1,7 +1,6 @@
 import { Link } from "@inertiajs/react";
 import PerformanceAnalysis from "./Display";
 import TopPerformersList from "./TopPerformersList";
-import TeamObjectivesGauge from "./TeamObjectivesGauge";
 import PerformanceDatePicker from "./DatePicker";
 import LoadingSpinner from "./LoadingSpinner";
 
@@ -126,14 +125,6 @@ export default function IndividualTeamMemberView({
                         {/* Top Performers */}
                         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
                             <TopPerformersList topPerformers={topPerformers} />
-                        </div>
-
-                        {/* Team Objectives */}
-                        <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                            <TeamObjectivesGauge 
-                                teamObjectives={teamObjectives}
-                                monthlyComparison={monthlyComparison}
-                            />
                         </div>
                     </div>
                 </div>

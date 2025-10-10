@@ -16,10 +16,19 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
         personal: team,
     });
 
+    // Check if analysis can be edited (not editable after first submission)
+    const canEditAnalysis = () => {
+        if (!currentAnalysis) return true; // New analysis can always be created
+        if (readonly || isHistorical) return false; // Historical or readonly views cannot be edited
+        
+        // Once submitted, analysis cannot be edited anymore
+        return false;
+    };
+
     console.log(team);
     const submit = (e) => {
         e.preventDefault();
-        if (!readonly) {
+        if (canEditAnalysis()) {
             post(route("performance.personal-analysis-post"), {
                 onSuccess: () => {
                     const message = currentAnalysis ? 'Análise atualizada com sucesso!' : 'Análise submetida com sucesso!';
@@ -77,6 +86,22 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                 </div>
             )}
 
+            {/* Back Button for Historical View */}
+            {isHistorical && (
+                <div className="mb-6 flex justify-start">
+                    <button
+                        type="button"
+                        onClick={() => window.location.href = route('performance.analysis-personal')}
+                        className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-md hover:bg-gray-50 transition-colors flex items-center gap-2"
+                    >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
+                        </svg>
+                        Voltar à análise atual
+                    </button>
+                </div>
+            )}
+            
             {/* Date Picker for Historical Viewing */}
             {(isHistorical || readonly) && (
                 <PerformanceDatePicker
@@ -85,6 +110,7 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                     onDateChange={handleDateChange}
                 />
             )}
+
 
             {/* View Historical Button for Current Month */}
             {!isHistorical && !readonly && (
@@ -110,6 +136,11 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                                     <p className="text-green-800 text-sm font-medium">
                                         Análise de {currentMonth}/{currentYear} já submetida
                                     </p>
+                                    {!canEditAnalysis() && (
+                                        <span className="text-red-600 text-xs ml-2">
+                                            (Análise finalizada - não pode ser editada)
+                                        </span>
+                                    )}
                                 </>
                             ) : (
                                 <>
@@ -120,11 +151,6 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                                 </>
                             )}
                         </div>
-                        {currentAnalysis && (
-                            <p className="text-blue-600 text-xs">
-                                Última atualização: {new Date(currentAnalysis.updated_at).toLocaleDateString('pt-PT')}
-                            </p>
-                        )}
                     </div>
                 </div>
             )}
@@ -214,7 +240,7 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                         disabled={readonly}
                     />
                     <br />
-                    {!readonly && (
+                    {canEditAnalysis() && (
                         <PrimaryButton
                             disabled={processing}
                             className="mt-5 ml-2 float-end"

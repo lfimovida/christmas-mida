@@ -106,6 +106,66 @@ class PerformanceAnalysisController extends Controller
         $teamObjectives = PerformanceAnalysis::getTeamObjectives($teamMemberIds, now()->year, now()->month);
         $monthlyComparison = PerformanceAnalysis::getPreviousMonthComparison($teamMemberIds, now()->year, now()->month);
 
+        // For JuniorDistrictDirector and TeamDirector, get global top performers based on page
+        $globalTopPerformers = null;
+        if (in_array($user_role, ['JuniorDistrictDirector', 'TeamDirector'])) {
+            $path = request()->path();
+            if (str_contains($path, 'consultores')) {
+                // Get all consultants from the platform
+                $allConsultants = User::whereHas('roles', function($query) {
+                    $query->where('name', 'Consultant');
+                })->get();
+                
+                $allConsultantIds = $allConsultants->pluck('id')->toArray();
+                $globalTopPerformers = PerformanceAnalysis::getTopPerformers($allConsultantIds, now()->year, now()->month, 3);
+            } elseif (str_contains($path, 'diretores') && $user_role === 'JuniorDistrictDirector') {
+                // Get all team directors from the platform with their team totals
+                $allTeamDirectors = User::whereHas('roles', function($query) {
+                    $query->where('name', 'TeamDirector');
+                })->with('subordinates')->get();
+                
+                $globalTopPerformers = collect();
+                foreach ($allTeamDirectors as $director) {
+                    // Get director's own performance
+                    $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
+                        ->forMonth(now()->year, now()->month)
+                        ->first();
+                    
+                    $directorApi = $directorPerformance ? (float)$directorPerformance->api : 0;
+                    
+                    // Get all consultants under this director
+                    $consultants = $director->subordinates()->whereHas('roles', function($query) {
+                        $query->where('name', 'Consultant');
+                    })->get();
+                    
+                    $consultantIds = $consultants->pluck('id')->toArray();
+                    $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                        ->forMonth(now()->year, now()->month)
+                        ->get();
+                    
+                    $consultantsApi = $consultantPerformances->sum('api');
+                    
+                    // Total API (director + consultants)
+                    $totalApi = $directorApi + $consultantsApi;
+                    
+                    $globalTopPerformers->push([
+                        'id' => $director->id,
+                        'api' => $totalApi,
+                        'user' => [
+                            'id' => $director->id,
+                            'name' => $director->name
+                        ]
+                    ]);
+                }
+                
+                // Sort by total API and take top 3
+                $globalTopPerformers = $globalTopPerformers
+                    ->sortByDesc('api')
+                    ->take(3)
+                    ->values();
+            }
+        }
+
         // Combine team members with their performance data
         $teamMembersWithPerformance = $teamMembers->map(function ($member) use ($teamPerformance) {
             $memberPerformance = $teamPerformance->where('user_id', $member->id)->first();
@@ -154,6 +214,8 @@ class PerformanceAnalysisController extends Controller
             'selectedMemberPerformance' => $selectedMemberPerformance,
             // UI flags
             'includeDirector' => $includeDirector,
+            // Global top performers for consultants page
+            'globalTopPerformers' => $globalTopPerformers,
         ];
 
         // For JDD custom tabs, set reference accordingly based on path

@@ -37,14 +37,6 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
 
     return (
         <div className="mb-6 p-4 bg-gray-50 rounded-lg">
-            <div className="flex items-center gap-4 mb-2">
-                <label className="text-sm font-medium text-gray-700">Ver análise de:</label>
-                {isCurrentMonth && (
-                    <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded-full">
-                        Mês atual
-                    </span>
-                )}
-            </div>
             
             <div className="flex gap-4">
                 <div>
