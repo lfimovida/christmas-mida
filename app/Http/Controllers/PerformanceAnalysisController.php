@@ -85,6 +85,33 @@ class PerformanceAnalysisController extends Controller
         /** @var User $user */
         $user = Auth::user();
 
+        // Get year and month from request, default to current month/year
+        $year = $request->get('year', now()->year);
+        $month = $request->get('month', now()->month);
+        
+        // If month and year are not provided in the URL, redirect to include them
+        if (!$request->has('month') || !$request->has('year')) {
+            $currentYear = now()->year;
+            $currentMonth = now()->month;
+            
+            // Preserve existing query parameters (like member)
+            $queryParams = $request->query();
+            $queryParams['month'] = $currentMonth;
+            $queryParams['year'] = $currentYear;
+            
+            return redirect()->route($request->route()->getName(), $queryParams);
+        }
+        
+        // Validate year and month
+        if ($month < 1 || $month > 12) {
+            abort(404, 'Mês inválido');
+        }
+
+        $currentYear = now()->year;
+        if ($year > $currentYear || ($year === $currentYear && $month > now()->month)) {
+            abort(404, 'Não é possível visualizar análises futuras');
+        }
+
         // Get current month's personal analysis if it exists
         $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
             ->forCurrentMonth()
@@ -101,10 +128,10 @@ class PerformanceAnalysisController extends Controller
             $teamMemberIds = array_values(array_unique($teamMemberIds));
         }
         
-        $teamPerformance = PerformanceAnalysis::getTeamPerformance($teamMemberIds, now()->year, now()->month);
-        $topPerformers = PerformanceAnalysis::getTopPerformers($teamMemberIds, now()->year, now()->month, 3);
-        $teamObjectives = PerformanceAnalysis::getTeamObjectives($teamMemberIds, now()->year, now()->month);
-        $monthlyComparison = PerformanceAnalysis::getPreviousMonthComparison($teamMemberIds, now()->year, now()->month);
+        $teamPerformance = PerformanceAnalysis::getTeamPerformance($teamMemberIds, $year, $month);
+        $topPerformers = PerformanceAnalysis::getTopPerformers($teamMemberIds, $year, $month, 3);
+        $teamObjectives = PerformanceAnalysis::getTeamObjectives($teamMemberIds, $year, $month);
+        $monthlyComparison = PerformanceAnalysis::getPreviousMonthComparison($teamMemberIds, $year, $month);
 
         // For JuniorDistrictDirector and TeamDirector, get global top performers based on page
         $globalTopPerformers = null;
@@ -117,7 +144,7 @@ class PerformanceAnalysisController extends Controller
                 })->get();
                 
                 $allConsultantIds = $allConsultants->pluck('id')->toArray();
-                $globalTopPerformers = PerformanceAnalysis::getTopPerformers($allConsultantIds, now()->year, now()->month, 3);
+                $globalTopPerformers = PerformanceAnalysis::getTopPerformers($allConsultantIds, $year, $month, 3);
             } elseif (str_contains($path, 'diretores') && $user_role === 'JuniorDistrictDirector') {
                 // Get all team directors from the platform with their team totals
                 $allTeamDirectors = User::whereHas('roles', function($query) {
@@ -128,7 +155,7 @@ class PerformanceAnalysisController extends Controller
                 foreach ($allTeamDirectors as $director) {
                     // Get director's own performance
                     $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
-                        ->forMonth(now()->year, now()->month)
+                        ->forMonth($year, $month)
                         ->first();
                     
                     $directorApi = $directorPerformance ? (float)$directorPerformance->api : 0;
@@ -140,7 +167,7 @@ class PerformanceAnalysisController extends Controller
                     
                     $consultantIds = $consultants->pluck('id')->toArray();
                     $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
-                        ->forMonth(now()->year, now()->month)
+                        ->forMonth($year, $month)
                         ->get();
                     
                     $consultantsApi = $consultantPerformances->sum('api');
@@ -190,19 +217,22 @@ class PerformanceAnalysisController extends Controller
         $selectedMemberId = $request->get('member');
         $selectedMember = null;
         $selectedMemberPerformance = null;
+        $isViewingAsSupervisor = false;
         
         if ($selectedMemberId) {
             $selectedMember = $teamMembersWithPerformance->firstWhere('id', $selectedMemberId);
             if ($selectedMember) {
                 $selectedMemberPerformance = $selectedMember['current_performance'];
+                // Check if current user is supervisor of selected member (direct or indirect)
+                $isViewingAsSupervisor = $user->canViewUserPerformance($selectedMemberId);
             }
         }
 
         $props = [
             'reference' => 'team',
             'currentAnalysis' => $currentAnalysis,
-            'currentMonth' => now()->month,
-            'currentYear' => now()->year,
+            'currentMonth' => $month,
+            'currentYear' => $year,
             'userRole' => $user_role,
             // Team data for EQUIPA tab
             'teamMembers' => $teamMembersWithPerformance,
@@ -212,6 +242,7 @@ class PerformanceAnalysisController extends Controller
             // Selected member data
             'selectedMember' => $selectedMember,
             'selectedMemberPerformance' => $selectedMemberPerformance,
+            'isViewingAsSupervisor' => $isViewingAsSupervisor,
             // UI flags
             'includeDirector' => $includeDirector,
             // Global top performers for consultants page

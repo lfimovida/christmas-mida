@@ -19,7 +19,8 @@ export default function TeamList({
     showDirectorsDropdown = false,
     allDirectors = [],
     onDirectorSelect = null,
-    showConsultantsTop3 = false
+    showConsultantsTop3 = false,
+    isViewingAsSupervisor = false
 }) {
     const [viewMode, setViewMode] = useState(selectedMember ? 'individual' : 'list');
     const [selectedDirectorId, setSelectedDirectorId] = useState(null);
@@ -64,7 +65,7 @@ export default function TeamList({
         const path = (typeof window !== 'undefined' && window.location && window.location.pathname) ? window.location.pathname : '';
         const isDirectors = path.includes('/analise-performance/diretores');
         const destination = isDirectors ? 'performance.analysis-directors' : 'performance.analysis-consultants';
-        router.get(route(destination, { member: memberId }), {}, { preserveScroll: false, preserveState: true });
+        router.get(route(destination, { member: memberId, year: currentYear, month: currentMonth }), {}, { preserveScroll: false, preserveState: true });
     };
 
     const handleBackToList = () => {
@@ -79,7 +80,7 @@ export default function TeamList({
     if (selectedMember) {
         return (
             <TeamMemberIndividualView
-                teamMember={selectedMember}
+                selectedMember={selectedMember}
                 performance={selectedMemberPerformance}
                 topPerformers={topPerformers}
                 teamObjectives={teamObjectives}
@@ -98,6 +99,7 @@ export default function TeamList({
                 allDirectors={allDirectors}
                 onDirectorSelect={onDirectorSelect}
                 showConsultantsTop3={showConsultantsTop3}
+                isViewingAsSupervisor={isViewingAsSupervisor}
             />
         );
     }
@@ -163,11 +165,11 @@ export default function TeamList({
                     {/* Left: current director card with arrows */}
                     <div className="lg:col-span-1">
                         <div className="flex items-center justify-between mb-3">
-                            <button onClick={goPrevDirector} className="p-2 text-blue-500 hover:text-blue-700">◀</button>
-                            <button onClick={goNextDirector} className="p-2 text-blue-500 hover:text-blue-700">▶</button>
+                            <button onClick={goPrevDirector} className="p-2 text-lf-blue hover:lf-blue-hover">◀</button>
+                            <button onClick={goNextDirector} className="p-2 text-lf-blue hover:lf-blue-hover">▶</button>
                         </div>
                         {currentDirector && (
-                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={showDirectorsDropdown} variant="tile" />
+                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={showDirectorsDropdown} />
                         )}
                     </div>
                     {/* Right: consultants grid */}
@@ -179,7 +181,7 @@ export default function TeamList({
                         ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                                 {filteredConsultantsOfSelectedDirector.map(c => (
-                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} variant="tile" />
+                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
                                 ))}
                             </div>
                         )}

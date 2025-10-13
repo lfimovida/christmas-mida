@@ -28,7 +28,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {} }) {
         return (
             <div className="flex flex-col items-center">
                 {/* Label */}
-                <span className="text-sm font-medium text-[#00A4DF] mt-3 uppercase tracking-wide">
+                <span className="text-sm font-medium text-lf-blue mt-3 uppercase tracking-wide">
                     {label}
                 </span>
                 <div className="relative">

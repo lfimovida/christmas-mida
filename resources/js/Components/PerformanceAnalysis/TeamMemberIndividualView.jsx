@@ -1,11 +1,12 @@
 import PerformanceAnalysis from "./Display";
 import TopPerformersList from "./TopPerformersList";
 import TotalObjectivesCircular from "./TotalObjectivesCircular";
+import PerformanceDatePicker from "./DatePicker";
 import { useMemo } from "react";
 import { router } from "@inertiajs/react";
 
 export default function TeamMemberIndividualView({ 
-    teamMember, 
+    selectedMember, 
     performance, 
     topPerformers, 
     teamObjectives, 
@@ -20,21 +21,33 @@ export default function TeamMemberIndividualView({
     showDirectorsDropdown = false,
     allDirectors = [],
     onDirectorSelect = null,
-    showConsultantsTop3 = false
+    showConsultantsTop3 = false,
+    isViewingAsSupervisor = false
 }) {
-
-    const getInitials = (name) => {
-        return name.split(' ').map(word => word[0]).join('').toUpperCase().slice(0, 2);
-    };
 
     // Removed persistence of includeDirector and URL manipulation
 
     const handleMemberChangeLocal = (memberId) => {
         try {
             const path = window.location.pathname || '/';
-            router.visit(`${path}?member=${memberId}`, { method: 'get', preserveScroll: true, preserveState: true, replace: true });
+            router.visit(`${path}?member=${memberId}&year=${currentYear}&month=${currentMonth}`, { method: 'get', preserveScroll: true, preserveState: true, replace: true });
         } catch (_) {
             if (onMemberChange) onMemberChange(memberId);
+        }
+    };
+
+    const handleDateChange = (year, month) => {
+        try {
+            const path = window.location.pathname || '/';
+            router.visit(`${path}?member=${selectedMember.id}&year=${year}&month=${month}`, { 
+                method: 'get', 
+                preserveScroll: true, 
+                preserveState: true, 
+                replace: true 
+            });
+        } catch (_) {
+            // Fallback if router fails
+            window.location.href = `${window.location.pathname}?member=${selectedMember.id}&year=${year}&month=${month}`;
         }
     };
 
@@ -44,22 +57,22 @@ export default function TeamMemberIndividualView({
 
         // Case 1: JuniorDistrictDirector viewing a TeamDirector details — include that director
         // BUT NOT when showing directors dropdown (topPerformers already contains team totals)
-        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'TeamDirector' && performance && !showDirectorsDropdown) {
+        if (userRole === 'JuniorDistrictDirector' && selectedMember?.role_name === 'TeamDirector' && performance && !showDirectorsDropdown) {
             const directorEntry = {
-                id: `director-${teamMember.id}`,
-                user: { id: teamMember.id, name: teamMember.name },
+                id: `director-${selectedMember.id}`,
+                user: { id: selectedMember.id, name: selectedMember.name },
                 api: performance.api ?? 0,
                 rgpds: performance.rgpds ?? 0,
             };
-            const alreadyIn = base.some(tp => tp.user?.id === teamMember.id);
+            const alreadyIn = base.some(tp => tp.user?.id === selectedMember.id);
             base = alreadyIn ? base : [directorEntry, ...base];
         }
 
         // Case 2: JuniorDistrictDirector viewing a Consultant — include that consultant's director
         // BUT NOT when showing consultants top 3 (showConsultantsTop3 is true)
-        if (userRole === 'JuniorDistrictDirector' && teamMember?.role_name === 'Consultant' && !showConsultantsTop3) {
+        if (userRole === 'JuniorDistrictDirector' && selectedMember?.role_name === 'Consultant' && !showConsultantsTop3) {
             console.log('Case 2');
-            const directorId = teamMember.supervisor_id;
+            const directorId = selectedMember.supervisor_id;
             const director = teamMembers.find(m => m.id === directorId && m.role_name === 'TeamDirector');
             const directorPerf = director?.current_performance;
             if (director && directorPerf) {
@@ -78,7 +91,7 @@ export default function TeamMemberIndividualView({
             .slice()
             .sort((a, b) => (parseFloat(b.api || 0) - parseFloat(a.api || 0)))
             .slice(0, 3);
-    }, [topPerformers, userRole, teamMember, performance, showDirectorsDropdown]);
+    }, [topPerformers, userRole, selectedMember, performance, showDirectorsDropdown]);
 
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -87,61 +100,76 @@ export default function TeamMemberIndividualView({
                 {/* Left Side - Individual Performance */}
                 <div className="space-y-6 lg:col-span-7">
                     
-                    {/* Back Button & Navigation */}
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-start sm:justify-between mb-6 gap-y-2 sm:gap-y-0">
-                        <button 
-                            onClick={onBackToList}
-                            className="inline-flex items-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-                        >
-                            <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                            </svg>
-                            Voltar à lista
-                        </button>
+                    {/* Back Button, Date Picker and Member Dropdown */}
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 px-12">
+                        {/* Back Button */}
+                        <div className="lg:col-span-1">
+                            <button 
+                                onClick={onBackToList}
+                                className="w-full lg:w-auto inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                            >
+                                <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+                                </svg>
+                                Voltar à lista
+                            </button>
+                        </div>
 
-                        {/* Member Dropdown */}
-                        <div className="flex items-center space-x-4">
-                            {(() => {
-                                if (showDirectorsDropdown && allDirectors.length > 0) {
-                                    // Show all directors dropdown
-                                    return (
-                                        <select
-                                            value={teamMember.id}
-                                            onChange={(e) => onDirectorSelect ? onDirectorSelect(e.target.value) : handleMemberChangeLocal(e.target.value)}
-                                            className="border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
-                                        >
-                                            {allDirectors.map((director) => (
-                                                <option key={director.id} value={director.id}>
-                                                    👤 Diretor: {director.name}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    );
-                                } else {
-                                    // Original behavior - show selected director and their consultants
-                                    const currentIsDirector = teamMember?.role_name === 'TeamDirector';
-                                    const directorId = currentIsDirector ? teamMember.id : teamMember?.supervisor_id;
-                                    const directorOption = teamMembers.find(m => m.id === directorId);
-                                    const consultantOptions = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
-                                    const options = [];
-                                    // Only add director to dropdown if we're on the directors page (showDirectorsDropdown is true)
-                                    if (directorOption && showDirectorsDropdown) options.push(directorOption);
-                                    options.push(...consultantOptions);
-                                    return (
-                                        <select
-                                            value={teamMember.id}
-                                            onChange={(e) => handleMemberChangeLocal(e.target.value)}
-                                            className="border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
-                                        >
-                                            {options.map((member) => (
-                                                <option key={member.id} value={member.id}>
-                                                    {(member.role_name === 'TeamDirector' ? '👤 Diretor: ' : '👥 Consultor: ') + member.name}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    );
-                                }
-                            })()}
+                        {/* Member Dropdown and Date Picker */}
+                        <div className="lg:col-span-1 space-y-4">
+                            {/* Member Dropdown */}
+                            <div>
+                                {(() => {
+                                    if (showDirectorsDropdown && allDirectors.length > 0) {
+                                        // Show all directors dropdown
+                                        return (
+                                            <select
+                                                value={selectedMember.id}
+                                                onChange={(e) => onDirectorSelect ? onDirectorSelect(e.target.value) : handleMemberChangeLocal(e.target.value)}
+                                                className="w-full border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                            >
+                                                {allDirectors.map((director) => (
+                                                    <option key={director.id} value={director.id}>
+                                                        👤 Diretor: {director.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        );
+                                    } else {
+                                        // Original behavior - show selected director and their consultants
+                                        const currentIsDirector = selectedMember?.role_name === 'TeamDirector';
+                                        const directorId = currentIsDirector ? selectedMember.id : selectedMember?.supervisor_id;
+                                        const directorOption = teamMembers.find(m => m.id === directorId);
+                                        const consultantOptions = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
+                                        const options = [];
+                                        // Only add director to dropdown if we're on the directors page (showDirectorsDropdown is true)
+                                        if (directorOption && showDirectorsDropdown) options.push(directorOption);
+                                        options.push(...consultantOptions);
+                                        return (
+                                            <select
+                                                value={selectedMember.id}
+                                                onChange={(e) => handleMemberChangeLocal(e.target.value)}
+                                                className="w-full border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                            >
+                                                {options.map((member) => (
+                                                    <option key={member.id} value={member.id}>
+                                                        {(member.role_name === 'TeamDirector' ? '👤 Diretor: ' : '👥 Consultor: ') + member.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        );
+                                    }
+                                })()}
+                            </div>
+
+                            {/* Date Picker */}
+                            <div>
+                                <PerformanceDatePicker
+                                    currentYear={currentYear}
+                                    currentMonth={currentMonth}
+                                    onDateChange={handleDateChange}
+                                />
+                            </div>
                         </div>
                     </div>
 
@@ -153,7 +181,8 @@ export default function TeamMemberIndividualView({
                         currentYear={currentYear}
                         readonly={readonly}
                         isHistorical={false}
-                        teamMember={teamMember}
+                        isViewingAsSupervisor={isViewingAsSupervisor}
+                        isTeamMemberView={true}
                     />
                 </div>
 

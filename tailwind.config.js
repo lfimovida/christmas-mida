@@ -26,6 +26,7 @@ export default {
     			'lf-gray': '#F4F4F4',
     			'lf-light-gray': '#F2F2F2',
     			'lf-light-blue': '#B8E6F5',
+				'lf-blue-hover': '#2EC8FF',
     			'lf-green': '#00FF00',
     			'lf-red': '#FF0000',
     			'lf-yellow': '#FCEE21',

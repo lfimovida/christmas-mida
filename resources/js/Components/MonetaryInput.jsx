@@ -92,6 +92,7 @@ export default forwardRef(function MonetaryInput(
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 " : " ") +
                     " " +
                     className
                 }

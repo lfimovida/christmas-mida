@@ -22,14 +22,15 @@ export default function AnalisePerformanceJDD({
     selectedMember = null,
     selectedMemberPerformance = null,
     userRole,
-    globalTopPerformers = null
+    globalTopPerformers = null,
+    isViewingAsSupervisor = false
 }) {
 
     const handleMemberSelect = (memberId) => {
         // Smooth scroll to top, then Inertia navigate to avoid full reload
         try { window.scrollTo({ top: 0, left: 0, behavior: 'smooth' }); } catch (_) { try { window.scrollTo(0, 0); } catch (_) {} }
         router.get(
-            route('performance.analysis-directors', { member: memberId }),
+            route('performance.analysis-directors', { member: memberId, year: currentYear, month: currentMonth }),
             {},
             { preserveScroll: false, preserveState: true }
         );
@@ -95,6 +96,7 @@ export default function AnalisePerformanceJDD({
                                 currentMonth={currentMonth}
                                 userRole={userRole}
                                 showConsultantsTop3={true}
+                                isViewingAsSupervisor={isViewingAsSupervisor}
                             />
                         );
                     })()
@@ -109,6 +111,7 @@ export default function AnalisePerformanceJDD({
                         currentYear={currentYear}
                         currentMonth={currentMonth}
                         userRole={userRole}
+                        isViewingAsSupervisor={isViewingAsSupervisor}
                     />
                 )
             )}
@@ -152,6 +155,7 @@ export default function AnalisePerformanceJDD({
                                 showDirectorsDropdown={true}
                                 allDirectors={allDirectors}
                                 onDirectorSelect={handleMemberSelect}
+                                isViewingAsSupervisor={isViewingAsSupervisor}
                             />
                         );
                     })()
@@ -177,7 +181,7 @@ export default function AnalisePerformanceJDD({
                                 Nenhum diretor encontrado.
                             </div>
                         ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
                                 {filteredTeamDirectors.map(td => {
                                 const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
                                 const submitted = consultants.filter(c => c.has_submitted);
@@ -197,7 +201,6 @@ export default function AnalisePerformanceJDD({
                                         member={td}
                                         onMemberSelect={() => handleMemberSelect(td.id)}
                                         clickable={true}
-                                        variant="tile"
                                         highlightDirector={false}
                                         apiOverride={teamTotalApi}
                                     />

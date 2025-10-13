@@ -1,14 +1,6 @@
 import { FaUser } from 'react-icons/fa';
 
 export default function TopPerformersList({ topPerformers, title = "TOP 3", subtitle = "Melhores performances da equipa" }) {
-    const getInitials = (fullName) => {
-        if (!fullName) return '';
-        const parts = fullName.trim().split(/\s+/);
-        const first = parts[0]?.[0] || '';
-        const last = parts.length > 1 ? parts[parts.length - 1][0] : '';
-        return `${first}${last}`.toUpperCase();
-    };
-
     if (!topPerformers || topPerformers.length === 0) {
         return (
             <div className="text-center py-6">
@@ -49,20 +41,11 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
             <div className="hidden xl:grid grid-cols-3 gap-6 justify-items-center">
                 {top3.map((performer, index) => {
                     if (!performer) {
-                        // Empty position - show placeholder
-                        return (
-                        <div key={`empty-${index}`} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-gray-100 flex items-center justify-center">
-                                <FaUser className="text-gray-400 text-5xl" />
-                            </div>
-                            <div className="mt-3 text-base font-semibold text-gray-400 w-full truncate">-</div>
-                            <div className="mt-1 text-gray-400 font-medium text-sm md:text-base">- API</div>
-                        </div>
-                        );
+                        // Empty position - show nothing
+                        return null;
                     }
                     
                     const name = performer.user?.name || '';
-                    const initials = getInitials(name);
                     const api = parseFloat(performer.api || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">

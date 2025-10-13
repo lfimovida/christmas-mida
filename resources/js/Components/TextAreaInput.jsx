@@ -10,6 +10,7 @@ export default forwardRef(function TextAreaInput(
         title = null,
         optional = false,
         titleColor = "text-lf-blue",
+        disabled = false,
         ...props
     },
     ref
@@ -29,6 +30,7 @@ export default forwardRef(function TextAreaInput(
                 errorMessage={errorMessage}
                 optional={optional}
                 titleColor={titleColor}
+                disabled={disabled}
             />
 
             <textarea
@@ -39,10 +41,12 @@ export default forwardRef(function TextAreaInput(
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 " : " ") +
                     " " +
                     className
                 }
                 ref={input}
+                disabled={disabled}
             />
         </div>
     );

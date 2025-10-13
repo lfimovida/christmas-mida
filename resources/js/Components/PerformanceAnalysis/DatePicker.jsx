@@ -36,7 +36,7 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
     const isCurrentMonth = selectedYear === currentYear && selectedMonth === currentMonth;
 
     return (
-        <div className="mb-6 p-4 bg-gray-50 rounded-lg">
+        <div className="rounded-lg">
             
             <div className="flex gap-4">
                 <div>

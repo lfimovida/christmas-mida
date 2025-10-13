@@ -22,7 +22,8 @@ export default function AnalisePerfromanceConsultant({
     selectedMemberPerformance = null,
     userRole,
     includeDirector = false,
-    globalTopPerformers = null
+    globalTopPerformers = null,
+    isViewingAsSupervisor = false
 }) {
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
@@ -73,6 +74,7 @@ export default function AnalisePerfromanceConsultant({
                                 currentMonth={currentMonth}
                                 userRole={userRole}
                                 showConsultantsTop3={true}
+                                isViewingAsSupervisor={isViewingAsSupervisor}
                             />
                         );
                     })()
@@ -90,6 +92,7 @@ export default function AnalisePerfromanceConsultant({
                         includeDirector={includeDirector}
                         directorPerformance={currentAnalysis}
                         directorUser={auth?.user}
+                        isViewingAsSupervisor={isViewingAsSupervisor}
                     />
                 )
             ) : (
