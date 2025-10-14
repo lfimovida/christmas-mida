@@ -35,6 +35,16 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
             <div>
                 <h3 className="text-xl font-bold text-gray-900 uppercase">{title}</h3>
                 <p className="text-sm text-gray-900">{subtitle}</p>
+                {title.includes("DIRETORES") && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valor da API inclui a performance da equipa do diretor (incluindo o próprio diretor)
+                    </p>
+                )}
+                {title.includes("CONSULTORES") && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valor da API representa a performance individual de cada consultor
+                    </p>
+                )}
             </div>
 
             {/* Desktop layout: #1 centered, #2 left, #3 right */}

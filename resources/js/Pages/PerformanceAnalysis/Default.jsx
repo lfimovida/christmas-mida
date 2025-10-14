@@ -41,14 +41,16 @@ export default function AnalisePerfromanceDefault({
                     auth={auth}
                 />
             ) : (
-                <PerformanceAnalysis
-                    team={false}
-                    currentAnalysis={currentAnalysis}
-                    currentMonth={currentMonth}
-                    currentYear={currentYear}
-                    readonly={readonly}
-                    isHistorical={isHistorical}
-                />
+                <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
+                    <PerformanceAnalysis
+                        team={false}
+                        currentAnalysis={currentAnalysis}
+                        currentMonth={currentMonth}
+                        currentYear={currentYear}
+                        readonly={readonly}
+                        isHistorical={isHistorical}
+                    />
+                </div>
             )}
         </AnalisePerformanceLayout>
     );

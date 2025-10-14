@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function TotalObjectivesCircular({ teamObjectives = {}, showRecruitment = true }) {
+export default function TotalObjectivesCircular({ teamObjectives = {}, showRecruitment = true, context = "team" }) {
     const { api = 0, rgpds = 0, recruitment = 0 } = teamObjectives;
 
     // Calculate progress percentages (assuming max values for visualization)
@@ -76,6 +76,16 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, showRecru
                 <h2 className="text-xl font-bold text-gray-900 uppercase">
                     OBJETIVOS TOTAIS
                 </h2>
+                {context === "consultants" && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valores representam a soma das performances individuais dos consultores da equipa
+                    </p>
+                )}
+                {context === "directors" && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valores representam a soma das performances da equipa do diretor (incluindo o próprio diretor)
+                    </p>
+                )}
             </div>
             
             {/* Desktop layout: horizontal */}

@@ -205,6 +205,7 @@ export default function TeamMemberIndividualView({
                     <TotalObjectivesCircular 
                         teamObjectives={teamObjectives} 
                         showRecruitment={userRole === 'JuniorDistrictDirector' && window.location.pathname.includes('/analise-performance/diretores')}
+                        context={showDirectorsDropdown ? "directors" : showConsultantsTop3 ? "consultants" : "team"}
                     />
                 </div>
             </div>
