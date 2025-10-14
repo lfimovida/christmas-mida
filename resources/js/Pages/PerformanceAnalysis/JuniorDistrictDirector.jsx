@@ -18,7 +18,7 @@ export default function AnalisePerformanceJDD({
     // Team data
     teamMembers = [],
     topPerformers = [],
-    teamObjectives = { api: 0, rgpds: 0, member_count: 0, submitted_count: 0 },
+    teamObjectives = { api: 0, rgpds: 0, recruitment: 0 },
     monthlyComparison = { api_variance: 0, rgpds_variance: 0 },
     selectedMember = null,
     selectedMemberPerformance = null,
@@ -109,15 +109,12 @@ export default function AnalisePerformanceJDD({
                         // Consultants under this director
                         const directorConsultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
                         const submittedConsultants = directorConsultants.filter(c => !!c.current_performance);
-
+                        
                         // Objectives limited to this team (consultants only)
                         const scopedObjectives = {
                             api: submittedConsultants.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0),
                             rgpds: submittedConsultants.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0),
-                            member_count: directorConsultants.length,
-                            submitted_count: submittedConsultants.length,
                         };
-                        console.log(scopedObjectives);
 
                         // Build Top 3: TOP 3 CONSULTORES - use global top performers (all consultants from platform)
                         const scopedTop = globalTopPerformers ? globalTopPerformers.map(performer => ({
@@ -166,12 +163,16 @@ export default function AnalisePerformanceJDD({
                         // Build director-scoped stats from teamMembers list
                         const directorId = selectedMember.role_name === 'TeamDirector' ? selectedMember.id : selectedMember.supervisor_id;
                         const directorConsultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
-                        const submitted = directorConsultants.filter(c => !!c.current_performance);
+                        const submitted = directorConsultants.filter(c => !!c.current_performance);                        
                         const scopedObjectives = {
                             api: submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0),
                             rgpds: submitted.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0),
-                            member_count: directorConsultants.length,
-                            submitted_count: submitted.length,
+                            recruitment: directorConsultants.filter(c => {
+                                if (!c.register_date) return false;
+                                const registerDate = new Date(c.register_date);
+                                return registerDate.getFullYear() === parseInt(currentYear) && 
+                                       registerDate.getMonth() + 1 === parseInt(currentMonth);
+                            }).length,
                         };
                         
                         // TOP 3 DIRETORES DE EQUIPA - use global top performers (all team directors from platform)

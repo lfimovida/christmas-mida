@@ -105,11 +105,16 @@ class PerformanceAnalysis extends Model
             ->forMonth($year, $month)
             ->get();
 
+        // Calculate recruitment: count users hired in the specific month/year
+        $recruitmentCount = User::whereIn('id', $userIds)
+            ->whereYear('register_date', $year)
+            ->whereMonth('register_date', $month)
+            ->count();
+
         return [
             'api' => $teamData->sum('api'),
             'rgpds' => $teamData->sum('rgpds'),
-            'member_count' => $teamData->count(),
-            'submitted_count' => $teamData->count()
+            'recruitment' => $recruitmentCount
         ];
     }
 

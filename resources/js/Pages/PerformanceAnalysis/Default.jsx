@@ -14,7 +14,7 @@ export default function AnalisePerfromanceDefault({
     // Team data for EQUIPA tab
     teamMembers = [],
     topPerformers = [],
-    teamObjectives = { api: 0, rgpds: 0, member_count: 0, submitted_count: 0 },
+    teamObjectives = { api: 0, rgpds: 0, recruitment: 0 },
     monthlyComparison = { api_variance: 0, rgpds_variance: 0 },
     selectedMember = null,
     selectedMemberPerformance = null,
