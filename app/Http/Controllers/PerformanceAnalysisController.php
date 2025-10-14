@@ -201,6 +201,7 @@ class PerformanceAnalysisController extends Controller
                 'id' => $member->id,
                 'name' => $member->name,
                 'email' => $member->email,
+                'phone_number' => $member->phone_number,
                 'role' => $member->roles->first()?->display_name ?? 'N/A',
                 'role_name' => $member->roles->first()?->name ?? null,
                 'role_display_name' => $member->roles->first()?->display_name ?? null,

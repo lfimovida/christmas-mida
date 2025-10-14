@@ -48,17 +48,29 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     };
 
     const formatContactInfo = (member) => {
-        if (!member) return '';
-        console.log(member);
-        const phone = member.phone || member.contact_phone || '';
+        if (!member) return 'Contacto não disponível';
+        
+        const phone = member.phone_number;
         const email = member.email || member.contact_email || '';
         
+        // Se não tem telefone nem email
+        if (!phone && !email) {
+            return 'Contacto não disponível';
+        }
+        
+        // Se tem telefone mas não tem email
+        if (phone && !email) {
+            return phone;
+        }
+        
+        // Se tem email mas não tem telefone
+        if (!phone && email) {
+            return `${email} (telefone não disponível)`;
+        }
+        
+        // Se tem ambos
         if (phone && email) {
             return `${phone} | ${email}`;
-        } else if (phone) {
-            return phone;
-        } else if (email) {
-            return email;
         }
         
         return 'Contacto não disponível';
