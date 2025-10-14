@@ -6,7 +6,7 @@ import { useState } from "react";
 import { FaSpinner } from "react-icons/fa";
 import { Button } from "@/Components/ui/button";
 import { CardComissionGroup } from "./cardGroup";
-import { FileX } from "lucide-react";
+import { FileX, X, Loader2 } from "lucide-react";
 import { Skeleton } from "@/Components/ui/skeleton";
 
 export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
@@ -115,7 +115,7 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                   )
                 )}
                 {/* BUTTON LOADMORE */}
-                {groupComission.pages[0].pagination.totalPages && groupComission.pages[0].pagination.totalPages > 0 ? (
+                {groupComission?.pages?.[0]?.pagination?.totalPages && groupComission.pages[0].pagination.totalPages > 0 ? (
                   <div className="w-full mt-2">
                     <Button
                       type="button"
@@ -127,7 +127,7 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                     >
                       {isFetchingNextPage ? (
                         <div className="flex items-center justify-center gap-2">
-                          <CircleNotch
+                          <Loader2
                             size={24}
                             className="animate-spin text-nr-slate-100"
                           />

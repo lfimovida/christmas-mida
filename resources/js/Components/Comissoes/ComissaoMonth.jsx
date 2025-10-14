@@ -10,7 +10,7 @@ import { FileX, FolderPlus, Save, X, AlertCircle } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "../ui/skeleton";
 import { CardComission } from "./cardCarmission";
-import { TabContentGroup } from "./tabContentGroupList";
+import { TabContentMonthlySummaries } from "./TabContentMonthlySummaries";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
@@ -19,7 +19,7 @@ import { handleToast } from "../toast";
 
 
 
-export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [] }) {
+export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [], monthlySummaries = [] }) {
     const queryClient = useQueryClient();
     const [activeTab, setActiveTab] = useState('my-receipts');
     const [searchPolicy, setSearchPolicy] = useState('');
@@ -217,7 +217,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
 
                     <Tabs defaultValue="my-receipts" onValueChange={setActiveTab} className="w-full border-0 ">
 
-                        <TabsList className='w-full gap-2 flex justify-end ml-[3.5px] mb-[-12px]  bg-lf-background-blue border-0 shadow-none'>
+                        <TabsList className='w-full gap-2 flex justify-end bg-lf-background-blue border-0 shadow-none'>
                             <TabsTrigger
                                 value="my-receipts"
                                 className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
@@ -253,9 +253,9 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                             <TabsTrigger
                                 value="my-receipt"
                                 className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
-                            data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold'>
+                            data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold whitespace-nowrap'>
                                 <span className="group-data-[state=active]:mb-12 transition">
-                                    MEUS <br /> GRUPOS
+                                    RESUMOS <br /> MENSAIS
                                 </span>
                             </TabsTrigger>
                         </TabsList>
@@ -333,8 +333,8 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                             </Card>
                         </TabsContent>
 
-                        {/* GROUP TAB */}
-                        <TabContentGroup tabValue='my-receipt' nameGroup={searchPolicy} />
+                        {/* MONTHLY SUMMARIES TAB */}
+                        <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={monthlySummaries} />
 
                         {/* NOT PAY TAB */}
                         <TabsContent value="not-pay">

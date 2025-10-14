@@ -207,6 +207,90 @@ class CommissionController extends Controller
         ]);
     }
 
+    public function getCommissionSummary(Request $request, $commissionId)
+    {
+        $user = Auth::user();
+        
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'error' => 'User not authenticated',
+            ], 401);
+        }
+
+        $commission = \App\Models\Commission::with([
+            'commissionInsuranceTotals', 
+            'commissionFundingTotals',
+            'policies', 
+            'commissionStatus'
+        ])->where('user_id', $user->id)->find($commissionId);
+
+        if (!$commission) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Commission not found',
+            ], 404);
+        }
+
+        // Transform insurance totals
+        $insuranceTotals = $commission->commissionInsuranceTotals->mapWithKeys(function ($total) {
+            return [$total->type => [
+                'active_api' => (float) $total->active_api,
+                'active_charged' => (float) $total->active_charged,
+                'commission_receivable' => (float) $total->commission_receivable,
+                'bonus_receivable' => (float) $total->bonus_receivable,
+                'cancelled_api' => (float) $total->cancelled_api,
+                'cancelled_charged' => (float) $total->cancelled_charged,
+                'commission_refund' => (float) $total->commission_refund,
+                'bonus_refund' => (float) $total->bonus_refund,
+            ]];
+        });
+
+        // Transform policies
+        $policies = $commission->policies->map(function ($policy) {
+            return [
+                'id' => $policy->id,
+                'status' => $policy->status,
+                'type' => $this->mapTypeToFrontend($policy->type),
+                'policy_number' => $policy->policy_number,
+                'start_date' => $policy->start_date,
+                'cancel_date' => $policy->cancel_date,
+                'nif' => $policy->nif,
+                'insurance_type' => $policy->insurance_type,
+                'payment_splitting' => $policy->payment_splitting,
+                'total_api' => (float) $policy->total_api,
+                'total_commission' => (float) $policy->total_commission,
+                'charged_base_ammount' => (float) $policy->charged_base_ammount,
+                'base_api' => (float) $policy->base_api,
+                'base_rate' => (float) $policy->base_rate,
+                'base_commission' => (float) $policy->base_commission,
+                'charged_complementary_ammount' => (float) $policy->charged_complementary_ammount,
+                'complementary_api' => (float) $policy->complementary_api,
+                'complementary_rate' => (float) $policy->complementary_rate,
+                'complementary_commission' => (float) $policy->complementary_commission,
+                'months_paid' => $policy->months_paid,
+            ];
+        });
+
+        return response()->json([
+            'id' => $commission->id,
+            'month' => $commission->month,
+            'year' => $commission->year,
+            'user_id' => $commission->user_id,
+            'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
+            'total_api' => (float) $commission->total_api,
+            'gross_commission' => (float) $commission->gross_commission,
+            'retention_fund' => (float) $commission->retention_fund,
+            'net_amount' => (float) $commission->net_amount,
+            'commission_refund_total' => (float) $commission->commission_refund_total,
+            'total_charged' => (float) $commission->total_charged,
+            'insurance_totals' => $insuranceTotals,
+            'policies' => $policies,
+            'created_at' => $commission->created_at,
+            'updated_at' => $commission->updated_at,
+        ]);
+    }
+
 
     private function mapTypeToFrontend($type)
     {

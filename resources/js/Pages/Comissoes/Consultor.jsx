@@ -1,7 +1,7 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import ComissaoMonth from "@/Components/Comissoes/ComissaoMonth";
 
-export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid }) {
+export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries }) {
     return (
         <ComissoesLayout auth={auth} news={true}>
             <ComissaoMonth 
@@ -9,6 +9,7 @@ export default function ComissoesConsultor({ auth, role, reference, resultados, 
                 pendingReceipt={pendingReceipt}
                 pendingPayment={pendingPayment}
                 paid={paid}
+                monthlySummaries={monthlySummaries}
             />
         </ComissoesLayout>
     );

@@ -51,11 +51,37 @@ class ComissoesController extends Controller
         $pendingPayment = $transformedData->where('status', 'pending-payment')->values();
         $paid = $transformedData->where('status', 'paid')->values();
 
+        // Get monthly commission summaries
+        $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals'])
+            ->where('user_id', $user->id)
+            ->orderBy('year', 'desc')
+            ->orderBy('month', 'desc')
+            ->get()
+            ->map(function ($commission) {
+                $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
+                $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
+                
+                return [
+                    'id' => $commission->id,
+                    'month' => $commission->month,
+                    'year' => $commission->year,
+                    'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
+                    'total_api' => (float) $commission->total_api,
+                    'gross_commission' => (float) $commission->gross_commission,
+                    'net_amount' => (float) $commission->net_amount,
+                    'retention_fund' => (float) $commission->retention_fund,
+                    'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
+                    'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
+                    'created_at' => $commission->created_at,
+                ];
+            });
+
         return Inertia::render('Comissoes/Consultor', [
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
             'pendingPayment' => $pendingPayment,
             'paid' => $paid,
+            'monthlySummaries' => $monthlySummaries,
         ]);
     }
 

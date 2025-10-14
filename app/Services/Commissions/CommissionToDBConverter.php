@@ -10,18 +10,30 @@ use App\Models\CommissionStatus;
 use App\Models\CommissionFundingTotal;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use App\Services\Commissions\CommissionSummary;
 
 class CommissionToDBConverter
 {
     public static function saveToDatabase(CommissionSummary $commissionSummary, int $userId)
     {
-        // $commission = Commission::where('year', $commissionSummary->year)->where('month', $commissionSummary->month)->where('user_id', $userId)->first();
-        // if ($commission) {
-        //     return;
-        // }
-
         DB::transaction(function () use ($commissionSummary, $userId) {
+            // Delete ALL existing commissions for this user/month/year if they exist
+            $existingCommissions = Commission::where('year', $commissionSummary->year)
+                ->where('month', $commissionSummary->month)
+                ->where('user_id', $userId)
+                ->get();
+            
+            if ($existingCommissions->isNotEmpty()) {
+                $count = $existingCommissions->count();
+                $ids = $existingCommissions->pluck('id')->toArray();
+                Log::info("Deleting {$count} existing commission(s) for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - IDs: " . implode(', ', $ids));
+                
+                // Delete all existing commissions
+                // The cascade delete on the database will handle related records
+                // (commission_policies, commission_insurance_totals, commission_funding_totals)
+                Commission::whereIn('id', $ids)->delete();
+            }
             $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
             
             if (!$pendingReceiptStatus) {
@@ -40,6 +52,8 @@ class CommissionToDBConverter
                 'commission_refund_total' => $commissionSummary->commission_refund_total,
                 'total_charged' => $commissionSummary->total_charged,
             ]);
+            
+            Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
             $user = User::where('id', $userId)->first();
             $role = $user->getRoleNames()->first();

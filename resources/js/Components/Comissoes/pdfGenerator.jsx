@@ -216,10 +216,14 @@ const styles = StyleSheet.create({
 });
 
 // Componente para o conteúdo do PDF
-const InvoiceDocument = ({ groupData, commissions, logoUrl = null }) => {
+const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null }) => {
   // Calcular valores para o recibo
   const totalComissao = commissions.reduce((sum, item) => sum + item.total_commission, 0);
   const totalApi = commissions.reduce((sum, item) => sum + item.total_api, 0);
+  
+  // Get rappel (bonus) values from insurance totals - check Personal (P) type
+  const bonusReceivable = insuranceTotals?.P?.bonus_receivable || insuranceTotals?.T?.bonus_receivable || 0;
+  const bonusRefund = insuranceTotals?.P?.bonus_refund || insuranceTotals?.T?.bonus_refund || 0;
 
   // Formatar data do documento
   const formatarData = () => {
@@ -318,16 +322,18 @@ const InvoiceDocument = ({ groupData, commissions, logoUrl = null }) => {
           ))}
 
           {/* Linha de Rappel (se aplicável) */}
-          <View style={styles.tableRow}>
-            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel</Text>
-            <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
-            <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
-            <Text style={[styles.tableRowText, styles.tableCol8]}>100,00€</Text>
-          </View>
+          {bonusReceivable > 0 && (
+            <View style={styles.tableRow}>
+              <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(bonusReceivable)}</Text>
+            </View>
+          )}
 
           {/* Linha de comissão individual */}
           <View style={styles.summaryRow}>
@@ -488,8 +494,8 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
 
     setIsGenerating(true);
     try {
-      // Gerar o PDF
-      const blob = await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} logoUrl="/img/logo.png" />).toBlob();
+      // Gerar o PDF - pass insurance_totals if available in groupData
+      const blob = await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} logoUrl="/img/logo.png" />).toBlob();
 
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
@@ -518,7 +524,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
     setIsGenerating(true);
     try {
 
-      const blob = pdfBlob || await pdf(<ReceiptDocument groupData={groupData} commissions={commissions} />).toBlob();
+      const blob = pdfBlob || await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} logoUrl="/img/logo.png" />).toBlob();
 
       if (!pdfBlob) {
         setPdfBlob(blob);

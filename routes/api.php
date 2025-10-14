@@ -16,5 +16,6 @@ Route::middleware('api')->group(function () {
         Route::get('/news', [NewsController::class, 'index'])->name('news');
         Route::get('/generate/proposal/number', [ProposalsController::class, 'generateProposalNumber'])->name('generate-proposal-number');
         Route::get('/commission-policies', [CommissionController::class, 'getCommissionPolicies'])->name('commission-policies');
+        Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('commission-summary');
     });
 });
