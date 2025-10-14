@@ -2,6 +2,7 @@ import TeamMemberCard from "./TeamMemberCard";
 import TeamMemberIndividualView from "./TeamMemberIndividualView";
 import { useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export default function TeamList({ 
     teamMembers, 
@@ -20,7 +21,8 @@ export default function TeamList({
     allDirectors = [],
     onDirectorSelect = null,
     showConsultantsTop3 = false,
-    isViewingAsSupervisor = false
+    isViewingAsSupervisor = false,
+    auth = null
 }) {
     const [viewMode, setViewMode] = useState(selectedMember ? 'individual' : 'list');
     const [selectedDirectorId, setSelectedDirectorId] = useState(null);
@@ -44,6 +46,12 @@ export default function TeamList({
 
     const goPrevDirector = () => setDirectorIndex(idx => (idx - 1 + teamDirectors.length) % Math.max(teamDirectors.length, 1));
     const goNextDirector = () => setDirectorIndex(idx => (idx + 1) % Math.max(teamDirectors.length, 1));
+
+    // Pagination logic for team directors carousel
+    const totalPages = teamDirectors.length;
+    const currentDirectorIndex = selectedDirectorId ? 
+        teamDirectors.findIndex(td => td.id === selectedDirectorId) : 
+        directorIndex;
 
     const normalize = (s) => (s || '').toString().toLowerCase();
     const filteredTeamMembers = useMemo(() => {
@@ -100,13 +108,14 @@ export default function TeamList({
                 onDirectorSelect={onDirectorSelect}
                 showConsultantsTop3={showConsultantsTop3}
                 isViewingAsSupervisor={isViewingAsSupervisor}
+                auth={auth}
             />
         );
     }
 
     if (teamMembers.length === 0) {
         return (
-            <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none text-center">
+            <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none text-center">
                 <div className="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
                     <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
@@ -119,7 +128,7 @@ export default function TeamList({
     }
 
     return (
-        <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6">
+        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6">
             {/* Header */}
             <div className="mb-2">
                 {userRole === 'JuniorDistrictDirector' ? (
@@ -161,31 +170,159 @@ export default function TeamList({
 
             {/* Team Members Grid */}
             {userRole === 'JuniorDistrictDirector' ? (
-                <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-                    {/* Left: current director card with arrows */}
-                    <div className="lg:col-span-1">
-                        <div className="flex items-center justify-between mb-3">
-                            <button onClick={goPrevDirector} className="p-2 text-lf-blue hover:lf-blue-hover">◀</button>
-                            <button onClick={goNextDirector} className="p-2 text-lf-blue hover:lf-blue-hover">▶</button>
-                        </div>
-                        {currentDirector && (
-                            <TeamMemberCard member={currentDirector} onMemberSelect={() => handleMemberSelect(currentDirector.id)} clickable={showDirectorsDropdown} />
+                <div className="relative">
+                    {/* Mobile layout (<lg): Vertical stack with arrows above */}
+                    <div className="lg:hidden">
+                        {/* Mobile arrows - only show if more than 1 team director */}
+                        {teamDirectors.length > 1 && (
+                            <div className="flex justify-center gap-4 mb-6">
+                                <button 
+                                    onClick={goPrevDirector} 
+                                    className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                    aria-label="Equipa anterior"
+                                >
+                                    <ChevronLeft className="w-12 h-12" />
+                                </button>
+                                <button 
+                                    onClick={goNextDirector} 
+                                    className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                    aria-label="Próxima equipa"
+                                >
+                                    <ChevronRight className="w-12 h-12" />
+                                </button>
+                            </div>
                         )}
-                    </div>
-                    {/* Right: consultants grid */}
-                    <div className="lg:col-span-4">
+                        
+                        {/* Director card - full width */}
+                        {currentDirector && (
+                            <div className="mb-6">
+                                <TeamMemberCard 
+                                    member={currentDirector} 
+                                    onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                    clickable={showDirectorsDropdown} 
+                                />
+                            </div>
+                        )}
+                        
+                        {/* Consultants grid - responsive columns */}
                         {filteredConsultantsOfSelectedDirector.length === 0 ? (
                             <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
                                 Nenhum resultado para a pesquisa.
                             </div>
                         ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                                 {filteredConsultantsOfSelectedDirector.map(c => (
                                     <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
                                 ))}
                             </div>
                         )}
                     </div>
+
+                    {/* Desktop layout (>=lg): Horizontal carousel with arrows on edges */}
+                    <div className="hidden lg:block">
+                        {teamDirectors.length > 1 ? (
+                            <div className="flex items-center gap-6">
+                                {/* Left arrow - positioned on left edge */}
+                                <button 
+                                    onClick={goPrevDirector} 
+                                    className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                    aria-label="Equipa anterior"
+                                >
+                                    <ChevronLeft className="w-12 h-12" />
+                                </button>
+                                
+                                {/* Cards container */}
+                                <div className="flex-1 flex gap-6">
+                                    {/* Director card */}
+                                    {currentDirector && (
+                                        <div className="flex-shrink-0">
+                                            <TeamMemberCard 
+                                                member={currentDirector} 
+                                                onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                                clickable={showDirectorsDropdown} 
+                                            />
+                                        </div>
+                                    )}
+                                    
+                                    {/* Consultants grid */}
+                                    <div className="flex-1">
+                                        {filteredConsultantsOfSelectedDirector.length === 0 ? (
+                                            <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
+                                                Nenhum resultado para a pesquisa.
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-2 xl:grid-cols-4 gap-6">
+                                                {filteredConsultantsOfSelectedDirector.map(c => (
+                                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
+                                                ))}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                
+                                {/* Right arrow - positioned on right edge */}
+                                <button 
+                                    onClick={goNextDirector} 
+                                    className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                    aria-label="Próxima equipa"
+                                >
+                                    <ChevronRight className="w-12 h-12" />
+                                </button>
+                            </div>
+                        ) : (
+                            /* No arrows needed - show layout directly */
+                            <div className="flex gap-6">
+                                {/* Director card */}
+                                {currentDirector && (
+                                    <div className="flex-shrink-0">
+                                        <TeamMemberCard 
+                                            member={currentDirector} 
+                                            onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                            clickable={showDirectorsDropdown} 
+                                        />
+                                    </div>
+                                )}
+                                
+                                {/* Consultants grid */}
+                                <div className="flex-1">
+                                    {filteredConsultantsOfSelectedDirector.length === 0 ? (
+                                        <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
+                                            Nenhum resultado para a pesquisa.
+                                        </div>
+                                    ) : (
+                                        <div className="grid grid-cols-2 xl:grid-cols-4 gap-6">
+                                            {filteredConsultantsOfSelectedDirector.map(c => (
+                                                <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    
+                    {/* Page indicator for team directors carousel */}
+                    {totalPages > 1 && (
+                        <div className="flex justify-center mt-6">
+                            <div className="flex items-center gap-2">
+                                <span className="text-sm text-gray-600">
+                                    Equipa {currentDirectorIndex + 1} de {totalPages}
+                                </span>
+                                <div className="flex gap-1">
+                                    {Array.from({ length: totalPages }, (_, i) => (
+                                        <button
+                                            key={i}
+                                            onClick={() => setDirectorIndex(i)}
+                                            className={`w-2 h-2 rounded-full transition-colors ${
+                                                i === currentDirectorIndex ? 'bg-lf-blue' : 'bg-gray-300'
+                                            }`}
+                                            aria-label={`Ir para equipa ${i + 1}`}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+                    )}
                 </div>
             ) : (
                 filteredTeamMembers.length === 0 ? (

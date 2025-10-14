@@ -38,6 +38,7 @@ export default function AnalisePerfromanceDefault({
                     currentYear={currentYear}
                     currentMonth={currentMonth}
                     userRole={userRole}
+                    auth={auth}
                 />
             ) : (
                 <PerformanceAnalysis

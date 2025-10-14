@@ -60,8 +60,8 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                     <FaUser className="text-white text-5xl" />
                                 )}
                             </div>
-                            <div className="mt-3 text-base font-semibold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 text-blue-400 font-medium text-sm md:text-base">
+                            <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
+                            <div className="mt-1 text-lf-blue font-medium text-sm md:text-base">
                                 {api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API
                             </div>
                         </div>
@@ -87,8 +87,8 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                     <FaUser className="text-white text-5xl" />
                                 )}
                             </div>
-                            <div className="mt-3 text-base font-semibold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 text-blue-400 font-medium text-sm md:text-base">
+                            <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
+                            <div className="mt-1 text-lf-blue font-medium text-sm md:text-base">
                                 {api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API
                             </div>
                         </div>

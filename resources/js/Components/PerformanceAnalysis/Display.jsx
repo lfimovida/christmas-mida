@@ -5,9 +5,10 @@ import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
 import TextAreaInput from "../TextAreaInput";
 import PerformanceDatePicker from "./DatePicker";
+import SubmissionCards from "./SubmissionCards";
 import { handleToast } from "../toast";
 
-export default function PerformanceAnalysis({ team, teamObjectives, currentAnalysis, currentMonth, currentYear, readonly = false, isHistorical = false, isViewingAsSupervisor = false, isTeamMemberView = false }) {
+export default function PerformanceAnalysis({ team, teamObjectives, currentAnalysis, currentMonth, currentYear, readonly = false, isHistorical = false, isViewingAsSupervisor = false, isTeamMemberView = false, selectedMember = null, teamMembers = [], auth = null, userRole = null }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         api: currentAnalysis?.api || "",
         rgpds: currentAnalysis?.rgpds || "",
@@ -88,8 +89,7 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
     };
 
     return (
-        <div className="py-6 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
-
+        <div className="flex flex-col">
             {/* Back Button for Historical View */}
             {isHistorical && (
                 <div className="mb-6 flex justify-start">
@@ -118,7 +118,7 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
 
             {/* View Historical Button for Current Month */}
             {!isHistorical && !readonly && (
-                <div className="mb-6 flex justify-end">
+                <div className="flex justify-end">
                     <button
                         type="button"
                         onClick={() => window.location.href = route('performance.analysis-historical', { year: currentYear, month: currentMonth })}
@@ -129,98 +129,70 @@ export default function PerformanceAnalysis({ team, teamObjectives, currentAnaly
                 </div>
             )}
 
-            {/* Status Indicators */}
-            {!isHistorical && (
-                <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                    <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                            {currentAnalysis ? (
-                                <>
-                                    <div className="w-3 h-3 bg-green-500 rounded-full"></div>
-                                    <p className="text-green-800 text-sm font-medium">
-                                        Análise de {currentMonth}/{currentYear} já submetida
-                                    </p>
-                                    {!canEditAnalysis() && !isViewingAsSupervisor && (
-                                        <span className="text-red-600 text-xs ml-2">
-                                            (Análise finalizada - não pode ser editada)
-                                        </span>
-                                    )}
-                                </>
-                            ) : (
-                                <>
-                                    <div className="w-3 h-3 bg-yellow-500 rounded-full"></div>
-                                    <p className="text-yellow-800 text-sm font-medium">
-                                        Análise de {currentMonth}/{currentYear} pendente
-                                    </p>
-                                </>
+            {/* Personal Analysis Status Alert - show in personal view and historical */}
+            {!isTeamMemberView && (
+                <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? 'bg-lf-green/10 border-lf-green/30' : 'bg-lf-orange/10 border-lf-orange/30'}`}>
+                    <div className="flex items-center gap-3">
+                        <div className={`w-4 h-4 rounded-full ${currentAnalysis ? 'bg-lf-green' : 'bg-lf-orange'}`}></div>
+                        <div>
+                            <p className={`text-sm font-semibold text-gray-900`}>
+                                {currentAnalysis ? `Análise de ${currentMonth}/${currentYear} já submetida` : `Análise de ${currentMonth}/${currentYear} pendente`}
+                            </p>
+                            {currentAnalysis && (
+                                <p className="text-gray-900 text-xs mt-1">
+                                    {isHistorical ? `Submetida em ${new Date(currentAnalysis.created_at).toLocaleDateString('pt-PT')}` : 'Análise finalizada - não pode ser editada'}
+                                </p>
+                            )}
+                            {!currentAnalysis && (
+                                <p className="text-gray-900 text-xs mt-1">
+                                    {isHistorical ? 'Nenhuma análise encontrada para este período' : 'Complete o formulário abaixo para submeter'}
+                                </p>
                             )}
                         </div>
                     </div>
                 </div>
             )}
 
-            {/* Historical Status Messages */}
-            {isHistorical && !currentAnalysis && (
-                <div className="my-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-                    <p className="text-yellow-800 text-sm">
-                        <strong>Nenhuma análise encontrada</strong> para {currentMonth}/{currentYear}
-                    </p>
-                </div>
-            )}
-
-            {isHistorical && currentAnalysis && (
-                <div className="my-6 p-4 bg-green-50 border border-green-200 rounded-lg">
-                    <p className="text-green-800 text-sm">
-                        <strong>Análise de {currentMonth}/{currentYear}</strong> - Submetida em {new Date(currentAnalysis.created_at).toLocaleDateString('pt-PT')}
-                    </p>
+            {/* Submission Cards - only show in team member view (includes status indicators) */}
+            {isTeamMemberView && selectedMember && (
+                <div className="mb-6">
+                    <SubmissionCards 
+                        selectedMember={selectedMember}
+                        teamMembers={teamMembers}
+                        auth={auth}
+                        userRole={userRole}
+                        currentAnalysis={currentAnalysis}
+                        currentMonth={currentMonth}
+                        currentYear={currentYear}
+                    />
                 </div>
             )}
 
             {shouldShowForm() && (
                 <form onSubmit={submit}>
-                    <div className={`grid grid-cols-2`}>
-                        <div>
-                            <MonetaryInput
-                                name="api"
-                                title="1. INDIQUE O SEU COMPROMISSO EM API"
-                                className={`p-4 !placeholder:font-medium  max-w-md`}
-                                value={data.api}
-                                onChange= {(e) => setData('api', e.target.value)}
-                                placeholder="Preencher aqui"
-                                errorMessage={errors.api && "Introduza o API"}
-                                disabled={readonly || isHistorical || (!team && currentAnalysis)}
-                            ></MonetaryInput>
-                            <br />
-                            <NumberInput
-                                name="rgpds"
-                                value={data.rgpds}
-                                title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
-                                className={`p-4 max-w-md !placeholder:font-medium`}
-                                placeholder="Preencher aqui"
-                                onChange= {(e) => setData('rgpds', e.target.value)}
-                                errorMessage={errors.rgpds && "Introduza o compromisso de RGPDs"}
-                                disabled={readonly || isHistorical || (!team && currentAnalysis)}
-                            ></NumberInput>
-                            <br />
-                        </div>
-                        {teamObjectives && (
-                            <div className="pl-14">
-                                <p>
-                                    <b>QUAL O OBJETIVO, EM API, DA SUA EQUIPA</b>
-                                </p>
-                                <p className="text-lf-orange font-bold text-4xl">
-                                    {teamObjectives.api} APIs
-                                </p>
-                                <br />
-                                <p>
-                                    <b>QUAL O OBJETIVO, EM ROYALS, DA SUA EQUIPA</b>
-                                </p>
-                                <p className="text-lf-orange font-bold text-4xl">
-                                    {teamObjectives.rgpds} RGPDs
-                                </p>
-                                <br />
-                            </div>
-                        )}
+                    <div>
+                        <MonetaryInput
+                            name="api"
+                            title="1. INDIQUE O SEU COMPROMISSO EM API"
+                            className={`p-4 !placeholder:font-medium`}
+                            value={data.api}
+                            onChange= {(e) => setData('api', e.target.value)}
+                            placeholder="Preencher aqui"
+                            errorMessage={errors.api && "Introduza o API"}
+                            disabled={readonly || isHistorical || (!team && currentAnalysis)}
+                        ></MonetaryInput>
+                        <br />
+                        <NumberInput
+                            name="rgpds"
+                            value={data.rgpds}
+                            title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
+                            className={`p-4 !placeholder:font-medium`}
+                            placeholder="Preencher aqui"
+                            onChange= {(e) => setData('rgpds', e.target.value)}
+                            errorMessage={errors.rgpds && "Introduza o compromisso de RGPDs"}
+                            disabled={readonly || isHistorical || (!team && currentAnalysis)}
+                        ></NumberInput>
+                        <br />
                     </div>
                     <div>
                         <TextAreaInput

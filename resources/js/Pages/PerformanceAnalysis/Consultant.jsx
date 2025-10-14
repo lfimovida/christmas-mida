@@ -9,15 +9,16 @@ export default function AnalisePerfromanceConsultant({ auth, reference, currentA
             <div className="flex justify-end">
                 <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
             </div>
-
-            <PerformanceAnalysis 
-                team={reference == "team"} 
-                currentAnalysis={currentAnalysis}
-                currentMonth={currentMonth}
-                currentYear={currentYear}
-                readonly={readonly}
-                isHistorical={isHistorical}
-            />
+            <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
+                <PerformanceAnalysis 
+                    team={reference == "team"} 
+                    currentAnalysis={currentAnalysis}
+                    currentMonth={currentMonth}
+                    currentYear={currentYear}
+                    readonly={readonly}
+                    isHistorical={isHistorical}
+                />
+            </div>
         </AnalisePerformanceLayout>
     );
 }

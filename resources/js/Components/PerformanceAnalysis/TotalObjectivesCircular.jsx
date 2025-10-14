@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function TotalObjectivesCircular({ teamObjectives = {} }) {
+export default function TotalObjectivesCircular({ teamObjectives = {}, showRecruitment = true }) {
     const { api = 0, rgpds = 0, member_count = 0 } = teamObjectives;
 
     // Calculate progress percentages (assuming max values for visualization)
@@ -79,19 +79,21 @@ export default function TotalObjectivesCircular({ teamObjectives = {} }) {
             </div>
             
             {/* Desktop layout: horizontal */}
-            <div className="hidden xl:grid grid-cols-3 gap-6 justify-items-center">
+            <div className={`hidden xl:grid gap-6 justify-items-center ${showRecruitment ? 'grid-cols-3' : 'grid-cols-2'}`}>
                 <CircularProgress
                     progress={rgpdsProgress}
                     value={rgpds}
                     label="RGPD's"
                     color="blue"
                 />
-                <CircularProgress
-                    progress={recruitmentProgress}
-                    value={member_count}
-                    label="RECRUTAMENTO"
-                    color="blue"
-                />
+                {showRecruitment && (
+                    <CircularProgress
+                        progress={recruitmentProgress}
+                        value={member_count}
+                        label="RECRUTAMENTO"
+                        color="blue"
+                    />
+                )}
                 <CircularProgress
                     progress={apiProgress}
                     value={api}
@@ -108,12 +110,14 @@ export default function TotalObjectivesCircular({ teamObjectives = {} }) {
                     label="RGPD's"
                     color="blue"
                 />
-                <CircularProgress
-                    progress={recruitmentProgress}
-                    value={member_count}
-                    label="RECRUTAMENTO"
-                    color="blue"
-                />
+                {showRecruitment && (
+                    <CircularProgress
+                        progress={recruitmentProgress}
+                        value={member_count}
+                        label="RECRUTAMENTO"
+                        color="blue"
+                    />
+                )}
                 <CircularProgress
                     progress={apiProgress}
                     value={api}

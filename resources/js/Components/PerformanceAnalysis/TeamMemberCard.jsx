@@ -2,7 +2,6 @@
 import { FaUser } from 'react-icons/fa';
 
 export default function TeamMemberCard({ member, onMemberSelect, clickable, highlightDirector = true, apiOverride }) {
-    console.log(member);
     const renderAvatar = () => {
         // Check if backend provides avatar image
         if (member.photo) {
@@ -32,7 +31,13 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
         : `${apiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API`;
 
     const isDirector = member.role_name === 'TeamDirector' && highlightDirector;
-    const defaultClickable = member.has_submitted;
+    
+    // For consultants: clickable if they have submitted AND have API > 0
+    // For directors: clickable if they have submitted
+    const defaultClickable = isDirector 
+        ? member.has_submitted 
+        : member.has_submitted && apiValue > 0;
+    
     const isClickable = clickable !== undefined ? clickable : defaultClickable;
     
     const tileBg = isDirector
@@ -43,17 +48,37 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
 
     const cardContent = (
         <div className={`p-6 rounded-3xl h-full ${tileBg} transition-colors ${isClickable ? 'cursor-pointer' : 'cursor-default'} ${!isClickable && !isDirector ? 'opacity-60' : ''} text-center ${isDirector ? 'min-h-[360px]' : ''}`}> 
-            <div className="mx-auto mb-5 flex justify-center">
-                {renderAvatar()}
-            </div>
-            <div className="space-y-1">
-                <div className={`text-base md:text-lg font-extrabold ${isDirector ? 'text-white' : 'text-[#000000]'}`}>
-                    {member.name}
+            {isDirector ? (
+                // Director card: vertically centered layout
+                <div className="h-full flex flex-col justify-center items-center">
+                    <div className="mb-6">
+                        {renderAvatar()}
+                    </div>
+                    <div className="space-y-1">
+                        <div className="text-base md:text-lg font-extrabold text-white">
+                            {member.name}
+                        </div>
+                        <div className="text-sm md:text-base text-white/90 font-semibold">
+                            {apiDisplay}
+                        </div>
+                    </div>
                 </div>
-                <div className={`text-sm md:text-base ${isDirector ? 'text-white/90' : 'text-lf-blue'} font-semibold`}>
-                    {apiDisplay}
+            ) : (
+                // Consultant card: vertically centered layout
+                <div className="h-full flex flex-col justify-center items-center">
+                    <div className="mb-6">
+                        {renderAvatar()}
+                    </div>
+                    <div className="space-y-1">
+                        <div className="text-base md:text-lg font-extrabold text-[#000000]">
+                            {member.name}
+                        </div>
+                        <div className="text-sm md:text-base text-lf-blue font-semibold">
+                            {apiDisplay}
+                        </div>
+                    </div>
                 </div>
-            </div>
+            )}
         </div>
     );
 

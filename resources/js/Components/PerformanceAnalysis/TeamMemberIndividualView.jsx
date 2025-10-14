@@ -22,7 +22,8 @@ export default function TeamMemberIndividualView({
     allDirectors = [],
     onDirectorSelect = null,
     showConsultantsTop3 = false,
-    isViewingAsSupervisor = false
+    isViewingAsSupervisor = false,
+    auth = null
 }) {
 
     // Removed persistence of includeDirector and URL manipulation
@@ -94,14 +95,14 @@ export default function TeamMemberIndividualView({
     }, [topPerformers, userRole, selectedMember, performance, showDirectorsDropdown]);
 
     return (
-        <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
                 
                 {/* Left Side - Individual Performance */}
                 <div className="space-y-6 lg:col-span-7">
                     
                     {/* Back Button, Date Picker and Member Dropdown */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6 px-12">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
                         {/* Back Button */}
                         <div className="lg:col-span-1">
                             <button 
@@ -183,11 +184,15 @@ export default function TeamMemberIndividualView({
                         isHistorical={false}
                         isViewingAsSupervisor={isViewingAsSupervisor}
                         isTeamMemberView={true}
+                        selectedMember={selectedMember}
+                        teamMembers={teamMembers}
+                        auth={auth}
+                        userRole={userRole}
                     />
                 </div>
 
                 {/* Right Side - Team Stats */}
-                <div className="space-y-10 lg:col-span-5 px-6">
+                <div className="space-y-10 lg:col-span-5">
                     
                     {/* Top Performers */}
                     <TopPerformersList 
@@ -197,7 +202,10 @@ export default function TeamMemberIndividualView({
                     />
                     
                     {/* Total Objectives Circular */}
-                    <TotalObjectivesCircular teamObjectives={teamObjectives} />
+                    <TotalObjectivesCircular 
+                        teamObjectives={teamObjectives} 
+                        showRecruitment={userRole === 'JuniorDistrictDirector' && window.location.pathname.includes('/analise-performance/diretores')}
+                    />
                 </div>
             </div>
         </div>

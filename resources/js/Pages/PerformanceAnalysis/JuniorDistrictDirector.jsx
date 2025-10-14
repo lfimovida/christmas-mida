@@ -5,6 +5,7 @@ import TeamList from "@/Components/PerformanceAnalysis/TeamList";
 import NavButton from "@/Components/Dashboard/NavButton";
 import TeamMemberCard from "@/Components/PerformanceAnalysis/TeamMemberCard";
 import AnalisePerformancePessoal from "@/Components/PerformanceAnalysis/Display";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 
 export default function AnalisePerformanceJDD({ 
     auth,
@@ -38,11 +39,54 @@ export default function AnalisePerformanceJDD({
 
     const teamDirectors = React.useMemo(() => teamMembers.filter(m => m.role_name === 'TeamDirector'), [teamMembers]);
     const [directorSearch, setDirectorSearch] = React.useState('');
+    const [currentPage, setCurrentPage] = React.useState(0);
+    
     const filteredTeamDirectors = React.useMemo(() => {
         if (!directorSearch) return teamDirectors;
         const q = (directorSearch || '').toLowerCase();
         return teamDirectors.filter(td => (td.name || '').toLowerCase().includes(q));
     }, [teamDirectors, directorSearch]);
+
+    // Pagination logic based on screen size
+    const getItemsPerPage = () => {
+        if (typeof window === 'undefined') return 10; // Default for SSR
+        
+        const width = window.innerWidth;
+        if (width >= 1280) return 10; // xl and up (5 columns)
+        if (width >= 1024) return 6;  // lg to xl (3 columns)
+        if (width >= 768) return 4;  // md to lg (2 columns)
+        return 1; // sm and below (1 column)
+    };
+
+    const [itemsPerPage, setItemsPerPage] = React.useState(getItemsPerPage);
+    
+    // Update items per page on window resize
+    React.useEffect(() => {
+        const handleResize = () => {
+            setItemsPerPage(getItemsPerPage());
+        };
+        
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
+
+    const totalPages = Math.ceil(filteredTeamDirectors.length / itemsPerPage);
+    const startIndex = currentPage * itemsPerPage;
+    const endIndex = startIndex + itemsPerPage;
+    const currentDirectors = filteredTeamDirectors.slice(startIndex, endIndex);
+
+    const goToPrevPage = () => {
+        setCurrentPage(prev => (prev - 1 + totalPages) % Math.max(totalPages, 1));
+    };
+
+    const goToNextPage = () => {
+        setCurrentPage(prev => (prev + 1) % Math.max(totalPages, 1));
+    };
+
+    // Reset to first page when search changes
+    React.useEffect(() => {
+        setCurrentPage(0);
+    }, [directorSearch]);
 
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
@@ -156,11 +200,12 @@ export default function AnalisePerformanceJDD({
                                 allDirectors={allDirectors}
                                 onDirectorSelect={handleMemberSelect}
                                 isViewingAsSupervisor={isViewingAsSupervisor}
+                                auth={auth}
                             />
                         );
                     })()
                 ) : (
-                    <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none">
+                    <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
                         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center mb-6">
                             <div className="col-span-1 lg:col-span-6">
                                 <h2 className="text-2xl font-bold text-gray-900">Seleciona o diretor de equipa que queres avaliar</h2>
@@ -176,36 +221,173 @@ export default function AnalisePerformanceJDD({
                                 />
                             </div>
                         </div>
+                        
                         {filteredTeamDirectors.length === 0 ? (
                             <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
                                 Nenhum diretor encontrado.
                             </div>
                         ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
-                                {filteredTeamDirectors.map(td => {
-                                const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
-                                const submitted = consultants.filter(c => c.has_submitted);
+                            <div className="relative">
+                                {/* Mobile layout (<md): Vertical stack with arrows above */}
+                                <div className="md:hidden">
+                                    {/* Mobile arrows - only show if more than itemsPerPage */}
+                                    {filteredTeamDirectors.length > itemsPerPage && (
+                                        <div className="flex justify-center gap-4 mb-6">
+                                            <button 
+                                                onClick={goToPrevPage} 
+                                                className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                                aria-label="Página anterior"
+                                                disabled={totalPages <= 1}
+                                            >
+                                                <ChevronLeft className="w-12 h-12" />
+                                            </button>
+                                            <button 
+                                                onClick={goToNextPage} 
+                                                className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                                aria-label="Próxima página"
+                                                disabled={totalPages <= 1}
+                                            >
+                                                <ChevronRight className="w-12 h-12" />
+                                            </button>
+                                        </div>
+                                    )}
+                                    
+                                    {/* Directors grid - single column on mobile */}
+                                    <div className="grid grid-cols-1 gap-6">
+                                        {currentDirectors.map(td => {
+                                            const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
+                                            const submitted = consultants.filter(c => c.has_submitted);
+                                            
+                                            // Director's own API
+                                            const directorApi = parseFloat(td.current_performance?.api) || 0;
+                                            
+                                            // Consultants' API
+                                            const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                            
+                                            // Team total (director + consultants)
+                                            const teamTotalApi = directorApi + consultantsApi;
+                                            
+                                            return (
+                                                <TeamMemberCard
+                                                    key={td.id}
+                                                    member={td}
+                                                    onMemberSelect={() => handleMemberSelect(td.id)}
+                                                    clickable={true}
+                                                    highlightDirector={false}
+                                                    apiOverride={teamTotalApi}
+                                                />
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Desktop layout (>=md): Horizontal carousel with arrows on edges */}
+                                <div className="hidden md:block">
+                                    {filteredTeamDirectors.length > itemsPerPage ? (
+                                        <div className="flex items-center gap-6">
+                                            {/* Left arrow - positioned on left edge */}
+                                            <button 
+                                                onClick={goToPrevPage} 
+                                                className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                                aria-label="Página anterior"
+                                                disabled={totalPages <= 1}
+                                            >
+                                                <ChevronLeft className="w-12 h-12" />
+                                            </button>
+                                            
+                                            {/* Directors grid container */}
+                                            <div className="flex-1">
+                                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+                                                    {currentDirectors.map(td => {
+                                                        const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
+                                                        const submitted = consultants.filter(c => c.has_submitted);
+                                                        
+                                                        // Director's own API
+                                                        const directorApi = parseFloat(td.current_performance?.api) || 0;
+                                                        
+                                                        // Consultants' API
+                                                        const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                                        
+                                                        // Team total (director + consultants)
+                                                        const teamTotalApi = directorApi + consultantsApi;
+                                                        
+                                                        return (
+                                                            <TeamMemberCard
+                                                                key={td.id}
+                                                                member={td}
+                                                                onMemberSelect={() => handleMemberSelect(td.id)}
+                                                                clickable={true}
+                                                                highlightDirector={false}
+                                                                apiOverride={teamTotalApi}
+                                                            />
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                            
+                                            {/* Right arrow - positioned on right edge */}
+                                            <button 
+                                                onClick={goToNextPage} 
+                                                className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
+                                                aria-label="Próxima página"
+                                                disabled={totalPages <= 1}
+                                            >
+                                                <ChevronRight className="w-12 h-12" />
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        /* No arrows needed - show grid directly */
+                                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+                                            {currentDirectors.map(td => {
+                                                const consultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === td.id);
+                                                const submitted = consultants.filter(c => c.has_submitted);
+                                                
+                                                // Director's own API
+                                                const directorApi = parseFloat(td.current_performance?.api) || 0;
+                                                
+                                                // Consultants' API
+                                                const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                                
+                                                // Team total (director + consultants)
+                                                const teamTotalApi = directorApi + consultantsApi;
+                                                
+                                                return (
+                                                    <TeamMemberCard
+                                                        key={td.id}
+                                                        member={td}
+                                                        onMemberSelect={() => handleMemberSelect(td.id)}
+                                                        clickable={true}
+                                                        highlightDirector={false}
+                                                        apiOverride={teamTotalApi}
+                                                    />
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
                                 
-                                // Director's own API
-                                const directorApi = parseFloat(td.current_performance?.api) || 0;
-                                
-                                // Consultants' API
-                                const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
-                                
-                                // Team total (director + consultants)
-                                const teamTotalApi = directorApi + consultantsApi;
-                                
-                                return (
-                                    <TeamMemberCard
-                                        key={td.id}
-                                        member={td}
-                                        onMemberSelect={() => handleMemberSelect(td.id)}
-                                        clickable={true}
-                                        highlightDirector={false}
-                                        apiOverride={teamTotalApi}
-                                    />
-                                );
-                                })}
+                                {/* Page indicator */}
+                                {totalPages > 1 && (
+                                    <div className="flex justify-center mt-6">
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-sm text-gray-600">
+                                                Página {currentPage + 1} de {totalPages}
+                                            </span>
+                                            <div className="flex gap-1">
+                                                {Array.from({ length: totalPages }, (_, i) => (
+                                                    <button
+                                                        key={i}
+                                                        onClick={() => setCurrentPage(i)}
+                                                        className={`w-2 h-2 rounded-full transition-colors ${
+                                                            i === currentPage ? 'bg-lf-blue' : 'bg-gray-300'
+                                                        }`}
+                                                        aria-label={`Ir para página ${i + 1}`}
+                                                    />
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         )}
                     </div>
@@ -213,17 +395,17 @@ export default function AnalisePerformanceJDD({
             )}
 
             {reference === 'personal' && (
-                <AnalisePerformancePessoal 
-                    team={false} 
-                    currentAnalysis={currentAnalysis}
-                    currentMonth={currentMonth}
-                    currentYear={currentYear}
-                    readonly={readonly}
-                    isHistorical={isHistorical}
-                />
+                <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">
+                    <AnalisePerformancePessoal 
+                        team={false} 
+                        currentAnalysis={currentAnalysis}
+                        currentMonth={currentMonth}
+                        currentYear={currentYear}
+                        readonly={readonly}
+                        isHistorical={isHistorical}
+                    />
+                </div>
             )}
         </AnalisePerformanceLayout>
     );
 }
-
-
