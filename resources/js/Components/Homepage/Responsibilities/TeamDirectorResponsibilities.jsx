@@ -26,7 +26,7 @@ export default function TeamDirectorResponsibilities() {
                 <ProductionCard invertColors />
                 <RecruitmentCard invertColors />
                 <OrganizationalChartCard invertColors />
-                <AnalisePerfromanceCard invertColors />
+                <AnalisePerfromanceCard invertColors specificRoute="performance.analysis-directors" />
                 <NationalRankingCard invertColors />
             </ResponsibilityContainer>
         </div>

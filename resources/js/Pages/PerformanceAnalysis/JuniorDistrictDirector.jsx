@@ -91,8 +91,8 @@ export default function AnalisePerformanceJDD({
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
             <div className="flex justify-end">
-                <NavButton label="Consultores" path="performance.analysis-consultants" active={reference === 'consultants'} />
                 <NavButton label="Diretores" path="performance.analysis-directors" active={reference === 'directors'} />
+                <NavButton label="Consultores" path="performance.analysis-consultants" active={reference === 'consultants'} />
                 <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
             </div>
 
