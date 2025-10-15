@@ -54,15 +54,39 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
             <div>
                 <h3 className="text-xl font-bold text-gray-900 uppercase">{title}</h3>
                 <p className="text-sm text-gray-900">{subtitle}</p>
-                {title.includes("DIRETORES") && (
+                {reference === 'district-directors' && (
                     <p className="text-xs text-gray-600 mt-1 italic">
-                        * Valor da API inclui a performance da equipa do diretor{' '}
+                        * Valor da API inclui a performance da equipa do diretor de distrito{' '}
                         <span className="font-bold text-lf-blue">
-                            (incluindo o próprio {reference === 'district-directors' ? "diretor de distrito" : "diretor"})
+                            (incluindo o próprio diretor de distrito)
                         </span>
                     </p>
                 )}
-                {title.includes("CONSULTORES") && (
+                {reference === 'directors' && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valor da API inclui a performance da equipa do diretor{' '}
+                        <span className="font-bold text-lf-blue">
+                            (incluindo o próprio diretor)
+                        </span>
+                    </p>
+                )}
+                {reference === 'coordinators' && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valor da API inclui a performance da equipa do coordenador{' '}
+                        <span className="font-bold text-lf-blue">
+                            (incluindo o próprio coordenador)
+                        </span>
+                    </p>
+                )}
+                {reference === 'operations-director' && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valor da API inclui a performance da equipa do diretor de operações{' '}
+                        <span className="font-bold text-lf-blue">
+                            (incluindo o próprio diretor de operações)
+                        </span>
+                    </p>
+                )}
+                {reference === 'consultants' && (
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valor da API representa a performance individual de cada consultor
                     </p>

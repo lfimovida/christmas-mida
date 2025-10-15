@@ -14,6 +14,21 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
         if (userRole === 'TeamDirector' && selectedMember.role_name === 'Consultant') {
             return true;
         }
+        
+        // If user is Coordinator and viewing a JuniorDistrictDirector, they are the supervisor
+        if (userRole === 'Coordinator' && selectedMember.role_name === 'JuniorDistrictDirector') {
+            return true;
+        }
+        
+        // If user is OperationsDirector and viewing a Coordinator, they are the supervisor
+        if (userRole === 'OperationsDirector' && selectedMember.role_name === 'Coordinator') {
+            return true;
+        }
+        
+        // If user is CEO and viewing an OperationsDirector, they are the supervisor
+        if (userRole === 'CEO' && selectedMember.role_name === 'OperationsDirector') {
+            return true;
+        }
                 
         return false;
     };

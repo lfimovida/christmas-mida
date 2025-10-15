@@ -91,7 +91,23 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, showRecru
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valores representam a soma das performances da equipa do diretor{' '}
                         <span className="font-bold text-lf-blue">
-                            (incluindo o próprio {reference === 'district-directors' ? "diretor de distrito" : "diretor"})
+                            (incluindo o próprio { reference === 'district-directors' ? "diretor de distrito" : "diretor"})
+                        </span>
+                    </p>
+                )}
+                {context === "coordinators" && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valores representam a soma das performances da equipa do coordenador{' '}
+                        <span className="font-bold text-lf-blue">
+                            (incluindo o próprio coordenador)
+                        </span>
+                    </p>
+                )}
+                {context === "operations-director" && (
+                    <p className="text-xs text-gray-600 mt-1 italic">
+                        * Valores representam a soma das performances da equipa do diretor de operações{' '}
+                        <span className="font-bold text-lf-blue">
+                            (incluindo o próprio diretor de operações)
                         </span>
                     </p>
                 )}

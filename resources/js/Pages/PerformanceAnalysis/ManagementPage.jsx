@@ -27,7 +27,9 @@ export default function ManagementPage({
     // Role-specific data
     districtDirectors = [],
     directors = [],
-    consultants = []
+    consultants = [],
+    coordinators = [],
+    operationsDirector = []
 }) {
 
     const handleMemberSelect = (memberId, tabType) => {
@@ -36,6 +38,12 @@ export default function ManagementPage({
         
         let routeName;
         switch (tabType) {
+            case 'operations-director':
+                routeName = 'performance.analysis-operations-director';
+                break;
+            case 'coordinators':
+                routeName = 'performance.analysis-coordinators';
+                break;
             case 'district-directors':
                 routeName = 'performance.analysis-district-directors';
                 break;
@@ -199,8 +207,8 @@ export default function ManagementPage({
                             {/* Items grid - single column on mobile */}
                             <div className="grid grid-cols-1 gap-6">
                                 {currentItems.map(item => {
-                                    // Use pre-calculated values from backend for directors and district directors
-                                    if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector') {
+                                    // Use pre-calculated values from backend for directors, district directors, coordinators, and operations directors
+                                    if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector' || item.role_name === 'Coordinator' || item.role_name === 'OperationsDirector') {
                                         return (
                                             <TeamMemberCard
                                                 key={item.id}
@@ -248,8 +256,8 @@ export default function ManagementPage({
                                     <div className="flex-1">
                                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
                                             {currentItems.map(item => {
-                                                // Use pre-calculated values from backend for directors and district directors
-                                                if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector') {
+                                                // Use pre-calculated values from backend for directors, district directors, coordinators, and operations directors
+                                                if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector' || item.role_name === 'Coordinator' || item.role_name === 'OperationsDirector') {
                                                     return (
                                                         <TeamMemberCard
                                                             key={item.id}
@@ -293,8 +301,8 @@ export default function ManagementPage({
                                 /* No arrows needed - show grid directly */
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
                                     {currentItems.map(item => {
-                                        // Use pre-calculated values from backend for directors and district directors
-                                        if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector') {
+                                        // Use pre-calculated values from backend for directors, district directors, coordinators, and operations directors
+                                        if (item.role_name === 'TeamDirector' || item.role_name === 'JuniorDistrictDirector' || item.role_name === 'Coordinator' || item.role_name === 'OperationsDirector') {
                                             return (
                                                 <TeamMemberCard
                                                     key={item.id}
@@ -355,12 +363,249 @@ export default function ManagementPage({
 
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
-            <div className="flex justify-end">
+            {/* Desktop Navigation - xl and above */}
+            <div className="hidden xl:flex justify-end">
+                {/* Show OperationsDirector tab only for CEO */}
+                {userRole === 'CEO' && (
+                    <NavButton label="Diretor de Operações" path="performance.analysis-operations-director" active={reference === 'operations-director'} />
+                )}
+                {/* Show Coordinators tab only for OperationsDirector and CEO */}
+                {(userRole === 'OperationsDirector' || userRole === 'CEO') && (
+                    <NavButton label="Coordenadores" path="performance.analysis-coordinators" active={reference === 'coordinators'} />
+                )}
                 <NavButton label="Diretores de Distrito" path="performance.analysis-district-directors" active={reference === 'district-directors'} />
                 <NavButton label="Diretores" path="performance.analysis-directors" active={reference === 'directors'} />
                 <NavButton label="Consultores" path="performance.analysis-consultants" active={reference === 'consultants'} />
-                <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
+                {/* Hide Personal tab for CEO */}
+                {userRole !== 'CEO' && (
+                    <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
+                )}
             </div>
+
+            {/* Mobile Navigation - xl and below */}
+            <div className="xl:hidden flex justify-end mb-4">
+                <select 
+                    value={reference} 
+                    onChange={(e) => {
+                        const selectedReference = e.target.value;
+                        const pathMap = {
+                            'operations-director': '/analise-performance/diretor-operacoes',
+                            'coordinators': '/analise-performance/coordenadores',
+                            'district-directors': '/analise-performance/diretores-distrito',
+                            'directors': '/analise-performance/diretores',
+                            'consultants': '/analise-performance/consultores',
+                            ...(userRole !== 'CEO' && { 'personal': '/analise-performance' })
+                        };
+                        const path = pathMap[selectedReference];
+                        if (path) {
+                            router.visit(path);
+                        }
+                    }}
+                    className="px-4 py-2 border border-gray-300 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-lf-blue focus:border-transparent min-w-[200px]"
+                >
+                    {/* Show OperationsDirector option only for CEO */}
+                    {userRole === 'CEO' && (
+                        <option value="operations-director">Diretor de Operações</option>
+                    )}
+                    {/* Show Coordinators option only for OperationsDirector and CEO */}
+                    {(userRole === 'OperationsDirector' || userRole === 'CEO') && (
+                        <option value="coordinators">Coordenadores</option>
+                    )}
+                    <option value="district-directors">Diretores de Distrito</option>
+                    <option value="directors">Diretores</option>
+                    <option value="consultants">Consultores</option>
+                    {/* Hide Personal option for CEO */}
+                    {userRole !== 'CEO' && (
+                        <option value="personal">Pessoal</option>
+                    )}
+                </select>
+            </div>
+
+            {/* Operations Director Tab */}
+            {reference === 'operations-director' && (
+                selectedMember ? (
+                    (() => {
+                        // Build operations director-scoped stats
+                        const operationsDirectorId = selectedMember.id;
+                        
+                        // Get Coordinators under this operations director
+                        const operationsDirectorCoordinators = teamMembers.filter(m => m.role_name === 'Coordinator' && m.supervisor_id === operationsDirectorId);
+                        
+                        // Get all DDJs under these coordinators
+                        const allDDJsUnderOperationsDirector = [];
+                        operationsDirectorCoordinators.forEach(coordinator => {
+                            const ddjsUnderThisCoordinator = teamMembers.filter(m => 
+                                m.role_name === 'JuniorDistrictDirector' && m.supervisor_id === coordinator.id
+                            );
+                            allDDJsUnderOperationsDirector.push(...ddjsUnderThisCoordinator);
+                        });
+                        
+                        // Get all team directors under these DDJs
+                        const allTeamDirectorsUnderOperationsDirector = [];
+                        allDDJsUnderOperationsDirector.forEach(ddj => {
+                            const teamDirectorsUnderThisDDJ = teamMembers.filter(m => 
+                                m.role_name === 'TeamDirector' && m.supervisor_id === ddj.id
+                            );
+                            allTeamDirectorsUnderOperationsDirector.push(...teamDirectorsUnderThisDDJ);
+                        });
+                        
+                        // Get all consultants under these team directors
+                        const allConsultantsUnderOperationsDirector = [];
+                        allTeamDirectorsUnderOperationsDirector.forEach(teamDirector => {
+                            const consultantsUnderThisDirector = teamMembers.filter(m => 
+                                m.role_name === 'Consultant' && m.supervisor_id === teamDirector.id
+                            );
+                            allConsultantsUnderOperationsDirector.push(...consultantsUnderThisDirector);
+                        });
+                        
+                        const submittedCoordinators = operationsDirectorCoordinators.filter(coord => !!coord.current_performance);
+                        
+                        // Combined team objectives (operations director + coordinators with their hierarchical totals)
+                        const scopedObjectives = {
+                            api: submittedCoordinators.reduce((sum, coord) => sum + (parseFloat(coord.api_goal) || 0), 0) +
+                                 (parseFloat(selectedMember.current_performance?.api) || 0),
+                            rgpds: submittedCoordinators.reduce((sum, coord) => sum + (parseInt(coord.rgpds_goal) || 0), 0) +
+                                   (parseInt(selectedMember.current_performance?.rgpds) || 0),
+                        };
+                        
+                        // TOP 3 OPERATIONS DIRECTORS - use global top performers
+                        const operationsDirectorsWithPerformance = globalTopPerformers ? globalTopPerformers.map(performer => ({
+                            id: performer.id,
+                            api: parseFloat(performer.api) || 0,
+                            user: { id: performer.user.id, name: performer.user.name }
+                        })) : [];
+                        
+                        const scopedMonthly = { api_variance: 0, rgpds_variance: 0 };
+                        
+                        return (
+                            <TeamList
+                                teamMembers={teamMembers}
+                                topPerformers={operationsDirectorsWithPerformance}
+                                teamObjectives={scopedObjectives}
+                                monthlyComparison={scopedMonthly}
+                                selectedMember={selectedMember}
+                                selectedMemberPerformance={selectedMemberPerformance}
+                                currentYear={currentYear}
+                                currentMonth={currentMonth}
+                                userRole={userRole}
+                                showDirectorsDropdown={true}
+                                showDistrictDirectorsTop3={true}
+                                allDirectors={operationsDirector}
+                                onDirectorSelect={(id) => handleMemberSelect(id, 'operations-director')}
+                                isViewingAsSupervisor={isViewingAsSupervisor}
+                                auth={auth}
+                                isConsultantsPage={reference === 'consultants'}
+                                reference={reference}
+                            />
+                        );
+                    })()
+                ) : (
+                    renderPaginatedList(
+                        operationsDirector,
+                        operationsDirector.slice(0, 10), // Simple pagination for now
+                        1,
+                        0,
+                        () => {},
+                        '',
+                        () => {},
+                        "Procurar diretor de operações por nome...",
+                        "Seleciona o diretor de operações que queres avaliar",
+                        "O API indicado é o total da equipa",
+                        handleMemberSelect,
+                        'operations-director'
+                    )
+                )
+            )}
+
+            {/* Coordinators Tab */}
+            {reference === 'coordinators' && (
+                selectedMember ? (
+                    (() => {
+                        // Build coordinator-scoped stats
+                        const coordinatorId = selectedMember.id;
+                        
+                        // Get DDJs under this coordinator
+                        const coordinatorDDJs = teamMembers.filter(m => m.role_name === 'JuniorDistrictDirector' && m.supervisor_id === coordinatorId);
+                        
+                        // Get all team directors under these DDJs
+                        const allTeamDirectorsUnderCoordinator = [];
+                        coordinatorDDJs.forEach(ddj => {
+                            const teamDirectorsUnderThisDDJ = teamMembers.filter(m => 
+                                m.role_name === 'TeamDirector' && m.supervisor_id === ddj.id
+                            );
+                            allTeamDirectorsUnderCoordinator.push(...teamDirectorsUnderThisDDJ);
+                        });
+                        
+                        // Get all consultants under these team directors
+                        const allConsultantsUnderCoordinator = [];
+                        allTeamDirectorsUnderCoordinator.forEach(teamDirector => {
+                            const consultantsUnderThisDirector = teamMembers.filter(m => 
+                                m.role_name === 'Consultant' && m.supervisor_id === teamDirector.id
+                            );
+                            allConsultantsUnderCoordinator.push(...consultantsUnderThisDirector);
+                        });
+                        
+                        const submittedConsultants = allConsultantsUnderCoordinator.filter(c => !!c.current_performance);
+                        const submittedDirectors = allTeamDirectorsUnderCoordinator.filter(d => !!d.current_performance);
+                        const submittedDDJs = coordinatorDDJs.filter(ddj => !!ddj.current_performance);
+                        
+                        // Combined team objectives - use backend calculated values for API, sum RGPDs hierarchically
+                        const scopedObjectives = {
+                            api: parseFloat(selectedMember.api_goal) || 0,
+                            rgpds: submittedConsultants.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0) +
+                                   submittedDirectors.reduce((sum, d) => sum + (parseInt(d.current_performance?.rgpds) || 0), 0) +
+                                   submittedDDJs.reduce((sum, ddj) => sum + (parseInt(ddj.current_performance?.rgpds) || 0), 0) +
+                                   (parseInt(selectedMember.current_performance?.rgpds) || 0),
+                        };
+                        
+                        // TOP 3 COORDINATORS - use global top performers
+                        const coordinatorsWithPerformance = globalTopPerformers ? globalTopPerformers.map(performer => ({
+                            id: performer.id,
+                            api: parseFloat(performer.api) || 0,
+                            user: { id: performer.user.id, name: performer.user.name }
+                        })) : [];
+                        
+                        const scopedMonthly = { api_variance: 0, rgpds_variance: 0 };
+                        
+                        return (
+                            <TeamList
+                                teamMembers={teamMembers}
+                                topPerformers={coordinatorsWithPerformance}
+                                teamObjectives={scopedObjectives}
+                                monthlyComparison={scopedMonthly}
+                                selectedMember={selectedMember}
+                                selectedMemberPerformance={selectedMemberPerformance}
+                                currentYear={currentYear}
+                                currentMonth={currentMonth}
+                                userRole={userRole}
+                                showDirectorsDropdown={true}
+                                showDistrictDirectorsTop3={true}
+                                allDirectors={coordinators}
+                                onDirectorSelect={(id) => handleMemberSelect(id, 'coordinators')}
+                                isViewingAsSupervisor={isViewingAsSupervisor}
+                                auth={auth}
+                                isConsultantsPage={reference === 'consultants'}
+                                reference={reference}
+                            />
+                        );
+                    })()
+                ) : (
+                    renderPaginatedList(
+                        coordinators,
+                        coordinators.slice(0, 10), // Simple pagination for now
+                        1,
+                        0,
+                        () => {},
+                        '',
+                        () => {},
+                        "Procurar coordenador por nome...",
+                        "Seleciona o coordenador que queres avaliar",
+                        "O API indicado é o total da equipa",
+                        handleMemberSelect,
+                        'coordinators'
+                    )
+                )
+            )}
 
             {/* District Directors Tab */}
             {reference === 'district-directors' && (
@@ -392,12 +637,6 @@ export default function ManagementPage({
                             rgpds: submittedConsultants.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0) +
                                    submittedDirectors.reduce((sum, d) => sum + (parseInt(d.current_performance?.rgpds) || 0), 0) +
                                    (parseInt(selectedMember.current_performance?.rgpds) || 0),
-                            recruitment: allConsultantsUnderDistrictDirector.filter(c => {
-                                if (!c.register_date) return false;
-                                const registerDate = new Date(c.register_date);
-                                return registerDate.getFullYear() === parseInt(currentYear) && 
-                                       registerDate.getMonth() + 1 === parseInt(currentMonth);
-                            }).length,
                         };
                         
                         // TOP 3 DIRETORES DE DISTRITO - use global top performers

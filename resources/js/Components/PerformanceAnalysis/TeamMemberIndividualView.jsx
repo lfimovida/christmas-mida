@@ -134,7 +134,10 @@ export default function TeamMemberIndividualView({
                                             >
                                                 {allDirectors.map((director) => (
                                                     <option key={director.id} value={director.id}>
-                                                        👤 {director.role_name === 'JuniorDistrictDirector' ? 'Diretor de Distrito: ' : 'Diretor: '}{director.name}
+                                                        👤 {director.role_name === 'JuniorDistrictDirector' ? 'Diretor de Distrito: ' : 
+                                                             director.role_name === 'Coordinator' ? 'Coordenador: ' :
+                                                             director.role_name === 'OperationsDirector' ? 'Diretor de Operações: ' :
+                                                             'Diretor: '}{director.name}
                                                     </option>
                                                 ))}
                                             </select>
@@ -221,7 +224,14 @@ export default function TeamMemberIndividualView({
                     {/* Top Performers */}
                     <TopPerformersList 
                         topPerformers={effectiveTopPerformers} 
-                        title={showDistrictDirectorsTop3 ? "TOP 3 DIRETORES DE DISTRITO" : showDirectorsDropdown ? "TOP 3 DIRETORES DE EQUIPA" : showConsultantsTop3 ? "TOP 3 CONSULTORES" : "TOP 3"}
+                        title={
+                            reference === 'coordinators' ? "TOP 3 COORDENADORES" :
+                            reference === 'operations-director' ? "TOP 3 DIRETORES DE OPERAÇÕES" :
+                            showDistrictDirectorsTop3 ? "TOP 3 DIRETORES DE DISTRITO" : 
+                            showDirectorsDropdown ? "TOP 3 DIRETORES DE EQUIPA" : 
+                            showConsultantsTop3 ? "TOP 3 CONSULTORES" : 
+                            "TOP 3"
+                        }
                         subtitle="COM O RESPETIVO API"
                         currentMonth={currentMonth}
                         currentYear={currentYear}
@@ -231,7 +241,13 @@ export default function TeamMemberIndividualView({
                     <TotalObjectivesCircular 
                         teamObjectives={teamObjectives} 
                         showRecruitment={reference === 'directors'}
-                        context={showDirectorsDropdown ? "directors" : showConsultantsTop3 ? "consultants" : "team"}
+                        context={
+                            reference === 'coordinators' ? "coordinators" :
+                            reference === 'operations-director' ? "operations-director" :
+                            showDirectorsDropdown ? "directors" : 
+                            showConsultantsTop3 ? "consultants" : 
+                            "team"
+                        }
                         consultantDirector={consultantDirector}
                         reference={reference}
                     />

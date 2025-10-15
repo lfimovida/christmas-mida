@@ -83,6 +83,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/diretores', [PerformanceAnalysisController::class, 'teamPerformanceAnalysis'])->name('performance.analysis-directors');
 
         // Management page routes for Coordinator, OperationsDirector, and CEO
+        Route::get('/diretor-operacoes', [PerformanceAnalysisController::class, 'managementPage'])->name('performance.analysis-operations-director');
+        Route::get('/coordenadores', [PerformanceAnalysisController::class, 'managementPage'])->name('performance.analysis-coordinators');
         Route::get('/diretores-distrito', [PerformanceAnalysisController::class, 'managementPage'])->name('performance.analysis-district-directors');
 
         Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');

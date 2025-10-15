@@ -33,10 +33,12 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
     
     const isDirector = member.role_name === 'TeamDirector' && highlightDirector;
     const isDistrictDirector = member.role_name === 'JuniorDistrictDirector';
+    const isCoordinator = member.role_name === 'Coordinator';
+    const isOperationsDirector = member.role_name === 'OperationsDirector';
     
-    // For directors and district directors, show both individual and total API
+    // For directors, district directors, coordinators, and operations directors, show both individual and total API
     const renderApiDisplay = () => {
-        if ((isDirector || isDistrictDirector) && !isNaN(individualApiValue) && !isNaN(apiValue)) {
+        if ((isDirector || isDistrictDirector || isCoordinator || isOperationsDirector) && !isNaN(individualApiValue) && !isNaN(apiValue)) {
             return (
                 <div className="space-y-2">
                     <div className={`text-sm md:text-base text-lf-blue font-semibold`}>
