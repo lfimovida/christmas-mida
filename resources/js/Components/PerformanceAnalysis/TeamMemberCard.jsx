@@ -40,9 +40,9 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
             return (
                 <div className="space-y-2">
                     <div className={`text-sm md:text-base text-lf-blue font-semibold`}>
-                        Individual: {individualApiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API
+                        Pessoal: {individualApiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API
                     </div>
-                    <div className={`text-base md:text-lg text-lf-blue font-bold border-t border-lf-blue/20 pt-2`}>
+                    <div className={`text-sm md:text-base text-lf-blue font-bold border-t border-lf-blue/20 pt-2`}>
                         Total: {apiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API
                     </div>
                 </div>
