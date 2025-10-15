@@ -37,15 +37,12 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
     // For directors and district directors, show both individual and total API
     const renderApiDisplay = () => {
         if ((isDirector || isDistrictDirector) && !isNaN(individualApiValue) && !isNaN(apiValue)) {
-            const textColor = shouldUseOrangeColor ? 'text-white' : 'text-lf-blue';
-            const textColorSecondary = shouldUseOrangeColor ? 'text-white/90' : 'text-lf-blue';
-            
             return (
                 <div className="space-y-2">
-                    <div className={`text-sm md:text-base ${textColorSecondary} font-semibold`}>
+                    <div className={`text-sm md:text-base text-lf-blue font-semibold`}>
                         Individual: {individualApiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API
                     </div>
-                    <div className={`text-base md:text-lg ${textColor} font-bold border-t ${shouldUseOrangeColor ? 'border-white/20' : 'border-lf-blue/20'} pt-2`}>
+                    <div className={`text-base md:text-lg text-lf-blue font-bold border-t border-lf-blue/20 pt-2`}>
                         Total: {apiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API
                     </div>
                 </div>
@@ -54,40 +51,67 @@ export default function TeamMemberCard({ member, onMemberSelect, clickable, high
         
         // Default display for consultants or when individual API is not available
         const displayValue = isNaN(apiValue) ? 'API N/A' : `${apiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API`;
-        const textColor = shouldUseOrangeColor ? 'text-white/90' : 'text-lf-blue';
         return (
-            <div className={`text-sm md:text-base ${textColor} font-semibold`}>
+            <div className={`text-sm md:text-base text-lf-blue font-semibold`}>
                 {displayValue}
             </div>
         );
     };
     
-    // Everyone is always clickable, but opacity-60 if they haven't submitted
-    // Exception: JuniorDistrictDirector should not apply opacity to TeamDirector UNLESS they have zero individual API
-    // Additional condition: Apply opacity to directors and district directors with individual API = 0
+    // Check if member hasn't submitted their performance analysis
     const isClickable = clickable !== undefined ? clickable : true;
     const hasNotSubmitted = !member.has_submitted;
     const hasZeroIndividualApi = (isDirector || isDistrictDirector) && (isNaN(individualApiValue) || individualApiValue === 0);
     
-    // Apply opacity if:
-    // 1. Has not submitted (for consultants)
-    // 2. Has zero individual API (for directors and district directors, regardless of user role)
-    // Exception: Don't apply opacity to TeamDirector for JuniorDistrictDirector UNLESS they have zero individual API
-    const shouldApplyOpacity = hasZeroIndividualApi || (hasNotSubmitted && !(userRole === 'JuniorDistrictDirector' && member.role_name === 'TeamDirector'));
-    // Apply orange color only for directors on consultants page when user is JuniorDistrictDirector
-    const shouldUseOrangeColor = isConsultantsPage && userRole === 'JuniorDistrictDirector';
-    const tileBg = shouldUseOrangeColor
-        ? 'bg-gradient-to-br bg-lf-orange border border-lf-orange hover:border-lf-orange-light text-white'
-        : 'bg-[#C1F2FF] border border-[#C1F2FF] transition-colors duration-200';
+    // Determine submission status and create appropriate indicator
+    const getSubmissionStatus = () => {
+        if (hasZeroIndividualApi || (hasNotSubmitted && !(userRole === 'JuniorDistrictDirector' && member.role_name === 'TeamDirector'))) {
+            return {
+                show: true,
+                text: 'Pendente',
+                bgColor: 'bg-lf-orange'
+            };
+        }
+        // Check if member has submitted (opposite of hasNotSubmitted)
+        if (member.has_submitted && !hasZeroIndividualApi) {
+            return {
+                show: true,
+                text: 'Submetido',
+                bgColor: 'bg-lf-green'
+            };
+        }
+        return { show: false };
+    };
+    
+    const submissionStatus = getSubmissionStatus();
+    const tileBg = 'bg-[#C1F2FF] border border-[#C1F2FF] transition-colors duration-200';
 
     const cardContent = (
-        <div className={`p-6 rounded-3xl h-full ${tileBg} transition-colors cursor-pointer ${shouldApplyOpacity ? 'opacity-60' : ''} text-center ${(isDirector || isDistrictDirector) ? 'min-h-[360px]' : ''}`}> 
+        <div className={`p-6 rounded-3xl h-full ${tileBg} transition-colors cursor-pointer text-center ${(isDirector || isDistrictDirector) ? 'min-h-[360px]' : ''} relative`}> 
+            {/* Director Role Indicator - Only show for JuniorDistrictDirector on consultants page */}
+            {(isDirector || isDistrictDirector) && isConsultantsPage && userRole === 'JuniorDistrictDirector' && (
+                <div className="absolute top-3 left-3 z-10">
+                    <div className="bg-lf-blue text-white text-xs font-bold px-2 py-1 rounded-full shadow-lg">
+                        {isDistrictDirector ? 'Diretor Distrito' : 'Diretor Equipa'}
+                    </div>
+                </div>
+            )}
+            
+            {/* Submission Status Indicator */}
+            {submissionStatus.show && (
+                <div className="absolute top-3 right-3 z-10">
+                    <div className={`${submissionStatus.bgColor} text-white text-xs font-bold px-2 py-1 rounded-full shadow-lg`}>
+                        {submissionStatus.text}
+                    </div>
+                </div>
+            )}
+            
             <div className="h-full flex flex-col justify-center items-center">
                 <div className="mb-6">
                     {renderAvatar()}
                 </div>
                 <div className="space-y-1">
-                    <div className={`text-base md:text-lg font-extrabold ${shouldUseOrangeColor ? 'text-white' : 'text-[#000000]'}`}>
+                    <div className={`text-base md:text-lg font-extrabold text-[#000000]`}>
                         {member.name}
                     </div>
                     {renderApiDisplay()}
