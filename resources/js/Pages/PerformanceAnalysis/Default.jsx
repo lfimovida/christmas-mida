@@ -39,6 +39,7 @@ export default function AnalisePerfromanceDefault({
                     currentMonth={currentMonth}
                     userRole={userRole}
                     auth={auth}
+                    reference={reference}
                 />
             ) : (
                 <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none">

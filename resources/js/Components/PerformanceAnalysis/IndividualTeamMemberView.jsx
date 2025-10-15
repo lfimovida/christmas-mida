@@ -124,7 +124,11 @@ export default function IndividualTeamMemberView({
                         
                         {/* Top Performers */}
                         <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                            <TopPerformersList topPerformers={topPerformers} />
+                            <TopPerformersList 
+                                topPerformers={topPerformers} 
+                                currentMonth={currentMonth}
+                                currentYear={currentYear}
+                            />
                         </div>
                     </div>
                 </div>

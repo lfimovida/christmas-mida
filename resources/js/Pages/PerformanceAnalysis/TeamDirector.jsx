@@ -130,6 +130,7 @@ export default function AnalisePerfromanceConsultant({
                                 showConsultantsTop3={true}
                                 isViewingAsSupervisor={isViewingAsSupervisor}
                                 auth={auth}
+                                reference={reference}
                             />
                         );
                     })()
@@ -189,6 +190,7 @@ export default function AnalisePerfromanceConsultant({
                                                 member={consultant}
                                                 onMemberSelect={() => handleMemberSelect(consultant.id)}
                                                 highlightDirector={false}
+                                                userRole={userRole}
                                             />
                                         ))}
                                     </div>
@@ -217,6 +219,7 @@ export default function AnalisePerfromanceConsultant({
                                                             member={consultant}
                                                             onMemberSelect={() => handleMemberSelect(consultant.id)}
                                                             highlightDirector={false}
+                                                            userRole={userRole}
                                                         />
                                                     ))}
                                                 </div>
@@ -241,6 +244,7 @@ export default function AnalisePerfromanceConsultant({
                                                     member={consultant}
                                                     onMemberSelect={() => handleMemberSelect(consultant.id)}
                                                     highlightDirector={false}
+                                                    userRole={userRole}
                                                 />
                                             ))}
                                         </div>

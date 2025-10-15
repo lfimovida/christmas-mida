@@ -30,8 +30,20 @@ class PerformanceAnalysisController extends Controller
 
         // Define which roles have specific pages
         $availablePages = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+        $managementRoles = ['Coordinator', 'OperationsDirector', 'CEO'];
         
-        // Use specific page if available, otherwise use default
+        // Check if management user is accessing personal page specifically
+        if (in_array($user_role, $managementRoles)) {
+            // If they're accessing the personal route directly, show personal page
+            if (request()->route()->getName() === 'performance.analysis-personal') {
+                return Inertia::render('PerformanceAnalysis/ManagementPage', array_merge($props, [
+                    'reference' => 'personal'
+                ]));
+            }
+            // Otherwise redirect to district directors page
+            return redirect()->route('performance.analysis-district-directors');
+        }
+        
         $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
 
         return Inertia::render('PerformanceAnalysis/' . $page, $props);
@@ -138,7 +150,7 @@ class PerformanceAnalysisController extends Controller
         if (in_array($user_role, ['JuniorDistrictDirector', 'TeamDirector'])) {
             $path = request()->path();
             if (str_contains($path, 'consultores')) {
-                // Get all consultants from the platform
+                // Get all consultants from the platform for global top performers
                 $allConsultants = User::whereHas('roles', function($query) {
                     $query->where('name', 'Consultant');
                 })->get();
@@ -146,41 +158,59 @@ class PerformanceAnalysisController extends Controller
                 $allConsultantIds = $allConsultants->pluck('id')->toArray();
                 $globalTopPerformers = PerformanceAnalysis::getTopPerformers($allConsultantIds, $year, $month, 3);
             } elseif (str_contains($path, 'diretores') && $user_role === 'JuniorDistrictDirector') {
-                // Get all team directors from the platform with their team totals
-                $allTeamDirectors = User::whereHas('roles', function($query) {
-                    $query->where('name', 'TeamDirector');
+                // Get all district directors from the platform for global top performers
+                $allDistrictDirectors = User::whereHas('roles', function($query) {
+                    $query->where('name', 'JuniorDistrictDirector');
                 })->with('subordinates')->get();
                 
                 $globalTopPerformers = collect();
-                foreach ($allTeamDirectors as $director) {
-                    // Get director's own performance
-                    $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
+                foreach ($allDistrictDirectors as $districtDirector) {
+                    // Get district director's own performance
+                    $districtDirectorPerformance = PerformanceAnalysis::where('user_id', $districtDirector->id)
                         ->forMonth($year, $month)
                         ->first();
                     
-                    $directorApi = $directorPerformance ? (float)$directorPerformance->api : 0;
+                    $districtDirectorApi = $districtDirectorPerformance ? (float)$districtDirectorPerformance->api : 0;
                     
-                    // Get all consultants under this director
-                    $consultants = $director->subordinates()->whereHas('roles', function($query) {
-                        $query->where('name', 'Consultant');
+                    // Get team directors under this district director
+                    $teamDirectors = $districtDirector->subordinates()->whereHas('roles', function($query) {
+                        $query->where('name', 'TeamDirector');
                     })->get();
                     
-                    $consultantIds = $consultants->pluck('id')->toArray();
-                    $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
-                        ->forMonth($year, $month)
-                        ->get();
+                    $teamDirectorsApi = 0;
+                    $consultantsApi = 0;
                     
-                    $consultantsApi = $consultantPerformances->sum('api');
+                    // Calculate API for each team director and their consultants
+                    foreach ($teamDirectors as $teamDirector) {
+                        // Get team director's own performance
+                        $teamDirectorPerformance = PerformanceAnalysis::where('user_id', $teamDirector->id)
+                            ->forMonth($year, $month)
+                            ->first();
+                        
+                        $teamDirectorsApi += $teamDirectorPerformance ? (float)$teamDirectorPerformance->api : 0;
+                        
+                        // Get consultants under this team director
+                        $consultants = $teamDirector->subordinates()->whereHas('roles', function($query) {
+                            $query->where('name', 'Consultant');
+                        })->get();
+                        
+                        $consultantIds = $consultants->pluck('id')->toArray();
+                        $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                            ->forMonth($year, $month)
+                            ->get();
+                        
+                        $consultantsApi += $consultantPerformances->sum('api');
+                    }
                     
-                    // Total API (director + consultants)
-                    $totalApi = $directorApi + $consultantsApi;
+                    // Total API (district director + team directors + consultants)
+                    $totalApi = $districtDirectorApi + $teamDirectorsApi + $consultantsApi;
                     
                     $globalTopPerformers->push([
-                        'id' => $director->id,
+                        'id' => $districtDirector->id,
                         'api' => $totalApi,
                         'user' => [
-                            'id' => $director->id,
-                            'name' => $director->name
+                            'id' => $districtDirector->id,
+                            'name' => $districtDirector->name
                         ]
                     ]);
                 }
@@ -261,6 +291,12 @@ class PerformanceAnalysisController extends Controller
             }
         }
 
+        // Check if this is a management role accessing team pages
+        if (in_array($user_role, ['Coordinator', 'OperationsDirector', 'CEO'])) {
+            // Use management page logic for these roles
+            return $this->renderManagementPage($request, $props, $user_role, $year, $month);
+        }
+
         // Define which roles have specific pages
         $availablePages = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
         
@@ -268,6 +304,402 @@ class PerformanceAnalysisController extends Controller
         $page = in_array($user_role, $availablePages) ? $user_role : 'Default';
 
         return Inertia::render('PerformanceAnalysis/' . $page, $props);
+    }
+
+    private function renderManagementPage(Request $request, $existingProps, $user_role, $year, $month)
+    {
+        /** @var User $user */
+        $user = Auth::user();
+
+        // Get current month's personal analysis if it exists
+        $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+            ->forCurrentMonth()
+            ->first();
+
+        // Get all users by role for the management page
+        $districtDirectors = User::whereHas('roles', function($query) {
+            $query->where('name', 'JuniorDistrictDirector');
+        })->with(['roles', 'subordinates'])->get();
+
+        $directors = User::whereHas('roles', function($query) {
+            $query->where('name', 'TeamDirector');
+        })->with(['roles', 'subordinates'])->get();
+
+        $consultants = User::whereHas('roles', function($query) {
+            $query->where('name', 'Consultant');
+        })->with(['roles'])->get();
+
+        // Get all unique supervisor IDs from district directors
+        $supervisorIds = $districtDirectors->pluck('supervisor_id')->filter()->unique()->toArray();
+        
+        // Get supervisor users
+        $supervisors = collect();
+        if (!empty($supervisorIds)) {
+            $supervisors = User::whereIn('id', $supervisorIds)->with(['roles'])->get();
+        }
+
+        // Get performance data for all users
+        $allUserIds = collect()
+            ->merge($districtDirectors->pluck('id'))
+            ->merge($directors->pluck('id'))
+            ->merge($consultants->pluck('id'))
+            ->merge($supervisors->pluck('id'))
+            ->unique()
+            ->toArray();
+
+        $allPerformance = PerformanceAnalysis::getTeamPerformance($allUserIds, $year, $month);
+
+        // Process district directors with performance data
+        $districtDirectorsWithPerformance = $districtDirectors->map(function ($member) use ($allPerformance, $year, $month) {
+            $memberPerformance = $allPerformance->where('user_id', $member->id)->first();
+            
+            // Calculate individual API (district director's own API)
+            $individualApi = $memberPerformance ? (float)$memberPerformance->api : 0;
+            
+            // Calculate total API (district director + all team directors + all consultants under those team directors)
+            $teamDirectors = $member->subordinates()->whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })->get();
+            
+            $teamDirectorsApi = 0;
+            $consultantsApi = 0;
+            
+            // Calculate API for each team director and their consultants
+            foreach ($teamDirectors as $teamDirector) {
+                // Get team director's own performance
+                $teamDirectorPerformance = PerformanceAnalysis::where('user_id', $teamDirector->id)
+                    ->forMonth($year, $month)
+                    ->first();
+                
+                $teamDirectorsApi += $teamDirectorPerformance ? (float)$teamDirectorPerformance->api : 0;
+                
+                // Get consultants under this team director
+                $consultants = $teamDirector->subordinates()->whereHas('roles', function($query) {
+                    $query->where('name', 'Consultant');
+                })->get();
+                
+                $consultantIds = $consultants->pluck('id')->toArray();
+                $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                    ->forMonth($year, $month)
+                    ->get();
+                
+                $consultantsApi += $consultantPerformances->sum('api');
+            }
+            
+            $totalApi = $individualApi + $teamDirectorsApi + $consultantsApi;
+            
+            return [
+                'id' => $member->id,
+                'name' => $member->name,
+                'email' => $member->email,
+                'phone_number' => $member->phone_number,
+                'register_date' => $member->register_date,
+                'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'role_name' => $member->roles->first()?->name ?? null,
+                'role_display_name' => $member->roles->first()?->display_name ?? null,
+                'supervisor_id' => $member->supervisor_id,
+                'photo' => null,
+                'current_performance' => $memberPerformance,
+                'api_goal' => $totalApi, // Total API (individual + team directors + consultants)
+                'individual_api' => $individualApi, // Individual API only
+                'rgpds_goal' => $memberPerformance?->rgpds ?? 0,
+                'has_submitted' => $memberPerformance !== null
+            ];
+        });
+
+        // Process directors with performance data
+        $directorsWithPerformance = $directors->map(function ($member) use ($allPerformance, $year, $month) {
+            $memberPerformance = $allPerformance->where('user_id', $member->id)->first();
+            
+            // Calculate individual API (director's own API)
+            $individualApi = $memberPerformance ? (float)$memberPerformance->api : 0;
+            
+            // Calculate total API (director + all consultants under this director)
+            $consultants = $member->subordinates()->whereHas('roles', function($query) {
+                $query->where('name', 'Consultant');
+            })->get();
+            
+            $consultantIds = $consultants->pluck('id')->toArray();
+            $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                ->forMonth($year, $month)
+                ->get();
+            
+            $consultantsApi = $consultantPerformances->sum('api');
+            $totalApi = $individualApi + $consultantsApi;
+            
+            return [
+                'id' => $member->id,
+                'name' => $member->name,
+                'email' => $member->email,
+                'phone_number' => $member->phone_number,
+                'register_date' => $member->register_date,
+                'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'role_name' => $member->roles->first()?->name ?? null,
+                'role_display_name' => $member->roles->first()?->display_name ?? null,
+                'supervisor_id' => $member->supervisor_id,
+                'photo' => null,
+                'current_performance' => $memberPerformance,
+                'api_goal' => $totalApi, // Total API (individual + team)
+                'individual_api' => $individualApi, // Individual API only
+                'rgpds_goal' => $memberPerformance?->rgpds ?? 0,
+                'has_submitted' => $memberPerformance !== null
+            ];
+        });
+
+        // Process consultants with performance data
+        $consultantsWithPerformance = $consultants->map(function ($member) use ($allPerformance) {
+            $memberPerformance = $allPerformance->where('user_id', $member->id)->first();
+            
+            return [
+                'id' => $member->id,
+                'name' => $member->name,
+                'email' => $member->email,
+                'phone_number' => $member->phone_number,
+                'register_date' => $member->register_date,
+                'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'role_name' => $member->roles->first()?->name ?? null,
+                'role_display_name' => $member->roles->first()?->display_name ?? null,
+                'supervisor_id' => $member->supervisor_id,
+                'photo' => null,
+                'current_performance' => $memberPerformance,
+                'api_goal' => $memberPerformance?->api ?? 0,
+                'rgpds_goal' => $memberPerformance?->rgpds ?? 0,
+                'has_submitted' => $memberPerformance !== null
+            ];
+        });
+
+        // Process supervisors with performance data
+        $supervisorsWithPerformance = $supervisors->map(function ($member) use ($allPerformance) {
+            $memberPerformance = $allPerformance->where('user_id', $member->id)->first();
+            
+            return [
+                'id' => $member->id,
+                'name' => $member->name,
+                'email' => $member->email,
+                'phone_number' => $member->phone_number,
+                'register_date' => $member->register_date,
+                'role' => $member->roles->first()?->display_name ?? 'N/A',
+                'role_name' => $member->roles->first()?->name ?? null,
+                'role_display_name' => $member->roles->first()?->display_name ?? null,
+                'supervisor_id' => $member->supervisor_id,
+                'photo' => null,
+                'current_performance' => $memberPerformance,
+                'api_goal' => $memberPerformance?->api ?? 0,
+                'rgpds_goal' => $memberPerformance?->rgpds ?? 0,
+                'has_submitted' => $memberPerformance !== null
+            ];
+        });
+
+        // Get global top performers for each category
+        $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
+        $directorIds = $directors->pluck('id')->toArray();
+        $consultantIds = $consultants->pluck('id')->toArray();
+
+        $globalTopPerformers = null;
+        $path = request()->path();
+        
+        if (str_contains($path, 'diretores-distrito')) {
+            // Get top district directors with their team totals
+            $globalTopPerformers = collect();
+            foreach ($districtDirectors as $director) {
+                // Get director's own performance
+                $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
+                    ->forMonth($year, $month)
+                    ->first();
+                
+                $directorApi = $directorPerformance ? (float)$directorPerformance->api : 0;
+                
+                // Get team directors under this district director
+                $teamDirectors = $director->subordinates()->whereHas('roles', function($query) {
+                    $query->where('name', 'TeamDirector');
+                })->get();
+                
+                $teamDirectorsApi = 0;
+                $consultantsApi = 0;
+                
+                // Calculate API for each team director and their consultants
+                foreach ($teamDirectors as $teamDirector) {
+                    // Get team director's own performance
+                    $teamDirectorPerformance = PerformanceAnalysis::where('user_id', $teamDirector->id)
+                        ->forMonth($year, $month)
+                        ->first();
+                    
+                    $teamDirectorsApi += $teamDirectorPerformance ? (float)$teamDirectorPerformance->api : 0;
+                    
+                    // Get consultants under this team director
+                    $consultants = $teamDirector->subordinates()->whereHas('roles', function($query) {
+                        $query->where('name', 'Consultant');
+                    })->get();
+                    
+                    $consultantIds = $consultants->pluck('id')->toArray();
+                    $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                        ->forMonth($year, $month)
+                        ->get();
+                    
+                    $consultantsApi += $consultantPerformances->sum('api');
+                }
+                
+                // Total API (district director + team directors + consultants)
+                $totalApi = $directorApi + $teamDirectorsApi + $consultantsApi;
+                
+                $globalTopPerformers->push([
+                    'id' => $director->id,
+                    'api' => $totalApi,
+                    'user' => [
+                        'id' => $director->id,
+                        'name' => $director->name
+                    ]
+                ]);
+            }
+            
+            $globalTopPerformers = $globalTopPerformers
+                ->sortByDesc('api')
+                ->take(3)
+                ->values();
+                
+        } elseif (str_contains($path, 'diretores')) {
+            // Get top team directors with their team totals
+            $globalTopPerformers = collect();
+            foreach ($directors as $director) {
+                // Get director's own performance
+                $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
+                    ->forMonth($year, $month)
+                    ->first();
+                
+                $directorApi = $directorPerformance ? (float)$directorPerformance->api : 0;
+                
+                // Get all consultants under this director
+                $consultants = $director->subordinates()->whereHas('roles', function($query) {
+                    $query->where('name', 'Consultant');
+                })->get();
+                
+                $consultantIds = $consultants->pluck('id')->toArray();
+                $consultantPerformances = PerformanceAnalysis::whereIn('user_id', $consultantIds)
+                    ->forMonth($year, $month)
+                    ->get();
+                
+                $consultantsApi = $consultantPerformances->sum('api');
+                
+                // Total API (director + consultants)
+                $totalApi = $directorApi + $consultantsApi;
+                
+                $globalTopPerformers->push([
+                    'id' => $director->id,
+                    'api' => $totalApi,
+                    'user' => [
+                        'id' => $director->id,
+                        'name' => $director->name
+                    ]
+                ]);
+            }
+            
+            $globalTopPerformers = $globalTopPerformers
+                ->sortByDesc('api')
+                ->take(3)
+                ->values();
+                
+        } elseif (str_contains($path, 'consultores')) {
+            // Get top consultants (individual performance only)
+            $globalTopPerformers = PerformanceAnalysis::getTopPerformers($consultantIds, $year, $month, 3);
+        }
+
+        // Check if a specific member is selected
+        $selectedMemberId = $request->get('member');
+        $selectedMember = null;
+        $selectedMemberPerformance = null;
+        $isViewingAsSupervisor = false;
+        
+        if ($selectedMemberId) {
+            // Find the selected member across all categories
+            $selectedMember = collect()
+                ->merge($districtDirectorsWithPerformance)
+                ->merge($directorsWithPerformance)
+                ->merge($consultantsWithPerformance)
+                ->firstWhere('id', $selectedMemberId);
+                
+            if ($selectedMember) {
+                $selectedMemberPerformance = $selectedMember['current_performance'];
+                $isViewingAsSupervisor = $user->canViewUserPerformance($selectedMemberId);
+            }
+        }
+
+        // Determine reference based on the current route
+        $reference = 'district-directors'; // default
+        if (str_contains($path, 'diretores') && !str_contains($path, 'diretores-distrito')) {
+            $reference = 'directors';
+        } elseif (str_contains($path, 'consultores')) {
+            $reference = 'consultants';
+        } elseif (str_contains($path, 'pessoal')) {
+            $reference = 'personal';
+        }
+
+        $props = [
+            'reference' => $reference,
+            'currentAnalysis' => $currentAnalysis,
+            'currentMonth' => $month,
+            'currentYear' => $year,
+            'userRole' => $user_role,
+            // Role-specific data
+            'districtDirectors' => $districtDirectorsWithPerformance,
+            'directors' => $directorsWithPerformance,
+            'consultants' => $consultantsWithPerformance,
+            // Selected member data
+            'selectedMember' => $selectedMember,
+            'selectedMemberPerformance' => $selectedMemberPerformance,
+            'isViewingAsSupervisor' => $isViewingAsSupervisor,
+            // Global top performers
+            'globalTopPerformers' => $globalTopPerformers,
+            // Team data for individual views
+            'teamMembers' => collect()
+                ->merge($districtDirectorsWithPerformance)
+                ->merge($directorsWithPerformance)
+                ->merge($consultantsWithPerformance)
+                ->merge($supervisorsWithPerformance),
+        ];
+
+        return Inertia::render('PerformanceAnalysis/ManagementPage', $props);
+    }
+
+    public function managementPage(Request $request)
+    {
+        $user_role = Auth::user()->roles->first()?->name;
+        /** @var User $user */
+        $user = Auth::user();
+
+        // Only allow Coordinator, OperationsDirector, and CEO roles
+        if (!in_array($user_role, ['Coordinator', 'OperationsDirector', 'CEO'])) {
+            abort(403, 'Acesso negado');
+        }
+
+        // Get year and month from request, default to current month/year
+        $year = $request->get('year', now()->year);
+        $month = $request->get('month', now()->month);
+        
+        // If month and year are not provided in the URL, redirect to include them
+        if (!$request->has('month') || !$request->has('year')) {
+            $currentYear = now()->year;
+            $currentMonth = now()->month;
+            
+            // Preserve existing query parameters (like member)
+            $queryParams = $request->query();
+            $queryParams['month'] = $currentMonth;
+            $queryParams['year'] = $currentYear;
+            
+            return redirect()->route($request->route()->getName(), $queryParams);
+        }
+        
+        // Validate year and month
+        if ($month < 1 || $month > 12) {
+            abort(404, 'Mês inválido');
+        }
+
+        $currentYear = now()->year;
+        if ($year > $currentYear || ($year === $currentYear && $month > now()->month)) {
+            abort(404, 'Não é possível visualizar análises futuras');
+        }
+
+        // Use the helper method to render management page
+        return $this->renderManagementPage($request, [], $user_role, $year, $month);
     }
 
     public function historicalAnalysis($year, $month)

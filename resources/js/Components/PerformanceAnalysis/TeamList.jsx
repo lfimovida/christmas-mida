@@ -22,8 +22,13 @@ export default function TeamList({
     allDirectors = [],
     onDirectorSelect = null,
     showConsultantsTop3 = false,
+    showDistrictDirectorsTop3 = false,
+    consultantDirector = null,
+    allConsultants = [],
     isViewingAsSupervisor = false,
-    auth = null
+    auth = null,
+    isConsultantsPage = false,
+    reference = null
 }) {
     const [viewMode, setViewMode] = useState(selectedMember ? 'individual' : 'list');
     const [selectedDirectorId, setSelectedDirectorId] = useState(null);
@@ -70,9 +75,30 @@ export default function TeamList({
     const handleMemberSelect = (memberId) => {
         // Scroll to top to emphasize navigation and open consultant details
         try { window.scrollTo({ top: 0, left: 0, behavior: 'smooth' }); } catch (_) { try { window.scrollTo(0, 0); } catch (_) {} }
-        // Navigate to the current tab base path with member param
+        
+        // Check if we're clicking on a TeamDirector in the consultants page as JuniorDistrictDirector
         const path = (typeof window !== 'undefined' && window.location && window.location.pathname) ? window.location.pathname : '';
         const isDirectors = path.includes('/analise-performance/diretores');
+        const isConsultants = path.includes('/analise-performance/consultores');
+        
+        // If we're on consultants page and clicking on a TeamDirector as JuniorDistrictDirector,
+        // find the first consultant of that director and navigate to them instead
+        if (isConsultants && userRole === 'JuniorDistrictDirector') {
+            const clickedMember = teamMembers.find(m => m.id === memberId);
+            
+            if (clickedMember && clickedMember.role_name === 'TeamDirector') {
+                // Find the first consultant under this director
+                const directorConsultants = consultants.filter(c => c.supervisor_id === memberId);
+                
+                if (directorConsultants.length > 0) {
+                    // Navigate to the first consultant instead
+                    router.get(route('performance.analysis-consultants', { member: directorConsultants[0].id, year: currentYear, month: currentMonth }), {}, { preserveScroll: false, preserveState: true });
+                    return;
+                }
+            }
+        }
+        
+        // Default behavior for all other cases
         const destination = isDirectors ? 'performance.analysis-directors' : 'performance.analysis-consultants';
         router.get(route(destination, { member: memberId, year: currentYear, month: currentMonth }), {}, { preserveScroll: false, preserveState: true });
     };
@@ -108,8 +134,12 @@ export default function TeamList({
                 allDirectors={allDirectors}
                 onDirectorSelect={onDirectorSelect}
                 showConsultantsTop3={showConsultantsTop3}
+                showDistrictDirectorsTop3={showDistrictDirectorsTop3}
+                consultantDirector={consultantDirector}
+                allConsultants={allConsultants}
                 isViewingAsSupervisor={isViewingAsSupervisor}
                 auth={auth}
+                reference={reference}
             />
         );
     }
@@ -193,15 +223,32 @@ export default function TeamList({
                         )}
                         
                         {/* Director card - full width */}
-                        {currentDirector && (
-                            <div className="mb-6">
-                                <TeamMemberCard 
-                                    member={currentDirector} 
-                                    onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
-                                    clickable={showDirectorsDropdown} 
-                                />
-                            </div>
-                        )}
+                        {currentDirector && (() => {
+                            // Calculate director's individual API
+                            const directorApi = parseFloat(currentDirector.current_performance?.api) || 0;
+                            
+                            // Calculate consultants' API total
+                            const consultantsApi = filteredConsultantsOfSelectedDirector.reduce((sum, c) => 
+                                sum + (parseFloat(c.current_performance?.api) || 0), 0
+                            );
+                            
+                            // Team total (director + consultants)
+                            const teamTotalApi = directorApi + consultantsApi;
+                            
+                            return (
+                                <div className="mb-6">
+                                    <TeamMemberCard 
+                                        member={currentDirector} 
+                                        onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                        clickable={showDirectorsDropdown}
+                                        individualApi={directorApi}
+                                        apiOverride={teamTotalApi}
+                                        userRole={userRole}
+                                        isConsultantsPage={isConsultantsPage}
+                                    />
+                                </div>
+                            );
+                        })()}
                         
                         {/* Consultants grid - responsive columns */}
                         {filteredConsultantsOfSelectedDirector.length === 0 ? (
@@ -211,7 +258,7 @@ export default function TeamList({
                         ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                                 {filteredConsultantsOfSelectedDirector.map(c => (
-                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
+                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} userRole={userRole} />
                                 ))}
                             </div>
                         )}
@@ -233,15 +280,32 @@ export default function TeamList({
                                 {/* Cards container */}
                                 <div className="flex-1 flex gap-6">
                                     {/* Director card */}
-                                    {currentDirector && (
-                                        <div className="flex-shrink-0">
-                                            <TeamMemberCard 
-                                                member={currentDirector} 
-                                                onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
-                                                clickable={showDirectorsDropdown} 
-                                            />
-                                        </div>
-                                    )}
+                                    {currentDirector && (() => {
+                                        // Calculate director's individual API
+                                        const directorApi = parseFloat(currentDirector.current_performance?.api) || 0;
+                                        
+                                        // Calculate consultants' API total
+                                        const consultantsApi = filteredConsultantsOfSelectedDirector.reduce((sum, c) => 
+                                            sum + (parseFloat(c.current_performance?.api) || 0), 0
+                                        );
+                                        
+                                        // Team total (director + consultants)
+                                        const teamTotalApi = directorApi + consultantsApi;
+                                        
+                                        return (
+                                            <div className="flex-shrink-0 m-auto">
+                                                <TeamMemberCard 
+                                                    member={currentDirector} 
+                                                    onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                                    clickable={showDirectorsDropdown}
+                                                    individualApi={directorApi}
+                                                    apiOverride={teamTotalApi}
+                                                    userRole={userRole}
+                                                    isConsultantsPage={isConsultantsPage}
+                                                />
+                                            </div>
+                                        );
+                                    })()}
                                     
                                     {/* Consultants grid */}
                                     <div className="flex-1">
@@ -250,9 +314,9 @@ export default function TeamList({
                                                 Nenhum resultado para a pesquisa.
                                             </div>
                                         ) : (
-                                            <div className="grid grid-cols-2 xl:grid-cols-4 gap-6">
+                                            <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
                                                 {filteredConsultantsOfSelectedDirector.map(c => (
-                                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
+                                                    <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} userRole={userRole} />
                                                 ))}
                                             </div>
                                         )}
@@ -272,15 +336,32 @@ export default function TeamList({
                             /* No arrows needed - show layout directly */
                             <div className="flex gap-6">
                                 {/* Director card */}
-                                {currentDirector && (
-                                    <div className="flex-shrink-0">
-                                        <TeamMemberCard 
-                                            member={currentDirector} 
-                                            onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
-                                            clickable={showDirectorsDropdown} 
-                                        />
-                                    </div>
-                                )}
+                                {currentDirector && (() => {
+                                    // Calculate director's individual API
+                                    const directorApi = parseFloat(currentDirector.current_performance?.api) || 0;
+                                    
+                                    // Calculate consultants' API total
+                                    const consultantsApi = filteredConsultantsOfSelectedDirector.reduce((sum, c) => 
+                                        sum + (parseFloat(c.current_performance?.api) || 0), 0
+                                    );
+                                    
+                                    // Team total (director + consultants)
+                                    const teamTotalApi = directorApi + consultantsApi;
+                                    
+                                    return (
+                                        <div className="flex-shrink-0">
+                                            <TeamMemberCard 
+                                                member={currentDirector} 
+                                                onMemberSelect={() => handleMemberSelect(currentDirector.id)} 
+                                                clickable={showDirectorsDropdown}
+                                                individualApi={directorApi}
+                                                apiOverride={teamTotalApi}
+                                                userRole={userRole}
+                                                isConsultantsPage={isConsultantsPage}
+                                            />
+                                        </div>
+                                    );
+                                })()}
                                 
                                 {/* Consultants grid */}
                                 <div className="flex-1">
@@ -289,9 +370,9 @@ export default function TeamList({
                                             Nenhum resultado para a pesquisa.
                                         </div>
                                     ) : (
-                                        <div className="grid grid-cols-2 xl:grid-cols-4 gap-6">
+                                        <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6">
                                             {filteredConsultantsOfSelectedDirector.map(c => (
-                                                <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} />
+                                                <TeamMemberCard key={c.id} member={c} onMemberSelect={handleMemberSelect} userRole={userRole} />
                                             ))}
                                         </div>
                                     )}
@@ -331,7 +412,7 @@ export default function TeamList({
                 ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
                         {filteredTeamMembers.map((member) => (
-                            <TeamMemberCard key={member.id} member={member} onMemberSelect={handleMemberSelect} />
+                            <TeamMemberCard key={member.id} member={member} onMemberSelect={handleMemberSelect} userRole={userRole} />
                         ))}
                     </div>
                 )

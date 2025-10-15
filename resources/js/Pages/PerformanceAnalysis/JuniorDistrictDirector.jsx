@@ -138,6 +138,8 @@ export default function AnalisePerformanceJDD({
                                 userRole={userRole}
                                 showConsultantsTop3={true}
                                 isViewingAsSupervisor={isViewingAsSupervisor}
+                                isConsultantsPage={reference === 'consultants'}
+                                reference={reference}
                             />
                         );
                     })()
@@ -152,7 +154,10 @@ export default function AnalisePerformanceJDD({
                         currentYear={currentYear}
                         currentMonth={currentMonth}
                         userRole={userRole}
+                        showDirectorsDropdown={true}
                         isViewingAsSupervisor={isViewingAsSupervisor}
+                        isConsultantsPage={reference === 'consultants'}
+                        reference={reference}
                     />
                 )
             )}
@@ -165,8 +170,10 @@ export default function AnalisePerformanceJDD({
                         const directorConsultants = teamMembers.filter(m => m.role_name === 'Consultant' && m.supervisor_id === directorId);
                         const submitted = directorConsultants.filter(c => !!c.current_performance);                        
                         const scopedObjectives = {
-                            api: submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0),
-                            rgpds: submitted.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0),
+                            api: submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0) +
+                                (parseFloat(selectedMember.current_performance?.api) || 0),
+                            rgpds: submitted.reduce((sum, c) => sum + (parseInt(c.current_performance?.rgpds) || 0), 0) +
+                                (parseInt(selectedMember.current_performance?.rgpds) || 0),
                             recruitment: directorConsultants.filter(c => {
                                 if (!c.register_date) return false;
                                 const registerDate = new Date(c.register_date);
@@ -202,6 +209,8 @@ export default function AnalisePerformanceJDD({
                                 onDirectorSelect={handleMemberSelect}
                                 isViewingAsSupervisor={isViewingAsSupervisor}
                                 auth={auth}
+                                isConsultantsPage={reference === 'consultants'}
+                                reference={reference}
                             />
                         );
                     })()
@@ -263,7 +272,7 @@ export default function AnalisePerformanceJDD({
                                             const directorApi = parseFloat(td.current_performance?.api) || 0;
                                             
                                             // Consultants' API
-                                            const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                            const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0);
                                             
                                             // Team total (director + consultants)
                                             const teamTotalApi = directorApi + consultantsApi;
@@ -274,8 +283,11 @@ export default function AnalisePerformanceJDD({
                                                     member={td}
                                                     onMemberSelect={() => handleMemberSelect(td.id)}
                                                     clickable={true}
-                                                    highlightDirector={false}
+                                                    highlightDirector={true}
                                                     apiOverride={teamTotalApi}
+                                                    individualApi={directorApi}
+                                                    userRole={userRole}
+                                                    isConsultantsPage={reference === 'consultants'}
                                                 />
                                             );
                                         })}
@@ -307,7 +319,7 @@ export default function AnalisePerformanceJDD({
                                                         const directorApi = parseFloat(td.current_performance?.api) || 0;
                                                         
                                                         // Consultants' API
-                                                        const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                                        const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0);
                                                         
                                                         // Team total (director + consultants)
                                                         const teamTotalApi = directorApi + consultantsApi;
@@ -318,8 +330,11 @@ export default function AnalisePerformanceJDD({
                                                                 member={td}
                                                                 onMemberSelect={() => handleMemberSelect(td.id)}
                                                                 clickable={true}
-                                                                highlightDirector={false}
+                                                                highlightDirector={true}
                                                                 apiOverride={teamTotalApi}
+                                                                individualApi={directorApi}
+                                                                userRole={userRole}
+                                                                isConsultantsPage={reference === 'consultants'}
                                                             />
                                                         );
                                                     })}
@@ -347,7 +362,7 @@ export default function AnalisePerformanceJDD({
                                                 const directorApi = parseFloat(td.current_performance?.api) || 0;
                                                 
                                                 // Consultants' API
-                                                const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.api_goal) || 0), 0);
+                                                const consultantsApi = submitted.reduce((sum, c) => sum + (parseFloat(c.current_performance?.api) || 0), 0);
                                                 
                                                 // Team total (director + consultants)
                                                 const teamTotalApi = directorApi + consultantsApi;
@@ -358,8 +373,11 @@ export default function AnalisePerformanceJDD({
                                                         member={td}
                                                         onMemberSelect={() => handleMemberSelect(td.id)}
                                                         clickable={true}
-                                                        highlightDirector={false}
+                                                        highlightDirector={true}
                                                         apiOverride={teamTotalApi}
+                                                        individualApi={directorApi}
+                                                        userRole={userRole}
+                                                        isConsultantsPage={reference === 'consultants'}
                                                     />
                                                 );
                                             })}

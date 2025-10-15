@@ -14,15 +14,13 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
         if (userRole === 'TeamDirector' && selectedMember.role_name === 'Consultant') {
             return true;
         }
-        
+                
         return false;
     };
 
-    const shouldShowSupervisorCard = !isCurrentUserSupervisor();
-
-    // Find the hierarchical superior (only needed when showing supervisor card)
-    const hierarchicalSuperior = shouldShowSupervisorCard && selectedMember?.role_name === 'Consultant' 
-        ? teamMembers.find(member => member.id === selectedMember.supervisor_id && member.role_name === 'TeamDirector')
+    // Find the hierarchical superior
+    const hierarchicalSuperior = selectedMember?.supervisor_id
+        ? teamMembers.find(member => member.id === selectedMember.supervisor_id)
         : null;
 
     const renderAvatar = (member) => {
@@ -91,8 +89,8 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     const submissionStatus = getSubmissionStatus();
 
     return (
-        <div className={`grid gap-6 ${shouldShowSupervisorCard ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'}`}>
-            {/* First Card - Submitted by Consultant */}
+        <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
+            {/* First Card - Submitted by Member */}
             <div className={`rounded-2xl p-6 border shadow-sm ${submissionStatus.hasSubmitted ? 'bg-lf-green/5 border-lf-green/20' : 'bg-lf-orange/5 border-lf-orange/20'}`}>
                 <div className="flex items-center space-x-5">
                     {renderAvatar(selectedMember)}
@@ -113,25 +111,44 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
                 </div>
             </div>
 
-            {/* Second Card - Hierarchical Superior (only show if current user is not the supervisor) */}
-            {shouldShowSupervisorCard && (
-                <div className="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm">
-                    <div className="flex items-center space-x-5">
-                        {renderAvatar(hierarchicalSuperior)}
-                        <div className="flex-1 min-w-0">
-                            <div className="text-xs font-medium text-gray-900 text-semibold uppercase tracking-wider mb-1">
-                                Superior Hierárquico
+            {/* Second Card - Hierarchical Superior */}
+            <div className={`rounded-2xl p-6 border shadow-sm ${isCurrentUserSupervisor() ? 'bg-lf-blue/5 border-lf-blue/20' : 'bg-white border-gray-100'}`}>
+                <div className="flex items-center space-x-5">
+                    {isCurrentUserSupervisor() ? (
+                        // Show current user as the supervisor
+                        <>
+                            {renderAvatar(auth?.user)}
+                            <div className="flex-1 min-w-0">
+                                <div className="text-xs font-medium text-gray-900 text-semibold uppercase tracking-wider mb-1">
+                                    Superior Hierárquico
+                                </div>
+                                <div className="font-bold text-gray-900 mb-1">
+                                    {auth?.user?.name || 'Nome não disponível'} (Eu)
+                                </div>
+                                <div className="text-xs text-gray-500">
+                                    {formatContactInfo(auth?.user)}
+                                </div>
                             </div>
-                            <div className="font-bold text-gray-900 mb-1">
-                                {hierarchicalSuperior?.name || 'Nome não disponível'}
+                        </>
+                    ) : (
+                        // Show the hierarchical superior
+                        <>
+                            {renderAvatar(hierarchicalSuperior)}
+                            <div className="flex-1 min-w-0">
+                                <div className="text-xs font-medium text-gray-900 text-semibold uppercase tracking-wider mb-1">
+                                    Superior Hierárquico
+                                </div>
+                                <div className="font-bold text-gray-900 mb-1">
+                                    {hierarchicalSuperior?.name || 'Nome não disponível'}
+                                </div>
+                                <div className="text-xs text-gray-500">
+                                    {formatContactInfo(hierarchicalSuperior)}
+                                </div>
                             </div>
-                            <div className="text-xs text-gray-500">
-                                {formatContactInfo(hierarchicalSuperior)}
-                            </div>
-                        </div>
-                    </div>
+                        </>
+                    )}
                 </div>
-            )}
+            </div>
         </div>
     );
 }
