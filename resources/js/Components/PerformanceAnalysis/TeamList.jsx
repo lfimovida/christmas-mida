@@ -334,7 +334,7 @@ export default function TeamList({
                             </div>
                         ) : (
                             /* No arrows needed - show layout directly */
-                            <div className="flex gap-6">
+                            <div className="flex gap-6 items-center">
                                 {/* Director card */}
                                 {currentDirector && (() => {
                                     // Calculate director's individual API

@@ -299,13 +299,32 @@ class PerformanceAnalysisController extends Controller
             ->first();
 
         // Get all users by role for the management page
-        $districtDirectors = User::whereHas('roles', function($query) {
-            $query->where('name', 'JuniorDistrictDirector');
-        })->with(['roles', 'subordinates'])->get();
+        // Filter district directors based on user role
+        if ($user_role === 'Coordinator') {
+            // Coordinator only sees DDJs that report to them
+            $districtDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'JuniorDistrictDirector');
+            })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
+        } else {
+            // OperationsDirector and CEO see all DDJs
+            $districtDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'JuniorDistrictDirector');
+            })->with(['roles', 'subordinates'])->get();
+        }
 
-        $directors = User::whereHas('roles', function($query) {
-            $query->where('name', 'TeamDirector');
-        })->with(['roles', 'subordinates'])->get();
+        // Filter team directors based on user role
+        if ($user_role === 'Coordinator') {
+            // Coordinator only sees team directors that report to their DDJs
+            $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
+            $directors = User::whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })->whereIn('supervisor_id', $districtDirectorIds)->with(['roles', 'subordinates'])->get();
+        } else {
+            // OperationsDirector and CEO see all team directors
+            $directors = User::whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })->with(['roles', 'subordinates'])->get();
+        }
 
         $consultants = User::whereHas('roles', function($query) {
             $query->where('name', 'Consultant');
@@ -481,9 +500,13 @@ class PerformanceAnalysisController extends Controller
         $path = request()->path();
         
         if (str_contains($path, 'diretores-distrito')) {
-            // Get top district directors with their team totals
+            // Get top district directors with their team totals (GLOBAL - all district directors from platform)
+            $allDistrictDirectorsForTop3 = User::whereHas('roles', function($query) {
+                $query->where('name', 'JuniorDistrictDirector');
+            })->with(['roles', 'subordinates'])->get();
+            
             $globalTopPerformers = collect();
-            foreach ($districtDirectors as $director) {
+            foreach ($allDistrictDirectorsForTop3 as $director) {
                 // Get director's own performance
                 $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
                     ->forMonth($year, $month)
@@ -540,9 +563,13 @@ class PerformanceAnalysisController extends Controller
                 ->values();
                 
         } elseif (str_contains($path, 'diretores')) {
-            // Get top team directors with their team totals
+            // Get top team directors with their team totals (GLOBAL - all directors from platform)
+            $allDirectorsForTop3 = User::whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })->with(['roles', 'subordinates'])->get();
+            
             $globalTopPerformers = collect();
-            foreach ($directors as $director) {
+            foreach ($allDirectorsForTop3 as $director) {
                 // Get director's own performance
                 $directorPerformance = PerformanceAnalysis::where('user_id', $director->id)
                     ->forMonth($year, $month)
