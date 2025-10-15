@@ -15,7 +15,7 @@ export default {
     	extend: {
     		fontFamily: {
     			sans: [
-    				'Bw Modelica SS02',
+    				'BwModelica',
                     ...defaultTheme.fontFamily.sans
                 ]
     		},
