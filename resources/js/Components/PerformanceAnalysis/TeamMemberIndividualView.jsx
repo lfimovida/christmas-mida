@@ -130,7 +130,7 @@ export default function TeamMemberIndividualView({
                                             <select
                                                 value={selectedMember.id}
                                                 onChange={(e) => onDirectorSelect ? onDirectorSelect(e.target.value) : handleMemberChangeLocal(e.target.value)}
-                                                className="w-full border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-lf-blue bg-white text-gray-700"
                                             >
                                                 {allDirectors.map((director) => (
                                                     <option key={director.id} value={director.id}>
@@ -153,7 +153,7 @@ export default function TeamMemberIndividualView({
                                                 <select
                                                     value={selectedMember.id}
                                                     onChange={(e) => handleMemberChangeLocal(e.target.value)}
-                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-lf-blue bg-white text-gray-700"
                                                 >
                                                     {allConsultants.map((consultant) => (
                                                         <option key={consultant.id} value={consultant.id}>
@@ -176,7 +176,7 @@ export default function TeamMemberIndividualView({
                                                 <select
                                                     value={selectedMember.id}
                                                     onChange={(e) => handleMemberChangeLocal(e.target.value)}
-                                                    className="w-full border-gray-300 rounded-md shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                                                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-lf-blue bg-white text-gray-700"
                                                 >
                                                     {options.map((member) => (
                                                         <option key={member.id} value={member.id}>

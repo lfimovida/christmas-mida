@@ -2,12 +2,12 @@ import React from 'react';
 
 export default function TotalObjectivesCircular({ teamObjectives = {}, showRecruitment = true, context = "team", consultantDirector = null, reference = null }) {
     const { api = 0, rgpds = 0, recruitment = 0 } = teamObjectives;
-
-    // Calculate progress percentages (assuming max values for visualization)
+    // Always show objectives, even with zero values
+    // Calculate progress percentages (based on realistic insurance business targets)
     // These can be adjusted based on your business requirements
-    const maxApi = 10; // Maximum API for 100% progress
-    const maxRgpds = 10; // Maximum RGPDs for 100% progress  
-    const maxRecruitment = 10; // Maximum recruitment for 100% progress
+    const maxApi = 50; // Maximum API for 100% progress (50 seguros vendidos)
+    const maxRgpds = 20; // Maximum RGPDs for 100% progress (20 RGPDs processados)
+    const maxRecruitment = 10; // Maximum recruitment for 100% progress (10 novos recrutamentos)
 
     const apiProgress = Math.min((api / maxApi) * 100, 100);
     const rgpdsProgress = Math.min((rgpds / maxRgpds) * 100, 100);

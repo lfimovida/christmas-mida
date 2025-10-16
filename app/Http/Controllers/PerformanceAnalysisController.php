@@ -1162,7 +1162,8 @@ class PerformanceAnalysisController extends Controller
             'currentMonth' => $month,
             'currentYear' => $year,
             'readonly' => true,
-            'isHistorical' => true
+            'isHistorical' => true,
+            'userRole' => $user_role
         ];
 
         // Define which roles have specific pages
