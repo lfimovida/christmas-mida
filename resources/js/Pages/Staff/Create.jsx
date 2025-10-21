@@ -84,6 +84,7 @@ export default function Create({
         phone_number: "",
         iban: "",
         taxpayer_number: "",
+        agent_code: "",
         supervisor: "",
         responsible_person: "",
         documents: [],
@@ -234,6 +235,19 @@ export default function Create({
                                         )
                                     }
                                     errorMessage={errors.taxpayer_number && 'Insira o NIF'}
+                                />
+
+                                <TextInput
+                                    id="agent_code"
+                                    name="agent_code"
+                                    title="Código de Agente (Real Vida Seguros)"
+                                    value={data.agent_code}
+                                    className="mt-1 block w-full"
+                                    onChange={(e) =>
+                                        setData("agent_code", e.target.value)
+                                    }
+                                    errorMessage={errors.agent_code && 'Insira o código de agente'}
+                                    optional={true}
                                 />
 
                                 <PersonSelectorInput

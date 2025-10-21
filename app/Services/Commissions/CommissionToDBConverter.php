@@ -34,6 +34,18 @@ class CommissionToDBConverter
                 // (commission_policies, commission_insurance_totals, commission_funding_totals)
                 Commission::whereIn('id', $ids)->delete();
             }
+
+            // Check if commission summary has any meaningful data
+            $hasData = $commissionSummary->total_api > 0 
+                || $commissionSummary->gross_commission > 0 
+                || $commissionSummary->net_amount > 0
+                || $commissionSummary->commission_refund_total > 0;
+
+            if (!$hasData) {
+                Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
+                return;
+            }
+
             $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
             
             if (!$pendingReceiptStatus) {
@@ -180,7 +192,7 @@ class CommissionToDBConverter
             'cancel_date' => $policyDBData->cancel_date,
             'nif' => $policyDBData->taxpayer_number,
             'insurance_type' => $policyDBData->insuranceType->acronym,
-            'payment_splitting' => $policyDBData->paymentSplitting->name,
+            'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
             'total_api' => $policy['total_api'],
             'total_commission' => $policy['total_commission'] ?? 0,
             'charged_base_ammount' => $policy['charged_base_ammount'] ?? 0,

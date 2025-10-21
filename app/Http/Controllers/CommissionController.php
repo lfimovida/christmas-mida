@@ -5,14 +5,20 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
+use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
-use App\Imports\CancelledDataImport;
+use App\Imports\PaidReceiptsImport;
+use App\Imports\OverduePaymentsImport;
+use App\Imports\InCollectionPaymentsImport;
+use App\Imports\CancellationProcessImport;
+use App\Imports\CancelledReceiptsImport;
 
 
 
@@ -33,25 +39,68 @@ class CommissionController extends Controller
     }
 
     public function generateCommissionsPost(Request $request) {
-        \Log::info("Commission generation request received", $request->all());
+        Log::info("Commission generation request received", $request->all());
 
         $request->validate([
-            'file' => 'nullable|mimes:xls,xlsx|max:2048',
-            'skipFile' => 'nullable|in:true,false,1,0,"true","false"',
+            // Real Vida Seguros files (all optional)
+            'paid_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'overdue_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2030'
         ]);
 
-        // Only import cancelled data if file is provided and skipFile is false
-        if (!$request->boolean('skipFile') && $request->hasFile('file')) {
-            Excel::import(new CancelledDataImport, $request->file('file'));
+        $importResults = [];
+        $hasConflicts = false;
+
+        // Process Real Vida Seguros files
+        $realVidaFiles = [
+            'paid_receipts_file' => new PaidReceiptsImport(),
+            'overdue_file' => new OverduePaymentsImport(),
+            'in_collection_file' => new InCollectionPaymentsImport(),
+            'cancellation_process_file' => new CancellationProcessImport(),
+            'cancelled_receipts_file' => new CancelledReceiptsImport(),
+        ];
+
+        foreach ($realVidaFiles as $fileKey => $importer) {
+            if ($request->hasFile($fileKey)) {
+                try {
+                    Log::info("Processing Real Vida file: {$fileKey}");
+                    Excel::import($importer, $request->file($fileKey));
+                    
+                    $stats = $importer->getStats();
+                    $importResults[$fileKey] = $stats;
+                    
+                    if ($importer->hasConflicts()) {
+                        $hasConflicts = true;
+                    }
+                    
+                    Log::info("Completed processing {$fileKey}", $stats);
+                } catch (\Exception $e) {
+                    Log::error("Error processing {$fileKey}: " . $e->getMessage());
+                    return redirect()->back()
+                        ->withErrors(['error' => "Erro ao processar {$fileKey}: " . $e->getMessage()])
+                        ->withInput();
+                }
+            }
+        }
+
+        // Check for conflicts before proceeding
+        if ($hasConflicts) {
+            $conflictCount = ImportConflict::where('resolved', false)->count();
+            return redirect()->back()
+                ->with('warning', "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.")
+                ->withInput();
         }
 
         // Generate commissions for all users
         $month = $request->input('month');
         $year = $request->input('year');
         
-        \Log::info("Generating commissions for month: $month, year: $year");
+        Log::info("Generating commissions for month: $month, year: $year");
         
         // Get all users with commission-generating roles
         $users = User::whereHas('roles', function($query) {
@@ -65,27 +114,38 @@ class CommissionController extends Controller
             ]);
         })->get();
 
-        \Log::info("Found " . $users->count() . " users for commission generation");
+        Log::info("Found " . $users->count() . " users for commission generation");
 
         $generatedCount = 0;
         $errors = [];
 
         foreach ($users as $user) {
             try {
-                \Log::info("Generating commission for user: {$user->name} (ID: {$user->id})");
+                Log::info("Generating commission for user: {$user->name} (ID: {$user->id})");
                 $this->commission_generator->generateCommission($user, $month, $year);
                 $generatedCount++;
-                \Log::info("Successfully generated commission for user: {$user->name}");
+                Log::info("Successfully generated commission for user: {$user->name}");
             } catch (\Exception $e) {
                 $errorMsg = "Erro ao gerar comissões para {$user->name}: " . $e->getMessage();
                 $errors[] = $errorMsg;
-                \Log::error($errorMsg);
+                Log::error($errorMsg . " | Stack trace: " . $e->getTraceAsString());
             }
         }
 
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
         if (!empty($errors)) {
             $message .= " Erros: " . implode(', ', $errors);
+        }
+
+        // Return JSON response with statistics for AJAX requests
+        if (request()->expectsJson() || request()->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'importStats' => $importResults,
+                'commissionsGenerated' => $generatedCount,
+                'errors' => $errors
+            ]);
         }
 
         return redirect()->intended(route('homepage'))->with('success', $message);

@@ -91,6 +91,7 @@ class StaffController extends Controller
             'taxpayer_number' => 'required|string',
             'phone_number' => 'required|string',
             'register_date' => 'required|date',
+            'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
         ]);
 
 
@@ -106,6 +107,7 @@ class StaffController extends Controller
             'iban' => $request->iban,
             'api_token' => Str::random(60),
             'register_date' => $request->register_date,
+            'agent_code' => $request->agent_code,
         ];
 
         $role_name = Role::where('id', $request->role)->first()->name;

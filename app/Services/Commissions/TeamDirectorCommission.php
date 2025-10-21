@@ -201,20 +201,28 @@ class TeamDirectorCommission implements CommissionInterface
 
     public function calculateTotalToReceiveInMonth()
     {
-        $policies = $this->teamPolicies()
-            ->whereYear('start_date', $this->date->year)
-            ->whereMonth('start_date', $this->date->month)
-            ->where(function ($query) {
-                $query->whereNull('cancel_date')->orWhere('cancel_date', '>', $this->date);
+        $teamMonth = $this->commissionsSummary->getTeam();
+
+        // Get all subordinate user IDs for the team director
+        $subordinateIds = $this->teamDirector->subordinates()->pluck('id')->toArray();
+        $subordinateIds[] = $this->teamDirector->id; // Include the director's own policies
+
+        // Get paid payments for this month from policy_payments table
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIds) {
+                $query->whereIn('user_id', $subordinateIds);
             })
+            ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
+            ->where('payment_status', 'paid')
+            ->whereYear('payment_date', $this->date->year)
+            ->whereMonth('payment_date', $this->date->month)
             ->get();
 
-        if ($policies->isEmpty()) {
+        if ($paidPayments->isEmpty()) {
+            Log::info("No paid team payments found for month {$this->month}/{$this->year}");
             return [0, 0, 0];
         }
 
-        $teamMonth = $this->commissionsSummary->getTeam();
-
+        Log::info("Found {$paidPayments->count()} paid team payments in month {$this->month}/{$this->year}");
 
         $allowedRappelSlugs = config("commissions.insurances.rappel.TeamDirector.insurance_types_slugs") ?? [];
 
@@ -222,43 +230,53 @@ class TeamDirectorCommission implements CommissionInterface
         $totalAPIForRappel = 0;
         $totalAPI = 0;
         $totalActiveCharged = 0;
-        Log::info("Team Active policies in month:");
 
-        foreach ($policies as $policy) {
+        // Group payments by policy to aggregate data
+        $paymentsByPolicy = $paidPayments->groupBy('policy_id');
+
+        Log::info("Processing team payments for " . $paymentsByPolicy->count() . " policies");
+
+        foreach ($paymentsByPolicy as $policyId => $payments) {
+            $policy = $payments->first()->policy;
+
+            // Validate that policy has required relationships
+            if (!$policy || !$policy->insuranceType) {
+                Log::error("Policy ID {$policyId} está sem dados ou tipo de seguro definido. Ignorando.");
+                continue;
+            }
+
             $insuranceSlug = $policy->insuranceType->slug;
 
-            $commissionRates = $this->getCommissionRatesForPolicy($policy);
-            $baseCommissionRate = $commissionRates['base'];
-            $complementaryCommissionRate = $commissionRates['complementary'];
+            // Sum commission and premium from all payments for this policy in this month
+            $policyCommissionThisMonth = $payments->sum('commission_amount');
+            $policyPremiumThisMonth = $payments->sum('premium_commercial');
 
-            $commission = $policy->getTotalCommission($baseCommissionRate, $complementaryCommissionRate);
-            $totalCommission += $commission;
-            $totalActiveCharged += $policy->getTotalChargedAmount();
+            $totalCommission += $policyCommissionThisMonth;
+            $totalAPI += $policyPremiumThisMonth;
+            $totalActiveCharged += $policyPremiumThisMonth;
 
-            $policyAPI = $policy->totalAPI();
-            $totalAPI += $policyAPI;
-
+            // Check if this policy type is allowed for rappel
             $currentAPIForRappel = 0;
             $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
             if ($allowedForRappel) {
-                $currentAPIForRappel = $policyAPI;
-                $totalAPIForRappel += $policyAPI;
+                $currentAPIForRappel = $policyPremiumThisMonth;
+                $totalAPIForRappel += $policyPremiumThisMonth;
             }
 
-            Log::info("Policy {$policy->id} -> API : {$policyAPI}, Commission: {$commission}, Insurance type: {$policy->insuranceType->name}, Rappel Amount: {$currentAPIForRappel}");
+            Log::info("Team Policy {$policy->number} -> Premium: €{$policyPremiumThisMonth}, Commission: €{$policyCommissionThisMonth}, Insurance: {$policy->insuranceType->name}, Rappel: €{$currentAPIForRappel}");
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policyAPI,
-                'total_commission' => $commission,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => floatval($policy->base_api),
-                'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getBaseCommission($baseCommissionRate),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => floatval($policy->complementary_api),
-                'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getComplementaryCommission($complementaryCommissionRate),
+                'total_api' => $policyPremiumThisMonth,
+                'total_commission' => $policyCommissionThisMonth,
+                'charged_base_ammount' => $policyPremiumThisMonth,
+                'base_api' => $policyPremiumThisMonth,
+                'base_rate' => 0,
+                'base_commission' => $policyCommissionThisMonth,
+                'charged_complementary_ammount' => 0,
+                'complementary_api' => 0,
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
             ];
 
             $teamMonth->addActivePolicy($policySummary);
@@ -271,7 +289,7 @@ class TeamDirectorCommission implements CommissionInterface
         $teamMonth->bonus_receivable = $rappelToReceive;
         $teamMonth->commission_receivable = $totalCommission + $rappelToReceive;
 
-        return [$policies->count(), $totalAPI, $totalCommission + $rappelToReceive];
+        return [$totalAPI, $totalCommission + $rappelToReceive, $totalActiveCharged];
     }
 
 
