@@ -1,4 +1,5 @@
 import React from "react";
+import { router } from "@inertiajs/react";
 import AnalisePerformanceLayout from "@/Layouts/AnalisePerformanceLayout";
 import PersonalAnalysis from "@/Components/PerformanceAnalysis/PersonalAnalysis";
 import TeamAnalysis from "@/Components/PerformanceAnalysis/TeamAnalysis";
@@ -26,7 +27,32 @@ export default function PerformanceAnalysisPage({
     operationsDirector = []
 }) {
     // State for tab management
-    const [activeTab, setActiveTab] = React.useState(userRole === 'Consultant' ? 'pessoal' : 'equipa');
+    const [activeTab, setActiveTab] = React.useState(() => {
+        // Use reference prop if provided, otherwise default based on user role
+        if (reference === 'pessoal') return 'pessoal';
+        if (reference === 'equipa') return 'equipa';
+        return userRole === 'Consultant' ? 'pessoal' : 'equipa';
+    });
+
+    // Handle tab change with route navigation
+    const handleTabChange = (newTab) => {
+        setActiveTab(newTab);
+
+        // Navigate to appropriate route
+        if (newTab === 'equipa') {
+            router.get(route('performance.analysis.equipa'), {}, {
+                preserveScroll: false,
+                preserveState: true,
+                replace: true
+            });
+        } else if (newTab === 'pessoal') {
+            router.get(route('performance.analysis.pessoal'), {}, {
+                preserveScroll: false,
+                preserveState: true,
+                replace: true
+            });
+        }
+    };
 
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
@@ -34,7 +60,7 @@ export default function PerformanceAnalysisPage({
             <div className="hidden lg:flex justify-end">
                 {userRole !== 'Consultant' && (
                     <div
-                        onClick={() => setActiveTab('equipa')}
+                        onClick={() => handleTabChange('equipa')}
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
@@ -47,7 +73,7 @@ export default function PerformanceAnalysisPage({
                 )}
                 {(userRole !== 'CEO' && userRole !== 'Consultant') && (
                     <div
-                        onClick={() => setActiveTab('pessoal')}
+                        onClick={() => handleTabChange('pessoal')}
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
@@ -64,7 +90,7 @@ export default function PerformanceAnalysisPage({
             <div className="lg:hidden flex justify-end mb-4">
                 <select
                     value={activeTab}
-                    onChange={(e) => setActiveTab(e.target.value)}
+                    onChange={(e) => handleTabChange(e.target.value)}
                     className="px-4 py-2 border border-gray-300 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-lf-blue focus:border-transparent min-w-[200px]"
                 >
                     {userRole !== 'Consultant' && (

@@ -76,9 +76,14 @@ Route::middleware('auth')->group(function () {
 
 
     Route::group(['prefix' => 'analise-performance'], function () {
-        // Main unified route for all performance analysis
+        // Main unified route for all performance analysis - redirects based on user role
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
 
+        // Tab-specific routes
+        Route::get('/equipa', [PerformanceAnalysisController::class, 'equipa'])->name('performance.analysis.equipa');
+        Route::get('/pessoal', [PerformanceAnalysisController::class, 'pessoal'])->name('performance.analysis.pessoal');
+
+        // Historical analysis route
         Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
 
         Route::post('/pessoal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
