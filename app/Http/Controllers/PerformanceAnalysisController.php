@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Auth;
 use App\Models\PerformanceAnalysis;
 use App\Models\User;
 use Inertia\Inertia;
-
+use Illuminate\Support\Facades\Log;
 class PerformanceAnalysisController extends Controller
 {
     public function index()
@@ -174,7 +174,7 @@ class PerformanceAnalysisController extends Controller
             ->first();
 
         // Load team data based on user role
-        $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month);
+        $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month, null);
 
         $props = [
             'auth' => [
@@ -229,7 +229,7 @@ class PerformanceAnalysisController extends Controller
             ->first();
 
         // Load team data for navigation context
-        $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month);
+        $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month, null);
 
         // Find the selected member
         $selectedMember = collect()
@@ -243,6 +243,9 @@ class PerformanceAnalysisController extends Controller
         if (!$selectedMember) {
             abort(404, 'Member not found in team data');
         }
+
+        // Reload team data with selected member for correct top performers
+        $teamData = $this->loadTeamDataByRole($user, $user_role, $year, $month, $selectedMember);
 
         $props = [
             'auth' => [
@@ -286,7 +289,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Load team data based on user role - optimized for team tab
      */
-    private function loadTeamDataByRole(User $user, $user_role, $year, $month)
+    private function loadTeamDataByRole(User $user, $user_role, $year, $month, $selectedMember = null)
     {
         // Initialize all collections
         $coordinators = collect();
@@ -391,8 +394,8 @@ class PerformanceAnalysisController extends Controller
             $directors, $consultants, $year, $month
         );
 
-        // Get global top performers
-        $globalTopPerformers = $this->getGlobalTopPerformers($user_role, $year, $month);
+        // Get global top performers based on selected member or user role
+        $globalTopPerformers = $this->getGlobalTopPerformers($user_role, $year, $month, $selectedMember);
 
             return [
             'coordinators' => $processedData['coordinators'],
@@ -439,12 +442,19 @@ class PerformanceAnalysisController extends Controller
     }
 
     /**
-     * Get global top performers based on user role
+     * Get global top performers based on selected member or user role
      */
-    private function getGlobalTopPerformers($user_role, $year, $month)
+    private function getGlobalTopPerformers($user_role, $year, $month, $selectedMember = null)
     {
         // Determine which role to show top performers for
-        switch ($user_role) {
+        $roleToShow = $user_role; // Default to user's role
+
+        if ($selectedMember) {
+            // If viewing a specific member, show top performers for that member's role
+            $roleToShow = $selectedMember['role_name'];
+        }
+
+        switch ($roleToShow) {
                 case 'CEO':
                 return $this->getTopOperationsDirectors($year, $month);
                 case 'OperationsDirector':
@@ -452,8 +462,10 @@ class PerformanceAnalysisController extends Controller
                 case 'Coordinator':
                 return $this->getTopDistrictDirectors($year, $month);
                 case 'JuniorDistrictDirector':
-                return $this->getTopTeamDirectors($year, $month);
+                return $this->getTopDistrictDirectors($year, $month);
                 case 'TeamDirector':
+                return $this->getTopTeamDirectors($year, $month);
+            case 'Consultant':
                 return $this->getTopConsultants($year, $month);
                 default:
                 return $this->getTopConsultants($year, $month);
