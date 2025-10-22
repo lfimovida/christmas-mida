@@ -161,7 +161,6 @@ export default function TeamMemberIndividualView({
                     {/* Total Objectives Circular */}
                     <TotalObjectivesCircular
                         teamObjectives={teamObjectives}
-                        showRecruitment={false}
                         context="team"
                         reference={reference}
                     />

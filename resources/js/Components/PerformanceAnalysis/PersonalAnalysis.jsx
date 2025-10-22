@@ -17,7 +17,9 @@ export default function PersonalAnalysis({
 }) {
     const { data, setData, post, processing, errors } = useForm({
         api: currentAnalysis?.api || "",
+        credits: currentAnalysis?.credits || "",
         rgpds: currentAnalysis?.rgpds || "",
+        recruitment: currentAnalysis?.recruitment || "",
         challenges: currentAnalysis?.challenges || "",
         improvements: currentAnalysis?.improvements || "",
         personal: true, // Always true for personal analysis
@@ -27,7 +29,9 @@ export default function PersonalAnalysis({
     useEffect(() => {
         setData({
             api: currentAnalysis?.api || "",
+            credits: currentAnalysis?.credits || "",
             rgpds: currentAnalysis?.rgpds || "",
+            recruitment: currentAnalysis?.recruitment || "",
             challenges: currentAnalysis?.challenges || "",
             improvements: currentAnalysis?.improvements || "",
             personal: true,
@@ -152,7 +156,7 @@ export default function PersonalAnalysis({
                     <div>
                         <MonetaryInput
                             name="api"
-                            title="1. INDIQUE O SEU COMPROMISSO EM API"
+                            title="1. INDIQUE O SEU COMPROMISSO PARA SEGUROS, EM API"
                             className={`p-4 !placeholder:font-medium`}
                             value={data.api}
                             onChange={(e) => setData('api', e.target.value)}
@@ -161,14 +165,36 @@ export default function PersonalAnalysis({
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
                         <br />
+                        <MonetaryInput
+                            name="credits"
+                            title="2. INDIQUE O SEU COMPROMISSO PARA CRÉDITOS, EM EUROS"
+                            className={`p-4 !placeholder:font-medium`}
+                            value={data.credits}
+                            onChange={(e) => setData('credits', e.target.value)}
+                            placeholder="Preencher aqui"
+                            errorMessage={errors.credits && "Introduza o compromisso para créditos"}
+                            disabled={readonly || isHistorical || currentAnalysis}
+                        />
+                        <br />
+                        <NumberInput
+                            name="recruitment"
+                            value={data.recruitment}
+                            title="3. INDIQUE O NÚMERO DE RECRUTAMENTOS QUE VAI FAZER"
+                            className={`p-4 !placeholder:font-medium`}
+                            placeholder="Preencher aqui"
+                            onChange={(e) => setData('recruitment', e.target.value)}
+                            errorMessage={errors.recruitment && "Introduza o número de recrutamentos"}
+                            disabled={readonly || isHistorical || currentAnalysis}
+                        />
+                        <br />
                         <NumberInput
                             name="rgpds"
                             value={data.rgpds}
-                            title="2. INDIQUE O SEU COMPROMISSO EM RGPDS"
+                            title="4. INDIQUE O NÚMERO DE RGPD'S QUE VAI ANGARIAR"
                             className={`p-4 !placeholder:font-medium`}
                             placeholder="Preencher aqui"
                             onChange={(e) => setData('rgpds', e.target.value)}
-                            errorMessage={errors.rgpds && "Introduza o compromisso de RGPDs"}
+                            errorMessage={errors.rgpds && "Introduza o número de RGPDs"}
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
                         <br />
@@ -176,7 +202,7 @@ export default function PersonalAnalysis({
                     <div>
                         <TextAreaInput
                             name="challenges"
-                            title="3. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
+                            title="5. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
                             value={data.challenges}
                             className={`p-4 !placeholder:font-medium`}
                             onChange={(e) => setData('challenges', e.target.value)}
@@ -188,7 +214,7 @@ export default function PersonalAnalysis({
                         <TextAreaInput
                             name="improvements"
                             value={data.improvements}
-                            title="4. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
+                            title="6. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
                             className={`p-4 !placeholder:font-medium`}
                             onChange={(e) => setData('improvements', e.target.value)}
                             placeholder="Preencher aqui"

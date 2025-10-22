@@ -1,13 +1,13 @@
 import React from 'react';
 
-export default function TotalObjectivesCircular({ teamObjectives = {}, showRecruitment = true, context = "team", consultantDirector = null, reference = null }) {
+export default function TotalObjectivesCircular({ teamObjectives = {}, context = "team", consultantDirector = null, reference = null }) {
     const { api = 0, rgpds = 0, recruitment = 0 } = teamObjectives;
     // Always show objectives, even with zero values
     // Calculate progress percentages (based on realistic insurance business targets)
     // These can be adjusted based on your business requirements
-    const maxApi = 50; // Maximum API for 100% progress (50 seguros vendidos)
-    const maxRgpds = 20; // Maximum RGPDs for 100% progress (20 RGPDs processados)
-    const maxRecruitment = 10; // Maximum recruitment for 100% progress (10 novos recrutamentos)
+    const maxApi = 1000; // Maximum API for 100% progress
+    const maxRgpds = 1000; // Maximum RGPDs for 100% progress
+    const maxRecruitment = 1000; // Maximum recruitment for 100% progress
 
     const apiProgress = Math.min((api / maxApi) * 100, 100);
     const rgpdsProgress = Math.min((rgpds / maxRgpds) * 100, 100);
@@ -112,23 +112,21 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, showRecru
                     </p>
                 )}
             </div>
-            
+
             {/* Desktop layout: horizontal */}
-            <div className={`hidden xl:grid gap-6 justify-items-center ${showRecruitment ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            <div className="hidden xl:grid gap-6 justify-items-center grid-cols-3">
                 <CircularProgress
                     progress={rgpdsProgress}
                     value={rgpds}
                     label="RGPD's"
                     color="blue"
                 />
-                {showRecruitment && (
-                    <CircularProgress
-                        progress={recruitmentProgress}
-                        value={recruitment}
-                        label="RECRUTAMENTO"
-                        color="blue"
-                    />
-                )}
+                <CircularProgress
+                    progress={recruitmentProgress}
+                    value={recruitment}
+                    label="RECRUTAMENTO"
+                    color="blue"
+                />
                 <CircularProgress
                     progress={apiProgress}
                     value={api}
@@ -145,14 +143,12 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, showRecru
                     label="RGPD's"
                     color="blue"
                 />
-                {showRecruitment && (
-                    <CircularProgress
-                        progress={recruitmentProgress}
-                        value={recruitment}
-                        label="RECRUTAMENTO"
-                        color="blue"
-                    />
-                )}
+                <CircularProgress
+                    progress={recruitmentProgress}
+                    value={recruitment}
+                    label="RECRUTAMENTO"
+                    color="blue"
+                />
                 <CircularProgress
                     progress={apiProgress}
                     value={api}

@@ -71,7 +71,9 @@ class PerformanceAnalysisController extends Controller
     {
         $validatedData = $request->validate([
             "api" => 'required|numeric',
+            "credits" => 'required|numeric|min:0',
             "rgpds" => 'required|numeric',
+            "recruitment" => 'required|numeric|min:0',
             "challenges" => 'required|string',
             "improvements" => 'required|string',
             "personal" => 'required|boolean'
@@ -91,7 +93,9 @@ class PerformanceAnalysisController extends Controller
             'year' => $currentYear,
             'month' => $currentMonth,
             'api' => $validatedData['api'],
+            'credits' => $validatedData['credits'],
             'rgpds' => $validatedData['rgpds'],
+            'recruitment' => $validatedData['recruitment'],
             'challenges' => $validatedData['challenges'],
             'improvements' => $validatedData['improvements'],
             'personal' => $validatedData['personal'],
@@ -566,31 +570,36 @@ class PerformanceAnalysisController extends Controller
 
         $individualApi = $userPerformance ? (float)$userPerformance->api : 0;
         $individualRgpds = $userPerformance ? (int)$userPerformance->rgpds : 0;
+        $individualRecruitment = $userPerformance ? (int)$userPerformance->recruitment : 0;
 
         // Get all subordinates recursively
         $subordinates = $user->subordinates()->with(['roles', 'subordinates'])->get();
 
         $totalApi = $individualApi;
         $totalRgpds = $individualRgpds;
+        $totalRecruitment = $individualRecruitment;
 
         foreach ($subordinates as $subordinate) {
             $subordinatePerformance = $this->calculateTeamPerformance($subordinate, $year, $month);
             $totalApi += $subordinatePerformance['totalApi'];
             $totalRgpds += $subordinatePerformance['totalRgpds'];
+            $totalRecruitment += $subordinatePerformance['totalRecruitment'];
         }
 
         return [
             'individualApi' => $individualApi,
             'individualRgpds' => $individualRgpds,
+            'individualRecruitment' => $individualRecruitment,
             'totalApi' => $totalApi,
             'totalRgpds' => $totalRgpds,
+            'totalRecruitment' => $totalRecruitment,
             'hasSubmitted' => $userPerformance !== null,
             'performance' => $userPerformance
         ];
     }
 
     /**
-     * Calculate performance for a specific role group
+     * Calculate performance for a specific role group (total objectives circular)
      */
     private function calculateRoleGroupPerformance($users, $year, $month)
     {
@@ -612,6 +621,7 @@ class PerformanceAnalysisController extends Controller
                 'api_goal' => $performance['totalApi'],
                 'individual_api' => $performance['individualApi'],
                 'rgpds_goal' => $performance['totalRgpds'],
+                'recruitment_goal' => $performance['totalRecruitment'],
                 'has_submitted' => $performance['hasSubmitted']
             ];
         });

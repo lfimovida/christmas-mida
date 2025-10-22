@@ -223,7 +223,8 @@ export default function TeamAnalysis({
                     topPerformers={globalTopPerformers || []}
                     teamObjectives={{
                         api: parseFloat(viewingMember.api_goal) || 0,
-                        rgpds: parseInt(viewingMember.rgpds_goal) || 0
+                        rgpds: parseInt(viewingMember.rgpds_goal) || 0,
+                        recruitment: parseInt(viewingMember.recruitment_goal) || 0
                     }}
                     currentYear={currentYear}
                     currentMonth={currentMonth}

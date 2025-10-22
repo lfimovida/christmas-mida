@@ -15,7 +15,9 @@ class PerformanceAnalysis extends Model
         'year',
         'month',
         'api',
+        'credits',
         'rgpds',
+        'recruitment',
         'challenges',
         'improvements',
         'personal',
@@ -24,7 +26,9 @@ class PerformanceAnalysis extends Model
 
     protected $casts = [
         'api' => 'decimal:4',
+        'credits' => 'decimal:2',
         'rgpds' => 'integer',
+        'recruitment' => 'integer',
         'year' => 'integer',
         'month' => 'integer',
         'personal' => 'boolean',
@@ -125,7 +129,7 @@ class PerformanceAnalysis extends Model
     {
         $previousMonth = $currentMonth - 1;
         $previousYear = $currentYear;
-        
+
         if ($previousMonth < 1) {
             $previousMonth = 12;
             $previousYear = $currentYear - 1;
@@ -137,9 +141,9 @@ class PerformanceAnalysis extends Model
         return [
             'current' => $currentData,
             'previous' => $previousData,
-            'api_variance' => $previousData['api'] > 0 ? 
+            'api_variance' => $previousData['api'] > 0 ?
                 (($currentData['api'] - $previousData['api']) / $previousData['api']) * 100 : 0,
-            'rgpds_variance' => $previousData['rgpds'] > 0 ? 
+            'rgpds_variance' => $previousData['rgpds'] > 0 ?
                 (($currentData['rgpds'] - $previousData['rgpds']) / $previousData['rgpds']) * 100 : 0
         ];
     }
