@@ -13,7 +13,7 @@ export default function StaffEvaluationCard({ ...props }) {
             onClick={
                 props.specificRoute
                     ? route(props.specificRoute)
-                    : route("performance.analysis-personal")
+                    : route("performance.analysis")
             }
             title={getTitle()}
             {...props}

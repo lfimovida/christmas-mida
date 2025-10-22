@@ -6,7 +6,6 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import RecruitmentCard from "../ResponsibilityCards/Recruitment";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CandidatesCard from "../ResponsibilityCards/Candidates";
 import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 
@@ -25,7 +24,6 @@ export default function JuniorDistrictDirectorResponsibilities() {
                 <CandidatesCard invertColors />
                 <RecruitmentCard invertColors />
                 <OrganizationalChartCard invertColors />
-                <PerformanceEvaluationCard invertColors specificRoute="performance.analysis-directors"/>
                 <EvaluationAnalysisCard invertColors />
             </ResponsibilityContainer>
         </div>
