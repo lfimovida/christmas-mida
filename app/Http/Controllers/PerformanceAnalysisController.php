@@ -15,13 +15,13 @@ class PerformanceAnalysisController extends Controller
 
         // Redirect to appropriate tab based on user role
         if ($user_role === 'Consultant') {
-            return redirect()->route('performance.analysis.pessoal');
+            return redirect()->route('performance.analysis.personal');
         } else {
-            return redirect()->route('performance.analysis.equipa');
+            return redirect()->route('performance.analysis.team');
         }
     }
 
-    public function equipa(Request $request)
+    public function team(Request $request)
     {
         $user_role = Auth::user()->roles->first()?->name;
         /** @var User $user */
@@ -45,15 +45,15 @@ class PerformanceAnalysisController extends Controller
                 abort(403, 'You do not have permission to view this analysis');
             }
 
-            // Render team member individual view within equipa context
-            return $this->renderTeamMemberView($request, $user_role, $year, $month, $memberId);
+            // Render team member individual view within team context
+            return $this->renderTeamMemberView($user_role, $year, $month, $memberId);
         }
 
-        // Render equipa tab with team data
-        return $this->renderEquipaPage($request, $user_role, $year, $month);
+        // Render team tab with team data
+        return $this->renderTeamPage($user_role, $year, $month);
     }
 
-    public function pessoal(Request $request)
+    public function personal(Request $request)
     {
         $user_role = Auth::user()->roles->first()?->name;
         /** @var User $user */
@@ -63,8 +63,8 @@ class PerformanceAnalysisController extends Controller
         $year = $request->get('year', now()->year);
         $month = $request->get('month', now()->month);
 
-        // Render pessoal tab with personal data only
-        return $this->renderPessoalPage($request, $user_role, $year, $month);
+        // Render personal tab with personal data only
+        return $this->renderPersonalPage($user_role, $year, $month);
     }
 
     public function personalPerformanceAnalysisPost(Request $request)
@@ -106,13 +106,13 @@ class PerformanceAnalysisController extends Controller
             PerformanceAnalysis::create($data);
         }
 
-        return redirect()->route('performance.analysis.pessoal');
+        return redirect()->route('performance.analysis.personal');
     }
 
     /**
-     * Render pessoal tab with personal data only
+     * Render personal tab with personal data only
      */
-    private function renderPessoalPage(Request $request, $user_role, $year, $month)
+    private function renderPersonalPage($user_role, $year, $month)
     {
         /** @var User $user */
         $user = Auth::user();
@@ -137,14 +137,14 @@ class PerformanceAnalysisController extends Controller
                     })
                 ]
             ],
-            'reference' => 'pessoal',
+            'reference' => 'personal',
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => $month,
             'currentYear' => $year,
             'readonly' => false,
             'isHistorical' => false,
             'userRole' => $user_role,
-            // Empty team data for pessoal tab - no need to load team data
+            // Empty team data for personal tab - no need to load team data
             'teamMembers' => [],
             'selectedMember' => null,
             'selectedMemberPerformance' => null,
@@ -161,9 +161,9 @@ class PerformanceAnalysisController extends Controller
     }
 
     /**
-     * Render equipa tab with team data and navigation
+     * Render team tab with team data and navigation
      */
-    private function renderEquipaPage(Request $request, $user_role, $year, $month)
+    private function renderTeamPage($user_role, $year, $month)
     {
         /** @var User $user */
         $user = Auth::user();
@@ -191,14 +191,14 @@ class PerformanceAnalysisController extends Controller
                     })
                 ]
             ],
-            'reference' => 'equipa',
+            'reference' => 'team',
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => $month,
             'currentYear' => $year,
             'readonly' => false,
             'isHistorical' => false,
             'userRole' => $user_role,
-            // Team data for equipa tab
+            // Team data for team tab
             'districtDirectors' => $teamData['districtDirectors'],
             'directors' => $teamData['directors'],
             'consultants' => $teamData['consultants'],
@@ -206,7 +206,7 @@ class PerformanceAnalysisController extends Controller
             'operationsDirector' => $teamData['operationsDirector'],
             'teamMembers' => $teamData['teamMembers'],
             'globalTopPerformers' => $teamData['globalTopPerformers'],
-            // No selected member for equipa overview
+            // No selected member for team overview
             'selectedMember' => null,
             'selectedMemberPerformance' => null,
             'isViewingAsSupervisor' => false,
@@ -216,9 +216,9 @@ class PerformanceAnalysisController extends Controller
     }
 
     /**
-     * Render team member individual view within equipa context
+     * Render team member individual view within team context
      */
-    private function renderTeamMemberView(Request $request, $user_role, $year, $month, $memberId)
+    private function renderTeamMemberView($user_role, $year, $month, $memberId)
     {
         /** @var User $user */
         $user = Auth::user();
@@ -259,7 +259,7 @@ class PerformanceAnalysisController extends Controller
                     })
                 ]
             ],
-            'reference' => 'equipa', // Keep equipa context for navigation
+            'reference' => 'team', // Keep team context for navigation
             'currentAnalysis' => $currentAnalysis,
             'currentMonth' => $month,
             'currentYear' => $year,
@@ -284,7 +284,7 @@ class PerformanceAnalysisController extends Controller
     }
 
     /**
-     * Load team data based on user role - optimized for equipa tab
+     * Load team data based on user role - optimized for team tab
      */
     private function loadTeamDataByRole(User $user, $user_role, $year, $month)
     {
@@ -394,7 +394,7 @@ class PerformanceAnalysisController extends Controller
         // Get global top performers
         $globalTopPerformers = $this->getGlobalTopPerformers($user_role, $year, $month);
 
-        return [
+            return [
             'coordinators' => $processedData['coordinators'],
             'operationsDirector' => $processedData['operationsDirector'],
             'districtDirectors' => $processedData['districtDirectors'],
@@ -410,24 +410,12 @@ class PerformanceAnalysisController extends Controller
      */
     private function processTeamMembersWithPerformance($coordinators, $operationsDirector, $districtDirectors, $directors, $consultants, $year, $month)
     {
-        // Get all unique user IDs for performance data
-        $allUserIds = collect()
-            ->merge($districtDirectors->pluck('id'))
-            ->merge($directors->pluck('id'))
-            ->merge($consultants->pluck('id'))
-            ->merge($coordinators->pluck('id'))
-            ->merge($operationsDirector->pluck('id'))
-            ->unique()
-            ->toArray();
-
-        $allPerformance = PerformanceAnalysis::getTeamPerformance($allUserIds, $year, $month);
-
         // Process each role group with performance data
-        $districtDirectorsWithPerformance = $this->processDistrictDirectors($districtDirectors, $allPerformance, $year, $month);
-        $directorsWithPerformance = $this->processDirectors($directors, $allPerformance, $year, $month);
-        $consultantsWithPerformance = $this->processConsultants($consultants, $allPerformance, $year, $month);
-        $coordinatorsWithPerformance = $this->processCoordinators($coordinators, $allPerformance, $year, $month);
-        $operationsDirectorWithPerformance = $this->processOperationsDirector($operationsDirector, $allPerformance, $year, $month);
+        $districtDirectorsWithPerformance = $this->processDistrictDirectors($districtDirectors, $year, $month);
+        $directorsWithPerformance = $this->processDirectors($directors, $year, $month);
+        $consultantsWithPerformance = $this->processConsultants($consultants, $year, $month);
+        $coordinatorsWithPerformance = $this->processCoordinators($coordinators, $year, $month);
+        $operationsDirectorWithPerformance = $this->processOperationsDirector($operationsDirector, $year, $month);
 
         // Create unified team members collection
         $teamMembers = collect()
@@ -440,7 +428,7 @@ class PerformanceAnalysisController extends Controller
             ->values()
             ->toArray();
 
-            return [
+                return [
             'coordinators' => $coordinatorsWithPerformance,
             'operationsDirector' => $operationsDirectorWithPerformance,
             'districtDirectors' => $districtDirectorsWithPerformance,
@@ -475,7 +463,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process district directors with performance data
      */
-    private function processDistrictDirectors($districtDirectors, $allPerformance, $year, $month)
+    private function processDistrictDirectors($districtDirectors, $year, $month)
     {
         return $this->calculateRoleGroupPerformance($districtDirectors, $year, $month);
     }
@@ -483,7 +471,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process directors with performance data
      */
-    private function processDirectors($directors, $allPerformance, $year, $month)
+    private function processDirectors($directors, $year, $month)
     {
         return $this->calculateRoleGroupPerformance($directors, $year, $month);
     }
@@ -491,7 +479,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process consultants with performance data
      */
-    private function processConsultants($consultants, $allPerformance, $year = null, $month = null)
+    private function processConsultants($consultants, $year = null, $month = null)
     {
         $year = $year ?? now()->year;
         $month = $month ?? now()->month;
@@ -501,7 +489,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process coordinators with performance data
      */
-    private function processCoordinators($coordinators, $allPerformance, $year, $month)
+    private function processCoordinators($coordinators, $year, $month)
     {
         return $this->calculateRoleGroupPerformance($coordinators, $year, $month);
     }
@@ -509,7 +497,7 @@ class PerformanceAnalysisController extends Controller
     /**
      * Process operations director with performance data
      */
-    private function processOperationsDirector($operationsDirector, $allPerformance, $year, $month)
+    private function processOperationsDirector($operationsDirector, $year, $month)
     {
         return $this->calculateRoleGroupPerformance($operationsDirector, $year, $month);
     }
@@ -682,7 +670,7 @@ class PerformanceAnalysisController extends Controller
                     })
                 ]
             ],
-            'reference' => 'pessoal',
+            'reference' => 'personal',
             'currentAnalysis' => $historicalAnalysis,
             'currentMonth' => $month,
             'currentYear' => $year,

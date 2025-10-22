@@ -78,9 +78,9 @@ export default function TeamAnalysis({
 
     // Handle viewing personal analysis
     const handleViewPersonalAnalysis = (memberId) => {
-        // Navigate to URL with member parameter - use equipa route to maintain context
+        // Navigate to URL with member parameter - use team route to maintain context
         router.get(
-            route('performance.analysis.equipa', { member: memberId, year: currentYear, month: currentMonth }),
+            route('performance.analysis.team', { member: memberId, year: currentYear, month: currentMonth }),
             {},
             { preserveScroll: false, preserveState: true }
         );

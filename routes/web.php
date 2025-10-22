@@ -80,13 +80,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
 
         // Tab-specific routes
-        Route::get('/equipa', [PerformanceAnalysisController::class, 'equipa'])->name('performance.analysis.equipa');
-        Route::get('/pessoal', [PerformanceAnalysisController::class, 'pessoal'])->name('performance.analysis.pessoal');
+        Route::get('/team', [PerformanceAnalysisController::class, 'team'])->name('performance.analysis.team');
+        Route::get('/personal', [PerformanceAnalysisController::class, 'personal'])->name('performance.analysis.personal');
 
         // Historical analysis route
-        Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
+        Route::get('/historical/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
 
-        Route::post('/pessoal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
+        Route::post('/personal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
     });
 
 
