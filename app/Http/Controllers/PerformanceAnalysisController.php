@@ -349,25 +349,29 @@ class PerformanceAnalysisController extends Controller
                 $query->where('name', 'OperationsDirector');
             })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
 
-            // CEO sees all Coordinators (no filtering by supervisor)
+            // CEO sees Coordinators that report to their OperationsDirectors
+            $operationsDirectorIds = $operationsDirector->pluck('id')->toArray();
             $coordinators = User::whereHas('roles', function($query) {
                 $query->where('name', 'Coordinator');
-            })->with(['roles', 'subordinates'])->get();
+            })->whereIn('supervisor_id', $operationsDirectorIds)->with(['roles', 'subordinates'])->get();
 
-            // CEO sees all DDJs (no filtering by supervisor)
+            // CEO sees JuniorDistrictDirectors that report to their Coordinators
+            $coordinatorIds = $coordinators->pluck('id')->toArray();
             $districtDirectors = User::whereHas('roles', function($query) {
                 $query->where('name', 'JuniorDistrictDirector');
-            })->with(['roles', 'subordinates'])->get();
+            })->whereIn('supervisor_id', $coordinatorIds)->with(['roles', 'subordinates'])->get();
 
-            // CEO sees all team directors (no filtering by supervisor)
+            // CEO sees TeamDirectors that report to their JuniorDistrictDirectors
+            $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
             $directors = User::whereHas('roles', function($query) {
                 $query->where('name', 'TeamDirector');
-            })->with(['roles', 'subordinates'])->get();
+            })->whereIn('supervisor_id', $districtDirectorIds)->with(['roles', 'subordinates'])->get();
 
-            // CEO sees all consultants (no filtering needed)
+            // CEO sees Consultants that report to their TeamDirectors
+            $directorIds = $directors->pluck('id')->toArray();
             $consultants = User::whereHas('roles', function($query) {
                 $query->where('name', 'Consultant');
-            })->with(['roles'])->get();
+            })->whereIn('supervisor_id', $directorIds)->with(['roles'])->get();
 
         } elseif ($user_role === 'JuniorDistrictDirector') {
             // JuniorDistrictDirector sees team directors that report to them
