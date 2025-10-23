@@ -8,7 +8,7 @@ export default function TeamMemberIndividualView({
     selectedMember,
     performance,
     topPerformers = [],
-    teamObjectives = { api: 0, rgpds: 0 },
+    teamObjectives = { credits: 0, recruitment: 0, api: 0 },
     currentYear,
     currentMonth,
     readonly = true,

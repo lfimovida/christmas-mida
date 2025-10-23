@@ -116,8 +116,8 @@ class PerformanceAnalysis extends Model
             ->count();
 
         return [
+            'credits' => $teamData->sum('credits'),
             'api' => $teamData->sum('api'),
-            'rgpds' => $teamData->sum('rgpds'),
             'recruitment' => $recruitmentCount
         ];
     }
@@ -141,10 +141,10 @@ class PerformanceAnalysis extends Model
         return [
             'current' => $currentData,
             'previous' => $previousData,
+            'credits_variance' => $previousData['credits'] > 0 ?
+                (($currentData['credits'] - $previousData['credits']) / $previousData['credits']) * 100 : 0,
             'api_variance' => $previousData['api'] > 0 ?
-                (($currentData['api'] - $previousData['api']) / $previousData['api']) * 100 : 0,
-            'rgpds_variance' => $previousData['rgpds'] > 0 ?
-                (($currentData['rgpds'] - $previousData['rgpds']) / $previousData['rgpds']) * 100 : 0
+                (($currentData['api'] - $previousData['api']) / $previousData['api']) * 100 : 0
         ];
     }
 }

@@ -1,17 +1,17 @@
 import React from 'react';
 
 export default function TotalObjectivesCircular({ teamObjectives = {}, context = "team", consultantDirector = null, reference = null }) {
-    const { api = 0, rgpds = 0, recruitment = 0 } = teamObjectives;
+    const { credits = 0, recruitment = 0, api = 0 } = teamObjectives;
     // Always show objectives, even with zero values
     // Calculate progress percentages (based on realistic insurance business targets)
     // These can be adjusted based on your business requirements
-    const maxApi = 1000; // Maximum API for 100% progress
-    const maxRgpds = 1000; // Maximum RGPDs for 100% progress
+    const maxCredits = 1000; // Maximum Credits for 100% progress
     const maxRecruitment = 1000; // Maximum recruitment for 100% progress
+    const maxApi = 1000; // Maximum API for 100% progress
 
-    const apiProgress = Math.min((api / maxApi) * 100, 100);
-    const rgpdsProgress = Math.min((rgpds / maxRgpds) * 100, 100);
+    const creditsProgress = Math.min((credits / maxCredits) * 100, 100);
     const recruitmentProgress = Math.min((recruitment / maxRecruitment) * 100, 100);
+    const apiProgress = Math.min((api / maxApi) * 100, 100);
 
     const CircularProgress = ({ progress, value, label, color = "blue" }) => {
         const circleRadius = 67; // This is the 'r' attribute for the circles
@@ -74,7 +74,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
         <div>
             <div className="mb-2">
                 <h2 className="text-xl font-bold text-gray-900 uppercase">
-                    OBJETIVOS TOTAIS
+                    OBJETIVOS TOTAIS DA EQUIPA
                 </h2>
                 {context === "consultants" && consultantDirector && (
                     <p className="text-xs text-gray-600 mt-1 italic">
@@ -116,9 +116,9 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
             {/* Desktop layout: horizontal */}
             <div className="hidden xl:grid gap-6 justify-items-center grid-cols-3">
                 <CircularProgress
-                    progress={rgpdsProgress}
-                    value={rgpds}
-                    label="RGPD's"
+                    progress={creditsProgress}
+                    value={credits}
+                    label="CRÉDITOS (€)"
                     color="blue"
                 />
                 <CircularProgress
@@ -130,7 +130,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 <CircularProgress
                     progress={apiProgress}
                     value={api}
-                    label="PRODUÇÃO"
+                    label="SEGUROS (API)"
                     color="blue"
                 />
             </div>
@@ -138,9 +138,9 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
             {/* Mobile layout: vertical */}
             <div className="xl:hidden flex flex-col items-center space-y-8">
                 <CircularProgress
-                    progress={rgpdsProgress}
-                    value={rgpds}
-                    label="RGPD's"
+                    progress={creditsProgress}
+                    value={credits}
+                    label="CRÉDITOS (€)"
                     color="blue"
                 />
                 <CircularProgress
@@ -152,7 +152,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 <CircularProgress
                     progress={apiProgress}
                     value={api}
-                    label="PRODUÇÃO"
+                    label="SEGUROS (API)"
                     color="blue"
                 />
             </div>

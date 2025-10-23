@@ -573,6 +573,7 @@ class PerformanceAnalysisController extends Controller
                         ->first();
 
         $individualApi = $userPerformance ? (float)$userPerformance->api : 0;
+        $individualCredits = $userPerformance ? (float)$userPerformance->credits : 0;
         $individualRgpds = $userPerformance ? (int)$userPerformance->rgpds : 0;
         $individualRecruitment = $userPerformance ? (int)$userPerformance->recruitment : 0;
 
@@ -580,21 +581,25 @@ class PerformanceAnalysisController extends Controller
         $subordinates = $user->subordinates()->with(['roles', 'subordinates'])->get();
 
         $totalApi = $individualApi;
+        $totalCredits = $individualCredits;
         $totalRgpds = $individualRgpds;
         $totalRecruitment = $individualRecruitment;
 
         foreach ($subordinates as $subordinate) {
             $subordinatePerformance = $this->calculateTeamPerformance($subordinate, $year, $month);
             $totalApi += $subordinatePerformance['totalApi'];
+            $totalCredits += $subordinatePerformance['totalCredits'];
             $totalRgpds += $subordinatePerformance['totalRgpds'];
             $totalRecruitment += $subordinatePerformance['totalRecruitment'];
         }
 
         return [
             'individualApi' => $individualApi,
+            'individualCredits' => $individualCredits,
             'individualRgpds' => $individualRgpds,
             'individualRecruitment' => $individualRecruitment,
             'totalApi' => $totalApi,
+            'totalCredits' => $totalCredits,
             'totalRgpds' => $totalRgpds,
             'totalRecruitment' => $totalRecruitment,
             'hasSubmitted' => $userPerformance !== null,
@@ -624,6 +629,7 @@ class PerformanceAnalysisController extends Controller
                 'current_performance' => $performance['performance'],
                 'api_goal' => $performance['totalApi'],
                 'individual_api' => $performance['individualApi'],
+                'credits_goal' => $performance['totalCredits'],
                 'rgpds_goal' => $performance['totalRgpds'],
                 'recruitment_goal' => $performance['totalRecruitment'],
                 'has_submitted' => $performance['hasSubmitted']
