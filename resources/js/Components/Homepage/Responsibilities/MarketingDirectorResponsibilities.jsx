@@ -9,8 +9,9 @@ import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AnnouncementsCard from "../ResponsibilityCards/Announcements";
 import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampaigns";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function MarketingDirectorResponsibilities() {
+export default function MarketingDirectorResponsibilities({ user }) {
     return (
         <div className="flex flex-col space-y-8">
             <ResponsibilityContainer isOpen>
@@ -23,7 +24,7 @@ export default function MarketingDirectorResponsibilities() {
 
             <ResponsibilityContainer isOpen>
                 <SettingsCard invertColors />
-                <StaffRegistrationsCard invertColors />
+                {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
                 <AnnouncementsCard invertColors />
                 <ProductivityCampaignsCard invertColors />
                 <OrganizationalChartCard invertColors />

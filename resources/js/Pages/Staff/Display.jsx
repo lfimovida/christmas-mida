@@ -5,6 +5,7 @@ import TeamDisplay from "@/Components/Staff/TeamDisplay";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { Link } from "@inertiajs/react";
 import { useState } from "react";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function Display({
     auth,
@@ -62,11 +63,13 @@ export default function Display({
                         optionSelectCallback={setSelectedCategoryIndex}
                     />
 
-                    <Link href={route("staff.create")}>
-                        <button className="inline-flex items-center bg-lf-blue rounded-lg px-4 py-2 uppercase font-semibold text-white">
-                            Criar user
-                        </button>
-                    </Link>
+                    {hasStaffManagementAccess(auth.user) && (
+                        <Link href={route("staff.create")}>
+                            <button className="inline-flex items-center bg-lf-blue rounded-lg px-4 py-2 uppercase font-semibold text-white">
+                                Criar user
+                            </button>
+                        </Link>
+                    )}
                 </div>
 
                 <SearchInput
@@ -85,6 +88,7 @@ export default function Display({
                             people={internal_members.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 
@@ -97,6 +101,7 @@ export default function Display({
                             people={consultants.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 
@@ -109,6 +114,7 @@ export default function Display({
                             people={team_directors.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 
@@ -121,6 +127,7 @@ export default function Display({
                             people={junior_district_directors.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 
@@ -133,6 +140,7 @@ export default function Display({
                             people={coordinators.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 
@@ -146,6 +154,7 @@ export default function Display({
                             people={inactive_members.filter((person) =>
                                 person.name.toLowerCase().includes(searchQuery)
                             )}
+                            currentUser={auth.user}
                         />
                     )}
 

@@ -33,7 +33,9 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\CleanProposalSteps::class,
         ]);
 
-        //
+        $middleware->alias([
+            'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
+        ]);
     })
 
     ->withExceptions(function (Exceptions $exceptions) {
