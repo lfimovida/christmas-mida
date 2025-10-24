@@ -9,7 +9,6 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProductionCard from "../ResponsibilityCards/Production";
-import AnalisePerfromanceCard from "../ResponsibilityCards/Performance";
 
 export default function TeamDirectorResponsibilities() {
     return (
@@ -26,7 +25,7 @@ export default function TeamDirectorResponsibilities() {
                 <ProductionCard invertColors />
                 <RecruitmentCard invertColors />
                 <OrganizationalChartCard invertColors />
-                <AnalisePerfromanceCard invertColors />
+                <PerformanceEvaluationCard invertColors />
                 <NationalRankingCard invertColors />
             </ResponsibilityContainer>
         </div>

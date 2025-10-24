@@ -14,10 +14,11 @@ class PerformanceAnalysisController extends Controller
         $user_role = Auth::user()->roles->first()?->name;
 
         // Redirect to appropriate tab based on user role
-        if ($user_role === 'Consultant') {
-            return redirect()->route('performance.analysis.personal');
-        } else {
+        // Only CEO goes to /team, all others go to /personal
+        if ($user_role === 'CEO') {
             return redirect()->route('performance.analysis.team');
+        } else {
+            return redirect()->route('performance.analysis.personal');
         }
     }
 
