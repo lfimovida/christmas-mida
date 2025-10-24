@@ -630,8 +630,11 @@ class PerformanceAnalysisController extends Controller
                 'api_goal' => $performance['totalApi'],
                 'individual_api' => $performance['individualApi'],
                 'credits_goal' => $performance['totalCredits'],
+                'individual_credits' => $performance['individualCredits'],
                 'rgpds_goal' => $performance['totalRgpds'],
+                'individual_rgpds' => $performance['individualRgpds'],
                 'recruitment_goal' => $performance['totalRecruitment'],
+                'individual_recruitment' => $performance['individualRecruitment'],
                 'has_submitted' => $performance['hasSubmitted']
             ];
         });

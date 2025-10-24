@@ -20,7 +20,7 @@ export default function GenericResponsibilityLayout({
             news={news}
         >
             <Head title={headerTitle} />
-            <div className="pt-6 px-6 2xl:pt-12 2xl:px-40">
+            <div className="pt-6 px-6 2xl:pt-12 2xl:px-32">
                 <div className="flex flex-col gap-y-2">
                     <span className="uppercase font-black text-5xl text-lf-blue">
                         {title}

@@ -1,0 +1,523 @@
+import React from "react";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
+import Carousel from 'react-multi-carousel';
+import 'react-multi-carousel/lib/styles.css';
+import SearchInput from '../SearchInput';
+
+// Independent arrow components
+const LeftArrow = ({ onClick, disabled = false }) => (
+    <button
+        onClick={onClick}
+        disabled={disabled}
+        className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
+            disabled
+                ? 'text-lf-white bg-lf-blue/50 cursor-not-allowed'
+                : 'text-lf-white bg-lf-blue cursor-pointer'
+        }`}
+        aria-label="Página anterior"
+    >
+        <ChevronLeft className="w-6 h-6" />
+    </button>
+);
+
+const RightArrow = ({ onClick, disabled = false }) => (
+    <button
+        onClick={onClick}
+        disabled={disabled}
+        className={`absolute right-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
+            disabled
+                ? 'text-lf-white bg-lf-blue/50 cursor-not-allowed'
+                : 'text-lf-white bg-lf-blue cursor-pointer'
+        }`}
+        aria-label="Próxima página"
+    >
+        <ChevronRight className="w-6 h-6" />
+    </button>
+);
+
+export default function BossTeamView({
+    boss,
+    subordinates = [],
+    onBack,
+    onViewPersonalAnalysis,
+    onViewTeam,
+    allBosses = [],
+    currentBossIndex = 0,
+    onBossChange,
+    // New props for dynamic navigation
+    availableBosses = [],
+    onBossSelect
+}) {
+    // State for search functionality
+    const [searchQuery, setSearchQuery] = React.useState("");
+
+    // Handle search functionality
+    const handleSearch = (query) => {
+        setSearchQuery(query);
+    };
+
+    // Function to check if arrows should be disabled
+    const shouldDisableArrows = () => {
+        // If there's only one boss or no bosses, disable both arrows
+        return availableBosses.length <= 1;
+    };
+
+    // Function to check if left arrow should be disabled
+    const shouldDisableLeftArrow = () => {
+        if (shouldDisableArrows()) return true;
+        // For circular navigation, left arrow is never disabled when there are multiple bosses
+        return false;
+    };
+
+    // Function to check if right arrow should be disabled
+    const shouldDisableRightArrow = () => {
+        if (shouldDisableArrows()) return true;
+        // For circular navigation, right arrow is never disabled when there are multiple bosses
+        return false;
+    };
+
+    // Filter subordinates based on search query
+    const filteredSubordinates = React.useMemo(() => {
+        if (!searchQuery.trim()) {
+            return subordinates;
+        }
+
+        return subordinates.filter(member =>
+            member.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            member.role_name.toLowerCase().includes(searchQuery.toLowerCase())
+        );
+    }, [subordinates, searchQuery]);
+
+    // Carousel responsive configuration
+    const responsive = {
+        xl: {
+            breakpoint: { max: 4000, min: 1024 },
+            items: 3,
+            slidesToSlide: 1,
+        },
+        md: {
+            breakpoint: { max: 1024, min: 768 },
+            items: 2,
+            slidesToSlide: 1,
+        },
+        sm: {
+            breakpoint: { max: 768, min: 640 },
+            items: 2,
+            slidesToSlide: 1,
+        },
+        xs: {
+            breakpoint: { max: 640, min: 0 },
+            items: 1,
+            slidesToSlide: 1,
+        },
+    };
+
+    // Get boss title based on role
+    const getBossTitle = (roleName) => {
+        switch (roleName) {
+            case 'OperationsDirector':
+                return 'Diretor de Operações';
+            case 'Coordinator':
+                return 'Coordenador';
+            case 'JuniorDistrictDirector':
+                return 'Diretor de Distrito';
+            case 'TeamDirector':
+                return 'Diretor de Equipa';
+            case 'Consultant':
+                return 'Consultor';
+            default:
+                return 'Chefe de Equipa';
+        }
+    };
+
+    // Get subordinate title for search placeholder
+    const getSubordinateTitle = (roleName) => {
+        switch (roleName) {
+            case 'OperationsDirector':
+                return 'coordenador';
+            case 'Coordinator':
+                return 'diretor de distrito';
+            case 'JuniorDistrictDirector':
+                return 'diretor de equipa';
+            case 'TeamDirector':
+                return 'consultor';
+            default:
+                return 'membro da equipa';
+        }
+    };
+
+    // Function to get role display text
+    const getRoleDisplayText = (roleName) => {
+        switch (roleName) {
+            case 'Consultant':
+                return 'Consultor(a)';
+            case 'TeamDirector':
+                return 'Diretor(a) de Equipa';
+            case 'JuniorDistrictDirector':
+                return 'Diretor(a) de Distrito Jr.';
+            case 'Coordinator':
+                return 'Coordenador(a)';
+            case 'OperationsDirector':
+                return 'Diretor(a) de Operações';
+            default:
+                return roleName || 'Consultor(a)';
+        }
+    };
+
+    // Dynamic boss navigation functions
+    const handlePrevious = () => {
+        if (shouldDisableLeftArrow()) return;
+
+        if (availableBosses.length > 1 && onBossSelect) {
+            const currentIndex = availableBosses.findIndex(b => b.id === boss.id);
+            const prevIndex = currentIndex <= 0 ? availableBosses.length - 1 : currentIndex - 1;
+            onBossSelect(availableBosses[prevIndex]);
+        } else if (allBosses.length > 1 && onBossChange) {
+            // Fallback to old behavior
+            const prevIndex = currentBossIndex <= 0 ? allBosses.length - 1 : currentBossIndex - 1;
+            onBossChange(prevIndex);
+        }
+    };
+
+    const handleNext = () => {
+        if (shouldDisableRightArrow()) return;
+
+        if (availableBosses.length > 1 && onBossSelect) {
+            const currentIndex = availableBosses.findIndex(b => b.id === boss.id);
+            const nextIndex = currentIndex >= availableBosses.length - 1 ? 0 : currentIndex + 1;
+            onBossSelect(availableBosses[nextIndex]);
+        } else if (allBosses.length > 1 && onBossChange) {
+            // Fallback to old behavior
+            const nextIndex = currentBossIndex >= allBosses.length - 1 ? 0 : currentBossIndex + 1;
+            onBossChange(nextIndex);
+        }
+    };
+
+    // Render subordinate card component (different layout from TeamCard)
+    const renderSubordinateCard = (member) => {
+        const individualApiValue = member.individual_api !== undefined && member.individual_api !== null
+            ? parseFloat(member.individual_api)
+            : (member.current_performance?.api !== undefined && member.current_performance?.api !== null
+                ? parseFloat(member.current_performance.api)
+                : 0);
+
+        const teamApiValue = member.api_goal !== undefined && member.api_goal !== null
+            ? parseFloat(member.api_goal)
+            : 0;
+
+        const individualCreditsValue = member.individual_credits !== undefined && member.individual_credits !== null
+            ? parseFloat(member.individual_credits)
+            : 0;
+
+        const teamCreditsValue = member.credits_goal !== undefined && member.credits_goal !== null
+            ? parseFloat(member.credits_goal)
+            : 0;
+
+        const hasNotSubmitted = !member.has_submitted;
+        const hasZeroIndividualApi = isNaN(individualApiValue) || individualApiValue === 0;
+        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-lf-orange' : 'bg-lf-green';
+
+        return (
+            <div className="bg-lf-gray rounded-2xl p-6 relative w-full h-full flex flex-col">
+                {/* Status Circle */}
+                <div className="absolute top-4 right-4">
+                    <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
+                </div>
+                <div className="flex-1 flex flex-col">
+                    {/* Header - Name and Role */}
+                    <div className="text-center mb-6">
+                        <h3 className="text-lg font-extrabold text-lf-black mb-1">
+                            {member.name}
+                        </h3>
+                    <p className="text-sm text-lf-blue font-bold">
+                        {getRoleDisplayText(member.role_name)}
+                    </p>
+                    </div>
+
+                    {/* Avatar */}
+                    <div className="mb-6 flex justify-center">
+                        {member.photo ? (
+                            <img
+                                src={member.photo}
+                                alt={member.name}
+                                className="w-28 h-28 rounded-full object-cover"
+                            />
+                        ) : (
+                            <div className="w-28 h-28 rounded-full bg-lf-blue flex items-center justify-center">
+                                <FaUser className="w-14 h-14 text-white" />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Production Metrics */}
+                    <div className="mb-6">
+                        {member.role_name === 'Consultant' ? (
+                            /* Only Personal Production for Consultants */
+                            <div className="text-center">
+                                <h4 className="text-sm font-bold text-lf-black mb-2">Produção Pessoal:</h4>
+                                <div className="space-y-1">
+                                    <div className="flex items-center justify-center gap-2">
+                                        <FaPlus className="w-3 h-3 text-lf-blue" />
+                                        <span className="text-sm text-lf-blue">
+                                            {individualApiValue.toLocaleString('pt-PT')} API
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center justify-center gap-2">
+                                        <FaHome className="w-3 h-3 text-lf-blue" />
+                                        <span className="text-sm text-lf-blue">
+                                            {individualCreditsValue.toLocaleString('pt-PT')} €
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                        ) : (
+                            /* Two Columns for other roles */
+                            <div className="flex gap-4">
+                                {/* Personal Production */}
+                                <div className="flex-1">
+                                    <h4 className="text-sm font-bold text-lf-black mb-2">Produção Pessoal:</h4>
+                                    <div className="space-y-1">
+                                        <div className="flex items-center gap-2">
+                                            <FaPlus className="w-3 h-3 text-lf-blue" />
+                                            <span className="text-sm text-lf-blue">
+                                                {individualApiValue.toLocaleString('pt-PT')} API
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <FaHome className="w-3 h-3 text-lf-blue" />
+                                            <span className="text-sm text-lf-blue">
+                                                {individualCreditsValue.toLocaleString('pt-PT')} €
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Team Production */}
+                                <div className="flex-1">
+                                    <h4 className="text-sm font-bold text-lf-black mb-2">Produção de Equipa:</h4>
+                                    <div className="space-y-1">
+                                        <div className="flex items-center gap-2">
+                                            <FaPlus className="w-3 h-3 text-lf-blue" />
+                                            <span className="text-sm text-lf-blue">
+                                                {teamApiValue.toLocaleString('pt-PT')} API
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <FaHome className="w-3 h-3 text-lf-blue" />
+                                            <span className="text-sm text-lf-blue">
+                                                {teamCreditsValue.toLocaleString('pt-PT')} €
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex gap-2 mt-auto">
+                    <button
+                        onClick={() => onViewPersonalAnalysis(member.id)}
+                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                    >
+                        <FaFileAlt className="w-3 h-3" />
+                        <span className="text-xs text-white">Ver análise</span>
+                    </button>
+
+                    {member.role_name !== 'Consultant' && (
+                        <button
+                            onClick={() => onViewTeam(member.id)}
+                            className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                        >
+                            <FaUsers className="w-3 h-3" />
+                            <span className="text-xs text-white">Ver equipa</span>
+                        </button>
+                    )}
+                </div>
+            </div>
+        );
+    };
+
+    // Render boss card component
+    const renderBossCard = (boss) => {
+        const individualApiValue = boss.individual_api !== undefined && boss.individual_api !== null
+            ? parseFloat(boss.individual_api)
+            : (boss.current_performance?.api !== undefined && boss.current_performance?.api !== null
+                ? parseFloat(boss.current_performance.api)
+                : 0);
+
+        const teamApiValue = boss.api_goal !== undefined && boss.api_goal !== null
+            ? parseFloat(boss.api_goal)
+            : 0;
+
+        const individualCreditsValue = boss.individual_credits !== undefined && boss.individual_credits !== null
+            ? parseFloat(boss.individual_credits)
+            : 0;
+
+        const teamCreditsValue = boss.credits_goal !== undefined && boss.credits_goal !== null
+            ? parseFloat(boss.credits_goal)
+            : 0;
+
+        const hasNotSubmitted = !boss.has_submitted;
+        const hasZeroIndividualApi = isNaN(individualApiValue) || individualApiValue === 0;
+        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-lf-orange' : 'bg-lf-green';
+
+        return (
+            <div className="bg-lf-blue rounded-2xl flex flex-col p-6 relative w-full h-full">
+                {/* Status Circle - Top Right */}
+                <div className="absolute top-4 right-4">
+                    <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
+                </div>
+
+                <div className="flex-1 flex flex-col">
+                    {/* Header */}
+                    <div className="text-center mb-4 h-16 flex flex-col justify-center">
+                        <h3 className="text-lg font-extrabold text-lf-orange mb-1 leading-tight">Equipa do {boss.name}</h3>
+                        <p className="text-white text-sm font-bold">{getRoleDisplayText(boss.role_name)}</p>
+                    </div>
+
+                    {/* Avatar */}
+                    <div className="mb-6 flex justify-center">
+                        {boss.photo ? (
+                            <img
+                                src={boss.photo}
+                                alt={boss.name}
+                                className="w-20 h-20 rounded-full object-cover"
+                            />
+                        ) : (
+                            <div className="w-40 h-40 rounded-full bg-white flex items-center justify-center">
+                                <FaUser className="w-20 h-20 text-lf-blue" />
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Personal Production */}
+                    <div className="mb-4 text-center">
+                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm">Produção Pessoal:</h3>
+                        <div className="space-y-1">
+                            <div className="flex items-center justify-center gap-2">
+                                <FaPlus className="w-3 h-3 text-lf-white" />
+                                <span className="text-sm text-lf-white">
+                                    {individualApiValue.toLocaleString('pt-PT')} API
+                                </span>
+                            </div>
+                            <div className="flex items-center justify-center gap-2">
+                                <FaHome className="w-3 h-3 text-lf-white" />
+                                <span className="text-sm text-lf-white">
+                                    {individualCreditsValue.toLocaleString('pt-PT')} €
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Team Production */}
+                    <div className="mb-6 text-center">
+                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm">Produção de Equipa:</h3>
+                        <div className="space-y-1">
+                            <div className="flex items-center justify-center gap-2">
+                                <FaPlus className="w-3 h-3 text-lf-white" />
+                                <span className="text-lf-white text-sm">{teamApiValue.toLocaleString('pt-PT')} API</span>
+                            </div>
+                            <div className="flex items-center justify-center gap-2">
+                                <FaHome className="w-3 h-3 text-lf-white" />
+                                <span className="text-lf-white text-sm">{teamCreditsValue.toLocaleString('pt-PT')} €</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {/* Action Button */}
+                <div className="mt-auto">
+                    <button
+                        onClick={() => onViewPersonalAnalysis(boss.id)}
+                        className="w-full bg-lf-orange text-white py-2 px-3 rounded-lg font-medium hover:bg-lf-orange-light transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
+                    >
+                        <FaFileAlt className="w-3 h-3" />
+                        <span>Ver análise</span>
+                    </button>
+                </div>
+            </div>
+        );
+    };
+
+    return (
+        <div>
+            {/* Navigation Header */}
+            <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-6">
+                    <button
+                        onClick={onBack}
+                        className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
+                    >
+                        <ArrowLeft className="w-5 h-5" />
+                        <span className="font-medium">Voltar</span>
+                    </button>
+
+                    {/* Dynamic Instructions */}
+                    <div>
+                        <h1 className="text-xl font-bold text-lf-black mb-1">
+                            SELECIONA O {getBossTitle(boss.role_name).toUpperCase()} QUE QUERES AVALIAR
+                        </h1>
+                        <p className="text-gray-700 font-medium text-sm">
+                            CLICA NAS SETAS PARA ROLAR ENTRE EQUIPAS
+                        </p>
+                    </div>
+                </div>
+
+                {/* Search Input */}
+                <div className="w-80">
+                    <SearchInput
+                        placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
+                        onSearch={handleSearch}
+                    />
+                </div>
+            </div>
+
+            {/* Boss and Team Layout with External Arrows */}
+            <div className="relative">
+                <LeftArrow
+                    onClick={handlePrevious}
+                    disabled={shouldDisableLeftArrow()}
+                />
+                <div className="mx-16">
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[600px]">
+                        {/* Boss Card - Left Side (Centered Vertically) */}
+                        <div className="lg:col-span-3 flex items-center justify-center">
+                            <div className="w-full max-w-md">
+                                {renderBossCard(boss)}
+                            </div>
+                        </div>
+
+                        {/* Subordinates Grid - Right Side */}
+                        <div className="lg:col-span-9">
+                            <div className="flex flex-col h-full">
+                                {filteredSubordinates.length === 0 ? (
+                                    <div className="flex items-center justify-center p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500 flex-1">
+                                        {searchQuery.trim() ?
+                                            `Nenhum ${getSubordinateTitle(boss.role_name)} encontrado para "${searchQuery}".` :
+                                            'Nenhum membro da equipa encontrado.'
+                                        }
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 flex-1 content-start">
+                                        {filteredSubordinates.map(member => (
+                                            <div key={member.id}>
+                                                {renderSubordinateCard(member)}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <RightArrow
+                    onClick={handleNext}
+                    disabled={shouldDisableRightArrow()}
+                />
+            </div>
+        </div>
+    );
+}

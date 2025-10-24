@@ -1,4 +1,4 @@
-import { FaUser } from 'react-icons/fa';
+import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
 
 export default function TeamCard({
     member,
@@ -14,15 +14,15 @@ export default function TeamCard({
                 <img
                     src={member.photo}
                     alt={member.name}
-                    className="w-32 h-32 rounded-full object-cover"
+                    className="w-20 h-20 rounded-full object-cover mx-auto"
                 />
             );
         }
 
         // Fallback to icon avatar
         return (
-            <div className="w-32 h-32 rounded-full bg-[#05a3df] flex items-center justify-center">
-                <FaUser className="w-16 h-16 text-lf-light-blue" />
+            <div className="w-40 h-40 rounded-full bg-lf-blue flex items-center justify-center mx-auto">
+                <FaUser className="w-20 h-20 text-white" />
             </div>
         );
     };
@@ -35,7 +35,7 @@ export default function TeamCard({
             case 'TeamDirector':
                 return 'Diretor(a) de Equipa';
             case 'JuniorDistrictDirector':
-                return 'Diretor(a) de Distrito';
+                return 'Diretor(a) de Distrito Jr.';
             case 'Coordinator':
                 return 'Coordenador(a)';
             case 'OperationsDirector':
@@ -50,11 +50,20 @@ export default function TeamCard({
         ? parseFloat(member.individual_api)
         : (member.current_performance?.api !== undefined && member.current_performance?.api !== null
             ? parseFloat(member.current_performance.api)
-            : NaN);
+            : 0);
 
     const teamApiValue = member.api_goal !== undefined && member.api_goal !== null
         ? parseFloat(member.api_goal)
-        : NaN;
+        : 0;
+
+    // Calculate Credits/Euro values (using mock data for now)
+    const individualCreditsValue = member.individual_credits !== undefined && member.individual_credits !== null
+        ? parseFloat(member.individual_credits)
+        : 0;
+
+    const teamCreditsValue = member.credits_goal !== undefined && member.credits_goal !== null
+        ? parseFloat(member.credits_goal)
+        : 0;
 
     // Check submission status
     const hasNotSubmitted = !member.has_submitted;
@@ -64,15 +73,13 @@ export default function TeamCard({
         if (hasZeroIndividualApi || hasNotSubmitted) {
             return {
                 show: true,
-                text: 'Pendente',
-                bgColor: 'bg-lf-orange'
+                color: 'bg-lf-orange'
             };
         }
         if (member.has_submitted && !hasZeroIndividualApi) {
             return {
                 show: true,
-                text: 'Submetido',
-                bgColor: 'bg-lf-green'
+                color: 'bg-lf-green'
             };
         }
         return { show: false };
@@ -81,73 +88,89 @@ export default function TeamCard({
     const submissionStatus = getSubmissionStatus();
 
     return (
-        <div className="bg-white rounded-2xl p-6 shadow-lg border border-gray-200 hover:shadow-xl transition-shadow duration-200 relative">
-            {/* Submission Status Indicator */}
+        <div className="bg-lf-gray rounded-2xl p-6 relative w-full h-full flex flex-col">
+            {/* Status Circle */}
             {submissionStatus.show && (
-                <div className="absolute top-3 right-3 z-10">
-                    <div className={`${submissionStatus.bgColor} text-white text-xs font-bold px-2 py-1 rounded-full shadow-lg`}>
-                        {submissionStatus.text}
-                    </div>
+                <div className="absolute top-4 right-4">
+                    <div className={`w-3 h-3 rounded-full ${submissionStatus.color}`}></div>
                 </div>
             )}
 
-            <div className="text-center">
+            {/* Content Area */}
+            <div className="flex-1 flex flex-col">
+                {/* Name and Role - Fixed height for avatar alignment */}
+                <div className="text-center mb-4 h-16 flex flex-col justify-center">
+                    <h3 className="text-lg font-extrabold text-lg-black mb-1 leading-tight">
+                        {member.name}
+                    </h3>
+                    <p className="text-sm text-lf-blue font-bold">
+                        {getRoleDisplayText()}
+                    </p>
+                </div>
+
                 {/* Avatar */}
-                <div className="mb-4 flex justify-center">
+                <div className="mb-6 flex justify-center">
                     {renderAvatar()}
                 </div>
 
-                {/* Name and Role */}
-                <h3 className="text-lg font-bold text-gray-900 mb-1">
-                    {member.name}
-                </h3>
-                <p className="text-sm text-lf-blue font-medium mb-4">
-                    {getRoleDisplayText()}
-                </p>
-
-                {/* API Values */}
-                <div className="space-y-2 mb-6">
-                    {/* Personal Production */}
-                    <div className="bg-gray-50 rounded-lg p-3">
-                        <p className="text-xs text-gray-600 mb-1">Produção Pessoal</p>
-                        <p className="text-sm font-semibold text-lf-blue">
-                            {!isNaN(individualApiValue)
-                                ? `${individualApiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API`
-                                : 'N/A'
-                            }
-                        </p>
-                    </div>
-
-                    {/* Team Production */}
-                    <div className="bg-lf-light-blue/20 rounded-lg p-3">
-                        <p className="text-xs text-gray-600 mb-1">Produção da Equipa</p>
-                        <p className="text-sm font-bold text-lf-blue">
-                            {!isNaN(teamApiValue)
-                                ? `${teamApiValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} API`
-                                : 'N/A'
-                            }
-                        </p>
+                {/* Personal Production */}
+                <div className="mb-4 text-center">
+                    <h4 className="text-sm font-bold text-lg-black mb-2">Produção Pessoal:</h4>
+                    <div className="space-y-1">
+                        <div className="flex items-center justify-center gap-2">
+                            <FaPlus className="w-3 h-3 text-lf-blue" />
+                            <span className="text-sm text-lf-blue">
+                                {individualApiValue.toLocaleString('pt-PT')} API
+                            </span>
+                        </div>
+                        <div className="flex items-center justify-center gap-2">
+                            <FaHome className="w-3 h-3 text-lf-blue" />
+                            <span className="text-sm text-lf-blue">
+                                {individualCreditsValue.toLocaleString('pt-PT')} €
+                            </span>
+                        </div>
                     </div>
                 </div>
 
-                {/* Action Buttons */}
-                <div className="space-y-2">
+                {/* Team Production */}
+                <div className="mb-6 text-center">
+                    <h4 className="text-sm font-bold text-lg-black mb-2">Produção de Equipa:</h4>
+                    <div className="space-y-1">
+                        <div className="flex items-center justify-center gap-2">
+                            <FaPlus className="w-3 h-3 text-lf-blue" />
+                            <span className="text-sm text-lf-blue">
+                                {teamApiValue.toLocaleString('pt-PT')} API
+                            </span>
+                        </div>
+                        <div className="flex items-center justify-center gap-2">
+                            <FaHome className="w-3 h-3 text-lf-blue" />
+                            <span className="text-sm text-lf-blue">
+                                {teamCreditsValue.toLocaleString('pt-PT')} €
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {/* Action Buttons - Pushed to bottom */}
+            <div className="flex gap-2 mt-auto">
+                <button
+                    onClick={() => onViewPersonalAnalysis(member.id)}
+                    className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                >
+                    <FaFileAlt className="w-3 h-3" />
+                    <span className="text-xs text-white">Ver análise</span>
+                </button>
+
+                {member.role_name !== 'Consultant' && (
                     <button
-                        onClick={() => onViewPersonalAnalysis(member.id)}
-                        className="w-full bg-lf-blue text-white py-2 px-4 rounded-lg font-medium hover:bg-lf-blue-hover transition-colors duration-200"
+                        onClick={() => onViewTeam(member.id)}
+                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
-                        Ver análise pessoal
+                        <FaUsers className="w-3 h-3" />
+                        <span className="text-xs text-white">Ver equipa</span>
                     </button>
-
-                    {hasSubordinates && (
-                        <button
-                            onClick={() => onViewTeam(member.id)}
-                            className="w-full bg-white text-lf-blue border-2 border-lf-blue py-2 px-4 rounded-lg font-medium hover:bg-lf-blue hover:text-white transition-colors duration-200"
-                        >
-                            Ver equipa
-                        </button>
-                    )}
-                </div>
+                )}
             </div>
         </div>
     );

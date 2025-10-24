@@ -3,16 +3,49 @@ import React from "react";
 import { router } from "@inertiajs/react";
 import TeamCard from "./TeamCard";
 import TeamMemberIndividualView from "./TeamMemberIndividualView";
-import { ChevronLeft, ChevronRight, ArrowLeft } from "lucide-react";
+import BossTeamView from "./BossTeamView";
+import SearchInput from "../SearchInput";
+import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import Carousel from 'react-multi-carousel';
+import 'react-multi-carousel/lib/styles.css';
+
+// Independent arrow components
+const LeftArrow = ({ onClick, disabled = false }) => (
+    <button
+        onClick={onClick}
+        disabled={disabled}
+        className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
+            disabled
+                ? 'text-lf-white bg-lf-blue/50 cursor-not-allowed'
+                : 'text-lf-white bg-lf-blue cursor-pointer'
+        }`}
+        aria-label="Página anterior"
+    >
+        <ChevronLeft className="w-6 h-6" />
+    </button>
+);
+
+const RightArrow = ({ onClick, disabled = false }) => (
+    <button
+        onClick={onClick}
+        disabled={disabled}
+        className={`absolute right-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
+            disabled
+                ? 'text-lf-white bg-lf-blue/50 cursor-not-allowed'
+                : 'text-lf-white bg-lf-blue cursor-pointer'
+        }`}
+        aria-label="Próxima página"
+    >
+        <ChevronRight className="w-6 h-6" />
+    </button>
+);
 
 export default function TeamAnalysis({
     // Team data
     teamMembers = [],
     selectedMember = null,
-    selectedMemberPerformance = null,
     userRole,
     globalTopPerformers = null,
-    isViewingAsSupervisor = false,
     // Role-specific data
     districtDirectors = [],
     directors = [],
@@ -32,6 +65,73 @@ export default function TeamAnalysis({
     // State for individual member view
     const [viewingMember, setViewingMember] = React.useState(null);
 
+    // State for carousel control
+    const [carouselRef, setCarouselRef] = React.useState(null);
+    const [currentSlide, setCurrentSlide] = React.useState(0);
+    const [deviceType, setDeviceType] = React.useState('xl');
+
+    // State for search functionality
+    const [searchQuery, setSearchQuery] = React.useState("");
+
+    // Handle search functionality
+    const handleSearch = (query) => {
+        setSearchQuery(query);
+    };
+
+    // Function to get items per screen based on device type
+    const getItemsPerScreen = (device) => {
+        switch (device) {
+            case 'xs': return 1;
+            case 'sm': return 2;
+            case 'md': return 2;
+            case 'lg': return 3;
+            case 'xl': return 4;
+            default: return 4;
+        }
+    };
+
+    // Function to check if arrows should be disabled
+    const shouldDisableArrows = () => {
+        const totalItems = filteredTeamMembers.length;
+        const itemsPerScreen = getItemsPerScreen(deviceType);
+
+        // If total items is less than or equal to items per screen, disable both arrows
+        return totalItems <= itemsPerScreen;
+    };
+
+    // Function to check if left arrow should be disabled
+    const shouldDisableLeftArrow = () => {
+        if (shouldDisableArrows()) return true;
+        return currentSlide <= 0;
+    };
+
+    // Function to check if right arrow should be disabled
+    const shouldDisableRightArrow = () => {
+        if (shouldDisableArrows()) return true;
+        const totalItems = filteredTeamMembers.length;
+        const itemsPerScreen = getItemsPerScreen(deviceType);
+        const maxSlide = totalItems - itemsPerScreen;
+        return currentSlide >= maxSlide;
+    };
+
+    // Get subordinate title for search placeholder
+    const getSubordinateTitle = () => {
+        switch (userRole) {
+            case 'CEO':
+                return 'diretor de operações';
+            case 'OperationsDirector':
+                return 'coordenador';
+            case 'Coordinator':
+                return 'diretor de distrito';
+            case 'JuniorDistrictDirector':
+                return 'diretor de equipa';
+            case 'TeamDirector':
+                return 'consultor';
+            default:
+                return 'membro da equipa';
+        }
+    };
+
     // Check if there's a memberId in URL and set viewing member accordingly
     React.useEffect(() => {
         if (selectedMember) {
@@ -40,6 +140,26 @@ export default function TeamAnalysis({
             setViewingMember(null);
         }
     }, [selectedMember]);
+
+    // Sync carousel state with local state
+    React.useEffect(() => {
+        if (carouselRef) {
+            const updateCarouselState = () => {
+                if (carouselRef.state) {
+                    setCurrentSlide(carouselRef.state.currentSlide);
+                    setDeviceType(carouselRef.state.deviceType);
+                }
+            };
+
+            // Update state when carousel changes
+            updateCarouselState();
+
+            // Listen for carousel changes
+            const interval = setInterval(updateCarouselState, 100);
+
+            return () => clearInterval(interval);
+        }
+    }, [carouselRef]);
 
     // Get direct subordinates based on user role
     const getDirectSubordinates = () => {
@@ -61,9 +181,35 @@ export default function TeamAnalysis({
         }
     };
 
+    // Get supervisors of the same level as the current supervisor
+    const getCurrentLevelSupervisors = () => {
+        if (!selectedSupervisor) {
+            return getDirectSubordinates();
+        }
+
+        // Find the supervisor of the current supervisor
+        const currentSupervisorParent = findSupervisorOf(selectedSupervisor.id);
+
+        if (!currentSupervisorParent) {
+            return getDirectSubordinates();
+        }
+
+        // Return all subordinates of the parent (same level as current supervisor)
+        return getSubordinatesOf(currentSupervisorParent.id);
+    };
+
     // Get subordinates of a specific member
     const getSubordinatesOf = (memberId) => {
         return teamMembers.filter(member => member.supervisor_id === memberId);
+    };
+
+    // Find the supervisor of a specific member
+    const findSupervisorOf = (memberId) => {
+        const member = teamMembers.find(m => m.id === memberId);
+        if (!member || !member.supervisor_id) {
+            return null;
+        }
+        return teamMembers.find(m => m.id === member.supervisor_id);
     };
 
     // Handle back to team list
@@ -99,6 +245,11 @@ export default function TeamAnalysis({
         }
     };
 
+    // Handle boss selection in BossTeamView
+    const handleBossSelect = (selectedBoss) => {
+        setSelectedSupervisor(selectedBoss);
+    };
+
     // Handle back navigation
     const handleBackNavigation = () => {
         if (navigationHistory.length > 0) {
@@ -126,50 +277,89 @@ export default function TeamAnalysis({
         return getSubordinatesOf(memberId).length > 0;
     };
 
-    // Pagination logic for team cards
-    const getItemsPerPage = () => {
-        if (typeof window === 'undefined') return 6; // Default for SSR
+    // Carousel control functions
+    const handlePrevious = () => {
+        if (carouselRef && !shouldDisableLeftArrow()) {
+            const currentSlideValue = carouselRef.state.currentSlide;
 
-        const width = window.innerWidth;
-        if (width >= 1280) return 6; // xl and up (3 columns)
-        if (width >= 1024) return 4;  // lg to xl (2 columns)
-        if (width >= 768) return 2;  // md to lg (2 columns)
-        return 1; // sm and below (1 column)
+            if (currentSlideValue <= 0) {
+                // Go to the end
+                const totalSlides = carouselRef.state.totalItems;
+                const itemsToShow = getItemsPerScreen(carouselRef.state.deviceType);
+
+                const maxSlide = totalSlides - itemsToShow;
+                carouselRef.goToSlide(maxSlide);
+                setCurrentSlide(maxSlide);
+            } else {
+                carouselRef.previous();
+                setCurrentSlide(currentSlideValue - 1);
+            }
+        }
     };
 
-    const [itemsPerPage, setItemsPerPage] = React.useState(getItemsPerPage);
-    const [currentPage, setCurrentPage] = React.useState(0);
+    const handleNext = () => {
+        if (carouselRef && !shouldDisableRightArrow()) {
+            // Check if we're at the end
+            const currentSlideValue = carouselRef.state.currentSlide;
+            const totalSlides = carouselRef.state.totalItems;
+            const itemsToShow = getItemsPerScreen(carouselRef.state.deviceType);
 
-    // Update items per page on window resize
-    React.useEffect(() => {
-        const handleResize = () => {
-            setItemsPerPage(getItemsPerPage());
-        };
+            const maxSlide = totalSlides - itemsToShow;
 
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, []);
+            if (currentSlideValue >= maxSlide) {
+                // Go back to the beginning
+                carouselRef.goToSlide(0);
+                setCurrentSlide(0);
+            } else {
+                carouselRef.next();
+                setCurrentSlide(currentSlideValue + 1);
+            }
+        }
+    };
 
-    // Get current team members and paginate them
+    // Get current team members
     const currentTeamMembers = getCurrentTeamMembers();
-    const totalPages = Math.ceil(currentTeamMembers.length / itemsPerPage);
-    const startIndex = currentPage * itemsPerPage;
-    const endIndex = startIndex + itemsPerPage;
-    const paginatedMembers = currentTeamMembers.slice(startIndex, endIndex);
 
-    // Pagination handlers
-    const goToPrevPage = () => {
-        setCurrentPage(prev => (prev - 1 + totalPages) % Math.max(totalPages, 1));
+    // Filter team members based on search query
+    const filteredTeamMembers = React.useMemo(() => {
+        if (!searchQuery.trim()) {
+            return currentTeamMembers;
+        }
+
+        return currentTeamMembers.filter(member =>
+            member.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            member.role_name.toLowerCase().includes(searchQuery.toLowerCase())
+        );
+    }, [currentTeamMembers, searchQuery]);
+
+    // Carousel responsive configuration
+    const responsive = {
+        xl: {
+            breakpoint: { max: 4000, min: 1280 },
+            items: 4,
+            slidesToSlide: 1,
+        },
+        lg: {
+            breakpoint: { max: 1280, min: 1024 },
+            items: 3,
+            slidesToSlide: 1,
+        },
+        md: {
+            breakpoint: { max: 1024, min: 768 },
+            items: 2,
+            slidesToSlide: 1,
+        },
+        sm: {
+            breakpoint: { max: 768, min: 640 },
+            items: 2,
+            slidesToSlide: 1,
+        },
+        xs: {
+            breakpoint: { max: 640, min: 0 },
+            items: 1,
+            slidesToSlide: 1,
+        },
     };
-
-    const goToNextPage = () => {
-        setCurrentPage(prev => (prev + 1) % Math.max(totalPages, 1));
-    };
-
-    // Reset pagination when team changes
-    React.useEffect(() => {
-        setCurrentPage(0);
-    }, [selectedSupervisor, currentPhase]);
 
     // Get phase title based on current phase and user role
     const getPhaseTitle = () => {
@@ -235,10 +425,31 @@ export default function TeamAnalysis({
                     auth={auth}
                     reference={reference}
                 />
+            ) : selectedSupervisor ? (
+                <BossTeamView
+                    boss={selectedSupervisor}
+                    subordinates={currentTeamMembers}
+                    onBack={handleBackNavigation}
+                    onViewPersonalAnalysis={handleViewPersonalAnalysis}
+                    onViewTeam={handleViewTeam}
+                    hasSubordinates={hasSubordinates}
+                    userRole={userRole}
+                    allBosses={getDirectSubordinates()}
+                    currentBossIndex={getDirectSubordinates().findIndex(boss => boss.id === selectedSupervisor.id)}
+                    onBossChange={(index) => {
+                        const newBoss = getDirectSubordinates()[index];
+                        if (newBoss) {
+                            setSelectedSupervisor(newBoss);
+                        }
+                    }}
+                    // Dynamic boss navigation - navigate between supervisors of current phase
+                    availableBosses={getCurrentLevelSupervisors()}
+                    onBossSelect={handleBossSelect}
+                />
             ) : (
                 <div>
                     {/* Navigation Header */}
-                    <div className="flex items-center justify-between mb-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 gap-3 sm:gap-0">
                         <div>
                             <div className="flex items-center gap-3 mb-2">
                                 {currentPhase > 1 && (
@@ -254,127 +465,59 @@ export default function TeamAnalysis({
                             <h2 className="text-2xl font-bold text-gray-900">{getPhaseTitle()}</h2>
                             <p className="text-gray-600">{getPhaseDescription()}</p>
                         </div>
+
+                        {/* Search Input */}
+                        <div className="w-full sm:w-80">
+                            <SearchInput
+                                placeholder={`Procura aqui um ${getSubordinateTitle()}...`}
+                                onSearch={handleSearch}
+                            />
+                        </div>
                     </div>
 
-                    {/* Team Cards */}
-                    {currentTeamMembers.length === 0 ? (
+                    {/* Team Cards with React Multi Carousel */}
+                    {filteredTeamMembers.length === 0 ? (
                         <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
-                            Nenhum membro da equipa encontrado.
+                            {searchQuery.trim() ?
+                                `Nenhum ${getSubordinateTitle()} encontrado para "${searchQuery}".` :
+                                'Nenhum membro da equipa encontrado.'
+                            }
                         </div>
                     ) : (
                         <div className="relative">
-                            {/* Mobile layout */}
-                            <div className="md:hidden">
-                                {currentTeamMembers.length > itemsPerPage && (
-                                    <div className="flex justify-center gap-4 mb-6">
-                                        <button
-                                            onClick={goToPrevPage}
-                                            className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
-                                            aria-label="Página anterior"
-                                            disabled={totalPages <= 1}
-                                        >
-                                            <ChevronLeft className="w-8 h-8" />
-                                        </button>
-                                        <button
-                                            onClick={goToNextPage}
-                                            className="p-2 text-lf-blue hover:lf-blue-hover transition-colors"
-                                            aria-label="Próxima página"
-                                            disabled={totalPages <= 1}
-                                        >
-                                            <ChevronRight className="w-8 h-8" />
-                                        </button>
-                                    </div>
-                                )}
-
-                                <div className="grid grid-cols-1 gap-6">
-                                    {paginatedMembers.map(member => (
-                                        <TeamCard
-                                            key={member.id}
-                                            member={member}
-                                            onViewPersonalAnalysis={handleViewPersonalAnalysis}
-                                            onViewTeam={handleViewTeam}
-                                            hasSubordinates={hasSubordinates(member.id)}
-                                            userRole={userRole}
-                                        />
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Desktop layout */}
-                            <div className="hidden md:block">
-                                {currentTeamMembers.length > itemsPerPage ? (
-                                    <div className="flex items-center gap-6">
-                                        <button
-                                            onClick={goToPrevPage}
-                                            className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
-                                            aria-label="Página anterior"
-                                            disabled={totalPages <= 1}
-                                        >
-                                            <ChevronLeft className="w-8 h-8" />
-                                        </button>
-
-                                        <div className="flex-1">
-                                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                                {paginatedMembers.map(member => (
-                                                    <TeamCard
-                                                        key={member.id}
-                                                        member={member}
-                                                        onViewPersonalAnalysis={handleViewPersonalAnalysis}
-                                                        onViewTeam={handleViewTeam}
-                                                        hasSubordinates={hasSubordinates(member.id)}
-                                                        userRole={userRole}
-                                                    />
-                                                ))}
-                                            </div>
-                                        </div>
-
-                                        <button
-                                            onClick={goToNextPage}
-                                            className="flex-shrink-0 p-2 text-lf-blue hover:lf-blue-hover transition-colors"
-                                            aria-label="Próxima página"
-                                            disabled={totalPages <= 1}
-                                        >
-                                            <ChevronRight className="w-8 h-8" />
-                                        </button>
-                                    </div>
-                                ) : (
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                        {paginatedMembers.map(member => (
+                            <LeftArrow
+                                onClick={handlePrevious}
+                                disabled={shouldDisableLeftArrow()}
+                            />
+                            <div className="mx-16">
+                                <Carousel
+                                    ref={setCarouselRef}
+                                    responsive={responsive}
+                                    infinite={false}
+                                    autoPlay={false}
+                                    arrows={false}
+                                    showDots={false}
+                                    containerClass="carousel-container"
+                                    itemClass="carousel-item"
+                                    partialVisibile={false}
+                                >
+                                    {filteredTeamMembers.map(member => (
+                                        <div key={member.id} className="px-3">
                                             <TeamCard
-                                                key={member.id}
                                                 member={member}
                                                 onViewPersonalAnalysis={handleViewPersonalAnalysis}
                                                 onViewTeam={handleViewTeam}
                                                 hasSubordinates={hasSubordinates(member.id)}
                                                 userRole={userRole}
                                             />
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-
-                            {/* Page indicator */}
-                            {totalPages > 1 && (
-                                <div className="flex justify-center mt-6">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-sm text-gray-600">
-                                            Página {currentPage + 1} de {totalPages}
-                                        </span>
-                                        <div className="flex gap-1">
-                                            {Array.from({ length: totalPages }, (_, i) => (
-                                                <button
-                                                    key={i}
-                                                    onClick={() => setCurrentPage(i)}
-                                                    className={`w-2 h-2 rounded-full transition-colors ${
-                                                        i === currentPage ? 'bg-lf-blue' : 'bg-gray-300'
-                                                    }`}
-                                                    aria-label={`Ir para página ${i + 1}`}
-                                                />
-                                            ))}
                                         </div>
-                                    </div>
-                                </div>
-                            )}
+                                    ))}
+                                </Carousel>
+                            </div>
+                            <RightArrow
+                                onClick={handleNext}
+                                disabled={shouldDisableRightArrow()}
+                            />
                         </div>
                     )}
                 </div>
