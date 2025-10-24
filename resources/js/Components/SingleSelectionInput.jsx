@@ -20,23 +20,12 @@ export default function SingleSelectionInput({
     };
 
     useEffect(() => {
-
-        if (value != null || value !== "") {
+        if (value != null && value !== "") {
             setSelectedOption(value);
-            onChange(value);
         } else {
-            // Reset state when the component mounts
             setSelectedOption("");
-            onChange("");
         }
-
-
-        return () => {
-            // Reset or cleanup logic when the component unmounts
-            setSelectedOption("");
-            onChange("");
-        };
-    }, []); // Only runs on mount and unmount
+    }, [value]);
 
     return (
         <div className="flex flex-col">

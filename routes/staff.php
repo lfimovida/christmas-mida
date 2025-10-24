@@ -8,6 +8,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [StaffController::class, 'index'])->name('staff');
         Route::get('/create', [StaffController::class, 'create'])->name('staff.create');
         Route::post('/store', [StaffController::class, 'store'])->name('staff.store');
+        Route::get('/{id}/edit', [StaffController::class, 'edit'])->name('staff.edit');
+        Route::put('/{id}', [StaffController::class, 'update'])->name('staff.update');
     });
 
 });

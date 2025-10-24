@@ -150,7 +150,15 @@ class StaffController extends Controller
      */
     public function edit(string $id)
     {
-        //
+        $user = User::findOrFail($id);
+        $user->role = $user->getRoleNames()->first();
+        
+        return Inertia::render("Staff/Edit", [
+            'user' => $user,
+            'roles' => $this->getAllowedRolesToRegister(),
+            'possibleSupervisors' => $this->getAllowedSupervisors(),
+            'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()
+        ]);
     }
 
     /**
@@ -158,7 +166,69 @@ class StaffController extends Controller
      */
     public function update(Request $request, string $id)
     {
-        //
+        $user = User::findOrFail($id);
+        $allowed_roles_names = $this->getAllowedRolesToRegister();
+
+        $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|string|lowercase|email|max:255|unique:users,email,' . $id,
+            'role' => 'required',
+            Rule::in($allowed_roles_names->pluck('id')->toArray()),
+            'birth_date' => 'required|date',
+            'iban' => 'required|string',
+            'taxpayer_number' => 'required|string',
+            'phone_number' => 'required|string',
+            'register_date' => 'required|date',
+            'agent_code' => 'nullable|string|max:50|unique:users,agent_code,' . $id,
+        ]);
+
+        $data = [
+            'name' => $request->name,
+            'email' => $request->email,
+            'supervisor_id' => $request->supervisor,
+            'phone_number' => $request->phone_number,
+            'taxpayer_number' => $request->taxpayer_number,
+            'entry_responsible_id' => $request->responsible_person,
+            'birth_date' => $request->birth_date,
+            'iban' => $request->iban,
+            'register_date' => $request->register_date,
+            'agent_code' => $request->agent_code,
+        ];
+
+        $role_name = Role::where('id', $request->role)->first()->name;
+        if ($role_name == 'Consultant') {
+            $data['unlock_start_date'] = $request->register_date;
+        } else if ($role_name == 'TeamDirector') {
+            $data['unlock_start_date'] = $request->register_date;
+            $data['team_unlock_start_date'] = $request->register_date;
+        }
+
+        $user->update($data);
+
+        // Update supervision if supervisor changed
+        if ($request->supervisor) {
+            $existingSupervision = Supervision::where('user_id', $user->id)
+                ->whereNull('end_date')
+                ->first();
+            
+            if ($existingSupervision) {
+                $existingSupervision->update(['end_date' => Carbon::now()]);
+            }
+            
+            Supervision::create([
+                'user_id' => $user->id,
+                'supervisor_id' => $request->supervisor,
+                'start_date' => Carbon::now(),
+                'end_date' => null,
+            ]);
+        }
+
+        // Update role if changed
+        if ($user->getRoleNames()->first() !== $role_name) {
+            $user->syncRoles([$role_name]);
+        }
+
+        return redirect()->route('staff')->with('success', 'Utilizador atualizado com sucesso!');
     }
 
     /**
