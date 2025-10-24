@@ -52,9 +52,14 @@ export default function BossTeamView({
     // State for search functionality
     const [searchQuery, setSearchQuery] = React.useState("");
 
+    // State for pagination
+    const [currentPage, setCurrentPage] = React.useState(1);
+    const itemsPerPage = 6; // Show 6 subordinates per page (2 rows of 3)
+
     // Handle search functionality
     const handleSearch = (query) => {
         setSearchQuery(query);
+        setCurrentPage(1); // Reset to first page when searching
     };
 
     // Function to check if arrows should be disabled
@@ -88,6 +93,21 @@ export default function BossTeamView({
             member.role_name.toLowerCase().includes(searchQuery.toLowerCase())
         );
     }, [subordinates, searchQuery]);
+
+    // Pagination logic
+    const totalPages = Math.ceil(filteredSubordinates.length / itemsPerPage);
+    const startIndex = (currentPage - 1) * itemsPerPage;
+    const endIndex = startIndex + itemsPerPage;
+    const paginatedSubordinates = filteredSubordinates.slice(startIndex, endIndex);
+
+    // Pagination handlers
+    const handlePreviousPage = () => {
+        setCurrentPage(prev => Math.max(prev - 1, 1));
+    };
+
+    const handleNextPage = () => {
+        setCurrentPage(prev => Math.min(prev + 1, totalPages));
+    };
 
     // Carousel responsive configuration
     const responsive = {
@@ -445,33 +465,68 @@ export default function BossTeamView({
     return (
         <div>
             {/* Navigation Header */}
-            <div className="flex items-center justify-between mb-6">
-                <div className="flex items-center gap-6">
-                    <button
-                        onClick={onBack}
-                        className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
-                    >
-                        <ArrowLeft className="w-5 h-5" />
-                        <span className="font-medium">Voltar</span>
-                    </button>
+            <div className="mb-6">
+                {/* Mobile Layout - Stacked */}
+                <div className="lg:hidden space-y-4">
+                    {/* Back Button */}
+                    <div className="flex items-center">
+                        <button
+                            onClick={onBack}
+                            className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
+                        >
+                            <ArrowLeft className="w-5 h-5" />
+                            <span className="font-medium">Voltar</span>
+                        </button>
+                    </div>
 
-                    {/* Dynamic Instructions */}
-                    <div>
-                        <h1 className="text-xl font-bold text-lf-black mb-1">
+                    {/* Title and Instructions */}
+                    <div className="text-center">
+                        <h1 className="text-lg font-bold text-lf-black mb-2 leading-tight">
                             SELECIONA O {getBossTitle(boss.role_name).toUpperCase()} QUE QUERES AVALIAR
                         </h1>
                         <p className="text-gray-700 font-medium text-sm">
                             CLICA NAS SETAS PARA ROLAR ENTRE EQUIPAS
                         </p>
                     </div>
+
+                    {/* Search Input */}
+                    <div className="w-full">
+                        <SearchInput
+                            placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
+                            onSearch={handleSearch}
+                        />
+                    </div>
                 </div>
 
-                {/* Search Input */}
-                <div className="w-80">
-                    <SearchInput
-                        placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
-                        onSearch={handleSearch}
-                    />
+                {/* Desktop Layout - Horizontal */}
+                <div className="hidden lg:flex items-center justify-between">
+                    <div className="flex items-center gap-6">
+                        <button
+                            onClick={onBack}
+                            className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
+                        >
+                            <ArrowLeft className="w-5 h-5" />
+                            <span className="font-medium">Voltar</span>
+                        </button>
+
+                        {/* Dynamic Instructions */}
+                        <div>
+                            <h1 className="text-xl font-bold text-lf-black mb-1">
+                                SELECIONA O {getBossTitle(boss.role_name).toUpperCase()} QUE QUERES AVALIAR
+                            </h1>
+                            <p className="text-gray-700 font-medium text-sm">
+                                CLICA NAS SETAS PARA ROLAR ENTRE EQUIPAS
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Search Input */}
+                    <div className="w-80">
+                        <SearchInput
+                            placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
+                            onSearch={handleSearch}
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -501,13 +556,100 @@ export default function BossTeamView({
                                         }
                                     </div>
                                 ) : (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 flex-1 content-start">
-                                        {filteredSubordinates.map(member => (
-                                            <div key={member.id}>
-                                                {renderSubordinateCard(member)}
+                                    <>
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 flex-1 content-start">
+                                            {paginatedSubordinates.map(member => (
+                                                <div key={member.id}>
+                                                    {renderSubordinateCard(member)}
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        {/* Pagination Controls */}
+                                        {totalPages > 1 && (
+                                            <div className="mt-6 pt-4 border-t border-gray-200">
+                                                {/* Mobile Layout - Stacked */}
+                                                <div className="lg:hidden space-y-3">
+                                                    {/* Page Info */}
+                                                    <div className="text-center">
+                                                        <div className="text-sm text-gray-600 mb-1">
+                                                            Página {currentPage} de {totalPages}
+                                                        </div>
+                                                        <div className="text-xs text-gray-400">
+                                                            ({filteredSubordinates.length} {getSubordinateTitle(boss.role_name).toLowerCase()}s)
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Navigation Buttons */}
+                                                    <div className="flex gap-3 justify-center">
+                                                        <button
+                                                            onClick={handlePreviousPage}
+                                                            disabled={currentPage === 1}
+                                                            className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                                currentPage === 1
+                                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                                    : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                            }`}
+                                                        >
+                                                            <ChevronLeft className="w-4 h-4" />
+                                                            <span className="hidden sm:inline">Anterior</span>
+                                                        </button>
+
+                                                        <button
+                                                            onClick={handleNextPage}
+                                                            disabled={currentPage === totalPages}
+                                                            className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                                currentPage === totalPages
+                                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                                    : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                            }`}
+                                                        >
+                                                            <span className="hidden sm:inline">Seguinte</span>
+                                                            <ChevronRight className="w-4 h-4" />
+                                                        </button>
+                                                    </div>
+                                                </div>
+
+                                                {/* Desktop Layout - Horizontal */}
+                                                <div className="hidden lg:flex items-center justify-center gap-4">
+                                                    <button
+                                                        onClick={handlePreviousPage}
+                                                        disabled={currentPage === 1}
+                                                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                            currentPage === 1
+                                                                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                                : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                        }`}
+                                                    >
+                                                        <ChevronLeft className="w-4 h-4" />
+                                                        Anterior
+                                                    </button>
+
+                                                    <div className="flex items-center gap-2">
+                                                        <span className="text-sm text-gray-600">
+                                                            Página {currentPage} de {totalPages}
+                                                        </span>
+                                                        <span className="text-xs text-gray-400">
+                                                            ({filteredSubordinates.length} {getSubordinateTitle(boss.role_name).toLowerCase()}s)
+                                                        </span>
+                                                    </div>
+
+                                                    <button
+                                                        onClick={handleNextPage}
+                                                        disabled={currentPage === totalPages}
+                                                        className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                            currentPage === totalPages
+                                                                ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                                : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                        }`}
+                                                    >
+                                                        Seguinte
+                                                        <ChevronRight className="w-4 h-4" />
+                                                    </button>
+                                                </div>
                                             </div>
-                                        ))}
-                                    </div>
+                                        )}
+                                    </>
                                 )}
                             </div>
                         </div>
