@@ -463,12 +463,10 @@ class PerformanceAnalysisController extends Controller
         }
 
         switch ($roleToShow) {
-                case 'CEO':
-                return $this->getTopOperationsDirectors($year, $month);
                 case 'OperationsDirector':
-                return $this->getTopCoordinators($year, $month);
+                return $this->getTopOperationsDirectors($year, $month);
                 case 'Coordinator':
-                return $this->getTopDistrictDirectors($year, $month);
+                return $this->getTopCoordinators($year, $month);
                 case 'JuniorDistrictDirector':
                 return $this->getTopDistrictDirectors($year, $month);
                 case 'TeamDirector':
@@ -658,8 +656,8 @@ class PerformanceAnalysisController extends Controller
             $performance = $this->calculateTeamPerformance($user, $year, $month);
 
             // For consultants, use individual API since they don't have subordinates
-            // For other roles, use total API (individual + team)
-            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : $performance['totalApi'];
+            // For other roles, use total API (individual + team production)
+            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : ($performance['individualApi'] + $performance['totalApi']);
 
             $performers->push([
                 'id' => $user->id,
