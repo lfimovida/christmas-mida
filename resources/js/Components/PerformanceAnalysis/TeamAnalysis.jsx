@@ -102,16 +102,21 @@ export default function TeamAnalysis({
     // Function to check if left arrow should be disabled
     const shouldDisableLeftArrow = () => {
         if (shouldDisableArrows()) return true;
-        return currentSlide <= 0;
+        // For circular navigation, only disable if we're at the beginning AND there's only one page
+        const totalItems = filteredTeamMembers.length;
+        const itemsPerScreen = getItemsPerScreen(deviceType);
+        const maxSlide = totalItems - itemsPerScreen;
+        return currentSlide <= 0 && maxSlide <= 0;
     };
 
     // Function to check if right arrow should be disabled
     const shouldDisableRightArrow = () => {
         if (shouldDisableArrows()) return true;
+        // For circular navigation, only disable if we're at the end AND there's only one page
         const totalItems = filteredTeamMembers.length;
         const itemsPerScreen = getItemsPerScreen(deviceType);
         const maxSlide = totalItems - itemsPerScreen;
-        return currentSlide >= maxSlide;
+        return currentSlide >= maxSlide && maxSlide <= 0;
     };
 
     // Get subordinate title for search placeholder

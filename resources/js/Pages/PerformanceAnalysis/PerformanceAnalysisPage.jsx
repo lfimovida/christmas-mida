@@ -34,22 +34,28 @@ export default function PerformanceAnalysisPage({
         return userRole === 'Consultant' ? 'personal' : 'team';
     });
 
+    // State for loading
+    const [isLoading, setIsLoading] = React.useState(false);
+
     // Handle tab change with route navigation
     const handleTabChange = (newTab) => {
         setActiveTab(newTab);
+        setIsLoading(true);
 
         // Navigate to appropriate route
         if (newTab === 'team') {
             router.get(route('performance.analysis.team'), {}, {
                 preserveScroll: false,
                 preserveState: true,
-                replace: true
+                replace: true,
+                onFinish: () => setIsLoading(false)
             });
         } else if (newTab === 'personal') {
             router.get(route('performance.analysis.personal'), {}, {
                 preserveScroll: false,
                 preserveState: true,
-                replace: true
+                replace: true,
+                onFinish: () => setIsLoading(false)
             });
         }
     };
@@ -104,23 +110,32 @@ export default function PerformanceAnalysisPage({
 
             {/* Team Tab Content */}
             {activeTab === 'team' && (
-                <TeamAnalysis
-                    teamMembers={teamMembers}
-                    selectedMember={selectedMember}
-                    selectedMemberPerformance={selectedMemberPerformance}
-                    userRole={userRole}
-                    globalTopPerformers={globalTopPerformers}
-                    isViewingAsSupervisor={isViewingAsSupervisor}
-                    districtDirectors={districtDirectors}
-                    directors={directors}
-                    consultants={consultants}
-                    coordinators={coordinators}
-                    operationsDirector={operationsDirector}
-                    currentYear={currentYear}
-                    currentMonth={currentMonth}
-                    auth={auth}
-                    reference={reference}
-                />
+                <div className="bg-white rounded-3xl rounded-tr-none">
+                    {isLoading ? (
+                        <div className="flex flex-col items-center justify-center py-20">
+                            <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-lf-blue border-solid mb-4"></div>
+                            <span className="text-lf-blue text-lg font-medium">Carregando dados...</span>
+                        </div>
+                    ) : (
+                        <TeamAnalysis
+                            teamMembers={teamMembers}
+                            selectedMember={selectedMember}
+                            selectedMemberPerformance={selectedMemberPerformance}
+                            userRole={userRole}
+                            globalTopPerformers={globalTopPerformers}
+                            isViewingAsSupervisor={isViewingAsSupervisor}
+                            districtDirectors={districtDirectors}
+                            directors={directors}
+                            consultants={consultants}
+                            coordinators={coordinators}
+                            operationsDirector={operationsDirector}
+                            currentYear={currentYear}
+                            currentMonth={currentMonth}
+                            auth={auth}
+                            reference={reference}
+                        />
+                    )}
+                </div>
             )}
 
             {/* Personal Tab Content */}
