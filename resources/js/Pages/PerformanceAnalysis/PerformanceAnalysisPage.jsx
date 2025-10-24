@@ -112,7 +112,7 @@ export default function PerformanceAnalysisPage({
             {activeTab === 'team' && (
                 <div className="bg-white rounded-3xl rounded-tr-none">
                     {isLoading ? (
-                        <div className="flex flex-col items-center justify-center py-20">
+                        <div className="flex flex-col items-center justify-center py-20 min-h-[600px]">
                             <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-lf-blue border-solid mb-4"></div>
                             <span className="text-lf-blue text-lg font-medium">Carregando dados...</span>
                         </div>

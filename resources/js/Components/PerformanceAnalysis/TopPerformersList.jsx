@@ -26,7 +26,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
     if (!topPerformers || topPerformers.length === 0 || validPerformers.length === 0) {
         const monthName = currentMonth ? getMonthName(currentMonth) : '';
         const periodText = currentMonth && currentYear ? `${monthName} de ${currentYear}` : 'período selecionado';
-        
+
         return (
             <div className="space-y-6">
                 {renderTitle()}
@@ -72,15 +72,15 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                         // Empty position - show nothing
                         return null;
                     }
-                    
+
                     const name = performer.user?.name || '';
                     const api = parseFloat(performer.api || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-[#FE690A] flex items-center justify-center overflow-hidden">
+                            <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
                                 {performer.user?.photo ? (
-                                    <img 
-                                        src={performer.user.photo} 
+                                    <img
+                                        src={performer.user.photo}
                                         alt={name}
                                         className="w-full h-full object-cover rounded-full"
                                     />
@@ -104,10 +104,10 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                     const api = parseFloat(performer.api || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-[#FE690A] flex items-center justify-center overflow-hidden">
+                            <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
                                 {performer.user?.photo ? (
-                                    <img 
-                                        src={performer.user.photo} 
+                                    <img
+                                        src={performer.user.photo}
                                         alt={name}
                                         className="w-full h-full object-cover rounded-full"
                                     />
