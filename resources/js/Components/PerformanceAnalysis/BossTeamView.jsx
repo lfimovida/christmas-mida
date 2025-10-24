@@ -54,7 +54,32 @@ export default function BossTeamView({
 
     // State for pagination
     const [currentPage, setCurrentPage] = React.useState(1);
-    const itemsPerPage = 6; // Show 6 subordinates per page (2 rows of 3)
+
+    // Responsive items per page calculation
+    const getItemsPerPage = () => {
+        if (typeof window === 'undefined') return 6; // SSR fallback
+
+        const width = window.innerWidth;
+        if (width < 640) return 2; // Mobile: 1 column, 2 items
+        if (width < 1024) return 4; // Tablet: 2 columns, 2 rows
+        return 6; // Desktop: 3 columns, 2 rows
+    };
+
+    const [itemsPerPage, setItemsPerPage] = React.useState(getItemsPerPage);
+
+    // Update items per page on window resize
+    React.useEffect(() => {
+        const handleResize = () => {
+            const newItemsPerPage = getItemsPerPage();
+            if (newItemsPerPage !== itemsPerPage) {
+                setItemsPerPage(newItemsPerPage);
+                setCurrentPage(1); // Reset to first page when changing items per page
+            }
+        };
+
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, [itemsPerPage]);
 
     // Handle search functionality
     const handleSearch = (query) => {
@@ -239,74 +264,75 @@ export default function BossTeamView({
         const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-lf-orange' : 'bg-lf-green';
 
         return (
-            <div className="bg-lf-gray rounded-2xl p-6 relative w-full h-full flex flex-col">
+            <div className="bg-lf-gray rounded-2xl p-4 lg:p-6 relative w-full h-full flex flex-col">
                 {/* Status Circle */}
-                <div className="absolute top-4 right-4">
+                <div className="absolute top-3 right-3 lg:top-4 lg:right-4">
                     <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
                 </div>
+
                 <div className="flex-1 flex flex-col">
                     {/* Header - Name and Role */}
-                    <div className="text-center mb-6">
-                        <h3 className="text-lg font-extrabold text-lf-black mb-1">
+                    <div className="text-center mb-4 lg:mb-6">
+                        <h3 className="text-base lg:text-lg font-extrabold text-lf-black mb-1 leading-tight">
                             {member.name}
                         </h3>
-                    <p className="text-sm text-lf-blue font-bold">
-                        {getRoleDisplayText(member.role_name)}
-                    </p>
+                        <p className="text-xs lg:text-sm text-lf-blue font-bold">
+                            {getRoleDisplayText(member.role_name)}
+                        </p>
                     </div>
 
                     {/* Avatar */}
-                    <div className="mb-6 flex justify-center">
+                    <div className="mb-4 lg:mb-6 flex justify-center">
                         {member.photo ? (
                             <img
                                 src={member.photo}
                                 alt={member.name}
-                                className="w-28 h-28 rounded-full object-cover"
+                                className="w-20 h-20 lg:w-28 lg:h-28 rounded-full object-cover"
                             />
                         ) : (
-                            <div className="w-28 h-28 rounded-full bg-lf-blue flex items-center justify-center">
-                                <FaUser className="w-14 h-14 text-white" />
+                            <div className="w-20 h-20 lg:w-28 lg:h-28 rounded-full bg-lf-blue flex items-center justify-center">
+                                <FaUser className="w-10 h-10 lg:w-14 lg:h-14 text-white" />
                             </div>
                         )}
                     </div>
 
                     {/* Production Metrics */}
-                    <div className="mb-6">
+                    <div className="mb-4 lg:mb-6">
                         {member.role_name === 'Consultant' ? (
                             /* Only Personal Production for Consultants */
                             <div className="text-center">
-                                <h4 className="text-sm font-bold text-lf-black mb-2">Produção Pessoal:</h4>
+                                <h4 className="text-xs lg:text-sm font-bold text-lf-black mb-2">Produção Pessoal:</h4>
                                 <div className="space-y-1">
-                                    <div className="flex items-center justify-center gap-2">
+                                    <div className="flex items-center justify-center gap-1 lg:gap-2">
                                         <FaPlus className="w-3 h-3 text-lf-blue" />
-                                        <span className="text-sm text-lf-blue">
+                                        <span className="text-xs lg:text-sm text-lf-blue">
                                             {individualApiValue.toLocaleString('pt-PT')} API
                                         </span>
                                     </div>
-                                    <div className="flex items-center justify-center gap-2">
+                                    <div className="flex items-center justify-center gap-1 lg:gap-2">
                                         <FaHome className="w-3 h-3 text-lf-blue" />
-                                        <span className="text-sm text-lf-blue">
+                                        <span className="text-xs lg:text-sm text-lf-blue">
                                             {individualCreditsValue.toLocaleString('pt-PT')} €
                                         </span>
                                     </div>
                                 </div>
                             </div>
                         ) : (
-                            /* Two Columns for other roles */
-                            <div className="flex gap-4">
+                            /* Responsive layout for other roles */
+                            <div className="space-y-3 lg:space-y-0 lg:flex lg:gap-4">
                                 {/* Personal Production */}
                                 <div className="flex-1">
-                                    <h4 className="text-sm font-bold text-lf-black mb-2">Produção Pessoal:</h4>
+                                    <h4 className="text-xs lg:text-sm font-bold text-lf-black mb-2 text-center lg:text-left">Produção Pessoal:</h4>
                                     <div className="space-y-1">
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
                                             <FaPlus className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-sm text-lf-blue">
+                                            <span className="text-xs lg:text-sm text-lf-blue">
                                                 {individualApiValue.toLocaleString('pt-PT')} API
                                             </span>
                                         </div>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
                                             <FaHome className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-sm text-lf-blue">
+                                            <span className="text-xs lg:text-sm text-lf-blue">
                                                 {individualCreditsValue.toLocaleString('pt-PT')} €
                                             </span>
                                         </div>
@@ -315,17 +341,17 @@ export default function BossTeamView({
 
                                 {/* Team Production */}
                                 <div className="flex-1">
-                                    <h4 className="text-sm font-bold text-lf-black mb-2">Produção de Equipa:</h4>
+                                    <h4 className="text-xs lg:text-sm font-bold text-lf-black mb-2 text-center lg:text-left">Produção de Equipa:</h4>
                                     <div className="space-y-1">
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
                                             <FaPlus className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-sm text-lf-blue">
+                                            <span className="text-xs lg:text-sm text-lf-blue">
                                                 {teamApiValue.toLocaleString('pt-PT')} API
                                             </span>
                                         </div>
-                                        <div className="flex items-center gap-2">
+                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
                                             <FaHome className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-sm text-lf-blue">
+                                            <span className="text-xs lg:text-sm text-lf-blue">
                                                 {teamCreditsValue.toLocaleString('pt-PT')} €
                                             </span>
                                         </div>
@@ -337,22 +363,22 @@ export default function BossTeamView({
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex gap-2 mt-auto">
+                <div className="flex flex-col lg:flex-row gap-2 mt-auto">
                     <button
                         onClick={() => onViewPersonalAnalysis(member.id)}
-                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaFileAlt className="w-3 h-3" />
-                        <span className="text-xs text-white">Ver análise</span>
+                        <span className="text-xs lg:text-xs text-white">Ver análise</span>
                     </button>
 
                     {member.role_name !== 'Consultant' && (
                         <button
                             onClick={() => onViewTeam(member.id)}
-                            className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                            className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
                         >
                             <FaUsers className="w-3 h-3" />
-                            <span className="text-xs text-white">Ver equipa</span>
+                            <span className="text-xs lg:text-xs text-white">Ver equipa</span>
                         </button>
                     )}
                 </div>
@@ -530,13 +556,17 @@ export default function BossTeamView({
                 </div>
             </div>
 
-            {/* Boss and Team Layout with External Arrows */}
+            {/* Boss and Team Layout */}
             <div className="relative">
-                <LeftArrow
-                    onClick={handlePrevious}
-                    disabled={shouldDisableLeftArrow()}
-                />
-                <div className="mx-16">
+                {/* Desktop Arrows - Only show on large screens */}
+                <div className="hidden lg:block">
+                    <LeftArrow
+                        onClick={handlePrevious}
+                        disabled={shouldDisableLeftArrow()}
+                    />
+                </div>
+
+                <div className="lg:mx-16">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[600px]">
                         {/* Boss Card - Left Side (Centered Vertically) */}
                         <div className="lg:col-span-3 flex items-center justify-center">
@@ -548,6 +578,43 @@ export default function BossTeamView({
                         {/* Subordinates Grid - Right Side */}
                         <div className="lg:col-span-9">
                             <div className="flex flex-col h-full">
+                                {/* Mobile Boss Navigation - Show on small screens */}
+                                <div className="lg:hidden mb-4">
+                                    {availableBosses.length > 1 && (
+                                        <div className="flex items-center justify-center gap-4">
+                                            <button
+                                                onClick={handlePrevious}
+                                                disabled={shouldDisableLeftArrow()}
+                                                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                    shouldDisableLeftArrow()
+                                                        ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                        : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                }`}
+                                            >
+                                                <ChevronLeft className="w-4 h-4" />
+                                                Equipa Anterior
+                                            </button>
+
+                                            <span className="text-sm text-gray-600">
+                                                {availableBosses.findIndex(b => b.id === boss.id) + 1} de {availableBosses.length}
+                                            </span>
+
+                                            <button
+                                                onClick={handleNext}
+                                                disabled={shouldDisableRightArrow()}
+                                                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                    shouldDisableRightArrow()
+                                                        ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                        : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                                }`}
+                                            >
+                                                Próxima Equipa
+                                                <ChevronRight className="w-4 h-4" />
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+
                                 {filteredSubordinates.length === 0 ? (
                                     <div className="flex items-center justify-center p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500 flex-1">
                                         {searchQuery.trim() ?
@@ -655,10 +722,14 @@ export default function BossTeamView({
                         </div>
                     </div>
                 </div>
-                <RightArrow
-                    onClick={handleNext}
-                    disabled={shouldDisableRightArrow()}
-                />
+
+                {/* Desktop Right Arrow - Only show on large screens */}
+                <div className="hidden lg:block">
+                    <RightArrow
+                        onClick={handleNext}
+                        disabled={shouldDisableRightArrow()}
+                    />
+                </div>
             </div>
         </div>
     );

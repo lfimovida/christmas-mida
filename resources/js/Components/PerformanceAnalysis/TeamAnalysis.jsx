@@ -490,11 +490,52 @@ export default function TeamAnalysis({
                         </div>
                     ) : (
                         <div className="relative">
-                            <LeftArrow
-                                onClick={handlePrevious}
-                                disabled={shouldDisableLeftArrow()}
-                            />
-                            <div className="mx-16">
+                            {/* Desktop Arrows - Only show on large screens */}
+                            <div className="hidden lg:block">
+                                <LeftArrow
+                                    onClick={handlePrevious}
+                                    disabled={shouldDisableLeftArrow()}
+                                />
+                            </div>
+
+                            {/* Mobile Navigation - Show on small screens */}
+                            <div className="lg:hidden mb-4">
+                                {filteredTeamMembers.length > 1 && (
+                                    <div className="flex items-center justify-center gap-4">
+                                        <button
+                                            onClick={handlePrevious}
+                                            disabled={shouldDisableLeftArrow()}
+                                            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                shouldDisableLeftArrow()
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                            }`}
+                                        >
+                                            <ChevronLeft className="w-4 h-4" />
+                                            Anterior
+                                        </button>
+
+                                        <span className="text-sm text-gray-600">
+                                            {currentSlide + 1} de {Math.ceil(filteredTeamMembers.length / getItemsPerScreen(deviceType))}
+                                        </span>
+
+                                        <button
+                                            onClick={handleNext}
+                                            disabled={shouldDisableRightArrow()}
+                                            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                shouldDisableRightArrow()
+                                                    ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                                    : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
+                                            }`}
+                                        >
+                                            Seguinte
+                                            <ChevronRight className="w-4 h-4" />
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="lg:mx-16">
                                 <Carousel
                                     ref={setCarouselRef}
                                     responsive={responsive}
@@ -519,10 +560,14 @@ export default function TeamAnalysis({
                                     ))}
                                 </Carousel>
                             </div>
-                            <RightArrow
-                                onClick={handleNext}
-                                disabled={shouldDisableRightArrow()}
-                            />
+
+                            {/* Desktop Right Arrow - Only show on large screens */}
+                            <div className="hidden lg:block">
+                                <RightArrow
+                                    onClick={handleNext}
+                                    disabled={shouldDisableRightArrow()}
+                                />
+                            </div>
                         </div>
                     )}
                 </div>
