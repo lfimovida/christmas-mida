@@ -21,7 +21,8 @@ class PerformanceAnalysis extends Model
         'challenges',
         'improvements',
         'personal',
-        'team'
+        'team',
+        'submitted_at'
     ];
 
     protected $casts = [
@@ -32,7 +33,8 @@ class PerformanceAnalysis extends Model
         'year' => 'integer',
         'month' => 'integer',
         'personal' => 'boolean',
-        'team' => 'boolean'
+        'team' => 'boolean',
+        'submitted_at' => 'datetime'
     ];
 
     /**

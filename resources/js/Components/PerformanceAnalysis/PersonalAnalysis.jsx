@@ -152,85 +152,109 @@ export default function PersonalAnalysis({
 
             {/* Personal Analysis Form */}
             {shouldShowForm() && (
-                <form onSubmit={submit}>
-                    <div>
+                <form onSubmit={submit} className="space-y-6">
+                    {/* Primeira linha: Perguntas 1 e 2 */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <MonetaryInput
                             name="api"
                             title="1. INDIQUE O SEU COMPROMISSO PARA SEGUROS, EM API"
                             className={`p-4 !placeholder:font-medium`}
                             value={data.api}
                             onChange={(e) => setData('api', e.target.value)}
-                            placeholder="Preencher aqui"
+                            placeholder="Preenche aqui"
                             errorMessage={errors.api && "Introduza o API"}
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
-                        <br />
                         <MonetaryInput
                             name="credits"
                             title="2. INDIQUE O SEU COMPROMISSO PARA CRÉDITOS, EM EUROS"
                             className={`p-4 !placeholder:font-medium`}
                             value={data.credits}
                             onChange={(e) => setData('credits', e.target.value)}
-                            placeholder="Preencher aqui"
+                            placeholder="Preenche aqui"
                             errorMessage={errors.credits && "Introduza o compromisso para créditos"}
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
-                        <br />
+                    </div>
+
+                    {/* Segunda linha: Perguntas 3 e 4 */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <NumberInput
                             name="recruitment"
                             value={data.recruitment}
                             title="3. INDIQUE O NÚMERO DE RECRUTAMENTOS QUE VAI FAZER"
                             className={`p-4 !placeholder:font-medium`}
-                            placeholder="Preencher aqui"
+                            placeholder="Preenche aqui"
                             onChange={(e) => setData('recruitment', e.target.value)}
                             errorMessage={errors.recruitment && "Introduza o número de recrutamentos"}
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
-                        <br />
                         <NumberInput
                             name="rgpds"
                             value={data.rgpds}
                             title="4. INDIQUE O NÚMERO DE RGPD'S QUE VAI ANGARIAR"
                             className={`p-4 !placeholder:font-medium`}
-                            placeholder="Preencher aqui"
+                            placeholder="Preenche aqui"
                             onChange={(e) => setData('rgpds', e.target.value)}
                             errorMessage={errors.rgpds && "Introduza o número de RGPDs"}
                             disabled={readonly || isHistorical || currentAnalysis}
                         />
-                        <br />
                     </div>
-                    <div>
-                        <TextAreaInput
-                            name="challenges"
-                            title="5. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
-                            value={data.challenges}
-                            className={`p-4 !placeholder:font-medium`}
-                            onChange={(e) => setData('challenges', e.target.value)}
-                            placeholder="Preencher aqui"
-                            errorMessage={errors.challenges && "Introduza os desafios/dificuldades"}
-                            disabled={readonly || isHistorical || currentAnalysis}
-                        />
-                        <br />
-                        <TextAreaInput
-                            name="improvements"
-                            value={data.improvements}
-                            title="6. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
-                            className={`p-4 !placeholder:font-medium`}
-                            onChange={(e) => setData('improvements', e.target.value)}
-                            placeholder="Preencher aqui"
-                            errorMessage={errors.improvements && "Introduza as suas sugestões"}
-                            disabled={readonly || isHistorical || currentAnalysis}
-                        />
-                        <br />
-                        {canEditAnalysis() && (
+
+                    {/* Terceira linha: Pergunta 5 */}
+                    <TextAreaInput
+                        name="challenges"
+                        title="5. QUE DESAFIOS/DIFICULDADES SENTIU NO MÊS PASSADO?"
+                        value={data.challenges}
+                        className={`p-4 !placeholder:font-medium`}
+                        onChange={(e) => setData('challenges', e.target.value)}
+                        placeholder="Preenche aqui"
+                        errorMessage={errors.challenges && "Introduza os desafios/dificuldades"}
+                        disabled={readonly || isHistorical || currentAnalysis}
+                        optional={true}
+                    />
+
+                    {/* Quarta linha: Pergunta 6 */}
+                    <TextAreaInput
+                        name="improvements"
+                        value={data.improvements}
+                        title="6. O QUE É QUE A L&F PODE FAZER PARA AUMENTAR O SEU SUCESSO?"
+                        className={`p-4 !placeholder:font-medium`}
+                        onChange={(e) => setData('improvements', e.target.value)}
+                        placeholder="Preenche aqui"
+                        errorMessage={errors.improvements && "Introduza as suas sugestões"}
+                        disabled={readonly || isHistorical || currentAnalysis}
+                        optional={true}
+                    />
+
+                    {/* Botões */}
+                    {canEditAnalysis() && (
+                        <div className="flex justify-end gap-3">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setData({
+                                        api: "",
+                                        credits: "",
+                                        rgpds: "",
+                                        recruitment: "",
+                                        challenges: "",
+                                        improvements: "",
+                                        personal: true,
+                                    });
+                                }}
+                                className="px-6 py-3 bg-lf-orange text-white font-semibold rounded-lg hover:bg-orange-600 transition-colors"
+                            >
+                                LIMPAR
+                            </button>
                             <PrimaryButton
                                 disabled={processing}
-                                className="mt-5 ml-2 float-end"
+                                className="px-6 py-3"
                             >
-                                {currentAnalysis ? 'Atualizar' : 'Submeter'}
+                                SUBMETER
                             </PrimaryButton>
-                        )}
-                    </div>
+                        </div>
+                    )}
                 </form>
             )}
         </div>

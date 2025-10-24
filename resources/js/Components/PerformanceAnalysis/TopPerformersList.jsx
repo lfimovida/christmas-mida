@@ -1,4 +1,4 @@
-import { FaUser, FaCalendarAlt, FaExclamationTriangle } from 'react-icons/fa';
+import { FaUser, FaCalendarAlt, FaExclamationTriangle, FaPlus, FaHome } from 'react-icons/fa';
 
 export default function TopPerformersList({ topPerformers, title = "TOP 3", subtitle = "Melhores performances da equipa", currentMonth, currentYear, reference = null }) {
     // Function to get month name in Portuguese
@@ -28,7 +28,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
         const periodText = currentMonth && currentYear ? `${monthName} de ${currentYear}` : 'período selecionado';
 
         return (
-            <div className="space-y-6">
+            <div className="lg:space-y-6">
                 {renderTitle()}
                 <div className="text-center py-8">
                     <div className="w-20 h-20 bg-lf-orange/10 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -62,7 +62,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
     }
 
     return (
-        <div className="space-y-6">
+        <div className="lg:space-y-6">
             {renderTitle()}
 
             {/* Desktop layout: #1 centered, #2 left, #3 right */}
@@ -75,6 +75,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
 
                     const name = performer.user?.name || '';
                     const api = parseFloat(performer.api || 0);
+                    const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
                             <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
@@ -85,12 +86,17 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                         className="w-full h-full object-cover rounded-full"
                                     />
                                 ) : (
-                                    <FaUser className="text-white text-5xl" />
+                                    <FaUser className="text-white text-6xl" />
                                 )}
                             </div>
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 text-lf-blue font-medium text-sm md:text-base">
-                                {api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API
+                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                                <FaPlus className="w-3 h-3" />
+                                <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                                <FaHome className="w-3 h-3" />
+                                <span>{individualCreditsValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €</span>
                             </div>
                         </div>
                     );
@@ -102,6 +108,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                 {top3Raw.map((performer, index) => {
                     const name = performer.user?.name || '';
                     const api = parseFloat(performer.api || 0);
+                    const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
                             <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
@@ -112,12 +119,17 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                         className="w-full h-full object-cover rounded-full"
                                     />
                                 ) : (
-                                    <FaUser className="text-white text-5xl" />
+                                    <FaUser className="text-white text-6xl" />
                                 )}
                             </div>
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 text-lf-blue font-medium text-sm md:text-base">
-                                {api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API
+                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                                <FaPlus className="w-3 h-3" />
+                                <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                                <FaHome className="w-3 h-3" />
+                                <span>{individualCreditsValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €</span>
                             </div>
                         </div>
                     );

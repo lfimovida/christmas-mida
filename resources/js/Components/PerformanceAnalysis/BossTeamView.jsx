@@ -319,41 +319,43 @@ export default function BossTeamView({
                             </div>
                         ) : (
                             /* Responsive layout for other roles */
-                            <div className="space-y-3 lg:space-y-0 lg:flex lg:gap-4">
-                                {/* Personal Production */}
-                                <div className="flex-1">
-                                    <h4 className="text-xs lg:text-sm font-bold text-lf-black mb-2 text-center lg:text-left">Produção Pessoal:</h4>
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
-                                            <FaPlus className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-xs lg:text-sm text-lf-blue">
-                                                {individualApiValue.toLocaleString('pt-PT')} API
-                                            </span>
-                                        </div>
-                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
-                                            <FaHome className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-xs lg:text-sm text-lf-blue">
-                                                {individualCreditsValue.toLocaleString('pt-PT')} €
-                                            </span>
+                            <div className="flex justify-center">
+                                <div className="space-y-3 lg:space-y-0 lg:flex lg:gap-8">
+                                    {/* Personal Production */}
+                                    <div className="flex-1">
+                                        <h4 className="text-sm sm:text-base font-bold text-lf-black mb-2 text-center">Produção Pessoal:</h4>
+                                        <div className="space-y-1">
+                                            <div className="flex items-center justify-center gap-1 lg:gap-2">
+                                                <FaPlus className="w-3 h-3 text-lf-blue" />
+                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                    {individualApiValue.toLocaleString('pt-PT')} API
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center justify-center gap-1 lg:gap-2">
+                                                <FaHome className="w-3 h-3 text-lf-blue" />
+                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                    {individualCreditsValue.toLocaleString('pt-PT')} €
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
 
-                                {/* Team Production */}
-                                <div className="flex-1">
-                                    <h4 className="text-xs lg:text-sm font-bold text-lf-black mb-2 text-center lg:text-left">Produção de Equipa:</h4>
-                                    <div className="space-y-1">
-                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
-                                            <FaPlus className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-xs lg:text-sm text-lf-blue">
-                                                {teamApiValue.toLocaleString('pt-PT')} API
-                                            </span>
-                                        </div>
-                                        <div className="flex items-center justify-center lg:justify-start gap-1 lg:gap-2">
-                                            <FaHome className="w-3 h-3 text-lf-blue" />
-                                            <span className="text-xs lg:text-sm text-lf-blue">
-                                                {teamCreditsValue.toLocaleString('pt-PT')} €
-                                            </span>
+                                    {/* Team Production */}
+                                    <div className="flex-1">
+                                        <h4 className="text-sm sm:text-base font-bold text-lf-black mb-2 text-center">Produção de Equipa:</h4>
+                                        <div className="space-y-1">
+                                            <div className="flex items-center justify-center gap-1 lg:gap-2">
+                                                <FaPlus className="w-3 h-3 text-lf-blue" />
+                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                    {teamApiValue.toLocaleString('pt-PT')} API
+                                                </span>
+                                            </div>
+                                            <div className="flex items-center justify-center gap-1 lg:gap-2">
+                                                <FaHome className="w-3 h-3 text-lf-blue" />
+                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                    {teamCreditsValue.toLocaleString('pt-PT')} €
+                                                </span>
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
@@ -441,7 +443,7 @@ export default function BossTeamView({
 
                     {/* Personal Production */}
                     <div className="mb-4 text-center">
-                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm">Produção Pessoal:</h3>
+                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm sm:text-base">Produção Pessoal:</h3>
                         <div className="space-y-1">
                             <div className="flex items-center justify-center gap-2">
                                 <FaPlus className="w-3 h-3 text-lf-white" />
@@ -460,7 +462,7 @@ export default function BossTeamView({
 
                     {/* Team Production */}
                     <div className="mb-6 text-center">
-                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm">Produção de Equipa:</h3>
+                        <h3 className="text-lf-blue-soft font-bold mb-2 text-sm sm:text-base">Produção de Equipa:</h3>
                         <div className="space-y-1">
                             <div className="flex items-center justify-center gap-2">
                                 <FaPlus className="w-3 h-3 text-lf-white" />
@@ -498,10 +500,9 @@ export default function BossTeamView({
                     <div className="flex items-center">
                         <button
                             onClick={onBack}
-                            className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
-                            <span className="font-medium">Voltar</span>
                         </button>
                     </div>
 
@@ -529,10 +530,9 @@ export default function BossTeamView({
                     <div className="flex items-center gap-6">
                         <button
                             onClick={onBack}
-                            className="flex items-center gap-2 text-lf-blue hover:text-lf-blue-hover transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
-                            <span className="font-medium">Voltar</span>
                         </button>
 
                         {/* Dynamic Instructions */}

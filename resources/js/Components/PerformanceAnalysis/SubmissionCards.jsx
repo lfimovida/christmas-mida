@@ -4,32 +4,32 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     // Check if the current user is the supervisor of the selected member
     const isCurrentUserSupervisor = () => {
         if (!auth?.user || !selectedMember) return false;
-        
+
         // If user is JuniorDistrictDirector and viewing a TeamDirector, they are the supervisor
         if (userRole === 'JuniorDistrictDirector' && selectedMember.role_name === 'TeamDirector') {
             return true;
         }
-        
+
         // If user is TeamDirector, they are always the supervisor of their consultants
         if (userRole === 'TeamDirector' && selectedMember.role_name === 'Consultant') {
             return true;
         }
-        
+
         // If user is Coordinator and viewing a JuniorDistrictDirector, they are the supervisor
         if (userRole === 'Coordinator' && selectedMember.role_name === 'JuniorDistrictDirector') {
             return true;
         }
-        
+
         // If user is OperationsDirector and viewing a Coordinator, they are the supervisor
         if (userRole === 'OperationsDirector' && selectedMember.role_name === 'Coordinator') {
             return true;
         }
-        
+
         // If user is CEO and viewing an OperationsDirector, they are the supervisor
         if (userRole === 'CEO' && selectedMember.role_name === 'OperationsDirector') {
             return true;
         }
-                
+
         return false;
     };
 
@@ -40,61 +40,64 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
 
     const renderAvatar = (member) => {
         if (!member) return null;
-        
+
         // Check if backend provides avatar image
         if (member.photo) {
             return (
-                <img 
-                    src={member.photo} 
+                <img
+                    src={member.photo}
                     alt={member.name}
-                    className="w-12 h-12 rounded-full object-cover flex-shrink-0"
+                    className="w-16 h-16 rounded-full object-cover flex-shrink-0"
                 />
             );
         }
-        
+
         // Fallback to icon avatar
         return (
-            <div className="w-12 h-12 rounded-full bg-orange-500 flex items-center justify-center flex-shrink-0">
-                <FaUser className="w-6 h-6 text-white" />
+            <div className="w-20 h-20 rounded-full bg-orange-500 flex items-center justify-center flex-shrink-0">
+                <FaUser className="w-10 h-10 text-white" />
             </div>
         );
     };
 
-    const formatContactInfo = (member) => {
-        if (!member) return 'Contacto não disponível';
-        
-        const phone = member.phone_number;
-        const email = member.email || member.contact_email || '';
-        
-        // Se não tem telefone nem email
-        if (!phone && !email) {
-            return 'Contacto não disponível';
+    const formatSubmissionDate = () => {
+        if (!currentAnalysis?.submitted_at) {
+            // Try to get submission date from selectedMember if available
+            if (selectedMember?.submitted_at) {
+                const date = new Date(selectedMember.submitted_at);
+                return date.toLocaleDateString('pt-PT', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric'
+                });
+            }
+            return 'Data de submissão não disponível';
         }
-        
-        // Se tem telefone mas não tem email
-        if (phone && !email) {
-            return phone;
-        }
-        
-        // Se tem email mas não tem telefone
-        if (!phone && email) {
-            return `${email} (telefone não disponível)`;
-        }
-        
-        // Se tem ambos
-        if (phone && email) {
-            return `${phone} | ${email}`;
-        }
-        
-        return 'Contacto não disponível';
+
+        const date = new Date(currentAnalysis.submitted_at);
+        return date.toLocaleDateString('pt-PT', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric'
+        });
+    };
+
+    const formatPhoneNumber = (member) => {
+        if (!member) return null;
+        return member.phone_number || null;
+    };
+
+    const formatEmail = (member) => {
+        if (!member) return null;
+        return member.email || member.contact_email || null;
     };
 
     const getSubmissionStatus = () => {
         if (!selectedMember) return { title: 'Por submeter', hasSubmitted: false };
-        
+
         // Check if member has submitted performance data
         const hasSubmitted = selectedMember.has_submitted || selectedMember.current_performance || currentAnalysis;
-        
+
         return {
             title: hasSubmitted ? 'Submetido por' : 'Por submeter',
             hasSubmitted: hasSubmitted
@@ -103,67 +106,88 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
 
     const submissionStatus = getSubmissionStatus();
 
+    // Check if current user is the direct supervisor
+    const isDirectSupervisor = isCurrentUserSupervisor();
+
     return (
         <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
             {/* First Card - Submitted by Member */}
             <div className={`rounded-2xl p-6 border shadow-sm ${submissionStatus.hasSubmitted ? 'bg-lf-green/5 border-lf-green/20' : 'bg-lf-orange/5 border-lf-orange/20'}`}>
                 <div className="flex items-center space-x-5">
-                    {renderAvatar(selectedMember)}
                     <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                            <div className={`w-3 h-3 rounded-full ${submissionStatus.hasSubmitted ? 'bg-lf-green' : 'bg-lf-orange'}`}></div>
-                            <div className={`text-xs font-medium uppercase tracking-wider text-gray-900 text-semibold`}>
-                                {submissionStatus.title}
-                            </div>
+                        {/* Data de submissão */}
+                        <div className="text-xs text-lf-black mb-1">
+                            {submissionStatus.hasSubmitted ? `Data de submissão: ${formatSubmissionDate()}` : 'Por submeter'}
                         </div>
-                        <div className="font-bold text-gray-900 mb-1">
+
+                        {/* Nome */}
+                        <div className="font-bold text-lf-black mb-1 text-lg">
                             {selectedMember?.name || 'Nome não disponível'}
                         </div>
-                        <div className="text-xs text-gray-500">
-                            {formatContactInfo(selectedMember)}
-                        </div>
+
+                        {/* Telefone */}
+                        {formatPhoneNumber(selectedMember) ? (
+                            <div className="text-xs text-lf-black mb-1">
+                                {formatPhoneNumber(selectedMember)}
+                            </div>
+                        ) : (
+                            <div className="text-xs text-lf-red mb-1">
+                                (telefone não disponível)
+                            </div>
+                        )}
+
+                        {/* Email */}
+                        {formatEmail(selectedMember) && (
+                            <div className="text-xs text-lf-black">
+                                {formatEmail(selectedMember)}
+                            </div>
+                        )}
                     </div>
+
+                    {/* Avatar */}
+                    {renderAvatar(selectedMember)}
                 </div>
             </div>
 
-            {/* Second Card - Hierarchical Superior */}
-            <div className={`rounded-2xl p-6 border shadow-sm ${isCurrentUserSupervisor() ? 'bg-lf-blue/5 border-lf-blue/20' : 'bg-white border-gray-100'}`}>
-                <div className="flex items-center space-x-5">
-                    {isCurrentUserSupervisor() ? (
-                        // Show current user as the supervisor
-                        <>
-                            {renderAvatar(auth?.user)}
-                            <div className="flex-1 min-w-0">
-                                <div className="text-xs font-medium text-gray-900 text-semibold uppercase tracking-wider mb-1">
-                                    Superior Hierárquico
-                                </div>
-                                <div className="font-bold text-gray-900 mb-1">
-                                    {auth?.user?.name || 'Nome não disponível'} (Eu)
-                                </div>
-                                <div className="text-xs text-gray-500">
-                                    {formatContactInfo(auth?.user)}
-                                </div>
+            {/* Second Card - Hierarchical Superior - Only show if current user is NOT the direct supervisor */}
+            {!isDirectSupervisor && (
+                <div className="rounded-2xl p-6 border shadow-sm bg-lf-gray border-lf-gray">
+                    <div className="flex items-center space-x-5">
+                        <div className="flex-1 min-w-0">
+                            {/* Título */}
+                            <div className="text-xs text-lf-black mb-1">
+                                Superior Hierárquico
                             </div>
-                        </>
-                    ) : (
-                        // Show the hierarchical superior
-                        <>
-                            {renderAvatar(hierarchicalSuperior)}
-                            <div className="flex-1 min-w-0">
-                                <div className="text-xs font-medium text-gray-900 text-semibold uppercase tracking-wider mb-1">
-                                    Superior Hierárquico
-                                </div>
-                                <div className="font-bold text-gray-900 mb-1">
-                                    {hierarchicalSuperior?.name || 'Nome não disponível'}
-                                </div>
-                                <div className="text-xs text-gray-500">
-                                    {formatContactInfo(hierarchicalSuperior)}
-                                </div>
+
+                            {/* Nome */}
+                            <div className="font-bold text-lf-black mb-1 text-lg">
+                                {hierarchicalSuperior?.name || 'Nome não disponível'}
                             </div>
-                        </>
-                    )}
+
+                            {/* Telefone */}
+                            {formatPhoneNumber(hierarchicalSuperior) ? (
+                                <div className="text-xs text-lf-black mb-1">
+                                    {formatPhoneNumber(hierarchicalSuperior)}
+                                </div>
+                            ) : (
+                                <div className="text-xs text-lf-red mb-1">
+                                    (telefone não disponível)
+                                </div>
+                            )}
+
+                            {/* Email */}
+                            {formatEmail(hierarchicalSuperior) && (
+                                <div className="text-xs text-lf-black">
+                                    {formatEmail(hierarchicalSuperior)}
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Avatar */}
+                        {renderAvatar(hierarchicalSuperior)}
+                    </div>
                 </div>
-            </div>
+            )}
         </div>
     );
 }

@@ -1,7 +1,10 @@
 import MemberAnalysisForm from "./MemberAnalysisForm";
 import TopPerformersList from "./TopPerformersList";
 import TotalObjectivesCircular from "./TotalObjectivesCircular";
-import PerformanceDatePicker from "./DatePicker";
+import MonthSelector from "./MonthSelector";
+import MemberDropdown from "./MemberDropdown";
+import SubmissionCards from "./SubmissionCards";
+import { ArrowLeft } from "lucide-react";
 import { router } from "@inertiajs/react";
 
 export default function TeamMemberIndividualView({
@@ -83,50 +86,96 @@ export default function TeamMemberIndividualView({
         <div className="p-6 lg:py-12 lg:px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
                 {/* Left Side - Individual Performance */}
-                <div className="space-y-6 lg:col-span-7">
+                <div className="space-y-6 lg:col-span-6">
+
                     {/* Back Button, Member Dropdown and Date Picker */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
-                        {/* Back Button */}
-                        <div className="lg:col-span-1">
-                            <button
-                                onClick={onBackToList}
-                                className="w-full lg:w-auto inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-                            >
-                                <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                                </svg>
-                                Voltar à lista
-                            </button>
-                        </div>
+                    <div className="space-y-4 mb-6">
+                        {/* Mobile: Stacked layout */}
+                        <div className="flex flex-col space-y-4 sm:hidden">
+                            {/* Back Button */}
+                            <div className="flex justify-start">
+                                <button
+                                    onClick={onBackToList}
+                                    className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                                >
+                                    <ArrowLeft className="w-5 h-5" />
+                                </button>
+                            </div>
 
-                        {/* Member Dropdown and Date Picker */}
-                        <div className="lg:col-span-1 space-y-4">
-                            {/* Member Dropdown */}
-                            {subordinates.length > 0 && (
-                                <div>
-                                    <select
-                                        value={selectedMember.id}
-                                        onChange={(e) => handleMemberChange(e.target.value)}
-                                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-lf-blue bg-white text-gray-700"
-                                    >
-                                        {subordinates.map((member) => (
-                                            <option key={member.id} value={member.id}>
-                                                👤 {member.name}
-                                            </option>
-                                        ))}
-                                    </select>
+                            {/* Month Selector and Member Dropdown */}
+                            <div className="flex flex-col gap-3">
+                                {/* Month Selector */}
+                                <div className="w-full">
+                                    <MonthSelector
+                                        currentYear={currentYear}
+                                        currentMonth={currentMonth}
+                                        onMonthChange={handleDateChange}
+                                        fullWidth={true}
+                                    />
                                 </div>
-                            )}
 
-                            {/* Date Picker */}
-                            <div>
-                                <PerformanceDatePicker
-                                    currentYear={currentYear}
-                                    currentMonth={currentMonth}
-                                    onDateChange={handleDateChange}
-                                />
+                                {/* Member Dropdown */}
+                                {subordinates.length > 0 && (
+                                    <div className="w-full">
+                                        <MemberDropdown
+                                            members={subordinates}
+                                            selectedMember={selectedMember}
+                                            onMemberChange={handleMemberChange}
+                                            placeholder="Selecionar membro"
+                                            fullWidth={true}
+                                        />
+                                    </div>
+                                )}
                             </div>
                         </div>
+
+                        {/* Tablet/Desktop: Horizontal layout */}
+                        <div className="hidden sm:flex items-center justify-between gap-4">
+                            {/* Back Button */}
+                            <button
+                                onClick={onBackToList}
+                                className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                            >
+                                <ArrowLeft className="w-5 h-5" />
+                            </button>
+
+                            {/* Month Selector and Member Dropdown */}
+                            <div className="flex gap-3">
+                                {/* Month Selector */}
+                                <div className="min-w-0">
+                                    <MonthSelector
+                                        currentYear={currentYear}
+                                        currentMonth={currentMonth}
+                                        onMonthChange={handleDateChange}
+                                    />
+                                </div>
+
+                                {/* Member Dropdown */}
+                                {subordinates.length > 0 && (
+                                    <div className="min-w-0">
+                                        <MemberDropdown
+                                            members={subordinates}
+                                            selectedMember={selectedMember}
+                                            onMemberChange={handleMemberChange}
+                                            placeholder="Selecionar membro"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Submission Cards - Visible only on screens smaller than lg */}
+                    <div className="lg:hidden">
+                        <SubmissionCards
+                            selectedMember={selectedMember}
+                            teamMembers={teamMembers}
+                            auth={auth}
+                            userRole={userRole}
+                            currentAnalysis={performance}
+                            currentMonth={currentMonth}
+                            currentYear={currentYear}
+                        />
                     </div>
 
                     {/* Performance Analysis Form */}
@@ -143,7 +192,20 @@ export default function TeamMemberIndividualView({
                 </div>
 
                 {/* Right Side - Team Stats */}
-                <div className="space-y-10 lg:col-span-5">
+                <div className="lg:space-y-10 lg:col-span-6">
+                    {/* Submission Cards - Hidden on screens smaller than lg */}
+                    <div className="hidden lg:block">
+                        <SubmissionCards
+                            selectedMember={selectedMember}
+                            teamMembers={teamMembers}
+                            auth={auth}
+                            userRole={userRole}
+                            currentAnalysis={performance}
+                            currentMonth={currentMonth}
+                            currentYear={currentYear}
+                        />
+                    </div>
+
                     {/* Top Performers */}
                     <TopPerformersList
                         topPerformers={topPerformers}

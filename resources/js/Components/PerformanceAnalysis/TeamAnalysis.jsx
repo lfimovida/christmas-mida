@@ -482,7 +482,7 @@ export default function TeamAnalysis({
 
                     {/* Team Cards with React Multi Carousel */}
                     {filteredTeamMembers.length === 0 ? (
-                        <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500">
+                        <div className="p-8 rounded-2xl border border-dashed border-gray-300 text-center text-gray-500 min-h-[600px] flex items-center justify-center">
                             {searchQuery.trim() ?
                                 `Nenhum ${getSubordinateTitle()} encontrado para "${searchQuery}".` :
                                 'Nenhum membro da equipa encontrado.'

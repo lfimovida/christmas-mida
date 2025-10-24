@@ -115,7 +115,7 @@ export default function TeamCard({
 
                 {/* Personal Production */}
                 <div className="mb-4 text-center">
-                    <h4 className="text-sm font-bold text-lg-black mb-2">Produção Pessoal:</h4>
+                    <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção Pessoal:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
                             <FaPlus className="w-3 h-3 text-lf-blue" />
@@ -134,7 +134,7 @@ export default function TeamCard({
 
                 {/* Team Production */}
                 <div className="mb-6 text-center">
-                    <h4 className="text-sm font-bold text-lg-black mb-2">Produção de Equipa:</h4>
+                    <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção de Equipa:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
                             <FaPlus className="w-3 h-3 text-lf-blue" />

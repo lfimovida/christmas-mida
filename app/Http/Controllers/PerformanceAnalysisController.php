@@ -99,7 +99,8 @@ class PerformanceAnalysisController extends Controller
             'challenges' => $validatedData['challenges'],
             'improvements' => $validatedData['improvements'],
             'personal' => $validatedData['personal'],
-            'team' => false
+            'team' => false,
+            'submitted_at' => now()
         ];
 
         if ($existingAnalysis) {
@@ -659,14 +660,18 @@ class PerformanceAnalysisController extends Controller
             // For other roles, use total API (individual + team production)
             $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : ($performance['individualApi'] + $performance['totalApi']);
 
+            // Apply same logic for credits
+            $creditsValue = $roleName === 'Consultant' ? $performance['individualCredits'] : ($performance['individualCredits'] + $performance['totalCredits']);
+
             $performers->push([
                 'id' => $user->id,
                 'api' => $apiValue,
-                        'user' => [
+                'individualCreditsValue' => $creditsValue,
+                'user' => [
                     'id' => $user->id,
                     'name' => $user->name
-                        ]
-                    ]);
+                ]
+            ]);
                 }
 
         return $performers
