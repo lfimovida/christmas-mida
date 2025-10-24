@@ -102,12 +102,8 @@ abstract class RealVidaBaseImport implements ToCollection
         // Policy doesn't exist - create it
         Log::info("Creating new policy from Real Vida data: {$policyNumber}");
 
-        // Find user by agent code
+        // Find user by agent code (can be null)
         $user = $this->findOrCreateUser($agentCode);
-        if (!$user) {
-            Log::warning("Could not find user for agent code: {$agentCode}");
-            return null;
-        }
 
         // Extract policy data
         $nif = $this->getValue($row, 'NIF');
@@ -140,13 +136,13 @@ abstract class RealVidaBaseImport implements ToCollection
             'insurance_type_id' => $insuranceType->id,
             'policy_status_id' => $policyStatus->id,
             'payment_splitting_id' => null,
-            'user_id' => $user->id,
+            'user_id' => $user?->id,
             'proposal_id' => null,
             'real_vida_agent_code' => $agentCode,
         ]);
 
         $this->stats['policies_created']++;
-        Log::info("Created policy {$policyNumber} for user {$user->name}");
+        Log::info("Created policy {$policyNumber}" . ($user ? " for user {$user->name}" : " without user assignment (agent code: {$agentCode})"));
 
         return $policy;
     }
