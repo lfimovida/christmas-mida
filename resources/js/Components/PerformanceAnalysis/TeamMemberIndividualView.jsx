@@ -28,8 +28,7 @@ export default function TeamMemberIndividualView({
 
         return teamMembers.filter(member =>
             member.supervisor_id === selectedMemberSupervisorId &&
-            member.role_name === selectedMember.role_name &&
-            member.id !== selectedMember.id
+            member.role_name === selectedMember.role_name
         );
     };
 
@@ -110,10 +109,7 @@ export default function TeamMemberIndividualView({
                                         onChange={(e) => handleMemberChange(e.target.value)}
                                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-lf-blue bg-white text-gray-700"
                                     >
-                                        <option value={selectedMember.id}>
-                                            👤 {selectedMember.name} (Atual)
-                                        </option>
-                                        {subordinates.filter(member => member.id !== selectedMember.id).map((member) => (
+                                        {subordinates.map((member) => (
                                             <option key={member.id} value={member.id}>
                                                 👤 {member.name}
                                             </option>

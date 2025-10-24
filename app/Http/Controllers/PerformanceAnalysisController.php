@@ -474,6 +474,7 @@ class PerformanceAnalysisController extends Controller
                 case 'TeamDirector':
                 return $this->getTopTeamDirectors($year, $month);
             case 'Consultant':
+                // Always show global top consultants when viewing a consultant
                 return $this->getTopConsultants($year, $month);
                 default:
                 return $this->getTopConsultants($year, $month);
@@ -580,17 +581,19 @@ class PerformanceAnalysisController extends Controller
         // Get all subordinates recursively
         $subordinates = $user->subordinates()->with(['roles', 'subordinates'])->get();
 
-        $totalApi = $individualApi;
-        $totalCredits = $individualCredits;
-        $totalRgpds = $individualRgpds;
-        $totalRecruitment = $individualRecruitment;
+        // Team production = subordinates' personal production + their team production (recursive)
+        $totalApi = 0;
+        $totalCredits = 0;
+        $totalRgpds = 0;
+        $totalRecruitment = 0;
 
         foreach ($subordinates as $subordinate) {
             $subordinatePerformance = $this->calculateTeamPerformance($subordinate, $year, $month);
-            $totalApi += $subordinatePerformance['totalApi'];
-            $totalCredits += $subordinatePerformance['totalCredits'];
-            $totalRgpds += $subordinatePerformance['totalRgpds'];
-            $totalRecruitment += $subordinatePerformance['totalRecruitment'];
+            // Add subordinate's personal production + their team production
+            $totalApi += $subordinatePerformance['individualApi'] + $subordinatePerformance['totalApi'];
+            $totalCredits += $subordinatePerformance['individualCredits'] + $subordinatePerformance['totalCredits'];
+            $totalRgpds += $subordinatePerformance['individualRgpds'] + $subordinatePerformance['totalRgpds'];
+            $totalRecruitment += $subordinatePerformance['individualRecruitment'] + $subordinatePerformance['totalRecruitment'];
         }
 
         return [
@@ -654,9 +657,13 @@ class PerformanceAnalysisController extends Controller
         foreach ($allUsers as $user) {
             $performance = $this->calculateTeamPerformance($user, $year, $month);
 
+            // For consultants, use individual API since they don't have subordinates
+            // For other roles, use total API (individual + team)
+            $apiValue = $roleName === 'Consultant' ? $performance['individualApi'] : $performance['totalApi'];
+
             $performers->push([
                 'id' => $user->id,
-                'api' => $performance['totalApi'],
+                'api' => $apiValue,
                         'user' => [
                     'id' => $user->id,
                     'name' => $user->name
