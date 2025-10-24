@@ -10,19 +10,18 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
-            <div className="flex justify-center">
-                <div className="flex flex-col gap-y-2 items-center justify-center rounded-full bg-lf-orange w-32 h-32 p-2">
-                    <FaCamera size={24} className="text-white"></FaCamera>
-                    <span className="text-center uppercase font-bold text-xs text-white">
-                        Faz upload de uma foto
-                    </span>
-                </div>
-            </div>
+            <PhotoUpload
+                onPhotoChange={onPhotoChange}
+                currentPhoto={currentPhoto}
+                title="Foto do Utilizador"
+                className="mb-5"
+            />
 
             <SingleSelectionInput
                 title="Cargo a desempenhar"
@@ -114,6 +113,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
             <PersonSelectorInput
                 title="Supervisor"
                 showRole
+                value={data.supervisor}
                 onChange={(e) =>
                     setData("supervisor", e.target.value)
                 }
@@ -124,6 +124,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
             <PersonSelectorInput
                 title="Responsável pela Entrada"
                 showRole
+                value={data.responsible_person}
                 onChange={(e) =>
                     setData("responsible_person", e.target.value)
                 }
@@ -165,18 +166,19 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
 };
 
 export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons }) {
-    const { data, setData, put, errors, processing } = useForm({
+    const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
-        role: user.role ? roles.find(r => r.name === user.role)?.id : "",
-        birth_date: user.birth_date || "",
+        role: user.role ? String(roles.find(r => r.name === user.role)?.id) : "",
+        birth_date: user.birth_date ? format(new Date(user.birth_date), 'yyyy-MM-dd') : "",
         phone_number: user.phone_number || "",
         taxpayer_number: user.taxpayer_number || "",
         agent_code: user.agent_code || "",
-        supervisor: user.supervisor_id || "",
-        responsible_person: user.entry_responsible_id || "",
-        register_date: user.register_date || "",
+        supervisor: user.supervisor_id ? String(user.supervisor_id) : "",
+        responsible_person: user.entry_responsible_id ? String(user.entry_responsible_id) : "",
+        register_date: user.register_date ? format(new Date(user.register_date), 'yyyy-MM-dd') : "",
         iban: user.iban || "",
+        photo: null
     });
 
     const selectedRoleIsConsultant = () => {
@@ -190,7 +192,30 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        put(route('staff.update', user.id));
+        
+        if (data.photo && data.photo instanceof File) {
+            // For photo uploads, use POST with _method=PATCH
+            const formData = new FormData();
+            formData.append('_method', 'PATCH');
+            Object.keys(data).forEach(key => {
+                if (data[key] !== null && data[key] !== undefined) {
+                    formData.append(key, data[key]);
+                }
+            });
+            
+            // Use post method with FormData
+            post(route('staff.update', user.id), {
+                data: formData,
+                forceFormData: true,
+            });
+        } else {
+            // For regular updates without photo, use patch
+            patch(route('staff.update', user.id));
+        }
+    };
+
+    const handlePhotoChange = (file) => {
+        setData("photo", file);
     };
 
     return (
@@ -205,6 +230,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     roles={roles}
                     handleRoleChoice={handleRoleChoice}
                     errors={errors}
+                    onPhotoChange={handlePhotoChange}
+                    currentPhoto={user.photo ? `/storage/${user.photo}` : null}
                 />
 
                 <PersonalInformationForm

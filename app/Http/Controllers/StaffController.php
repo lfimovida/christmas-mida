@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Auth\Events\Registered;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Log;
 
 class StaffController extends Controller
 {
@@ -81,19 +83,34 @@ class StaffController extends Controller
     {
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
+        // Convert empty strings to null for optional fields
+        $request->merge([
+            'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
+            'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
+            'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
+        ]);
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
-            'role' => 'required',
-            Rule::in($allowed_roles_names->pluck('id')->toArray()),
+            'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
             'taxpayer_number' => 'required|string',
             'phone_number' => 'required|string',
             'register_date' => 'required|date',
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
+            'supervisor' => 'nullable|string|exists:users,id',
+            'responsible_person' => 'nullable|string|exists:users,id',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
         ]);
 
+
+        // Handle photo upload
+        $photoPath = null;
+        if ($request->hasFile('photo')) {
+            $photoPath = $request->file('photo')->store('photos', 'public');
+        }
 
         $data = [
             'name' => $request->name,
@@ -108,6 +125,7 @@ class StaffController extends Controller
             'api_token' => Str::random(60),
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
+            'photo' => $photoPath,
         ];
 
         $role_name = Role::where('id', $request->role)->first()->name;
@@ -169,18 +187,57 @@ class StaffController extends Controller
         $user = User::findOrFail($id);
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
+        // Debug logging
+        Log::info('=== STAFF UPDATE DEBUG ===');
+        Log::info('Request method: ' . $request->method());
+        Log::info('Content type: ' . $request->header('Content-Type'));
+        Log::info('Has photo file: ' . ($request->hasFile('photo') ? 'YES' : 'NO'));
+        Log::info('All request data:', $request->all());
+        Log::info('Individual fields:');
+        Log::info('  name: ' . ($request->input('name') ?? 'NULL'));
+        Log::info('  email: ' . ($request->input('email') ?? 'NULL'));
+        Log::info('  role: ' . ($request->input('role') ?? 'NULL'));
+        Log::info('  birth_date: ' . ($request->input('birth_date') ?? 'NULL'));
+        Log::info('  phone_number: ' . ($request->input('phone_number') ?? 'NULL'));
+        Log::info('  taxpayer_number: ' . ($request->input('taxpayer_number') ?? 'NULL'));
+        Log::info('  agent_code: ' . ($request->input('agent_code') ?? 'NULL'));
+        Log::info('  supervisor: ' . ($request->input('supervisor') ?? 'NULL'));
+        Log::info('  responsible_person: ' . ($request->input('responsible_person') ?? 'NULL'));
+        Log::info('  register_date: ' . ($request->input('register_date') ?? 'NULL'));
+        Log::info('  iban: ' . ($request->input('iban') ?? 'NULL'));
+        Log::info('=======================');
+
+        // Convert empty strings to null for optional fields
+        $request->merge([
+            'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
+            'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
+            'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
+        ]);
+
         $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|lowercase|email|max:255|unique:users,email,' . $id,
-            'role' => 'required',
-            Rule::in($allowed_roles_names->pluck('id')->toArray()),
+            'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
             'taxpayer_number' => 'required|string',
             'phone_number' => 'required|string',
             'register_date' => 'required|date',
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code,' . $id,
+            'supervisor' => 'nullable|string|exists:users,id',
+            'responsible_person' => 'nullable|string|exists:users,id',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
         ]);
+
+        Log::info('Validation passed successfully!');
+
+        // Handle photo upload
+        if ($request->hasFile('photo')) {
+            // Delete old photo if exists
+            if ($user->photo) {
+                Storage::disk('public')->delete($user->photo);
+            }
+        }
 
         $data = [
             'name' => $request->name,
@@ -194,6 +251,11 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
         ];
+
+        // Add photo to data if uploaded
+        if ($request->hasFile('photo')) {
+            $data['photo'] = $request->file('photo')->store('photos', 'public');
+        }
 
         $role_name = Role::where('id', $request->role)->first()->name;
         if ($role_name == 'Consultant') {

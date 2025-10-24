@@ -10,20 +10,18 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
 
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
-            <div className="flex justify-center">
-                <div className="flex flex-col gap-y-2 items-center justify-center rounded-full bg-lf-orange w-32 h-32 p-2">
-                    <FaCamera size={24} className="text-white"></FaCamera>
-                    <span className="text-center uppercase font-bold text-xs text-white">
-                        Faz upload de uma foto
-                    </span>
-                </div>
-            </div>
+            <PhotoUpload
+                onPhotoChange={onPhotoChange}
+                title="Foto do Utilizador"
+                className="mb-5"
+            />
 
             <SingleSelectionInput
                 title="Cargo a desempenhar"
@@ -88,12 +86,19 @@ export default function Create({
         supervisor: "",
         responsible_person: "",
         documents: [],
-        register_date: format(new Date(), 'yyyy-MM-dd')
+        register_date: format(new Date(), 'yyyy-MM-dd'),
+        photo: null
     });
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("staff.store"));
+        post(route("staff.store"), {
+            forceFormData: true,
+        });
+    };
+
+    const handlePhotoChange = (file) => {
+        setData("photo", file);
     };
 
     const handleRoleChoice = (newRole) => {
@@ -159,6 +164,7 @@ export default function Create({
                                 roles={roles}
                                 handleRoleChoice={handleRoleChoice}
                                 errors={errors}
+                                onPhotoChange={handlePhotoChange}
                             />
                         </div>
 

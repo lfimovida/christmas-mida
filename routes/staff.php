@@ -10,6 +10,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/store', [StaffController::class, 'store'])->name('staff.store');
         Route::get('/{id}/edit', [StaffController::class, 'edit'])->name('staff.edit');
         Route::put('/{id}', [StaffController::class, 'update'])->name('staff.update');
+        Route::patch('/{id}', [StaffController::class, 'update'])->name('staff.update');
+        Route::post('/{id}', [StaffController::class, 'update'])->name('staff.update');
     });
 
 });
