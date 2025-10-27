@@ -112,7 +112,7 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     return (
         <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
             {/* First Card - Submitted by Member */}
-            <div className={`rounded-2xl p-6 border shadow-sm ${submissionStatus.hasSubmitted ? 'bg-lf-green/5 border-lf-green/20' : 'bg-lf-orange/5 border-lf-orange/20'}`}>
+            <div className="rounded-2xl p-6 border shadow-sm bg-lf-gray border-lf-gray">
                 <div className="flex items-center space-x-5">
                     <div className="flex-1 min-w-0">
                         {/* Data de submissão */}
