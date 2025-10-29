@@ -30,4 +30,9 @@ class Commission extends Model
         return $this->hasMany(CommissionFundingTotal::class);
     }
 
+    public function commissionStatus()
+    {
+        return $this->belongsTo(CommissionStatus::class);
+    }
+
 }

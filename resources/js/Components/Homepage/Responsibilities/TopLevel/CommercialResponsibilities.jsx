@@ -8,8 +8,9 @@ import StaffRegistrationsCard from "../../ResponsibilityCards/StaffRegistrations
 import CandidatesCard from "../../ResponsibilityCards/Candidates";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function CommercialResponsibilities({ isOpen, userRole }) {
+export default function CommercialResponsibilities({ isOpen, user }) {
     const getCommercialDashboardTitle = () => (
         <>
             Dashboard<br></br>Comercial
@@ -31,7 +32,7 @@ export default function CommercialResponsibilities({ isOpen, userRole }) {
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen={isOpen}>
-                <StaffRegistrationsCard />
+                {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
                 <CandidatesCard />
                 <NationalRankingCard />
             </ResponsibilityContainer>

@@ -11,13 +11,14 @@ class CommissionGenerator
 {
     public function generateCommission(User $user, $month, $year)
     {
-        $currentDate = $date ?? Carbon::now();
+        $currentDate = Carbon::now();
 
         $role = $user->getRoleNames()->first();
         $commissionClasses = GenericCommissionMethods::getCommissionClasses();
 
         if (!isset($commissionClasses[$role])) {
-            throw new InvalidArgumentException("No commission calculator found for role: " . $role);
+            Log::info("Skipping commission generation for user {$user->name} with role: {$role} (no calculator defined)");
+            return; // Skip gracefully instead of throwing error
         }
 
         // Instantiate the correct class dynamically

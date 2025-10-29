@@ -40,11 +40,16 @@ class CancelledDataImport implements ToCollection
                 // Log extracted values
                 Log::info("Apólice cancelada: $formattedApolice | Data de Vencimento: $dataVencimento");
 
-                // // Store in DB (Optional)
-                // CancelledPolicy::create([
-                //     'apolice' => $formattedApolice,
-                //     'data_vencimento' => $dataVencimento
-                // ]);
+                // Update existing policy with cancel_date
+                $policy = \App\Models\Policy::where('number', $formattedApolice)->first();
+                if ($policy) {
+                    $policy->update([
+                        'cancel_date' => $dataVencimento
+                    ]);
+                    Log::info("Updated policy {$formattedApolice} with cancel_date: {$dataVencimento}");
+                } else {
+                    Log::warning("Policy not found: {$formattedApolice}");
+                }
             }
         }
     }

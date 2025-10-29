@@ -197,20 +197,23 @@ class ConsultantCommission implements CommissionInterface
     {
         $personalMonth = $this->commissionsSummary->getPersonal();
 
-        $policies = $this->consultant->visiblePolicies($this->date)
-            ->with('insuranceType')
-            ->whereYear('start_date', $this->date->year)
-            ->whereMonth('start_date', $this->date->month)
-            ->where(function ($query) {
-                $query->whereNull('cancel_date')
-                    ->orWhere('cancel_date', '>', $this->date);
+        // Get paid payments for this month from policy_payments table
+        // Use payment_date for paid receipts (actual payment month)
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) {
+                $query->where('user_id', $this->consultant->id);
             })
+            ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
+            ->where('payment_status', 'paid')
+            ->whereYear('payment_date', $this->date->year)
+            ->whereMonth('payment_date', $this->date->month)
             ->get();
 
-
-        if ($policies->isEmpty()) {
+        if ($paidPayments->isEmpty()) {
+            Log::info("No paid payments found for month {$this->month}/{$this->year}");
             return [0, 0, 0];
         }
+
+        Log::info("Found {$paidPayments->count()} paid payments in month {$this->month}/{$this->year}");
 
         $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
 
@@ -218,45 +221,55 @@ class ConsultantCommission implements CommissionInterface
         $totalAPIForRappel = 0;
         $totalAPI = 0;
         $totalActiveCharged = 0;
-        Log::info("Active policies in month:");
 
-        foreach ($policies as $policy) {
+        // Group payments by policy to aggregate data
+        $paymentsByPolicy = $paidPayments->groupBy('policy_id');
+
+        Log::info("Processing payments for " . $paymentsByPolicy->count() . " policies");
+
+        foreach ($paymentsByPolicy as $policyId => $payments) {
+            $policy = $payments->first()->policy;
+
+            // Validate that policy has required relationships
+            if (!$policy || !$policy->insuranceType) {
+                Log::error("Policy ID {$policyId} está sem dados ou tipo de seguro definido. Ignorando.");
+                continue;
+            }
+
             $insuranceSlug = $policy->insuranceType->slug;
 
-            $commissionRates = $this->getCommissionRatesForPolicy($policy);
-            $baseCommissionRate = $commissionRates['base'];
-            $complementaryCommissionRate = $commissionRates['complementary'];
+            // Sum commission and premium from all payments for this policy in this month
+            $policyCommissionThisMonth = $payments->sum('commission_amount');
+            $policyPremiumThisMonth = $payments->sum('premium_commercial');
 
+            $totalCommission += $policyCommissionThisMonth;
+            $totalAPI += $policyPremiumThisMonth;
+            $totalActiveCharged += $policyPremiumThisMonth;
 
-            $commission = $policy->getTotalCommission($baseCommissionRate, $complementaryCommissionRate);
-            $totalCommission += $commission;
-            $totalActiveCharged += $policy->getTotalChargedAmount();
-
-
-            $policyAPI = $policy->totalApi();
-            $totalAPI += $policyAPI;
-
+            // Check if this policy type is allowed for rappel
             $currentAPIForRappel = 0;
             $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
             if ($allowedForRappel) {
-                $currentAPIForRappel = $policyAPI;
-                $totalAPIForRappel += $policyAPI;
+                $currentAPIForRappel = $policyPremiumThisMonth;
+                $totalAPIForRappel += $policyPremiumThisMonth;
             }
 
-            Log::info("Policy {$policy->id} -> API : {$policyAPI}, Commission: {$commission}, Insurance type: {$policy->insuranceType->name}, Rappel Amount: {$currentAPIForRappel}");
+            Log::info("Policy {$policy->number} -> Premium: €{$policyPremiumThisMonth}, Commission: €{$policyCommissionThisMonth}, Insurance: {$policy->insuranceType->name}, Rappel: €{$currentAPIForRappel}");
 
+            // For display purposes, create a policy summary
+            // Note: We're now using actual commission from payments, not calculated rates
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policyAPI,
-                'total_commission' => $commission,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => floatval($policy->base_api),
-                'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getBaseCommission($baseCommissionRate),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => floatval($policy->complementary_api),
-                'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getComplementaryCommission($complementaryCommissionRate),
+                'total_api' => $policyPremiumThisMonth,
+                'total_commission' => $policyCommissionThisMonth,
+                'charged_base_ammount' => $policyPremiumThisMonth, // Using premium as base
+                'base_api' => $policyPremiumThisMonth,
+                'base_rate' => 0, // Not applicable anymore
+                'base_commission' => $policyCommissionThisMonth,
+                'charged_complementary_ammount' => 0,
+                'complementary_api' => 0,
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
             ];
 
             $personalMonth->addActivePolicy($policySummary);
@@ -268,6 +281,8 @@ class ConsultantCommission implements CommissionInterface
         $personalMonth->active_charged = $totalActiveCharged;
         $personalMonth->bonus_receivable = $rappelToReceive;
         $personalMonth->commission_receivable = $totalCommission + $rappelToReceive;
+
+        return [$totalAPI, $totalCommission + $rappelToReceive, $totalActiveCharged];
     }
 
 
@@ -301,89 +316,76 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateTotalCancelledInMonth()
     {
-        $rappelByYearMonth = [];
         $totalCommissionToReturn = 0;
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
 
         $personalMonth = $this->commissionsSummary->getPersonal();
 
-        $policies = $this->consultant->visiblePolicies($this->date)
-            ->whereNotNull('cancel_date')
-            ->whereYear('cancel_date', $this->date->year)
-            ->whereMonth('cancel_date', $this->date->month)
-            ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) + 1 < 13', [$this->date])
+        // Get cancelled payments for this month from policy_payments table
+        $cancelledPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) {
+                $query->where('user_id', $this->consultant->id);
+            })
+            ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
+            ->where('payment_status', 'cancelled')
+            ->whereYear('due_date', $this->date->year) // Use due_date for cancelled receipts
+            ->whereMonth('due_date', $this->date->month)
             ->get();
 
-        if ($policies->isEmpty()) {
+        if ($cancelledPayments->isEmpty()) {
+            Log::info("No cancelled payments found for month {$this->month}/{$this->year}");
             return [0, 0, 0];
         }
 
-        Log::info("Cancelled policies in month:");
+        Log::info("Found {$cancelledPayments->count()} cancelled payments in month {$this->month}/{$this->year}");
 
+        // Group cancelled payments by policy
+        $paymentsByPolicy = $cancelledPayments->groupBy('policy_id');
 
-        foreach ($policies as $policy) {
-            $parsedStartDate = Carbon::parse($policy->start_date);
-            $parsedCancelDate = Carbon::parse($policy->cancel_date);
+        foreach ($paymentsByPolicy as $policyId => $payments) {
+            $policy = $payments->first()->policy;
 
-            $paidMonths = $this->paidMonths($parsedStartDate, $parsedCancelDate);
-            $cancelledApi = $policy->totalAPI();
-            $totalAPICancelled += $cancelledApi;
-            $monthsToPay = 12 - $paidMonths;
-
-            $commissionRates = $this->getCommissionRatesForPolicy($policy);
-            $baseCommissionRate = $commissionRates['base'];
-            $complementaryCommissionRate = $commissionRates['complementary'];
-
-            $commissionToReturn = $policy->getTotalCommissionToReturn($baseCommissionRate, $complementaryCommissionRate, $monthsToPay);
-
-            $totalCancelledCharged += $policy->getTotalChargedAmount();
-
-            $totalProducedAtStartDate = $this->totalProducedOnStartDate($parsedStartDate);
-
-            $keyStr = "{$parsedStartDate->year}-{$parsedStartDate->month}";
-            if (!isset($rappelByYearMonth[$keyStr])) {
-                $rappelByYearMonth[$keyStr] = [
-                    'produced' => $totalProducedAtStartDate,
-                    'cancelled' => $cancelledApi
-                ];
-            } else {
-                $rappelByYearMonth[$keyStr]['cancelled'] += $cancelledApi;
+            // Validate that policy has required relationships
+            if (!$policy || !$policy->insuranceType) {
+                Log::error("Policy ID {$policyId} está sem dados ou tipo de seguro definido. Ignorando.");
+                continue;
             }
 
-            Log::info("Policy {$policy->id} -> Cancelled API : {$cancelledApi}, Months to Return: {$monthsToPay},  Commission to return: {$commissionToReturn}");
+            // Sum commission to return (negative) from all cancelled payments for this policy in this month
+            $policyCommissionToReturn = $payments->sum('commission_amount'); // This will be negative for refunds
+            $policyPremiumCancelled = $payments->sum('premium_commercial');
 
+            $totalCommissionToReturn += abs($policyCommissionToReturn); // Store as positive (amount to return)
+            $totalAPICancelled += $policyPremiumCancelled;
+            $totalCancelledCharged += $policyPremiumCancelled;
+
+            Log::info("Policy {$policy->number} -> Cancelled Premium: €{$policyPremiumCancelled}, Commission to return: €" . abs($policyCommissionToReturn));
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $cancelledApi,
-                'total_commission' => $commissionToReturn,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
-                'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getBaseCommissionToReturn($baseCommissionRate, $monthsToPay),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
-                'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getComplementaryCommissionToReturn($complementaryCommissionRate, $monthsToPay),
-                'months_paid' => $paidMonths
+                'total_api' => $policyPremiumCancelled,
+                'total_commission' => abs($policyCommissionToReturn),
+                'charged_base_ammount' => $policyPremiumCancelled,
+                'base_api' => $policyPremiumCancelled,
+                'base_rate' => 0,
+                'base_commission' => abs($policyCommissionToReturn),
+                'charged_complementary_ammount' => 0,
+                'complementary_api' => 0,
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
+                'months_paid' => 0
             ];
             $personalMonth->addCancelledPolicy($policySummary);
-
-            $totalCommissionToReturn += $commissionToReturn;
         }
 
-        $rappelAmountToReturn = 0;
-        foreach ($rappelByYearMonth as $key => $value) {
-            $producedRappel = $this->calculateRappel($value['produced']);
-            $rappelAfterCancellation = $this->calculateRappel($value['produced'] - $value['cancelled']);
-            $rappelAmountToReturn += $producedRappel - $rappelAfterCancellation;
-        }
-
+        // For Real Vida imports, we use actual commission amounts from cancelled payments
+        // No need for complex rappel recalculation based on historical data
         $personalMonth->cancelled_api = $totalAPICancelled;
         $personalMonth->cancelled_charged = $totalCancelledCharged;
-        $personalMonth->commission_refund = $rappelAmountToReturn + $totalCommissionToReturn;
-        $personalMonth->bonus_refund = $rappelAmountToReturn;
+        $personalMonth->commission_refund = $totalCommissionToReturn;
+        $personalMonth->bonus_refund = 0; // Rappel refunds not calculated for Real Vida imports
+
+        return [$totalAPICancelled, $totalCommissionToReturn, $totalCancelledCharged];
     }
 
     public function calculateRoyal(float $totalDeedAmount): float

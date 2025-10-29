@@ -6,7 +6,7 @@ import { useState } from "react";
 import { FaSpinner } from "react-icons/fa";
 import { Button } from "@/Components/ui/button";
 import { CardComissionGroup } from "./cardGroup";
-import { FileX } from "lucide-react";
+import { FileX, X, Loader2 } from "lucide-react";
 import { Skeleton } from "@/Components/ui/skeleton";
 
 export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
@@ -65,13 +65,13 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                 {status === "pending" ? (
                   <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
                     {[...Array(6)].map((_, index) => (
-                      <div className="flex w-full items-center justify-between gap-4">
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
+                      <div key={`skeleton-${index}`} className="flex w-full items-center justify-between gap-4">
+                        <Skeleton className='w-full h-14 rounded-lg' />
+                        <Skeleton className='w-full h-14 rounded-lg' />
+                        <Skeleton className='w-full h-14 rounded-lg' />
+                        <Skeleton className='w-full h-14 rounded-lg' />
+                        <Skeleton className='w-full h-14 rounded-lg' />
+                        <Skeleton className='w-full h-14 rounded-lg' />
                       </div>
                     ))}
                   </div>
@@ -99,6 +99,7 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                         {item?.data.map((item, index) => {
                           return (
                             <CardComissionGroup
+                              key={`comission-group-${index + item.id}`}
                               id={`comission-${index + item.id}`}
                               date={item.publication_date}
                               name={item.name}
@@ -114,7 +115,7 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                   )
                 )}
                 {/* BUTTON LOADMORE */}
-                {groupComission.pages[0].pagination.totalPages && groupComission.pages[0].pagination.totalPages > 0 ? (
+                {groupComission?.pages?.[0]?.pagination?.totalPages && groupComission.pages[0].pagination.totalPages > 0 ? (
                   <div className="w-full mt-2">
                     <Button
                       type="button"
@@ -126,7 +127,7 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
                     >
                       {isFetchingNextPage ? (
                         <div className="flex items-center justify-center gap-2">
-                          <CircleNotch
+                          <Loader2
                             size={24}
                             className="animate-spin text-nr-slate-100"
                           />

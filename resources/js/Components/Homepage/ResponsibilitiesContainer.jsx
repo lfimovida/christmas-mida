@@ -9,7 +9,7 @@ import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/To
 import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
 
-export default function ResponsibilitiesContainer({ disableFinancial, userRole }) {
+export default function ResponsibilitiesContainer({ disableFinancial, user }) {
     const [areaToShow, setAreaToShow] = useState("");
 
     const onButtonClicked = (event) => {
@@ -30,7 +30,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={AdministrationResponsibilities}
-                userRole={userRole}
+                user={user}
             />
 
             <ResponsibilityButton
@@ -38,7 +38,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={CommercialResponsibilities}
-                userRole={userRole}
+                user={user}
             />
 
             <ResponsibilityButton
@@ -46,7 +46,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={AcademicResponsibilities}
-                userRole={userRole}
+                user={user}
             />
 
             <ResponsibilityButton
@@ -54,7 +54,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={MarketingResponsibilities}
-                userRole={userRole}
+                user={user}
             />
 
             <ResponsibilityButton
@@ -62,7 +62,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={CreditManagementResponsibilities}
-                userRole={userRole}
+                user={user}
             />
 
             {disableFinancial ?? (
@@ -71,7 +71,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                     onButtonClicked={onButtonClicked}
                     checkIfVisible={checkIfVisible}
                     Responsibility={FinancialResponsibilities}
-                    userRole={userRole}
+                    user={user}
                 />
             )}
 
@@ -80,7 +80,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, userRole }
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={GeneralResponsibilities}
-                userRole={userRole}
+                user={user}
             />
         </>
     );

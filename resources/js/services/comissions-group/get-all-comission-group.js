@@ -21,7 +21,8 @@ export async function getAllCommissionGroups({
       params.append('status', status);
     }
     
-    const response = await axiosClient.get(`/api/mock/commission_groups?${params.toString()}`);
+    // For now, return empty array since commission groups functionality is not implemented yet
+    const response = { data: [] };
     
 
     const totalCount = parseInt(response.headers['x-total-count'] || '0', 10);

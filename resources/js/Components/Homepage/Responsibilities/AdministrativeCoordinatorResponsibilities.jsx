@@ -9,8 +9,9 @@ import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import CustomerSupportCard from "../ResponsibilityCards/CustomerSupport";
 import ContractsCard from "../ResponsibilityCards/Contracts";
 import DelayedPaymentsCard from "../ResponsibilityCards/DelayedPayments";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function AdministrativeCoordinatorResponsibilities() {
+export default function AdministrativeCoordinatorResponsibilities({ user }) {
     return (
         <div className="flex flex-col space-y-8">
             <ResponsibilityContainer isOpen>
@@ -22,7 +23,7 @@ export default function AdministrativeCoordinatorResponsibilities() {
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen>
-                <StaffRegistrationsCard invertColors />
+                {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
                 <DelayedPaymentsCard invertColors />
                 <EmitProposalsCard invertColors />
                 <CustomerSupportCard invertColors />

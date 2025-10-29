@@ -1,7 +1,7 @@
 import MemberDisplay from "./MemberDisplay";
 import Avatar, { genConfig } from "react-nice-avatar";
 
-export default function TeamDisplay({ title, people }) {
+export default function TeamDisplay({ title, people, currentUser }) {
     return (
         <div className="flex flex-col items-center justify center gap-5">
             <span className="text-lf-blue text-lg font-black ">{title}</span>
@@ -17,6 +17,7 @@ export default function TeamDisplay({ title, people }) {
                                 />
                             }
                             user={person}
+                            currentUser={currentUser}
                         />
                     ))}
                 </div>

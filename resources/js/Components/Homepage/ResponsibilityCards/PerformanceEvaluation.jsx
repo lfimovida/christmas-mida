@@ -8,7 +8,7 @@ export default function PerformanceEvaluationCard({...props}) {
             onClick={
                 props.specificRoute
                     ? route(props.specificRoute)
-                    : route("performance.analysis")
+                    : route("performance.analysis-personal")
             }
             title="Avaliação de Performance"
             {...props}
