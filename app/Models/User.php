@@ -82,6 +82,72 @@ class User extends Authenticatable
         return $this->hasMany(Policy::class, 'user_id');
     }
 
+    /**
+     * Get direct subordinates (users directly under this user)
+     */
+    public function getDirectSubordinates()
+    {
+        return $this->subordinates()->with('roles')->get();
+    }
+
+    /**
+     * Get all subordinates in hierarchy (recursive)
+     */
+    public function getAllSubordinates()
+    {
+        $subordinates = collect();
+        $directSubs = $this->getDirectSubordinates();
+        
+        foreach ($directSubs as $subordinate) {
+            $subordinates->push($subordinate);
+            $subordinates = $subordinates->merge($subordinate->getAllSubordinates());
+        }
+        
+        return $subordinates;
+    }
+
+    /**
+     * Get team members based on user role
+     */
+    public function getTeamMembers()
+    {
+        $userRole = $this->roles->first()?->name;
+        
+        switch ($userRole) {
+            case 'Consultant':
+                // Consultants have no team members
+                return collect();
+                
+            case 'TeamDirector':
+                // Team Directors see their Consultants
+                return $this->getDirectSubordinates();
+                
+            case 'JuniorDistrictDirector':
+                // DDJs see their Team Directors + their Consultants
+                return $this->getAllSubordinates();
+                
+            case 'Coordinator':
+            case 'NationalCoordinator':
+            case 'CEO':
+            case 'OperationsDirector':
+            case 'FinancialDirector':
+                // Higher roles see everyone under them
+                return $this->getAllSubordinates();
+                
+            default:
+                return collect();
+        }
+    }
+
+    /**
+     * Check if user can view another user's performance
+     */
+    public function canViewUserPerformance($targetUserId)
+    {
+        $teamMembers = $this->getTeamMembers();
+        return $teamMembers->contains('id', $targetUserId);
+    }
+
     public function visiblePolicies($endDate = null)
     {
         $query = !$this->unlock_start_date

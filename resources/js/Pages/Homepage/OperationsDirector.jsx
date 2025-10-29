@@ -1,7 +1,7 @@
 import HomepageLayout from "@/Layouts/HomepageLayout";
 import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 
-export default function OperationsDirectorHomepage({ auth }) {
+export default function OperationsDirectorHomepage({ auth, userRole }) {
     return (
         <HomepageLayout auth={auth}>
             <section className="mt-10 py-10 flex flex-col items-center bg-white rounded-lg">
@@ -13,7 +13,7 @@ export default function OperationsDirectorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10 flex flex-col items-center space-y-10">
-                    <ResponsibilitiesContainer disableFinancial />
+                    <ResponsibilitiesContainer disableFinancial userRole={userRole} />
                 </div>
             </section>
         </HomepageLayout>

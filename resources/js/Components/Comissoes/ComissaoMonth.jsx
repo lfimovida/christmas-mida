@@ -10,6 +10,7 @@ import { FileX, FolderPlus, Save, X, AlertCircle } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "../ui/skeleton";
 import { CardComission } from "./cardCarmission";
+import { TabContentGroup } from "./tabContentGroupList";
 import { TabContentMonthlySummaries } from "./TabContentMonthlySummaries";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { formatarCurrency } from "@/lib/format-currency";

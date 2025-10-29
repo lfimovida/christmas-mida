@@ -12,6 +12,7 @@ export default forwardRef(function NumberInput(
         titleColor = "text-lf-blue",
         optional = false,
         errorPositionBottom = false,
+        disabled = false,
         ...props
     },
     ref
@@ -40,6 +41,7 @@ export default forwardRef(function NumberInput(
                 optional={optional}
                 titleColor={titleColor}
                 hideError={errorPositionBottom}
+                disabled={disabled}
             />
             <input
                 {...props}
@@ -49,11 +51,13 @@ export default forwardRef(function NumberInput(
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 " : " ") +
                     " " +
                     className
                 }
                 ref={input}
                 onChange={handleInputChange}
+                disabled={disabled}
             />
 
             {errorPositionBottom &&
