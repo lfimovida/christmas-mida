@@ -14,7 +14,8 @@ export async function updateCommissionGroup(groupId, updateData) {
     
     updateData.updated_at = new Date().toISOString();
     
-    const response = await axiosClient.patch(`/api/mock/commission_groups/${groupId}`, updateData);
+    // For now, return the updateData since commission groups functionality is not implemented yet
+    const response = { data: updateData };
     return response.data;
   } catch (error) {
     console.error(error);

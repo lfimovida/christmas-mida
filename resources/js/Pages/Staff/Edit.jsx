@@ -1,0 +1,259 @@
+import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
+import { FaCamera } from "react-icons/fa";
+import { useForm } from "@inertiajs/react";
+import TextInput from "@/Components/TextInput";
+import DateInput from "@/Components/DateInput";
+import PhoneNumberInput from "@/Components/PhoneNumberInput";
+import NumberInput from "@/Components/NumberInput";
+import DocumentsUploaderInput from "@/Components/DocumentsUploaderInput";
+import PrimaryButton from "@/Components/PrimaryButton";
+import PersonSelectorInput from "@/Components/PersonSelectorInput";
+import CheckboxInput from "@/Components/CheckboxInput";
+import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import PhotoUpload from "@/Components/PhotoUpload";
+import { format } from 'date-fns';
+
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto }) => {
+    return (
+        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <PhotoUpload
+                onPhotoChange={onPhotoChange}
+                currentPhoto={currentPhoto}
+                title="Foto do Utilizador"
+                className="mb-5"
+            />
+
+            <SingleSelectionInput
+                title="Cargo a desempenhar"
+                options={roles}
+                onChange={handleRoleChoice}
+                value={data.role}
+                eloquent
+                errorMessage={errors.role && "Escolha um dos cargos"}
+            />
+        </div>
+    );
+};
+
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons }) => {
+    return (
+        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <div className="flex flex-col">
+                <span className="text-lf-blue text-lg font-black">Informações Pessoais</span>
+            </div>
+
+            <TextInput
+                id="name"
+                name="name"
+                title="Nome Completo"
+                value={data.name}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("name", e.target.value)}
+                errorMessage={errors.name && 'Insira o nome completo'}
+            />
+
+            <TextInput
+                id="email"
+                name="email"
+                title="Email"
+                value={data.email}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("email", e.target.value)}
+                errorMessage={errors.email && 'Insira o email'}
+            />
+
+            <DateInput
+                id="birth_date"
+                name="birth_date"
+                title="Data de Nascimento"
+                value={data.birth_date}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("birth_date", e.target.value)}
+                errorMessage={errors.birth_date && 'Insira a data de nascimento'}
+            />
+
+            <PhoneNumberInput
+                id="phone_number"
+                name="phone_number"
+                title="Número de Telefone"
+                value={data.phone_number}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("phone_number", e.target.value)}
+                errorMessage={errors.phone_number && 'Insira o número de telefone'}
+            />
+
+            <NumberInput
+                id="taxpayer_number"
+                name="taxpayer_number"
+                title="NIF"
+                value={data.taxpayer_number}
+                className="mt-1 block w-full"
+                onChange={(e) =>
+                    setData(
+                        "taxpayer_number",
+                        e.target.value
+                    )
+                }
+                errorMessage={errors.taxpayer_number && 'Insira o NIF'}
+            />
+
+            <TextInput
+                id="agent_code"
+                name="agent_code"
+                title="Código de Agente (Real Vida Seguros)"
+                value={data.agent_code}
+                className="mt-1 block w-full"
+                onChange={(e) =>
+                    setData("agent_code", e.target.value)
+                }
+                errorMessage={errors.agent_code && 'Insira o código de agente'}
+                optional={true}
+            />
+
+            <PersonSelectorInput
+                title="Supervisor"
+                showRole
+                value={data.supervisor}
+                onChange={(e) =>
+                    setData("supervisor", e.target.value)
+                }
+                people={possibleSupervisors}
+                optional={true}
+            />
+
+            <PersonSelectorInput
+                title="Responsável pela Entrada"
+                showRole
+                value={data.responsible_person}
+                onChange={(e) =>
+                    setData("responsible_person", e.target.value)
+                }
+                people={possibleResponsiblePersons}
+                optional={true}
+            />
+        </div>
+    );
+};
+
+const ProfessionalInformationForm = ({ data, setData, errors }) => {
+    return (
+        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <div className="flex flex-col">
+                <span className="text-lf-blue text-lg font-black">Informações Profissionais</span>
+            </div>
+
+            <DateInput
+                id="register_date"
+                name="register_date"
+                title="Data de Registo"
+                value={data.register_date}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("register_date", e.target.value)}
+                errorMessage={errors.register_date && 'Insira a data de registo'}
+            />
+
+            <TextInput
+                id="iban"
+                name="iban"
+                title="IBAN"
+                value={data.iban}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("iban", e.target.value)}
+                errorMessage={errors.iban && 'Insira o IBAN'}
+            />
+        </div>
+    );
+};
+
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons }) {
+    const { data, setData, patch, post, errors, processing } = useForm({
+        name: user.name || "",
+        email: user.email || "",
+        role: user.role ? String(roles.find(r => r.name === user.role)?.id) : "",
+        birth_date: user.birth_date ? format(new Date(user.birth_date), 'yyyy-MM-dd') : "",
+        phone_number: user.phone_number || "",
+        taxpayer_number: user.taxpayer_number || "",
+        agent_code: user.agent_code || "",
+        supervisor: user.supervisor_id ? String(user.supervisor_id) : "",
+        responsible_person: user.entry_responsible_id ? String(user.entry_responsible_id) : "",
+        register_date: user.register_date ? format(new Date(user.register_date), 'yyyy-MM-dd') : "",
+        iban: user.iban || "",
+        photo: null
+    });
+
+    const selectedRoleIsConsultant = () => {
+        const selectedRole = roles.find(role => role.id === data.role);
+        return selectedRole?.name === 'Consultant';
+    };
+
+    const handleRoleChoice = (roleId) => {
+        setData("role", roleId);
+    };
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        
+        if (data.photo && data.photo instanceof File) {
+            // For photo uploads, use POST with _method=PATCH
+            const formData = new FormData();
+            formData.append('_method', 'PATCH');
+            Object.keys(data).forEach(key => {
+                if (data[key] !== null && data[key] !== undefined) {
+                    formData.append(key, data[key]);
+                }
+            });
+            
+            // Use post method with FormData
+            post(route('staff.update', user.id), {
+                data: formData,
+                forceFormData: true,
+            });
+        } else {
+            // For regular updates without photo, use patch
+            patch(route('staff.update', user.id));
+        }
+    };
+
+    const handlePhotoChange = (file) => {
+        setData("photo", file);
+    };
+
+    return (
+        <GenericResponsibilityLayout
+            auth={auth}
+            headerTitle="Editar Utilizador"
+            title={`Editar ${user.name}`}
+        >
+            <form onSubmit={handleSubmit} className="flex flex-col gap-y-10">
+                <ChooseRoleContainer
+                    data={data}
+                    roles={roles}
+                    handleRoleChoice={handleRoleChoice}
+                    errors={errors}
+                    onPhotoChange={handlePhotoChange}
+                    currentPhoto={user.photo ? `/storage/${user.photo}` : null}
+                />
+
+                <PersonalInformationForm
+                    data={data}
+                    setData={setData}
+                    errors={errors}
+                    possibleSupervisors={possibleSupervisors}
+                    possibleResponsiblePersons={possibleResponsiblePersons}
+                />
+
+                <ProfessionalInformationForm
+                    data={data}
+                    setData={setData}
+                    errors={errors}
+                />
+
+                <div className="flex justify-end">
+                    <PrimaryButton disabled={processing}>
+                        {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
+                    </PrimaryButton>
+                </div>
+            </form>
+        </GenericResponsibilityLayout>
+    );
+}

@@ -3,13 +3,22 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Models\CommissionPolicy;
+use App\Models\CommissionStatus;
+use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
-use App\Imports\CancelledDataImport;
+use App\Imports\PaidReceiptsImport;
+use App\Imports\OverduePaymentsImport;
+use App\Imports\InCollectionPaymentsImport;
+use App\Imports\CancellationProcessImport;
+use App\Imports\CancelledReceiptsImport;
 
 
 
@@ -30,14 +39,116 @@ class CommissionController extends Controller
     }
 
     public function generateCommissionsPost(Request $request) {
+        Log::info("Commission generation request received", $request->all());
 
-         $request->validate([
-            'file' => 'required|mimes:xls,xlsx|max:2048'
+        $request->validate([
+            // Real Vida Seguros files (all optional)
+            'paid_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'overdue_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            
+            'month' => 'required|integer|min:1|max:12',
+            'year' => 'required|integer|min:2020|max:2030'
         ]);
 
-        Excel::import(new CancelledDataImport, $request->file('file'));
+        $importResults = [];
+        $hasConflicts = false;
 
-        return redirect()->intended(route('homepage'));
+        // Process Real Vida Seguros files
+        $realVidaFiles = [
+            'paid_receipts_file' => new PaidReceiptsImport(),
+            'overdue_file' => new OverduePaymentsImport(),
+            'in_collection_file' => new InCollectionPaymentsImport(),
+            'cancellation_process_file' => new CancellationProcessImport(),
+            'cancelled_receipts_file' => new CancelledReceiptsImport(),
+        ];
+
+        foreach ($realVidaFiles as $fileKey => $importer) {
+            if ($request->hasFile($fileKey)) {
+                try {
+                    Log::info("Processing Real Vida file: {$fileKey}");
+                    Excel::import($importer, $request->file($fileKey));
+                    
+                    $stats = $importer->getStats();
+                    $importResults[$fileKey] = $stats;
+                    
+                    if ($importer->hasConflicts()) {
+                        $hasConflicts = true;
+                    }
+                    
+                    Log::info("Completed processing {$fileKey}", $stats);
+                } catch (\Exception $e) {
+                    Log::error("Error processing {$fileKey}: " . $e->getMessage());
+                    return redirect()->back()
+                        ->withErrors(['error' => "Erro ao processar {$fileKey}: " . $e->getMessage()])
+                        ->withInput();
+                }
+            }
+        }
+
+        // Check for conflicts before proceeding
+        if ($hasConflicts) {
+            $conflictCount = ImportConflict::where('resolved', false)->count();
+            return redirect()->back()
+                ->with('warning', "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.")
+                ->withInput();
+        }
+
+        // Generate commissions for all users
+        $month = $request->input('month');
+        $year = $request->input('year');
+        
+        Log::info("Generating commissions for month: $month, year: $year");
+        
+        // Get all users with commission-generating roles
+        $users = User::whereHas('roles', function($query) {
+            $query->whereIn('name', [
+                'Consultant', 
+                'TeamDirector', 
+                'JuniorDistrictDirector', 
+                'Coordinator', 
+                'NationalCoordinator', 
+                'OperationsDirector'
+            ]);
+        })->get();
+
+        Log::info("Found " . $users->count() . " users for commission generation");
+
+        $generatedCount = 0;
+        $errors = [];
+
+        foreach ($users as $user) {
+            try {
+                Log::info("Generating commission for user: {$user->name} (ID: {$user->id})");
+                $this->commission_generator->generateCommission($user, $month, $year);
+                $generatedCount++;
+                Log::info("Successfully generated commission for user: {$user->name}");
+            } catch (\Exception $e) {
+                $errorMsg = "Erro ao gerar comissões para {$user->name}: " . $e->getMessage();
+                $errors[] = $errorMsg;
+                Log::error($errorMsg . " | Stack trace: " . $e->getTraceAsString());
+            }
+        }
+
+        $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if (!empty($errors)) {
+            $message .= " Erros: " . implode(', ', $errors);
+        }
+
+        // Return JSON response with statistics for AJAX requests
+        if (request()->expectsJson() || request()->ajax()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'importStats' => $importResults,
+                'commissionsGenerated' => $generatedCount,
+                'errors' => $errors
+            ]);
+        }
+
+        return redirect()->intended(route('homepage'))->with('success', $message);
 
     }
 
@@ -77,6 +188,184 @@ class CommissionController extends Controller
         $this->wallet_unlock_verifier->verifyWalletUnlock($user, $request->month, $request->year);
     }
 
+    public function getCommissionPolicies(Request $request)
+    {
+        $user = Auth::user();
+        
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'error' => 'User not authenticated',
+            ], 401);
+        }
+        
+        $query = CommissionPolicy::with(['commission.commissionStatus', 'user'])
+            ->where('user_id', $user->id);
 
+        if ($request->has('status') && $request->status !== '') {
+            $status = $request->status;
+            
+            $commissionStatus = CommissionStatus::where('slug', $status)->first();
+            if ($commissionStatus) {
+                $query->whereHas('commission', function ($q) use ($commissionStatus) {
+                    $q->where('commission_status_id', $commissionStatus->id);
+                });
+            }
+        }
+
+        if ($request->has('policy_number') && $request->policy_number !== '') {
+            $query->where('policy_number', 'like', '%' . $request->policy_number . '%');
+        }
+
+        $page = $request->get('page', 1);
+        $limit = $request->get('limit', 10);
+        $offset = ($page - 1) * $limit;
+
+        $total = $query->count();
+        $commissionPolicies = $query->offset($offset)
+            ->limit($limit)
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        $transformedData = $commissionPolicies->map(function ($policy) {
+            return [
+                'id' => $policy->id,
+                'commission_id' => $policy->commission_id,
+                'status' => $policy->commission->commissionStatus->slug ?? 'pending-receipt',
+                'type' => $this->mapTypeToFrontend($policy->type),
+                'policy_number' => $policy->policy_number,
+                'start_date' => $policy->start_date,
+                'cancel_date' => $policy->cancel_date,
+                'nif' => $policy->nif,
+                'insurance_type' => $policy->insurance_type,
+                'payment_splitting' => $policy->payment_splitting,
+                'total_api' => (float) $policy->total_api,
+                'total_commission' => (float) $policy->total_commission,
+                'charged_base_ammount' => (float) $policy->charged_base_ammount,
+                'base_api' => (float) $policy->base_api,
+                'base_rate' => (float) $policy->base_rate,
+                'base_commission' => (float) $policy->base_commission,
+                'charged_complementary_ammount' => (float) $policy->charged_complementary_ammount,
+                'complementary_api' => (float) $policy->complementary_api,
+                'complementary_rate' => (float) $policy->complementary_rate,
+                'complementary_commission' => (float) $policy->complementary_commission,
+                'months_paid' => $policy->months_paid,
+                'user_id' => $policy->user_id,
+                'created_at' => $policy->created_at,
+                'updated_at' => $policy->updated_at,
+            ];
+        });
+
+        return response()->json([
+            'data' => $transformedData,
+            'pagination' => [
+                'total' => $total,
+                'totalPages' => ceil($total / $limit),
+                'currentPage' => (int) $page,
+                'limit' => (int) $limit
+            ]
+        ]);
+    }
+
+    public function getCommissionSummary(Request $request, $commissionId)
+    {
+        $user = Auth::user();
+        
+        if (!$user) {
+            return response()->json([
+                'success' => false,
+                'error' => 'User not authenticated',
+            ], 401);
+        }
+
+        $commission = \App\Models\Commission::with([
+            'commissionInsuranceTotals', 
+            'commissionFundingTotals',
+            'policies', 
+            'commissionStatus'
+        ])->where('user_id', $user->id)->find($commissionId);
+
+        if (!$commission) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Commission not found',
+            ], 404);
+        }
+
+        // Transform insurance totals
+        $insuranceTotals = $commission->commissionInsuranceTotals->mapWithKeys(function ($total) {
+            return [$total->type => [
+                'active_api' => (float) $total->active_api,
+                'active_charged' => (float) $total->active_charged,
+                'commission_receivable' => (float) $total->commission_receivable,
+                'bonus_receivable' => (float) $total->bonus_receivable,
+                'cancelled_api' => (float) $total->cancelled_api,
+                'cancelled_charged' => (float) $total->cancelled_charged,
+                'commission_refund' => (float) $total->commission_refund,
+                'bonus_refund' => (float) $total->bonus_refund,
+            ]];
+        });
+
+        // Transform policies
+        $policies = $commission->policies->map(function ($policy) {
+            return [
+                'id' => $policy->id,
+                'status' => $policy->status,
+                'type' => $this->mapTypeToFrontend($policy->type),
+                'policy_number' => $policy->policy_number,
+                'start_date' => $policy->start_date,
+                'cancel_date' => $policy->cancel_date,
+                'nif' => $policy->nif,
+                'insurance_type' => $policy->insurance_type,
+                'payment_splitting' => $policy->payment_splitting,
+                'total_api' => (float) $policy->total_api,
+                'total_commission' => (float) $policy->total_commission,
+                'charged_base_ammount' => (float) $policy->charged_base_ammount,
+                'base_api' => (float) $policy->base_api,
+                'base_rate' => (float) $policy->base_rate,
+                'base_commission' => (float) $policy->base_commission,
+                'charged_complementary_ammount' => (float) $policy->charged_complementary_ammount,
+                'complementary_api' => (float) $policy->complementary_api,
+                'complementary_rate' => (float) $policy->complementary_rate,
+                'complementary_commission' => (float) $policy->complementary_commission,
+                'months_paid' => $policy->months_paid,
+            ];
+        });
+
+        return response()->json([
+            'id' => $commission->id,
+            'month' => $commission->month,
+            'year' => $commission->year,
+            'user_id' => $commission->user_id,
+            'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
+            'total_api' => (float) $commission->total_api,
+            'gross_commission' => (float) $commission->gross_commission,
+            'retention_fund' => (float) $commission->retention_fund,
+            'net_amount' => (float) $commission->net_amount,
+            'commission_refund_total' => (float) $commission->commission_refund_total,
+            'total_charged' => (float) $commission->total_charged,
+            'insurance_totals' => $insuranceTotals,
+            'policies' => $policies,
+            'created_at' => $commission->created_at,
+            'updated_at' => $commission->updated_at,
+        ]);
+    }
+
+
+    private function mapTypeToFrontend($type)
+    {
+        switch ($type) {
+            case 'P':
+                return 'Exclusivo';
+            case 'T':
+                return 'Ligado';
+            case 'WP':
+                return 'Personal Wallet';
+            case 'WT':
+                return 'Team Wallet';
+            default:
+                return 'Exclusivo';
+        }
+    }
 
 }

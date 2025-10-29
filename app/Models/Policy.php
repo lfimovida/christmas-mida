@@ -37,9 +37,71 @@ class Policy extends Model
         return $this->belongsTo(Proposal::class);
     }
 
+    public function payments()
+    {
+        return $this->hasMany(PolicyPayment::class);
+    }
+
     public function isActive()
     {
         return is_null($this->cancel_date);
+    }
+
+    /**
+     * Check if all payments for this policy are paid
+     */
+    public function hasAllPaymentsPaid(): bool
+    {
+        return $this->current_payment_status === 'all_paid';
+    }
+
+    /**
+     * Update the payment status based on current payments
+     */
+    public function updatePaymentStatus(): void
+    {
+        $hasOverdue = $this->payments()->where('payment_status', 'overdue')->exists();
+        $hasInCollection = $this->payments()->where('payment_status', 'in_collection')->exists();
+        $hasCancelled = $this->payments()->where('payment_status', 'cancelled')->exists();
+        $hasPendingCancellation = $this->payments()->where('payment_status', 'pending_cancellation')->exists();
+
+        if ($hasCancelled) {
+            $this->current_payment_status = 'cancelled';
+        } elseif ($hasInCollection || $hasPendingCancellation) {
+            $this->current_payment_status = 'in_collection';
+        } elseif ($hasOverdue) {
+            $this->current_payment_status = 'some_overdue';
+        } else {
+            $this->current_payment_status = 'all_paid';
+        }
+
+        $this->last_payment_update = now();
+        $this->save();
+    }
+
+    /**
+     * Get valor em carteira - only from paid payments
+     */
+    public function getValorCarteira(): float
+    {
+        // Only count if all payments are paid
+        if ($this->current_payment_status !== 'all_paid') {
+            return 0;
+        }
+
+        return $this->payments()
+            ->where('payment_status', 'paid')
+            ->sum('premium_commercial');
+    }
+
+    /**
+     * Get total paid commission amount from payments
+     */
+    public function getTotalPaidCommission(): float
+    {
+        return $this->payments()
+            ->where('payment_status', 'paid')
+            ->sum('commission_amount');
     }
 
     public function hasBeenActiveForMonths(int $months, Carbon $currentDate)

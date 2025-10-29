@@ -59,7 +59,7 @@ export default function Homepage({ auth }) {
                     </span>
 
                     <div className="mt-10 flex flex-col items-center space-y-10">
-                        <ResponsibilitiesContainer />
+                        <ResponsibilitiesContainer user={auth.user} />
                     </div>
                 </section>
 

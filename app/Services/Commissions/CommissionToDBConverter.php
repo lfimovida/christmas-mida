@@ -10,23 +10,53 @@ use App\Models\CommissionStatus;
 use App\Models\CommissionFundingTotal;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use App\Services\Commissions\CommissionSummary;
 
 class CommissionToDBConverter
 {
     public static function saveToDatabase(CommissionSummary $commissionSummary, int $userId)
     {
-        // $commission = Commission::where('year', $commissionSummary->year)->where('month', $commissionSummary->month)->where('user_id', $userId)->first();
-        // if ($commission) {
-        //     return;
-        // }
-
         DB::transaction(function () use ($commissionSummary, $userId) {
+            // Delete ALL existing commissions for this user/month/year if they exist
+            $existingCommissions = Commission::where('year', $commissionSummary->year)
+                ->where('month', $commissionSummary->month)
+                ->where('user_id', $userId)
+                ->get();
+            
+            if ($existingCommissions->isNotEmpty()) {
+                $count = $existingCommissions->count();
+                $ids = $existingCommissions->pluck('id')->toArray();
+                Log::info("Deleting {$count} existing commission(s) for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - IDs: " . implode(', ', $ids));
+                
+                // Delete all existing commissions
+                // The cascade delete on the database will handle related records
+                // (commission_policies, commission_insurance_totals, commission_funding_totals)
+                Commission::whereIn('id', $ids)->delete();
+            }
+
+            // Check if commission summary has any meaningful data
+            $hasData = $commissionSummary->total_api > 0 
+                || $commissionSummary->gross_commission > 0 
+                || $commissionSummary->net_amount > 0
+                || $commissionSummary->commission_refund_total > 0;
+
+            if (!$hasData) {
+                Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
+                return;
+            }
+
+            $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
+            
+            if (!$pendingReceiptStatus) {
+                throw new \Exception("Commission status 'pending-receipt' not found. Please run database seeders.");
+            }
+            
             $commission = Commission::create([
                 'month' => $commissionSummary->month,
                 'year' => $commissionSummary->year,
                 'user_id' => $userId,
-                'commission_status_id' => CommissionStatus::where('slug', 'pending-receipt')->first()->id,
+                'commission_status_id' => $pendingReceiptStatus->id,
                 'total_api' => $commissionSummary->total_api,
                 'gross_commission' => $commissionSummary->gross_commission,
                 'retention_fund' => $commissionSummary->retention_fund,
@@ -34,6 +64,8 @@ class CommissionToDBConverter
                 'commission_refund_total' => $commissionSummary->commission_refund_total,
                 'total_charged' => $commissionSummary->total_charged,
             ]);
+            
+            Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
             $user = User::where('id', $userId)->first();
             $role = $user->getRoleNames()->first();
@@ -160,7 +192,7 @@ class CommissionToDBConverter
             'cancel_date' => $policyDBData->cancel_date,
             'nif' => $policyDBData->taxpayer_number,
             'insurance_type' => $policyDBData->insuranceType->acronym,
-            'payment_splitting' => $policyDBData->paymentSplitting->name,
+            'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
             'total_api' => $policy['total_api'],
             'total_commission' => $policy['total_commission'] ?? 0,
             'charged_base_ammount' => $policy['charged_base_ammount'] ?? 0,

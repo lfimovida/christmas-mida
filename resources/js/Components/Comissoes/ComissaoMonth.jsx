@@ -1,19 +1,16 @@
 import { FaSpinner } from "react-icons/fa";
-import { IoMdArrowDropdown } from "react-icons/io";
 import { useForm } from "@inertiajs/react";
 import { FaSearch } from "react-icons/fa";
 import { Card, CardContent } from "../ui/card";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
-import { useCallback, useState } from "react";
-import { FileX, FolderPlus, Save, X } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getAllComissions } from "@/services/comissions/get-all-comissions";
+import { useState } from "react";
+import { FileX, FolderPlus, Save, X, AlertCircle } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "../ui/skeleton";
-import { CardComission } from "./aux/cardCarmission";
-import { TabContentGroup } from "./aux/tabContentGroupList";
+import { CardComission } from "./cardCarmission";
+import { TabContentMonthlySummaries } from "./TabContentMonthlySummaries";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
@@ -21,15 +18,10 @@ import { createCommissionGroup } from "@/services/comissions-group/create-comiss
 import { handleToast } from "../toast";
 
 
-const OPTIONSFILTER = [
-    { id: '', label: 'Todos', value: 'TODOS' },
-    { id: 'pending-receipt', label: 'Pendente de Recibo', value: 'PENDENTE DE RECIBO' },
-    { id: 'pending-payment', label: 'Pendente de Pagamento', value: 'PENDENTE DE PAGAMENTO' },
-];
 
-export default function ComissaoMonth() {
+export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [], monthlySummaries = [] }) {
     const queryClient = useQueryClient();
-    const [searchStatus, setSearchStatus] = useState('');
+    const [activeTab, setActiveTab] = useState('my-receipts');
     const [searchPolicy, setSearchPolicy] = useState('');
     const [selectedCommissionIds, setSelectedCommissionIds] = useState([]);
     const [isLoadingComission, setIsLoadingComission] = useState(false);
@@ -38,60 +30,45 @@ export default function ComissaoMonth() {
     // Novo estado para controlar o Dialog
     const [isGroupDialogOpen, setIsGroupDialogOpen] = useState(false);
 
-    const stateActualy = (value) => {
-        let status;
 
-        switch (value) {
 
-            case '':
-                status = 'Todos';
-                break;
-            case 'pending-receipt':
-                status = 'Pentende de Recibo';
-                break;
+    const isSameMonthYear = (dateA, dateB) => {
+        return dateA.getMonth() === dateB.getMonth() && dateA.getFullYear() === dateB.getFullYear();
+    };
 
-            case 'pending-payment':
-                status = 'Pendente de Pagamento';
-                break;
+    const isCurrentMonth = (dateLike) => {
+        if (!dateLike) return false;
+        const parsed = new Date(dateLike);
+        if (isNaN(parsed.getTime())) return false;
+        return isSameMonthYear(parsed, new Date());
+    };
 
-            case 'paid':
-                status = 'Pago';
-                break;
+    const filterArrayByCurrentMonth = (arrayToFilter) => {
+        return arrayToFilter.filter((commission) => isCurrentMonth(commission.start_date));
+    };
 
-            default:
-                status = ''
-                break;
+    const commissionsCurrentMonth = filterArrayByCurrentMonth(commissionPolicies);
+    const pendingReceiptCurrentMonth = filterArrayByCurrentMonth(pendingReceipt);
+    const pendingPaymentCurrentMonth = filterArrayByCurrentMonth(pendingPayment);
+    const paidCurrentMonth = filterArrayByCurrentMonth(paid);
+
+    // Filtrar dados localmente baseado no status selecionado
+    const getFilteredCommissions = () => {
+        let dataToFilter = pendingPaymentCurrentMonth; // Default to pending payment for not-pay tab
+        
+        // Filtrar por número da apólice
+        if (searchPolicy) {
+            dataToFilter = dataToFilter.filter(commission => 
+                commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+            );
         }
+        
+        return dataToFilter;
+    };
 
-        return status;
-    }
-
-
-    //FETCH ALL COMISSION
-    const {
-        status,
-        data: comissions,
-        error,
-        isLoading,
-        fetchNextPage,
-        hasNextPage,
-        isFetchingNextPage,
-    } = useInfiniteQuery({
-        queryKey: ['comission-list', searchPolicy, searchStatus],
-        queryFn: ({ pageParam }) => getAllComissions({
-            page: pageParam,
-            status: searchStatus || '',
-            policyNumber: searchPolicy || '',
-        }),
-        staleTime: Infinity,
-        initialPageParam: 1,
-        getNextPageParam: (lastPage) => {
-            if (!lastPage) return undefined;
-            const nextPage = lastPage.currentPage + 1;
-            return nextPage <= lastPage.totalPages ? nextPage : undefined;
-        },
-        refetchInterval: 6000,
-    });
+    const filteredCommissions = getFilteredCommissions();
+    const isLoading = false; // Não há loading pois os dados vêm das props
+    const status = 'success'; // Sempre sucesso pois os dados vêm das props
 
     const handleToggleCommission = (commissionId) => {
         setSelectedCommissionIds(prev => {
@@ -106,18 +83,16 @@ export default function ComissaoMonth() {
 
 
     const getSelectedCommissions = () => {
-        if (!comissions) return [];
-
-        const allCommissions = comissions.pages.flatMap(page => page.data);
-        return allCommissions.filter(commission =>
-            selectedCommissionIds.includes(commission.id)
-        );
+        const byId = new Map(commissionsCurrentMonth.map((commission) => [commission.id, commission]));
+        return selectedCommissionIds
+            .map((id) => byId.get(id))
+            .filter(Boolean);
     };
 
 
     const calculateTotal = () => {
         const selectedCommissions = getSelectedCommissions();
-        return selectedCommissions.reduce((sum, commission) => sum + commission.total_commission, 0);
+        return selectedCommissions.reduce((sum, commission) => sum + (commission?.total_commission || 0), 0);
     };
 
     const { mutateAsync: createGroup } = useMutation({
@@ -154,7 +129,7 @@ export default function ComissaoMonth() {
             setIsGroupDialogOpen(false);
 
             // Mostrar alguma notificação de sucesso aqui
-            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Recibos para ver ao agrupamento.' });
+            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Grupos para ver o agrupamento.' });
         } catch (error) {
             console.error("Erro ao criar agrupamento:", error);
             // Mostrar notificação de erro
@@ -164,9 +139,6 @@ export default function ComissaoMonth() {
     };
 
 
-    const handleCheckboxChangeByFilter = useCallback((value) => {
-        setSearchStatus(value);
-    }, [searchStatus])
 
     const renderGroupButton = () => {
         if (selectedCommissionIds.length > 0) {
@@ -202,6 +174,14 @@ export default function ComissaoMonth() {
         return get("/comissoes/last");
     };
 
+    const getReceiptsCommissions = () => {
+        const source = commissionsCurrentMonth;
+        if (!searchPolicy) return source;
+        return source.filter(commission =>
+            commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+        );
+    };
+
     return (
         <>
             <section className="w-full">
@@ -221,42 +201,25 @@ export default function ComissaoMonth() {
                     <div className="flex items-end gap-2 ">
                         <div className="flex flex-col">
                             <span className="text-xs uppercase text-lf-orange">Comissões</span>
-                            <span className="text-2xl uppercase text-lf-blue font-black">A Mostrar - </span>
                         </div>
-                        <Popover>
-                            <PopoverTrigger asChild>
-                                <Button className='bg-transparent text-lf-blue font-bold text-2xl p-0 hover:bg-transparent items-center gap-2 h-8'>
-                                    <span>{stateActualy(searchStatus)}</span>
-                                    <IoMdArrowDropdown className="text-lf-orange w-12 h-12" />
-                                </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-80 border-none rounded-lg">
-                                <div className="flex flex-col gap-2">
-                                    {OPTIONSFILTER.map((option) => (
-                                        <div key={option.id} className="flex items-center gap-2">
-                                            <Checkbox
-                                                id={option.id}
-                                                className="border-orange-500 data-[state=checked]:bg-orange-500 data-[state=checked]:border-none"
-                                                checked={searchStatus === option.value}
-                                                onCheckedChange={() => handleCheckboxChangeByFilter(option.id)}
-                                            />
-                                            <label htmlFor={option.id}>{option.label}</label>
-                                        </div>
-                                    ))}
-                                </div>
-                            </PopoverContent>
-                        </Popover>
                     </div>
+
+                    {activeTab !== 'my-receipt' && (
+                        <div className="mt-2 flex items-center gap-2 text-slate-500 text-sm">
+                            <AlertCircle size={16} className="text-lf-orange" />
+                            <span>Estão a ser mostradas apenas comissões do mês atual.</span>
+                        </div>
+                    )}
 
                 </div>
 
-                <div className="mt-7 w-full ">
+                <div className="mt-14 w-full ">
 
-                    <Tabs defaultValue="not-pay" className="w-full border-0 ">
+                    <Tabs defaultValue="my-receipts" onValueChange={setActiveTab} className="w-full border-0 ">
 
-                        <TabsList className='w-full gap-2 flex justify-end ml-[3.5px] mb-[-12px]  bg-lf-background-blue border-0 shadow-none'>
+                        <TabsList className='w-full gap-2 flex justify-end bg-lf-background-blue border-0 shadow-none'>
                             <TabsTrigger
-                                value="my-receipt"
+                                value="my-receipts"
                                 className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
                             data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold'>
                                 <span className="group-data-[state=active]:mb-12 transition">
@@ -265,7 +228,6 @@ export default function ComissaoMonth() {
                             </TabsTrigger>
                             <TabsTrigger
                                 value="not-pay"
-                                onClick={() => setSearchStatus('')}
                                 className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
                             data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold'>
                                 <span className="group-data-[state=active]:mb-12 transition">
@@ -273,23 +235,33 @@ export default function ComissaoMonth() {
                                 </span>
                             </TabsTrigger>
                             <TabsTrigger
+                                value="pending-receipt"
+                                className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
+                            data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold'>
+                                <span className="group-data-[state=active]:mb-12 transition">
+                                    PENDENTE <br /> DE RECIBO
+                                </span>
+                            </TabsTrigger>
+                            <TabsTrigger
                                 value="pay"
-                                onClick={() => setSearchStatus('paid')}
                                 className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
                             data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold '>
                                 <span className="group-data-[state=active]:mb-12 transition">
                                     PAGAMENTOS <br />EFETUADOS
                                 </span>
-
+                            </TabsTrigger>
+                            <TabsTrigger
+                                value="my-receipt"
+                                className='transition ease-in-out group text-xs text-lf-blue bg-white p-8 border-0 border-none rounded-t-2xl 
+                            data-[state=active]:shadow-none group-data-[state=active]:py-12 data-[state=active]:text-lf-blue font-normal data-[state=active]:font-bold whitespace-nowrap'>
+                                <span className="group-data-[state=active]:mb-12 transition">
+                                    RESUMOS <br /> MENSAIS
+                                </span>
                             </TabsTrigger>
                         </TabsList>
 
-                        {/* GROUP TAB */}
-                        <TabContentGroup tabValue='my-receipt' nameGroup={searchPolicy} statusGroup={searchStatus} />
-
-
-                        <TabsContent value="not-pay">
-
+                        {/* RECEIPTS TAB */}
+                        <TabsContent value="my-receipts">
                             <Card className="border-0 border-none shadow-none rounded-3xl">
                                 <CardContent className='py-5 px-10 '>
                                     {renderGroupButton()}
@@ -309,13 +281,13 @@ export default function ComissaoMonth() {
                                                 {status === "pending" ? (
                                                     <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
                                                         {[...Array(6)].map((_, index) => (
-                                                            <div className="flex w-full items-center justify-between gap-4">
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                <Skeleton key={index} className='w-full h-14 rounded-lg' />
+                                                            <div key={`skeleton-receipts-${index}`} className="flex w-full items-center justify-between gap-4">
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
                                                             </div>
                                                         ))}
                                                     </div>
@@ -327,69 +299,113 @@ export default function ComissaoMonth() {
                                                         </span>
                                                     </div>
                                                 ) : (
-                                                    comissions?.pages.flatMap((item, pageIndex) =>
-                                                        item?.data.length === 0 ? (
-                                                            <div
-                                                                key={item.data.length}
-                                                                className="flex flex-col items-center justify-center w-full gap-2 mt-4"
-                                                            >
-                                                                <FileX size={64} className="text-slate-400 " />
-                                                                <span className="py-2 text-base text-slate-400">
-                                                                    Não tem comissões!!
-                                                                </span>
-                                                            </div>
-                                                        ) : (
-                                                            <div key={`page-${pageIndex}`} className="space-y-4 w-full">
-                                                                {item?.data.map((item, index) => {
-
-                                                                    if (item.status !== 'paid') {
-                                                                        return (
-                                                                            <CardComission
-                                                                                id={`comission-${index + item.id}`}
-                                                                                onCheckBoxSelected={() => handleToggleCommission(item.id)}
-                                                                                date={item.created_at}
-                                                                                name={item.policy_number}
-                                                                                value={item.total_commission}
-                                                                                statusSelected={item.status}
-                                                                                isChecked={selectedCommissionIds.includes(item.id)}
-                                                                                onCheckedChange={() => handleToggleCommission(item.id)}
-                                                                                idSelected={item.id}
-                                                                                data={item}
-                                                                            />)
-                                                                    }
-
-
-                                                                })}
-                                                            </div>
-                                                        )
+                                                    getReceiptsCommissions().length === 0 ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {getReceiptsCommissions().map((item, index) => (
+                                                                <CardComission
+                                                                    key={`comission-receipt-${index + item.id}`}
+                                                                    id={`comission-receipt-${index + item.id}`}
+                                                                    onCheckBoxSelected={() => handleToggleCommission(item.id)}
+                                                                    date={item.created_at}
+                                                                    name={item.policy_number}
+                                                                    value={item.total_commission}
+                                                                    statusSelected={item.status}
+                                                                    isChecked={selectedCommissionIds.includes(item.id)}
+                                                                    idSelected={item.id}
+                                                                    data={item}
+                                                                />
+                                                            ))}
+                                                        </div>
                                                     )
                                                 )}
-                                                {/* BUTTON LOADMORE */}
-                                                {comissions.pages[0].pagination.totalPages && comissions.pages[0].pagination.totalPages > 0 && status === "success" && (
-                                                    <div className="w-full mt-2">
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size={"lg"}
-                                                            onClick={() => fetchNextPage()}
-                                                            className="w-full h-10 hover:bg-gray-50"
-                                                            disabled={!hasNextPage || isFetchingNextPage}
-                                                        >
-                                                            {isFetchingNextPage ? (
-                                                                <div className="flex items-center justify-center gap-2">
-                                                                    <CircleNotch
-                                                                        size={24}
-                                                                        className="animate-spin text-nr-slate-100"
-                                                                    />
-                                                                    <span>Carregando mais..</span>
-                                                                </div>
-                                                            ) : hasNextPage ? (
-                                                                "Carregar mais"
-                                                            ) : (
-                                                                "Não tem o que carregar..."
-                                                            )}
-                                                        </Button>
+                                            </div>
+                                        )
+                                    }
+
+                                </CardContent>
+                            </Card>
+                        </TabsContent>
+
+                        {/* MONTHLY SUMMARIES TAB */}
+                        <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={monthlySummaries} />
+
+                        {/* NOT PAY TAB */}
+                        <TabsContent value="not-pay">
+
+                            <Card className="border-0 border-none shadow-none rounded-3xl">
+                                <CardContent className='py-5 px-10 '>
+                                    {/* {renderGroupButton()} */}
+                                    {
+                                        isLoading ? (
+                                            <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
+                                                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                                                <span className="text-sm text-center">Carregando Comissões</span>
+                                            </div>
+                                        ) : (
+                                            <div
+                                                className="container flex flex-col gap-1 items-center justify-center mt-4 relative
+                                            max-[1024px]:w-full
+                                            max-[375px]:flex
+              "
+                                            >
+                                                {status === "pending" ? (
+                                                    <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
+                                                        {[...Array(6)].map((_, index) => (
+                                                            <div key={`skeleton-${index}`} className="flex w-full items-center justify-between gap-4">
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                            </div>
+                                                        ))}
                                                     </div>
+                                                ) : status === "error" ? (
+                                                    <div className="flex flex-col items-center justify-center w-full">
+                                                        <X size={128} className="text-nr-slate-100 opacity-20" />
+                                                        <span className="text-nr-slate-100 ">
+                                                            {error && error.message}
+                                                        </span>
+                                                    </div>
+                                                ) : (
+                                                    filteredCommissions.length === 0 ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {filteredCommissions.map((item, index) => {
+                                                                if (item.status !== 'paid') {
+                                                                    return (
+                                                                        <CardComission
+                                                                            key={`comission-${index + item.id}`}
+                                                                            id={`comission-${index + item.id}`}
+                                                                            onCheckBoxSelected={() => handleToggleCommission(item.id)}
+                                                                            date={item.created_at}
+                                                                            name={item.policy_number}
+                                                                            value={item.total_commission}
+                                                                            statusSelected={item.status}
+                                                                            isChecked={selectedCommissionIds.includes(item.id)}
+                                                                            onCheckedChange={() => handleToggleCommission(item.id)}
+                                                                            idSelected={item.id}
+                                                                            data={item}
+                                                                        />)
+                                                                }
+                                                                return null;
+                                                            })}
+                                                        </div>
+                                                    )
                                                 )}
                                             </div>
                                         )
@@ -398,6 +414,89 @@ export default function ComissaoMonth() {
                                 </CardContent>
                             </Card>
 
+                        </TabsContent>
+
+                        {/* PENDING RECEIPT TAB */}
+                        <TabsContent value="pending-receipt">
+                            <Card className="border-0 border-none shadow-none rounded-3xl">
+                                <CardContent className='py-5 px-10 '>
+                                    {renderGroupButton()}
+                                    {
+                                        isLoading ? (
+                                            <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
+                                                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                                                <span className="text-sm text-center">Carregando Comissões</span>
+                                            </div>
+                                        ) : (
+                                            <div
+                                                className="container flex flex-col gap-1 items-center justify-center mt-4 relative
+                                            max-[1024px]:w-full
+                                            max-[375px]:flex
+              "
+                                            >
+                                                {status === "pending" ? (
+                                                    <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
+                                                        {[...Array(6)].map((_, index) => (
+                                                            <div key={`skeleton-pend-receipt-${index}`} className="flex w-full items-center justify-between gap-4">
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                                <Skeleton className='w-full h-14 rounded-lg' />
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : status === "error" ? (
+                                                    <div className="flex flex-col items-center justify-center w-full">
+                                                        <X size={128} className="text-nr-slate-100 opacity-20" />
+                                                        <span className="text-nr-slate-100 ">
+                                                            {error && error.message}
+                                                        </span>
+                                                    </div>
+                                                ) : (
+                                                    ((searchPolicy
+                                                        ? pendingReceiptCurrentMonth.filter((commission) =>
+                                                            commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+                                                        )
+                                                        : pendingReceiptCurrentMonth).length === 0) ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {(searchPolicy
+                                                                ? pendingReceiptCurrentMonth.filter((commission) =>
+                                                                    commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+                                                                )
+                                                                : pendingReceiptCurrentMonth
+                                                            ).map((item, index) => (
+                                                                <CardComission
+                                                                    key={`comission-pendreceipt-${index + item.id}`}
+                                                                    id={`comission-pendreceipt-${index + item.id}`}
+                                                                    onCheckBoxSelected={() => handleToggleCommission(item.id)}
+                                                                    date={item.created_at}
+                                                                    name={item.policy_number}
+                                                                    value={item.total_commission}
+                                                                    statusSelected={item.status}
+                                                                    isChecked={selectedCommissionIds.includes(item.id)}
+                                                                    onCheckedChange={() => handleToggleCommission(item.id)}
+                                                                    idSelected={item.id}
+                                                                    data={item}
+                                                                />
+                                                            ))}
+                                                        </div>
+                                                    )
+                                                )}
+                                            </div>
+                                        )
+                                    }
+
+                                </CardContent>
+                            </Card>
                         </TabsContent>
 
                         <TabsContent value="pay" className='shadow-none border-0 border-none'>
@@ -421,15 +520,15 @@ export default function ComissaoMonth() {
                                                 {status === "pending" ? (
                                                     <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
                                                         {[...Array(6)].map((_, index) => (
-                                                            <div className="flex flex-col w-full gap-4 max-[870px]:mt-12">
-                                                                {[...Array(6)].map((_, index) => (
-                                                                    <div className="flex w-full items-center justify-between gap-4">
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
-                                                                        <Skeleton key={index} className='w-full h-14 rounded-lg' />
+                                                            <div key={`skeleton-outer-${index}`} className="flex flex-col w-full gap-4 max-[870px]:mt-12">
+                                                                {[...Array(6)].map((_, innerIndex) => (
+                                                                    <div key={`skeleton-inner-${index}-${innerIndex}`} className="flex w-full items-center justify-between gap-4">
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
+                                                                        <Skeleton className='w-full h-14 rounded-lg' />
                                                                     </div>
                                                                 ))}
                                                             </div>
@@ -443,60 +542,37 @@ export default function ComissaoMonth() {
                                                         </span>
                                                     </div>
                                                 ) : (
-                                                    comissions?.pages.flatMap((item, pageIndex) =>
-                                                        item?.data.length === 0 ? (
-                                                            <div
-                                                                key={item.data.length}
-                                                                className="flex flex-col items-center justify-center w-full gap-2 mt-4"
-                                                            >
-                                                                <FileX size={64} className="text-slate-400 " />
-                                                                <span className="py-2 text-base text-slate-400">
-                                                                    Não tem comissões!!
-                                                                </span>
-                                                            </div>
-                                                        ) : (
-                                                            <div key={`page-${pageIndex}`} className="space-y-4 w-full">
-                                                                {item?.data.map((item, index) => {
-                                                                    return (<CardComission
-                                                                        id={`comission-${index + item.id}`}
-                                                                        onCheckBoxSelected={() => { }}
-                                                                        date={item.created_at}
-                                                                        name={item.policy_number}
-                                                                        value={item.total_commission}
-                                                                        statusSelected={item.status}
-                                                                    />)
-
-                                                                })}
-                                                            </div>
-                                                        )
+                                                    paidCurrentMonth.length === 0 ? (
+                                                        <div className="flex flex-col items-center justify-center w-full gap-2 mt-4">
+                                                            <FileX size={64} className="text-slate-400 " />
+                                                            <span className="py-2 text-base text-slate-400">
+                                                                Não tem comissões!!
+                                                            </span>
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-4 w-full">
+                                                            {(searchPolicy
+                                                                ? paidCurrentMonth.filter((commission) =>
+                                                                    commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
+                                                                )
+                                                                : paidCurrentMonth
+                                                            ).map((item, index) => {
+                                                                return (<CardComission
+                                                                    key={`comission-${index + item.id}`}
+                                                                    id={`comission-${index + item.id}`}
+                                                                    onCheckBoxSelected={() => { }}
+                                                                    date={item.created_at}
+                                                                    name={item.policy_number}
+                                                                    value={item.total_commission}
+                                                                    statusSelected={item.status}
+                                                                    isChecked={false}
+                                                                    idSelected={item.id}
+                                                                    data={item}
+                                                                    hideCheckbox={true}
+                                                                />)
+                                                            })}
+                                                        </div>
                                                     )
-                                                )}
-                                                {/* BUTTON LOADMORE */}
-                                                {comissions.pages[0].pagination.totalPages && comissions.pages[0].pagination.totalPages > 0 && status === "success" && (
-                                                    <div className="w-full mt-2">
-                                                        <Button
-                                                            type="button"
-                                                            variant="outline"
-                                                            size={"lg"}
-                                                            onClick={() => fetchNextPage()}
-                                                            className="w-full h-10 hover:bg-gray-50"
-                                                            disabled={!hasNextPage || isFetchingNextPage}
-                                                        >
-                                                            {isFetchingNextPage ? (
-                                                                <div className="flex items-center justify-center gap-2">
-                                                                    <CircleNotch
-                                                                        size={24}
-                                                                        className="animate-spin text-nr-slate-100"
-                                                                    />
-                                                                    <span>Carregando mais..</span>
-                                                                </div>
-                                                            ) : hasNextPage ? (
-                                                                "Carregar mais"
-                                                            ) : (
-                                                                "Não tem o que carregar..."
-                                                            )}
-                                                        </Button>
-                                                    </div>
                                                 )}
                                             </div>
                                         )

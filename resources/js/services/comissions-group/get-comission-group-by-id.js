@@ -2,26 +2,26 @@ import { axiosClient } from "@/lib/axios";
 
 export async function getCommissionGroupWithDetails(groupId) {
   try {
+    // Fetch commission summary with insurance totals from the new endpoint
+    const response = await axiosClient.get(`/api/commission-summary/${groupId}`);
+    const commissionData = response.data;
 
-    const groupResponse = await axiosClient.get(`/api/mock/commission_groups/${groupId}`);
-    const group = groupResponse.data;
-
-
-    const commissionPromises = group.commission_ids.map(id => 
-      axiosClient.get(`/api/mock/commission_policies/${id}`)
-    );
-    
-    const commissionsResponses = await Promise.all(commissionPromises);
-    const commissions = commissionsResponses.map(response => response.data);
-    
-
+    // Transform the data to match the expected format
     return {
-      ...group,
-      commissions
+      id: commissionData.id,
+      name: `Comissão ${commissionData.month}/${commissionData.year}`,
+      month: commissionData.month,
+      year: commissionData.year,
+      status: commissionData.status,
+      total_amount: commissionData.gross_commission,
+      total_value: commissionData.net_amount,
+      publication_date: commissionData.created_at,
+      insurance_totals: commissionData.insurance_totals,
+      commissions: commissionData.policies || []
     };
     
   } catch (error) {
-    console.error(error);
+    console.error('Error fetching commission summary:', error);
     throw error;
   }
 }
