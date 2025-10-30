@@ -10,7 +10,6 @@ import { Card } from '@/Components/ui/card';
 import { Eye, Download, Save, FileText } from 'lucide-react';
 import { FaSpinner } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
-import LogoLF from '../../../../../public/img/logo.png'
 // Logo will be referenced as a URL string
 import axios from 'axios';
 

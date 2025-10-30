@@ -8,7 +8,6 @@ import { Card } from '@/Components/ui/card';
 import { Eye, Download } from 'lucide-react';
 import { FaSpinner } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
-import LogoLF from '../../../../../public/img/logo.png'; // Altere para o caminho do seu logo
 // Logo will be referenced as a URL string
 import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
 
