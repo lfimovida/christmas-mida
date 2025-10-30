@@ -1,16 +1,25 @@
 // Helper function to check if user has staff management access
 export function hasStaffManagementAccess(user) {
-    if (!user || !user.roles) {
-        return false;
-    }
-    
-    const allowedRoles = [
-        'CEO',
-        'OperationsDirector', 
-        'NationalCoordinator',
-        'JuniorDistrictDirector',
-        'TeamDirector'
-    ];
-    
-    return user.roles.some(role => allowedRoles.includes(role.name));
+	if (!user || !user.roles) {
+		return false;
+	}
+	
+	const allowedRoles = [
+		'CEO',
+		'OperationsDirector', 
+		'NationalCoordinator',
+		'JuniorDistrictDirector',
+		'TeamDirector'
+	];
+	
+	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }
+	return user.roles.some((role) => {
+		if (typeof role === 'string') {
+			return allowedRoles.includes(role);
+		}
+		if (role && typeof role === 'object' && 'name' in role) {
+			return allowedRoles.includes(role.name);
+		}
+		return false;
+	});
 }

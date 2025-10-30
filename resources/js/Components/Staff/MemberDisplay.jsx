@@ -1,9 +1,17 @@
-import { Link } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function MemberDisplay({ user, Avatar, currentUser }) {
+    const handleEditClick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (user?.id) {
+            router.visit(route('staff.edit', user.id));
+        }
+    };
+
     return (
-        <div>
+        <div className="relative">
             <div className="flex flex-col items-center">
                 {user.photo ? (
                     <img
@@ -19,13 +27,14 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
                 {user.agent_code && (
                     <span className="text-xs text-gray-500">Código: {user.agent_code}</span>
                 )}
-                {hasStaffManagementAccess(currentUser) && (
-                    <Link 
-                        href={route('staff.edit', user.id)}
-                        className="mt-2 text-xs bg-lf-blue text-white px-2 py-1 rounded hover:bg-blue-600 transition-colors"
+                {hasStaffManagementAccess(currentUser) && user?.id && (
+                    <button
+                        onClick={handleEditClick}
+                        className="mt-2 text-xs bg-lf-blue text-white px-3 py-2 rounded hover:bg-blue-600 transition-colors cursor-pointer"
+                        type="button"
                     >
                         Editar
-                    </Link>
+                    </button>
                 )}
             </div>
         </div>

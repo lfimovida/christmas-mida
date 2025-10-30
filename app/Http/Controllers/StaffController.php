@@ -23,6 +23,10 @@ class StaffController extends Controller
         $members = User::role($roles)->with('roles')->get();
         $members->each(function ($member) {
             $member->role = $member->roles->pluck('display_name')->first(); // Collect role names
+            // Ensure id is available
+            if (!$member->id) {
+                $member->id = $member->getKey();
+            }
         });
         return $members;
     }
