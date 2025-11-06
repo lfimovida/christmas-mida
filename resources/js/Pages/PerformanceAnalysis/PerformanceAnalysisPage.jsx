@@ -93,7 +93,7 @@ export default function PerformanceAnalysisPage({
             </div>
 
             {/* Mobile Navigation - lg and below */}
-            <div className="lg:hidden flex justify-end mb-4">
+            <div className="lg:hidden flex justify-end my-4">
                 <select
                     value={activeTab}
                     onChange={(e) => handleTabChange(e.target.value)}

@@ -13,7 +13,7 @@ export default function OperationsDirectorHomepage({ auth, userRole }) {
                 </span>
 
                 <div className="mt-10 flex flex-col items-center space-y-10">
-                    <ResponsibilitiesContainer disableFinancial userRole={userRole} />
+                    <ResponsibilitiesContainer disableFinancial user={auth.user} userRole={userRole} />
                 </div>
             </section>
         </HomepageLayout>

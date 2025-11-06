@@ -13,7 +13,7 @@ export default function CEOHomepage({ auth, userRole }) {
                 </span>
 
                 <div className="mt-10 flex flex-col items-center space-y-10">
-                    <ResponsibilitiesContainer userRole={userRole} />
+                    <ResponsibilitiesContainer user={auth.user} userRole={userRole} />
                 </div>
             </section>
         </HomepageLayout>

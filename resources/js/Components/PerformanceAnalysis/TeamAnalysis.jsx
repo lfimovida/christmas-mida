@@ -221,7 +221,7 @@ export default function TeamAnalysis({
     const handleBackToList = () => {
         // Navigate back to clean URL without any query parameters
         router.get(
-            route('performance.analysis'),
+            route('performance.analysis.team'),
             {},
             { preserveScroll: false, preserveState: true }
         );

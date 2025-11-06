@@ -4,6 +4,7 @@ export default function ResponsibilityButton({
     checkIfVisible,
     Responsibility,
     user,
+    userRole,
 }) {
     const Button = ({ onClick, children }) => {
         return (
@@ -19,7 +20,7 @@ export default function ResponsibilityButton({
     return (
         <>
             <Button onClick={onButtonClicked}>{title}</Button>
-            <Responsibility isOpen={checkIfVisible(title)} user={user} />
+            <Responsibility isOpen={checkIfVisible(title)} user={user} userRole={userRole} />
         </>
     );
 }

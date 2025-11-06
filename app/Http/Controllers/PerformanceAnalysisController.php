@@ -75,8 +75,8 @@ class PerformanceAnalysisController extends Controller
             "credits" => 'required|numeric|min:0',
             "rgpds" => 'required|numeric',
             "recruitment" => 'required|numeric|min:0',
-            "challenges" => 'required|string',
-            "improvements" => 'required|string',
+            "challenges" => 'nullable|string',
+            "improvements" => 'nullable|string',
             "personal" => 'required|boolean'
         ]);
 
@@ -97,18 +97,24 @@ class PerformanceAnalysisController extends Controller
             'credits' => $validatedData['credits'],
             'rgpds' => $validatedData['rgpds'],
             'recruitment' => $validatedData['recruitment'],
-            'challenges' => $validatedData['challenges'],
-            'improvements' => $validatedData['improvements'],
+            'challenges' => $validatedData['challenges'] ?? null,
+            'improvements' => $validatedData['improvements'] ?? null,
             'personal' => $validatedData['personal'],
             'team' => false,
-            'submitted_at' => now()
         ];
 
         if ($existingAnalysis) {
             // Update existing analysis
+            // Only set submitted_at if it's the first submission (doesn't exist yet)
+            // This ensures the 24-hour editing period is based on the FIRST submission, not updates
+            if (!$existingAnalysis->submitted_at) {
+                $data['submitted_at'] = now();
+            }
+            // Don't update submitted_at if it already exists - keep the original submission time
             $existingAnalysis->update($data);
         } else {
-            // Create new analysis
+            // Create new analysis - set submitted_at for first submission
+            $data['submitted_at'] = now();
             PerformanceAnalysis::create($data);
         }
 

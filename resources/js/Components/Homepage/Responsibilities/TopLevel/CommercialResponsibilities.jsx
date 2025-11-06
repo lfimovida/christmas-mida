@@ -10,12 +10,25 @@ import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function CommercialResponsibilities({ isOpen, user }) {
+export default function CommercialResponsibilities({ isOpen, user, userRole }) {
     const getCommercialDashboardTitle = () => (
         <>
             Dashboard<br></br>Comercial
         </>
     );
+
+    // Determine the route based on user role
+    // CEO and SuperAdmin go to team, OperationsDirector goes to personal
+    const getPerformanceRoute = () => {
+        if (userRole === 'CEO' || userRole === 'SuperAdmin') {
+            return "performance.analysis.team";
+        }
+        if (userRole === 'OperationsDirector') {
+            return "performance.analysis.personal";
+        }
+        // Default fallback
+        return "performance.analysis.personal";
+    };
 
     return (
         <>
@@ -28,7 +41,7 @@ export default function CommercialResponsibilities({ isOpen, user }) {
             <ResponsibilityContainer isOpen={isOpen}>
                 <RecruitmentCard />
                 <DashboardCard title={getCommercialDashboardTitle()} />
-                <PerformanceEvaluationCard />
+                <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen={isOpen}>

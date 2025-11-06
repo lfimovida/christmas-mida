@@ -139,8 +139,9 @@ input:focus::placeholder {
     color: transparent;
 }
 
-input::placeholder {
-    font-size: 14px; /* Adjust the font size if needed */
+input::placeholder,
+textarea::placeholder {
+    font-size: 14px; /* Uniform font size for all placeholders */
     line-height: normal; /* Reset this if needed */
 }
 
