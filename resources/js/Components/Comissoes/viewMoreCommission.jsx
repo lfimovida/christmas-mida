@@ -166,7 +166,17 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
             ) : (
               commissionSummary && (
                 <ComissionPdfGenerator
-                  groupData={commissionSummary}
+                  groupData={{
+                    id: commissionSummary.id,
+                    name: `Comissão ${commissionSummary.month}/${commissionSummary.year}`,
+                    month: commissionSummary.month,
+                    year: commissionSummary.year,
+                    status: commissionSummary.status,
+                    total_amount: commissionSummary.gross_commission,
+                    total_value: commissionSummary.net_amount,
+                    publication_date: commissionSummary.created_at,
+                    insurance_totals: commissionSummary.insurance_totals,
+                  }}
                   commissions={commissionSummary.policies || []}
                 />
               )
