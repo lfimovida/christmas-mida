@@ -20,7 +20,6 @@ export default function ReviewFundingProposal({
     statusHistory,
     banks,
 }) {
-    console.log(proposal);
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const { data, setData, post, processing, errors } = useForm({
@@ -116,7 +115,7 @@ export default function ReviewFundingProposal({
                                         title="Notas"
                                         optional
                                         placeholder={
-                                            statusHistory[0].description ??
+                                            statusHistory && statusHistory[0]?.description ??
                                             "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                         }
                                         className="mt-2 rounded-lg bg-gray-100 "
