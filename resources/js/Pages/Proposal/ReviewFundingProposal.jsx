@@ -113,11 +113,11 @@ export default function ReviewFundingProposal({
 
                                     <TextAreaInput
                                         title="Notas"
-                                        optional
-                                        placeholder={
-                                            statusHistory && statusHistory[0]?.description ??
-                                            "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                        }
+                                          optional
+                                          placeholder={
+                                              (statusHistory && statusHistory[0]?.description) ??
+                                              "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                          }
                                         className="mt-2 rounded-lg bg-gray-100 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
