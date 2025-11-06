@@ -46,7 +46,10 @@ export default function FundingDetailsProposal({ proposal }) {
 
                     <InputReadOnly
                         title="Primeiro Titular"
-                        value={`${proposal.proposal_details.account_holders[0].name}`}
+                        value={
+                            proposal.proposal_details?.account_holders?.[0]?.name || 
+                            "N/A"
+                        }
                     />
                 </div>
                 <div className="mt-6 flex justify-center">

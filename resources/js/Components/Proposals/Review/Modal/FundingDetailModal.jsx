@@ -69,26 +69,28 @@ export default function FundingDetailModal({ proposal, isOpen, onClose }) {
                                         value={proposal.business_sector.name}
                                     />
 
-                                    {proposal.proposal_details.account_holders.map(
+                                    {proposal.proposal_details?.account_holders?.map(
                                         (person, i) => {
                                             return (
-                                            <div key={person.id}>
-                                                <FundingHolderInfo
-                                                    title={`Dados
-                                                            do ${
-                                                                i + 1
-                                                            }º Titular`}
-                                                    person={person}
-                                                />
-                                            </div>);
+                                                <div key={person.id}>
+                                                    <FundingHolderInfo
+                                                        title={`Dados
+                                                                do ${
+                                                                    i + 1
+                                                                }º Titular`}
+                                                        person={person}
+                                                    />
+                                                </div>);
                                         }
-                                    )}
+                                    ) || <div>Nenhum titular encontrado</div>}
 
                                     <InputReadOnly
                                         title="CAPITAL REQUISITADO"
-                                        value={parseFloat(proposal.proposal_details
-                                            .requested_capital)
-                                            .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + "€"
+                                        value={
+                                            proposal.proposal_details?.requested_capital
+                                                ? parseFloat(proposal.proposal_details.requested_capital)
+                                                    .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 }) + "€"
+                                                : "N/A"
                                         }
                                     />
                                 </div>

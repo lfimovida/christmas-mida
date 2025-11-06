@@ -11,11 +11,13 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
     }`;
 
     const getTargetRoute = (sector) => {
-        const target =
-            sector === 1
-                ? "proposal.review-insurance-specific"
-                : "proposal.review-funding-specific";
-        return target;
+        // Convert to number for comparison (handles both string "1" and number 1)
+        const sectorNum = Number(sector);
+        // Default to insurance if sector is not set or invalid
+        if (!sector || sectorNum === 1) {
+            return "proposal.review-insurance-specific";
+        }
+        return "proposal.review-funding-specific";
     };
 
     return (
@@ -64,7 +66,7 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
                                 <EntityDisplay
                                     id={item.id}
                                     statusColor="bg-yellow-500"
-                                    defaultColor={item.business_sector_id === 1 ?"#00A4DF" : "#FE690A"}
+                                    defaultColor={Number(item.business_sector_id) === 1 ?"#00A4DF" : "#FE690A"}
                                 />
                             </Link>
                         ))}
