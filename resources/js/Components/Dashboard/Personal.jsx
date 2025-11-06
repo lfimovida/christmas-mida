@@ -10,14 +10,14 @@ import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
 import CardObjective from "./CardObjective";
 
-export default function PersonalDashboard() {
-    const currentValueAPI = 16671;
-    const maxValueAPI = 34000;
-    const percentageAPI = (currentValueAPI / maxValueAPI) * 100;
+export default function PersonalDashboard({ resultados }) {
+    const currentValueAPI = resultados?.api?.current ?? 0;
+    const maxValueAPI = resultados?.api?.max ?? 20000;
+    const percentageAPI = maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0;
 
-    const currentValueFunding = 160671;
-    const maxValueFunding = 375000;
-    const percentageFunding = (currentValueFunding / maxValueFunding) * 100;
+    const currentValueFunding = resultados?.funding?.current ?? 0;
+    const maxValueFunding = resultados?.funding?.max ?? 375000;
+    const percentageFunding = maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0;
 
     return (
         <div className="py-12 px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -84,13 +84,13 @@ export default function PersonalDashboard() {
                     <div className="mt-5 grid grid-cols-2 gap-x-5">
                         <PolicyStatusCounter
                             status="Aprovadas"
-                            numberOfPolicies={8}
+                            numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Canceladas"
-                            numberOfPolicies={0}
+                            numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
@@ -104,13 +104,13 @@ export default function PersonalDashboard() {
                     <div className="mt-5 grid grid-cols-2 gap-x-5 mb-8">
                         <PolicyStatusCounter
                             status="Negadas"
-                            numberOfPolicies={0}
+                            numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            numberOfPolicies={12}
+                            numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
@@ -138,13 +138,13 @@ export default function PersonalDashboard() {
                     <div className="mt-5 grid grid-cols-2 gap-x-5">
                         <PolicyStatusCounter
                             status="Efetuadas"
-                            numberOfPolicies={8}
+                            numberOfPolicies={resultados?.fundings?.efetuadas ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Agendadas"
-                            numberOfPolicies={0}
+                            numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
@@ -158,19 +158,19 @@ export default function PersonalDashboard() {
                     <div className="mt-5 grid grid-cols-3 gap-x-5 mb-8">
                         <PolicyStatusCounter
                             status="Escriturados"
-                            numberOfPolicies={8}
+                            numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
-                            numberOfPolicies={0}
+                            numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            numberOfPolicies={12}
+                            numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
                             plusHyperLinkRoute={route("policies")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />

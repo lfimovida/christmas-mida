@@ -11,7 +11,7 @@ export default function TeamDirectorDashboard({ role, reference, resultados }) {
                 <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
             </div>
 
-            {reference === "people" && <PersonalDashboard />}
+            {reference === "people" && <PersonalDashboard resultados={resultados} />}
             {reference === "team" && <TeamDashboard />}
         </>
     );
