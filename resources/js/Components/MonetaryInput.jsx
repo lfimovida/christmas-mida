@@ -24,11 +24,19 @@ export default forwardRef(function MonetaryInput(
         }
     }, [isFocused]);
 
-    // Initialize display value when value prop changes
+    // Initialize display value when value prop changes (from external source, not from typing)
     useEffect(() => {
+        // Only update if the value is different from what we're displaying
+        // This prevents interference while user is typing
         if (value && value !== "") {
-            setDisplayValue(formatForDisplay(value));
-        } else {
+            const numValue = parseFloat(value);
+            if (!isNaN(numValue)) {
+                // Convert backend format to display format
+                const formatted = formatForDisplay(value);
+                setDisplayValue(formatted);
+            }
+        } else if (value === "") {
+            // Clear display if value is cleared
             setDisplayValue("");
         }
     }, [value]);
@@ -61,14 +69,30 @@ export default forwardRef(function MonetaryInput(
             }
         }
 
+        // Update display value immediately (same behavior as NumberInput)
         setDisplayValue(value);
+
+        // Update value immediately (same behavior as NumberInput)
+        // Convert to backend format for immediate update
+        if (!value || value.trim() === '') {
+            onChange && onChange({ target: { value: "" } }); // Send empty value immediately
+        } else {
+            // Send raw value immediately (will be formatted on blur)
+            const backendValue = formatForBackend(value);
+            onChange && onChange({ target: { value: backendValue } }); // Send backend format immediately
+        }
     };
 
     const handleBlur = () => {
-        if (displayValue) {
+        if (displayValue && displayValue.trim() !== '') {
             const backendValue = formatForBackend(displayValue);
+            // Format for display
             setDisplayValue(formatForDisplay(backendValue));
-            onChange && onChange({ target: { value: backendValue } }); // Send backend format
+            // Value was already updated in onChange, so no need to call onChange again
+        } else {
+            // Clear value when field is empty
+            setDisplayValue("");
+            // Value was already updated in onChange, so no need to call onChange again
         }
     };
 
@@ -88,7 +112,7 @@ export default forwardRef(function MonetaryInput(
                 min="0"
                 ref={input}
                 className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-lf-light-gray text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +

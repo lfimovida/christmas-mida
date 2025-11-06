@@ -17,6 +17,7 @@ export default function PersonalAnalysis({
     isHistorical = false
 }) {
     const [showConfirmModal, setShowConfirmModal] = useState(false);
+    const [validationErrors, setValidationErrors] = useState({});
     const { data, setData, post, processing, errors } = useForm({
         api: currentAnalysis?.api || "",
         credits: currentAnalysis?.credits || "",
@@ -88,16 +89,102 @@ export default function PersonalAnalysis({
         return true;
     };
 
+    // Validate required fields before showing confirmation modal
+    const validateRequiredFields = () => {
+        const validationErrors = {};
+        let hasErrors = false;
+
+        // Validate API (required, numeric, > 0) - exact same structure as inputs 3 and 4
+        const apiValue = data.api ? String(data.api).trim() : '';
+        if (!apiValue || apiValue === '') {
+            validationErrors.api = 'Introduza o API';
+            hasErrors = true;
+        } else {
+            // Clean and parse the value (for monetary inputs, we need to handle formatting)
+            const cleanedApi = apiValue.replace(/[^\d,.-]/g, '').replace(',', '.');
+            const apiNum = parseFloat(cleanedApi);
+            if (isNaN(apiNum) || apiNum <= 0) {
+                validationErrors.api = 'Introduza o API';
+                hasErrors = true;
+            }
+        }
+
+        // Validate Credits (required, numeric, >= 0) - exact same structure as inputs 3 and 4
+        const creditsValue = data.credits ? String(data.credits).trim() : '';
+        if (!creditsValue || creditsValue === '') {
+            validationErrors.credits = 'Introduza o compromisso para créditos';
+            hasErrors = true;
+        } else {
+            // Clean and parse the value (for monetary inputs, we need to handle formatting)
+            const cleanedCredits = creditsValue.replace(/[^\d,.-]/g, '').replace(',', '.');
+            const creditsNum = parseFloat(cleanedCredits);
+            if (isNaN(creditsNum) || creditsNum < 0) {
+                validationErrors.credits = 'Introduza o compromisso para créditos';
+                hasErrors = true;
+            }
+        }
+
+        // Validate RGPDs (required, numeric, >= 0)
+        const rgpdsValue = data.rgpds ? String(data.rgpds).trim() : '';
+        if (!rgpdsValue || rgpdsValue === '') {
+            validationErrors.rgpds = 'Introduza o número de RGPDs';
+            hasErrors = true;
+        } else {
+            const rgpdsNum = parseInt(rgpdsValue);
+            if (isNaN(rgpdsNum) || rgpdsNum < 0) {
+                validationErrors.rgpds = 'Introduza o número de RGPDs';
+                hasErrors = true;
+            }
+        }
+
+        // Validate Recruitment (required, numeric, >= 0)
+        const recruitmentValue = data.recruitment ? String(data.recruitment).trim() : '';
+        if (!recruitmentValue || recruitmentValue === '') {
+            validationErrors.recruitment = 'Introduza o número de recrutamentos';
+            hasErrors = true;
+        } else {
+            const recruitmentNum = parseInt(recruitmentValue);
+            if (isNaN(recruitmentNum) || recruitmentNum < 0) {
+                validationErrors.recruitment = 'Introduza o número de recrutamentos';
+                hasErrors = true;
+            }
+        }
+
+        return { validationErrors, hasErrors };
+    };
+
     const handleSubmitClick = (e) => {
         e.preventDefault();
         if (canEditAnalysis()) {
-            // Show confirmation modal before submitting
+            // Clear previous validation errors
+            setValidationErrors({});
+
+            // Validate required fields first (same as inputs 3 and 4)
+            const { validationErrors: errors, hasErrors } = validateRequiredFields();
+
+            if (hasErrors) {
+                // Set validation errors to show below inputs
+                setValidationErrors(errors);
+
+                // Scroll to first error field
+                const firstErrorKey = Object.keys(errors)[0];
+                const firstErrorField = document.querySelector(`[name="${firstErrorKey}"]`);
+                if (firstErrorField) {
+                    firstErrorField.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    firstErrorField.focus();
+                }
+                return;
+            }
+
+            // All required fields are valid, show confirmation modal
             setShowConfirmModal(true);
         }
     };
 
     const confirmSubmit = () => {
         setShowConfirmModal(false);
+        // Clear validation errors before submitting
+        setValidationErrors({});
         post(route("performance.personal-analysis-post"), {
             onSuccess: () => {
                 const message = currentAnalysis ? 'Análise atualizada com sucesso!' : 'Análise submetida com sucesso!';
@@ -215,9 +302,19 @@ export default function PersonalAnalysis({
                             title="1. INDIQUE O SEU COMPROMISSO PARA SEGUROS, EM API"
                             className={`p-4 !placeholder:font-medium`}
                             value={data.api}
-                            onChange={(e) => setData('api', e.target.value)}
+                            onChange={(e) => {
+                                setData('api', e.target.value);
+                                // Clear validation error when user starts typing
+                                if (validationErrors.api) {
+                                    setValidationErrors(prev => {
+                                        const newErrors = { ...prev };
+                                        delete newErrors.api;
+                                        return newErrors;
+                                    });
+                                }
+                            }}
                             placeholder="Preenche aqui"
-                            errorMessage={errors.api && "Introduza o API"}
+                            errorMessage={(validationErrors.api || errors.api) && (validationErrors.api || "Introduza o API")}
                             disabled={readonly || isHistorical || !canEditAnalysis()}
                         />
                         <MonetaryInput
@@ -225,9 +322,19 @@ export default function PersonalAnalysis({
                             title="2. INDIQUE O SEU COMPROMISSO PARA CRÉDITOS, EM EUROS"
                             className={`p-4 !placeholder:font-medium`}
                             value={data.credits}
-                            onChange={(e) => setData('credits', e.target.value)}
+                            onChange={(e) => {
+                                setData('credits', e.target.value);
+                                // Clear validation error when user starts typing
+                                if (validationErrors.credits) {
+                                    setValidationErrors(prev => {
+                                        const newErrors = { ...prev };
+                                        delete newErrors.credits;
+                                        return newErrors;
+                                    });
+                                }
+                            }}
                             placeholder="Preenche aqui"
-                            errorMessage={errors.credits && "Introduza o compromisso para créditos"}
+                            errorMessage={(validationErrors.credits || errors.credits) && (validationErrors.credits || "Introduza o compromisso para créditos")}
                             disabled={readonly || isHistorical || !canEditAnalysis()}
                         />
                     </div>
@@ -240,8 +347,17 @@ export default function PersonalAnalysis({
                             title="3. INDIQUE O NÚMERO DE RECRUTAMENTOS QUE VAI FAZER"
                             className={`p-4 !placeholder:font-medium`}
                             placeholder="Preenche aqui"
-                            onChange={(e) => setData('recruitment', e.target.value)}
-                            errorMessage={errors.recruitment && "Introduza o número de recrutamentos"}
+                            onChange={(e) => {
+                                setData('recruitment', e.target.value);
+                                if (validationErrors.recruitment) {
+                                    setValidationErrors(prev => {
+                                        const newErrors = { ...prev };
+                                        delete newErrors.recruitment;
+                                        return newErrors;
+                                    });
+                                }
+                            }}
+                            errorMessage={(validationErrors.recruitment || errors.recruitment) && (validationErrors.recruitment || "Introduza o número de recrutamentos")}
                             disabled={readonly || isHistorical || !canEditAnalysis()}
                         />
                         <NumberInput
@@ -250,8 +366,17 @@ export default function PersonalAnalysis({
                             title="4. INDIQUE O NÚMERO DE RGPD'S QUE VAI ANGARIAR"
                             className={`p-4 !placeholder:font-medium`}
                             placeholder="Preenche aqui"
-                            onChange={(e) => setData('rgpds', e.target.value)}
-                            errorMessage={errors.rgpds && "Introduza o número de RGPDs"}
+                            onChange={(e) => {
+                                setData('rgpds', e.target.value);
+                                if (validationErrors.rgpds) {
+                                    setValidationErrors(prev => {
+                                        const newErrors = { ...prev };
+                                        delete newErrors.rgpds;
+                                        return newErrors;
+                                    });
+                                }
+                            }}
+                            errorMessage={(validationErrors.rgpds || errors.rgpds) && (validationErrors.rgpds || "Introduza o número de RGPDs")}
                             disabled={readonly || isHistorical || !canEditAnalysis()}
                         />
                     </div>
@@ -326,7 +451,7 @@ export default function PersonalAnalysis({
                     <div className="space-y-4 mb-6 max-h-96 overflow-y-auto">
                         <div className="grid grid-cols-2 gap-4">
                             <div className="bg-gray-50 p-3 rounded">
-                                <p className="text-xs text-gray-500 mb-1">1. Compromisso API (Seguros)</p>
+                                <p className="text-xs text-gray-500 mb-1">1. Compromisso API</p>
                                 <p className="text-sm font-semibold">{formatCurrency(data.api)}</p>
                             </div>
                             <div className="bg-gray-50 p-3 rounded">
