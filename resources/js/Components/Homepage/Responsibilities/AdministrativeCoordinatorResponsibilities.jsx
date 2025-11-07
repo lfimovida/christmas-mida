@@ -13,22 +13,17 @@ import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <SimulateCard invertColors />
-                <DashboardCard invertColors />
-                <ReviewProposalsCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
-                <DelayedPaymentsCard invertColors />
-                <EmitProposalsCard invertColors />
-                <CustomerSupportCard invertColors />
-                <ContractsCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <SimulateCard invertColors />
+            <DashboardCard invertColors />
+            <ReviewProposalsCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <DelayedPaymentsCard invertColors />
+            <EmitProposalsCard invertColors />
+            <CustomerSupportCard invertColors />
+            <ContractsCard invertColors />
+        </ResponsibilityContainer>
     );
 }

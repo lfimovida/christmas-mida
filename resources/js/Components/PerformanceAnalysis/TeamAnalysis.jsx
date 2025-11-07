@@ -476,6 +476,7 @@ export default function TeamAnalysis({
                             <SearchInput
                                 placeholder={`Procura aqui um ${getSubordinateTitle()}...`}
                                 onSearch={handleSearch}
+                                bgColor="bg-lf-light-gray"
                             />
                         </div>
                     </div>

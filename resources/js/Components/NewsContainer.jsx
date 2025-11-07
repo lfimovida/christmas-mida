@@ -7,6 +7,16 @@ function NewsContainer() {
     const [newsArr, setNewsArr] = useState(null);
     const [centerIndex, setCenterIndex] = useState(2);
     const [leavingIndex, setLeavingIndex] = useState(null);
+    const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
+
+    useEffect(() => {
+        const handleResize = () => {
+            setWindowWidth(window.innerWidth);
+        };
+
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     const shiftLeft = () => {
         const nextIndex = (centerIndex + 1) % newsArr.length;
@@ -31,23 +41,42 @@ function NewsContainer() {
             .catch((error) => console.error("Error fetching news:", error));
     }, []);
 
+    // Responsive spacing based on screen size
+    const getBaseSpacing = () => {
+        if (windowWidth < 640) return 180; // Mobile
+        if (windowWidth < 768) return 200; // Small tablets
+        if (windowWidth < 1024) return 210; // Tablets
+        return 220; // Desktop
+    };
+
+    const getChevronPosition = () => {
+        if (windowWidth < 640) return "4px"; // Mobile - closer to edge
+        if (windowWidth < 768) return "8px"; // Small tablets
+        return "10%"; // Desktop
+    };
+
+    const baseSpacing = getBaseSpacing();
+    const chevronPosition = getChevronPosition();
+    const chevronSize = windowWidth < 640 ? 20 : 24;
+
     return (
         <>
         { newsArr && newsArr.length > 0 &&
-        <div className="flex items-center w-full relative">
+        <div className="flex items-center w-full relative px-2 sm:px-0">
             {/* Left Chevron */}
             <FaChevronLeft
-                className="absolute text-white cursor-pointer z-20"
-                size={24}
+                className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
+                size={chevronSize}
                 onClick={shiftLeft}
                 style={{
-                    left: "10%", // Position close to the first card
+                    left: chevronPosition,
+                    top: "50%",
                     transform: "translateY(-50%)",
                 }}
             />
 
             {/* Carousel */}
-            <div className="relative flex justify-center items-center w-full h-64 overflow-hidden bg-transparent">
+            <div className="relative flex justify-center items-center w-full h-48 sm:h-56 md:h-64 overflow-hidden bg-transparent">
                 <div className="relative w-full h-full flex items-center justify-center">
                     {newsArr.map((news, index) => {
                         const offset = index - centerIndex;
@@ -61,11 +90,10 @@ function NewsContainer() {
                         // Is this card the one leaving?
                         const isLeaving = index === leavingIndex;
 
-                        // Base card width (spacing between centers)
-                        const baseSpacing = 220; // Adjust as needed
-                        const scaleFactor = 1.2; // Scale for the center card
+                        // Scale factor responsive
+                        const scaleFactor = windowWidth < 640 ? 1.1 : 1.2;
                         const scaledWidthAdjustment =
-                            (scaleFactor - 1) * baseSpacing; // Extra space taken by zoomed card
+                            (scaleFactor - 1) * baseSpacing;
 
                         // Adjust spacing dynamically
                         const translateX =
@@ -76,10 +104,10 @@ function NewsContainer() {
                                       ? scaledWidthAdjustment / 2
                                       : -scaledWidthAdjustment / 2);
 
-                        const scale = adjustedOffset === 0 ? scaleFactor : 1; // Scale up the center card
+                        const scale = adjustedOffset === 0 ? scaleFactor : 1;
 
                         // Assign z-index
-                        const zIndex = isLeaving ? 0 : 10; // Leaving card always at the bottom
+                        const zIndex = isLeaving ? 0 : 10;
 
                         return (
                             <div
@@ -105,11 +133,12 @@ function NewsContainer() {
 
             {/* Right Chevron */}
             <FaChevronRight
-                className="absolute text-white cursor-pointer z-20"
-                size={24}
+                className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
+                size={chevronSize}
                 onClick={shiftRight}
                 style={{
-                    right: "10%", // Position close to the last card
+                    right: chevronPosition,
+                    top: "50%",
                     transform: "translateY(-50%)",
                 }}
             />

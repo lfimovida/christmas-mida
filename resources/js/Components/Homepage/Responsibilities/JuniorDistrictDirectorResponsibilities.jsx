@@ -11,21 +11,16 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 
 export default function JuniorDistrictDirectorResponsibilities() {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard invertColors />
-                <NationalRankingCard invertColors />
-                <EmitProposalsCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <CandidatesCard invertColors />
-                <RecruitmentCard invertColors />
-                <OrganizationalChartCard invertColors />
-                <PerformanceEvaluationCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <DashboardCard invertColors />
+            <NationalRankingCard invertColors />
+            <EmitProposalsCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <CandidatesCard invertColors />
+            <RecruitmentCard invertColors />
+            <OrganizationalChartCard invertColors />
+            <PerformanceEvaluationCard invertColors />
+        </ResponsibilityContainer>
     );
 }

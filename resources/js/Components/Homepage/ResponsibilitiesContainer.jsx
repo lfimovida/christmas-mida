@@ -24,7 +24,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
     };
 
     return (
-        <>
+        <div className="flex flex-col items-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
             <ResponsibilityButton
                 title="Área Administrativa"
                 onButtonClicked={onButtonClicked}
@@ -83,6 +83,6 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
                 Responsibility={GeneralResponsibilities}
                 user={user}
             />
-        </>
+        </div>
     );
 }

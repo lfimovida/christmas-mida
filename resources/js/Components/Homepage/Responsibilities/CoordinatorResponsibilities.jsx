@@ -12,21 +12,16 @@ import SimulateCard from "../ResponsibilityCards/Simulate";
 
 export default function CoordinatorResponsibilities() {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard invertColors />
-                <NationalRankingCard invertColors />
-                <SimulateCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <CandidatesCard invertColors />
-                <RecruitmentCard invertColors />
-                <OrganizationalChartCard invertColors />
-                <PerformanceEvaluationCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <DashboardCard invertColors />
+            <NationalRankingCard invertColors />
+            <SimulateCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <CandidatesCard invertColors />
+            <RecruitmentCard invertColors />
+            <OrganizationalChartCard invertColors />
+            <PerformanceEvaluationCard invertColors />
+        </ResponsibilityContainer>
     );
 }

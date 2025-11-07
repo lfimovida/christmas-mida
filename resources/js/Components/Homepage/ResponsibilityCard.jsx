@@ -7,11 +7,11 @@ export default function ResponsibilityCard({ title, Icon, onClick, invertColors 
 
     return (
         <Link href={onClick}>
-            <div className="flex flex-col items-center space-y-2">
-                <div className={"flex items-center justify-center w-48 h-48 rounded-xl cursor-pointer " + cardColor }>
-                    <Icon className={"size-20 "+ iconColor} />
+            <div className="flex flex-col items-center space-y-2 w-[140px] sm:w-[160px] md:w-[180px] lg:w-[192px] flex-shrink-0">
+                <div className={`flex items-center justify-center w-full aspect-square rounded-xl cursor-pointer transition-transform hover:scale-105 ${cardColor}`}>
+                    <Icon className={`w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 ${iconColor}`} />
                 </div>
-                <span className={"text-xs text-center " + textColor}>
+                <span className={`text-[10px] sm:text-xs text-center leading-tight px-1 ${textColor}`}>
                     {title}
                 </span>
             </div>

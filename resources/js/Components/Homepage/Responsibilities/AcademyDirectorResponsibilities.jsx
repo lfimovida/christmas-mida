@@ -14,25 +14,20 @@ export default function AcademyDirectorResponsibilities() {
         </>
     );
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard invertColors />
-                <ClassesCard invertColors />
-                <AcademyFollowUpCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <AcademyCandidatesCard invertColors />
-                <EvaluateTraineesCard invertColors />
-                <DocumentsCard
-                    title={getTrainingDocumentsTitle()}
-                    invertColors
-                />
-                <DocumentsCard title="Diplomas" invertColors />
-                <DocumentsCard title="Acompanhamentos" invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <DashboardCard invertColors />
+            <ClassesCard invertColors />
+            <AcademyFollowUpCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <AcademyCandidatesCard invertColors />
+            <EvaluateTraineesCard invertColors />
+            <DocumentsCard
+                title={getTrainingDocumentsTitle()}
+                invertColors
+            />
+            <DocumentsCard title="Diplomas" invertColors />
+            <DocumentsCard title="Acompanhamentos" invertColors />
+        </ResponsibilityContainer>
     );
 }

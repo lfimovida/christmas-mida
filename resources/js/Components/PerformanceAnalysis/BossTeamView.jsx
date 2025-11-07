@@ -521,6 +521,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
+                            bgColor="bg-lf-light-gray"
                         />
                     </div>
                 </div>
@@ -551,6 +552,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
+                            bgColor="bg-lf-light-gray"
                         />
                     </div>
                 </div>

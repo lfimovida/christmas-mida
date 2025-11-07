@@ -9,19 +9,14 @@ import CreditCard from "../ResponsibilityCards/Credit";
 
 export default function ConsultantResponsibilities() {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <SimulateCard invertColors />
-                <DashboardCard invertColors />
-                <EmitProposalsCard invertColors />
-                <PerformanceEvaluationCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-                <CreditCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <SimulateCard invertColors />
+            <DashboardCard invertColors />
+            <EmitProposalsCard invertColors />
+            <PerformanceEvaluationCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <CreditCard invertColors />
+        </ResponsibilityContainer>
     );
 }

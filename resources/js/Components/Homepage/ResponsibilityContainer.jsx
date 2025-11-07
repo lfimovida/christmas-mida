@@ -1,6 +1,10 @@
 import { Transition } from "@headlessui/react";
+import { Children } from "react";
 
 export default function ResponsibilityContainer({ isOpen, children }) {
+    const childrenCount = Children.count(children);
+    const justifyClass = childrenCount >= 4 ? "justify-center lg:justify-start" : "justify-center";
+
     return (
         <>
             <Transition
@@ -12,7 +16,9 @@ export default function ResponsibilityContainer({ isOpen, children }) {
                 leaveFrom="opacity-100 scale-100"
                 leaveTo="opacity-0 scale-95"
             >
-                <div className="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">{children}</div>
+                <div className={`flex flex-wrap ${justifyClass} gap-4 sm:gap-6 w-full max-w-[53rem] mx-auto px-2 sm:px-0`}>
+                    {children}
+                </div>
             </Transition>
         </>
     );

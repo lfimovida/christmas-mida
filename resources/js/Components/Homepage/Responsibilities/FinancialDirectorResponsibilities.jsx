@@ -35,39 +35,31 @@ export default function FinancialDirectorResponsibilities() {
     );
 
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard
-                    title={getExpensesDashboardTitle()}
-                    invertColors
-                    specificRoute="dashboard.expenses"
-                />
-                <DashboardCard
-                    title={getPaymentsDashboardTitle()}
-                    invertColors
-                    specificRoute="dashboard.payments"
+        <ResponsibilityContainer isOpen>
+            <DashboardCard
+                title={getExpensesDashboardTitle()}
+                invertColors
+                specificRoute="dashboard.expenses"
+            />
+            <DashboardCard
+                title={getPaymentsDashboardTitle()}
+                invertColors
+                specificRoute="dashboard.payments"
 
-                />
-                <PaymentsCard
-                    title={getConsultantPaymentsTitle()}
-                    invertColors
-                    specificRoute="payments.consultant"
-                />
-                <PaymentsCard title={getStaffPaymentsTitle()} invertColors specificRoute="payments.internal" />
-                <DocumentsCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <InvoiceReceiptAcademyCard invertColors />
-                <StaffEvaluationCard invertColors />
-                <VouchersAndAwardsCard invertColors />
-                <CalendarCard invertColors />
-                <WalletsCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <GenerateCommissionsCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+            />
+            <PaymentsCard
+                title={getConsultantPaymentsTitle()}
+                invertColors
+                specificRoute="payments.consultant"
+            />
+            <PaymentsCard title={getStaffPaymentsTitle()} invertColors specificRoute="payments.internal" />
+            <DocumentsCard invertColors />
+            <InvoiceReceiptAcademyCard invertColors />
+            <StaffEvaluationCard invertColors />
+            <VouchersAndAwardsCard invertColors />
+            <CalendarCard invertColors />
+            <WalletsCard invertColors />
+            <GenerateCommissionsCard invertColors />
+        </ResponsibilityContainer>
     );
 }

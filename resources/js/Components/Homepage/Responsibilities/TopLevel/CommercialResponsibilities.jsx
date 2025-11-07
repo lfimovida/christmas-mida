@@ -31,24 +31,16 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
     };
 
     return (
-        <>
-            <ResponsibilityContainer isOpen={isOpen}>
-                <SimulateCard />
-                <OrganizationalChartCard />
-                <EmitProposalsCard />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen={isOpen}>
-                <RecruitmentCard />
-                <DashboardCard title={getCommercialDashboardTitle()} />
-                <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen={isOpen}>
-                {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
-                <CandidatesCard />
-                <NationalRankingCard />
-            </ResponsibilityContainer>
-        </>
+        <ResponsibilityContainer isOpen={isOpen}>
+            <SimulateCard />
+            <OrganizationalChartCard />
+            <EmitProposalsCard />
+            <RecruitmentCard />
+            <DashboardCard title={getCommercialDashboardTitle()} />
+            <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
+            <CandidatesCard />
+            <NationalRankingCard />
+        </ResponsibilityContainer>
     );
 }

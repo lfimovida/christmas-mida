@@ -12,7 +12,7 @@ export default function CEOHomepage({ auth, userRole }) {
                     Navega aqui
                 </span>
 
-                <div className="mt-10 flex flex-col items-center space-y-10">
+                <div className="mt-10 flex flex-col items-center w-full">
                     <ResponsibilitiesContainer user={auth.user} userRole={userRole} />
                 </div>
             </section>
