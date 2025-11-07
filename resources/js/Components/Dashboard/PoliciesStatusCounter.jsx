@@ -6,7 +6,7 @@ import { TbClockHour9Filled } from "react-icons/tb";
 
 export default function PoliciesStatusCounter({}) {
     return (
-        <div className="mt-5 grid grid-cols-4 gap-x-5">
+        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-x-5">
             <PolicyStatusCounter
                 status="Aprovadas"
                 numberOfPolicies={8}

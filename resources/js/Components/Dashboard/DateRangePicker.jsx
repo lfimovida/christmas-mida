@@ -15,7 +15,87 @@ const DateRangePicker = ({ onRangeSelect }) => {
     ]);
 
     const [showCalendar, setShowCalendar] = useState(false);
+    const [calendarPosition, setCalendarPosition] = useState({
+        showAbove: false,
+        alignRight: false,
+        isMobile: false,
+        fixedTop: null
+    });
+    const [isPositionCalculated, setIsPositionCalculated] = useState(false);
     const ref = useRef(null);
+    const calendarRef = useRef(null);
+
+    // Calculate calendar position based on available space
+    useEffect(() => {
+        if (showCalendar && ref.current) {
+            setIsPositionCalculated(false);
+
+            const updatePosition = () => {
+                if (!ref.current) return;
+
+                const rect = ref.current.getBoundingClientRect();
+                const viewportHeight = window.innerHeight;
+                const viewportWidth = window.innerWidth;
+                const isMobile = viewportWidth < 640; // Mobile breakpoint
+
+                // Adjust calendar dimensions based on viewport
+                const calendarHeight = isMobile ? 350 : 400;
+                const calendarWidth = isMobile ? Math.min(viewportWidth - 20, 320) : 600; // Max 320px on mobile, ensure it fits
+
+                // Check if there's enough space below
+                const spaceBelow = viewportHeight - rect.bottom;
+                const spaceAbove = rect.top;
+
+                // Check if there's enough space on the right
+                const spaceRight = viewportWidth - rect.left;
+                const spaceLeft = rect.left;
+
+                // Show above if there's not enough space below AND there's more space above
+                const shouldShowAbove = spaceBelow < calendarHeight && spaceAbove > spaceBelow;
+
+                // On mobile, always center horizontally. On desktop, align based on space
+                const shouldAlignRight = isMobile ? false : (spaceRight < calendarWidth && spaceLeft > spaceRight);
+
+                // Calculate fixed position for mobile
+                let fixedTop = null;
+                if (isMobile && ref.current) {
+                    const rect = ref.current.getBoundingClientRect();
+                    if (shouldShowAbove) {
+                        fixedTop = Math.max(10, rect.top - 370);
+                    } else {
+                        fixedTop = rect.bottom + 8;
+                    }
+                }
+
+                setCalendarPosition({
+                    showAbove: shouldShowAbove,
+                    alignRight: shouldAlignRight,
+                    isMobile: isMobile,
+                    fixedTop: fixedTop,
+                });
+
+                // Mark position as calculated after a small delay to ensure DOM is updated
+                requestAnimationFrame(() => {
+                    setIsPositionCalculated(true);
+                });
+            };
+
+            // Use requestAnimationFrame to ensure DOM is ready before calculating
+            requestAnimationFrame(() => {
+                updatePosition();
+            });
+
+            window.addEventListener('resize', updatePosition);
+            window.addEventListener('scroll', updatePosition, true);
+
+            return () => {
+                window.removeEventListener('resize', updatePosition);
+                window.removeEventListener('scroll', updatePosition, true);
+            };
+        } else {
+            setIsPositionCalculated(false);
+        }
+    }, [showCalendar]);
 
     // Handle closing the calendar when clicking outside
     useEffect(() => {
@@ -37,38 +117,94 @@ const DateRangePicker = ({ onRangeSelect }) => {
     // Handle date range change
     const handleSelect = (ranges) => {
         setState([ranges.selection]);
-        if (onRangeSelect) {
+        if (onRangeSelect && typeof onRangeSelect === 'function') {
             onRangeSelect(ranges.selection); // Optionally pass selected range to parent component
         }
     };
 
     return (
-        <div className="relative inline-block" ref={ref}>
+        <div className="relative inline-block w-full sm:w-auto" ref={ref}>
             <div
-                className="inline-flex items-center cursor-pointer w-full rounded-3xl bg-white py-1 px-2 text-gray-700 text-sm"
+                className="inline-flex items-center cursor-pointer w-full sm:w-auto rounded-3xl bg-white py-1 px-2 sm:px-3 text-gray-700 text-xs sm:text-sm"
                 style={{
                     boxShadow: "3px 3px 2px #00000059",
                 }}
                 onClick={() => setShowCalendar(!showCalendar)}
             >
-                <div style={{ fontSize: 10 }}>
+                <div className="text-xs sm:text-sm truncate">
                     {`${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
                         state[0].endDate,
                         "dd/MM/yyyy"
                     )}`}
                 </div>
-                <IoMdArrowDropdown color="#00A4DF"></IoMdArrowDropdown>
+                <IoMdArrowDropdown color="#00A4DF" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
             </div>
 
             {/* Calendar Dropdown */}
             {showCalendar && (
-                <div className="absolute z-50">
-                    <DateRange
-                        editableDateInputs={true}
-                        onChange={handleSelect}
-                        moveRangeOnFirstSelection={false}
-                        ranges={state}
-                    />
+                <div
+                    ref={calendarRef}
+                    className={`${calendarPosition.isMobile ? 'fixed' : 'absolute'} z-50 ${
+                        !calendarPosition.isMobile && (calendarPosition.showAbove ? 'bottom-full mb-2' : 'top-full mt-2')
+                    } ${
+                        calendarPosition.isMobile
+                            ? 'left-1/2 -translate-x-1/2'
+                            : (calendarPosition.alignRight ? 'right-0' : 'left-0')
+                    } ${!isPositionCalculated ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
+                    style={{
+                        ...(calendarPosition.isMobile && calendarPosition.fixedTop !== null ? {
+                            top: `${calendarPosition.fixedTop}px`,
+                        } : {}),
+                        maxHeight: '90vh',
+                        maxWidth: calendarPosition.isMobile ? '320px' : '95vw',
+                        width: calendarPosition.isMobile ? '320px' : 'auto',
+                        minWidth: calendarPosition.isMobile ? '280px' : 'auto',
+                        overflowY: 'auto',
+                        overflowX: 'hidden',
+                        transition: 'opacity 0.1s ease-in-out',
+                        boxSizing: 'border-box',
+                    }}
+                >
+                    <div
+                        className="bg-white rounded-lg shadow-xl overflow-hidden w-full max-w-full"
+                    >
+                        <style>{`
+                            @media (max-width: 640px) {
+                                .rdrCalendarWrapper,
+                                .rdrDateRangeWrapper,
+                                .rdrDateRangePickerWrapper,
+                                .rdrMonth {
+                                    width: 100% !important;
+                                    max-width: 320px !important;
+                                }
+                                .rdrWeekDays,
+                                .rdrDays {
+                                    padding: 0 2px !important;
+                                }
+                                .rdrWeekDay {
+                                    font-size: 10px !important;
+                                    padding: 3px 0 !important;
+                                }
+                                .rdrDay {
+                                    min-width: 24px !important;
+                                    width: 24px !important;
+                                    height: 24px !important;
+                                    font-size: 10px !important;
+                                    margin: 2px !important;
+                                }
+                                .rdrDayNumber,
+                                .rdrDayNumber span {
+                                    font-size: 10px !important;
+                                }
+                            }
+                        `}</style>
+                        <DateRange
+                            editableDateInputs={true}
+                            onChange={handleSelect}
+                            moveRangeOnFirstSelection={false}
+                            ranges={state}
+                        />
+                    </div>
                 </div>
             )}
         </div>
