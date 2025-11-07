@@ -37,13 +37,13 @@ export default function ContractsDashboard({ resultados }) {
             </div>
 
             {/* Emissões na Real Vida Seguros e Navegar por Objetivo */}
-            <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
-                <div className="w-full xl:w-1/2 min-w-0">
+            <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8 items-stretch">
+                <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-lf-blue">Emissões na Real Vida Seguros</span>
                         <MonthSelect />
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {pdeads.map((item, index) => (
                             <CardSingle key={index} title={item.label} value={item.value} />
                         ))}
@@ -51,11 +51,11 @@ export default function ContractsDashboard({ resultados }) {
                 </div>
 
                 {/* Navegar por Objetivo */}
-                <div className="w-full xl:w-1/2 min-w-0">
+                <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-lf-blue">Navegar por objetivo</span>
                     </div>
-                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5 flex-1 flex flex-col min-h-[7rem] sm:min-h-[8rem]">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective title="Propostas" route={route("homepage")} />
@@ -65,13 +65,13 @@ export default function ContractsDashboard({ resultados }) {
                         </div>
 
                         {/* Desktop: Horizontal scroll layout */}
-                        <div className="hidden sm:flex items-center min-h-[7rem]">
-                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
-                            <div className="flex space-x-2 overflow-x-auto flex-1">
-                                <CardObjective title="Propostas" route={route("homepage")} />
-                                <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                                <CardObjective title="Pagamento em Atraso" route={route("homepage")} />
-                                <CardObjective title="Pagamentos em Atraso" route={route("homepage")} />
+                        <div className="hidden sm:flex items-stretch h-full">
+                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange self-center">{`<< Mais`}</span>
+                            <div className="flex space-x-2 overflow-x-auto flex-1 items-stretch">
+                                <CardObjective title="Propostas" route={route("homepage")} fullHeight={true} />
+                                <CardObjective title="Apoio ao Cliente" route={route("homepage")} fullHeight={true} />
+                                <CardObjective title="Pagamento em Atraso" route={route("homepage")} fullHeight={true} />
+                                <CardObjective title="Pagamentos em Atraso" route={route("homepage")} fullHeight={true} />
                             </div>
                         </div>
                     </div>

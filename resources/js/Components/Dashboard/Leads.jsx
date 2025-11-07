@@ -76,7 +76,7 @@ export default function LeadsDashboard({ resultados }) {
                         <MonthSelect />
                     </div>
                     <div className="w-full overflow-x-auto">
-                        <Maps params={maps1}></Maps>
+                    <Maps params={maps1}></Maps>
                     </div>
                 </div>
                 <div className="w-full xl:w-1/2 min-w-0">
@@ -85,13 +85,13 @@ export default function LeadsDashboard({ resultados }) {
                         <MonthSelect />
                     </div>
                     <div className="w-full overflow-x-auto">
-                        <Maps params={maps2}></Maps>
+                    <Maps params={maps2}></Maps>
                     </div>
                 </div>
             </div>
 
-            {/* Navegar por Objetivo */}
-            <div className="w-full">
+                {/* Navegar por Objetivo */}
+                <div className="w-full">
                 <div className="flex flex-col sm:flex-row justify-center items-center gap-2 sm:gap-0 mb-4">
                     <span className="font-black text-lg sm:text-xl text-lf-blue">Navegar por objetivo</span>
                 </div>
