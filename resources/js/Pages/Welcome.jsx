@@ -16,7 +16,7 @@ import { FaPersonFalling } from "react-icons/fa6";
 
 function HeaderText({ children }) {
     return (
-        <span className="font-black uppercase text-white text-7xl">
+        <span className="font-black uppercase text-white text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl">
             {children}
         </span>
     );
@@ -51,14 +51,14 @@ export default function WelcomePage() {
                         backgroundSize: "cover",
                         backgroundPosition: "bottom",
                     }}
-                    className="pt-[50px]"
+                    className="pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10"
                 >
-                    <div className="flex justify-between px-[50px]  items-center">
+                    <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
                         <ApplicationLogo
                             src="img/logo.png"
-                            className="size-20"
+                            className="size-12 sm:size-16 md:size-20"
                         />
-                        <div className="inline-flex items-center space-x-6">
+                        <div className="inline-flex items-center space-x-4 sm:space-x-6">
                             {/* <Dropdown>
                                 <Dropdown.Trigger>
                                     <VscSearch className="w-[30px] h-[30px] text-white" />
@@ -72,7 +72,7 @@ export default function WelcomePage() {
                             </Dropdown> */}
 
                             <Link href={route("login")}>
-                                <FaUser className="w-[30px] h-[30px] text-white" />
+                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                             </Link>
 
                             {/* <Dropdown>
@@ -88,35 +88,36 @@ export default function WelcomePage() {
                             </Dropdown> */}
                         </div>
                     </div>
-                    <div className="grid grid-cols-2">
-                        <div className="flex justify-center  items-center ">
-                            <div className="flex flex-col gap-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-0">
+                        <div className="flex justify-center items-center px-4 sm:px-6 md:px-0">
+                            <div className="flex flex-col gap-y-2 sm:gap-y-4">
                                 <HeaderText>Felicidade</HeaderText>
                                 <HeaderText>Tempo</HeaderText>
                                 <HeaderText>Dinheiro</HeaderText>
                                 <HeaderText>Liberdade</HeaderText>
                             </div>
                         </div>
-                        <div className="object-fill">
+                        <div className="flex justify-center items-center overflow-hidden">
                             <img
-                                className="object-cover"
+                                className="object-contain w-full h-auto max-h-[400px] md:max-h-none"
                                 src="img/Familia.png"
+                                alt="Família"
                             ></img>
                         </div>
                     </div>
                 </section>
 
-                <section className=" bg-white py-10">
-                    <div className="grid grid-cols-2">
+                <section className="bg-white py-6 sm:py-8 md:py-10 px-4 sm:px-6 md:px-0">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-0">
                         <div className="flex justify-center items-center">
-                            <div className="flex flex-col w-3/4">
-                                <span className="font-black uppercase text-4xl text-lf-blue text-center">
+                            <div className="flex flex-col w-full md:w-3/4 px-4 md:px-0">
+                                <span className="font-black uppercase text-2xl sm:text-3xl md:text-4xl text-lf-blue text-center">
                                     Seguros vida habitação
                                 </span>
-                                <span className="mt-6 font-semibold text-xl text-center">
+                                <span className="mt-4 sm:mt-6 font-semibold text-lg sm:text-xl text-center">
                                     Porque devo aderir ao seguro de vida?
                                 </span>
-                                <span className="mt-2 font-regular text-lg text-center">
+                                <span className="mt-2 font-regular text-base sm:text-lg text-center">
                                     Aderir ao seguro de vida ao fazer um crédito
                                     habitação oferece proteção à sua família em
                                     caso de falecimento ou invalidez,
@@ -125,31 +126,37 @@ export default function WelcomePage() {
                                 </span>
                             </div>
                         </div>
-                        <div className="flex justify-center items-center">
-                            <iframe
-                                width={560}
-                                height={315}
-                                src="https://www.youtube.com/embed/mG00rvUZHz0?si=3gjB_Nzg9_GUqQL2"
-                            ></iframe>
+                        <div className="flex justify-center items-center px-4 sm:px-6 md:px-0">
+                            <div className="w-full max-w-[560px] aspect-video">
+                                <iframe
+                                    className="w-full h-full"
+                                    src="https://www.youtube.com/embed/mG00rvUZHz0?si=3gjB_Nzg9_GUqQL2"
+                                    allowFullScreen
+                                ></iframe>
+                            </div>
                         </div>
                     </div>
                 </section>
 
-                <section className="py-10 bg-lf-blue">
-                    <div className="grid grid-cols-2">
+                <section className="py-6 sm:py-8 md:py-10 bg-lf-blue px-4 sm:px-6 md:px-0">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-0">
                         <div className="flex justify-center items-center">
-                            <img src="img/Grupoderolagem1.png"></img>
+                            <img
+                                src="img/Grupoderolagem1.png"
+                                alt="Grupo de rolagem"
+                                className="w-full max-w-md md:max-w-none h-auto object-contain"
+                            ></img>
                         </div>
-                        <div className="flex justify-center items-center ">
-                            <div className="flex flex-col w-3/4">
-                                <span className="font-black uppercase text-3xl text-white text-center">
+                        <div className="flex justify-center items-center">
+                            <div className="flex flex-col w-full md:w-3/4 px-4 md:px-0">
+                                <span className="font-black uppercase text-2xl sm:text-3xl text-white text-center">
                                     Quem
-                                    <span className="font-black uppercase text-3xl text-lf-orange">
+                                    <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                         &nbsp;somos
                                     </span>
                                     ?
                                 </span>
-                                <span className="mt-6 font-semibold text-lg text-center text-white">
+                                <span className="mt-4 sm:mt-6 font-semibold text-base sm:text-lg text-center text-white">
                                     Estamos aqui para cuidar do que é mais
                                     importante: A sua vida e a segurança dos
                                     seus entes queridos. A nossa equipa
@@ -162,10 +169,10 @@ export default function WelcomePage() {
                                 </span>
 
                                 <Link
-                                    className="mt-10 flex justify-center"
+                                    className="mt-6 sm:mt-8 md:mt-10 flex justify-center"
                                     href={route("about")}
                                 >
-                                    <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                                    <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                         Sobre nós
                                     </button>
                                 </Link>
@@ -174,21 +181,21 @@ export default function WelcomePage() {
                     </div>
                 </section>
 
-                <section className="py-20 relative">
-                    <div className="grid grid-cols-2">
+                <section className="py-10 sm:py-16 md:py-20 relative px-4 sm:px-6 md:px-0">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-0">
                         <div className="flex justify-center items-center">
-                            <div className="flex flex-col space-y-2">
-                                <span className="font-black uppercase text-7xl text-lf-blue">
+                            <div className="flex flex-col space-y-1 sm:space-y-2">
+                                <span className="font-black uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl text-lf-blue text-center md:text-left">
                                     Produtos
                                 </span>
-                                <span className="font-black uppercase text-7xl text-lf-blue">
+                                <span className="font-black uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl text-lf-blue text-center md:text-left">
                                     e serviços
                                 </span>
                             </div>
                         </div>
 
-                        <div className="flex justify-center space-x-14">
-                            <div className="flex flex-col space-y-10">
+                        <div className="flex justify-center flex-wrap gap-6 sm:gap-10 md:space-x-14">
+                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
                                 <div
                                     className="group cursor-grab flex flex-col items-center space-y-2"
                                     onClick={() => {
@@ -197,8 +204,8 @@ export default function WelcomePage() {
                                         else setServiceToShow("Vida Habitação");
                                     }}
                                 >
-                                    <BsFillHouseFill className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    <BsFillHouseFill className="size-8 sm:size-10 text-lf-blue" />
+                                    <span className="uppercase text-center text-sm sm:text-base font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
                                         Vida<br></br>Habitação
                                     </span>
                                 </div>
@@ -216,14 +223,14 @@ export default function WelcomePage() {
                                             );
                                     }}
                                 >
-                                    <FaPersonFalling className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    <FaPersonFalling className="size-8 sm:size-10 text-lf-blue" />
+                                    <span className="uppercase text-center text-sm sm:text-base font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
                                         Acidentes<br></br>Pessoais Global
                                     </span>
                                 </div>
                             </div>
 
-                            <div className="flex flex-col space-y-10">
+                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
                                 <div
                                     className="group cursor-grab flex flex-col items-center space-y-2"
                                     onClick={() => {
@@ -232,8 +239,8 @@ export default function WelcomePage() {
                                         else setServiceToShow("Vida Pleno");
                                     }}
                                 >
-                                    <FaCloudRain className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    <FaCloudRain className="size-8 sm:size-10 text-lf-blue" />
+                                    <span className="uppercase text-center text-sm sm:text-base font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
                                         Vida<br></br>Pleno
                                     </span>
                                 </div>
@@ -245,14 +252,14 @@ export default function WelcomePage() {
                                         else setServiceToShow("Financiamento");
                                     }}
                                 >
-                                    <FaEuroSign className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    <FaEuroSign className="size-8 sm:size-10 text-lf-blue" />
+                                    <span className="uppercase text-center text-sm sm:text-base font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
                                         Financiamento
                                     </span>
                                 </div>
                             </div>
 
-                            <div className="flex flex-col space-y-10">
+                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
                                 <div
                                     className="group cursor-grab flex flex-col items-center space-y-2"
                                     onClick={() => {
@@ -261,8 +268,8 @@ export default function WelcomePage() {
                                         else setServiceToShow("Seguro Saúde");
                                     }}
                                 >
-                                    <GiHealthNormal className="size-10 text-lf-blue" />
-                                    <span className="uppercase text-center font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
+                                    <GiHealthNormal className="size-8 sm:size-10 text-lf-blue" />
+                                    <span className="uppercase text-center text-sm sm:text-base font-bold group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
                                         Seguro<br></br>Saúde
                                     </span>
                                 </div>
@@ -275,19 +282,19 @@ export default function WelcomePage() {
                     <>
                         <section
                             ref={vidaHabitacaoRef}
-                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                            className="grid grid-cols-1 md:grid-cols-2 bg-lf-blue py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
                         >
                             <div className="flex justify-center">
-                                <div className="flex flex-col w-3/4 space-y-20 ">
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             A quem se
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;destina
                                             </span>
                                             ?
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             A pessoas que vão contrair um
                                             crédito bancário para compra de
                                             habitação. A pessoas que querem
@@ -298,14 +305,14 @@ export default function WelcomePage() {
                                             Seguras (com o mesmo empréstimo).
                                         </span>
                                     </div>
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             Descrição
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;:
                                             </span>
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             Trata-se de um Seguro de Vida que o
                                             protege a si e aos seus projectos
                                             pessoais e familiares. Associado ao
@@ -319,16 +326,16 @@ export default function WelcomePage() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex justify-center items-center">
+                            <div className="flex justify-center items-center px-4 md:px-0">
                                 <div className="flex flex-col items-center">
                                     <BsFillHouseFill
                                         color="white"
-                                        className="size-96"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></BsFillHouseFill>
-                                    <div className="mt-10">
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
                                         <Link
                                             href={route("simulate.vh")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -344,19 +351,19 @@ export default function WelcomePage() {
                     <>
                         <section
                             ref={vidaPlenoRef}
-                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                            className="grid grid-cols-1 md:grid-cols-2 bg-lf-blue py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
                         >
                             <div className="flex justify-center">
-                                <div className="flex flex-col w-3/4 space-y-20 ">
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             A quem se
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;destina
                                             </span>
                                             ?
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             O Real Seguro de Vida Pleno
                                             destina-se a quem pretende um Seguro
                                             de Vida que responda às suas reais
@@ -370,14 +377,14 @@ export default function WelcomePage() {
                                             anos.
                                         </span>
                                     </div>
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             Descrição
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;:
                                             </span>
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             O Real Seguro de Vida Pleno é um
                                             seguro flexível que permite escolher
                                             garantias personalizadas para
@@ -400,16 +407,16 @@ export default function WelcomePage() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex justify-center items-center">
+                            <div className="flex justify-center items-center px-4 md:px-0">
                                 <div className="flex flex-col items-center">
                                     <FaCloudRain
                                         color="white"
-                                        className="size-96"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaCloudRain>
-                                    <div className="mt-10">
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
                                         <Link
                                             href={route("simulate.vp")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -425,19 +432,19 @@ export default function WelcomePage() {
                     <>
                         <section
                             ref={seguroSaudeRef}
-                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                            className="grid grid-cols-1 md:grid-cols-2 bg-lf-blue py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
                         >
                             <div className="flex justify-center">
-                                <div className="flex flex-col w-3/4 space-y-20 ">
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             A quem se
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;destina
                                             </span>
                                             ?
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             Os Seguros de Saúde da Real Vida
                                             Seguros proporcionam protecção e
                                             tranquilidade, suportados por uma
@@ -452,14 +459,14 @@ export default function WelcomePage() {
                                             sem sub-limite de capital.
                                         </span>
                                     </div>
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             Principais vantagens
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;:
                                             </span>
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             - Os Seguros de Saúde são uma
                                             alternativa às longas filas de
                                             espera e à complexidade em conseguir
@@ -475,16 +482,16 @@ export default function WelcomePage() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex justify-center items-center">
+                            <div className="flex justify-center items-center px-4 md:px-0">
                                 <div className="flex flex-col items-center">
                                     <GiHealthNormal
                                         color="white"
-                                        className="size-96"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></GiHealthNormal>
-                                    <div className="mt-10">
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
                                         <Link
                                             href={route("simulate.health")}
-                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
+                                            className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:scale-105 transition-transform duration-300 ease-in-out shadow-md focus:outline-none"
                                         >
                                             Simular
                                         </Link>
@@ -499,20 +506,19 @@ export default function WelcomePage() {
                 {serviceToShow == "Seguro Saúde Único" && (
                     <>
                         <section
-                            ref={seguroSaudeUnicoRef}
-                            className="grid grid-cols-2 bg-lf-blue py-20 transition ease-out duration-500"
+                            className="grid grid-cols-1 md:grid-cols-2 bg-lf-blue py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
                         >
                             <div className="flex justify-center">
-                                <div className="flex flex-col w-3/4 space-y-20 ">
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             A quem se
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;destina
                                             </span>
                                             ?
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             O Real Seguro de Saúde Único é uma
                                             solução bastante completa e também
                                             económica, que lhe garante o acesso
@@ -530,14 +536,14 @@ export default function WelcomePage() {
                                             hospitalar.
                                         </span>
                                     </div>
-                                    <div className="flex flex-col space-y-6">
-                                        <span className="font-black uppercase text-3xl text-white">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
                                             Principais vantagens
-                                            <span className="font-black uppercase text-3xl text-lf-orange">
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-lf-orange">
                                                 &nbsp;:
                                             </span>
                                         </span>
-                                        <span className="mt-6 font-regular text-lg text-balance text-white">
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
                                             - Médico online;<br></br>- Serviços
                                             médicos e de enfermagem ao
                                             domicílio;<br></br>- Acesso à Rede
@@ -551,14 +557,14 @@ export default function WelcomePage() {
                                     </div>
                                 </div>
                             </div>
-                            <div className="flex justify-center items-center">
+                            <div className="flex justify-center items-center px-4 md:px-0">
                                 <div className="flex flex-col items-center">
                                     <FaPills
                                         color="white"
-                                        className="size-96"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPills>
-                                    <div className="mt-10">
-                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
+                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                             Simular
                                         </button>
                                     </div>
