@@ -9,9 +9,9 @@ ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip, Legend);
 const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, type = 'bar' }) => {
 
     return (
-        <div style={{ width: "47%" }}>
-            <div className="flex justify-between items-center mb-4">
-                <span style={{ color: labelColors.titleColor }} className="font-black text-xl">
+        <div className="w-full">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
+                <span style={{ color: labelColors.titleColor }} className="font-black text-lg sm:text-xl">
                     {title}
                 </span>
                 <DateRangePicker />

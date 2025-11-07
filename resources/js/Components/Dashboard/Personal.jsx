@@ -20,7 +20,7 @@ export default function PersonalDashboard() {
     const percentageFunding = (currentValueFunding / maxValueFunding) * 100;
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center">
                 <span className="text-center text-xs">
                     Quanto falta para o desbloqueio da tua carteira?
@@ -70,8 +70,8 @@ export default function PersonalDashboard() {
                     </div>
                 </div>
             </div>
-            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col lg:flex-row gap-6 sm:gap-8">
-                <div className="flex pr-0 lg:pr-4 flex-col w-full lg:w-3/5 text-center min-w-0">
+            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col lg:flex-row gap-6 sm:gap-8 lg:gap-x-5">
+                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
                     <div>
                         <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-lf-light-blue text-lf-blue font-bold text-sm sm:text-base">SEGUROS</span>
                     </div>
@@ -125,7 +125,7 @@ export default function PersonalDashboard() {
                         <MonthlyProductionChart />
                     </div>
                 </div>
-                <div className="flex pl-0 lg:pl-4 flex-col w-full lg:w-3/5 text-center min-w-0">
+                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
                     <div>
                         <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-lf-light-blue text-lf-blue font-bold text-sm sm:text-base">FINANCIAMENTOS</span>
                     </div>
