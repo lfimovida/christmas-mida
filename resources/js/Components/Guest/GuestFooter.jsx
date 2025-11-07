@@ -8,52 +8,57 @@ import { FaLinkedinIn } from "react-icons/fa";
 
 export default function GuestFooter() {
     return (
-        <footer className="bg-lf-blue py-4 text-white">
-            <div className="flex flex-col items-center space-y-1">
-                <div className="flex items-center space-x-10">
-                    <div className="flex space-x-1 items-center ">
-                        <FaPhone />
-                        <span className="font-medium">
-                            912&nbsp;653&nbsp;866
+        <footer className="bg-lf-blue py-6 sm:py-8 md:py-10 text-white px-4 sm:px-6 md:px-8 lg:px-12">
+            <div className="flex flex-col space-y-6 sm:space-y-8">
+                {/* Contact Information */}
+                <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4 sm:gap-6 md:gap-8">
+                    {/* Email */}
+                    <div className="flex space-x-2 items-center">
+                        <IoIosMail className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0" />
+                        <span className="font-medium text-sm sm:text-base">geral@lfimovida.pt</span>
+                    </div>
+                    
+                    {/* Address */}
+                    <div className="flex space-x-2 items-start">
+                        <FaLocationDot className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0 mt-0.5" />
+                        <span className="font-medium text-sm sm:text-base leading-relaxed text-left">
+                            Regia Douro Park - Parque de Ciência e Tecnologia,<br />
+                            Edifício Incubadora, Sala Cowork,<br />
+                            5000 - 033 Andrães
                         </span>
-                    </div>
-                    <div className="flex space-x-1 items-center">
-                        <IoIosMail />
-                        <span className="font-medium">geral@lfimovida.pt</span>
-                    </div>
-                    <div className="flex space-x-1 items-center text-white">
-                        <FaLocationDot />
-                        <span className="font-medium">
-                            Regia Douro Park - Parque de Ciência e Tecnologia, Edifício Incubadora, Sala Cowork, 5000 - 033 Andrães
-                        </span>
-                    </div>
-
-                    <div className="flex space-x-2 items-center text-white">
-                        <FaFacebook size={18} />
-                        <div className="bg-white rounded-full p-[3px]">
-                            <FaWhatsapp size={12} color="#00A4DF" />
-                        </div>
-                        <div className="bg-white rounded-full p-[3px]">
-                            <FaInstagram size={12} color="#00A4DF" />
-                        </div>
-                        <div className="bg-white rounded-full p-[3px]">
-                            <FaLinkedinIn size={12} color="#00A4DF" />
-                        </div>
                     </div>
                 </div>
 
-                <div className="flex items-center space-x-1">
-                    <span className="font-medium text-white hover:underline cursor-grab">
-                        Condições gerais de utilização
-                    </span>
-                    <span className="font-medium text-white">|</span>
-                    <span className="font-medium hover:underline cursor-grab">
-                        Política de Privacidade
-                    </span>
-                    <span className="font-medium text-white">|</span>
-                    <span className="font-medium hover:underline cursor-grab">
-                        Cookies
-                    </span>
+                {/* Social Media and Navigation */}
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 sm:gap-6 border-t border-white/20 pt-4 sm:pt-6">
+                    {/* Social Media Icons */}
+                    <div className="flex space-x-3 sm:space-x-4 items-center justify-center sm:justify-start">
+                        <FaFacebook size={18} className="cursor-pointer hover:opacity-80 transition-opacity" />
+                        <div className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity">
+                            <FaWhatsapp size={12} color="#00A4DF" />
+                        </div>
+                        <div className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity">
+                            <FaInstagram size={12} color="#00A4DF" />
+                        </div>
+                        <div className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity">
+                            <FaLinkedinIn size={12} color="#00A4DF" />
+                        </div>
+                    </div>
+
+                    {/* Navigation Links */}
+                    <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3 text-xs sm:text-sm">
+                        <span className="font-medium text-white hover:underline cursor-pointer">
+                            Condições gerais de utilização
+                        </span>
+                        <span className="font-medium text-white hidden sm:inline">|</span>
+                        <span className="font-medium text-white hover:underline cursor-pointer">
+                            Política de Privacidade
+                        </span>
+                        <span className="font-medium text-white hidden sm:inline">|</span>
+                        <span className="font-medium text-white hover:underline cursor-pointer">
+                            Cookies
+                        </span>
+                    </div>
                 </div>
             </div>
         </footer>
