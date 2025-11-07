@@ -15,12 +15,12 @@ export default function TotalDashboard({ resultados }) {
     const data = [20, 22, 21, 21, 22, 23, 24, 22, 10, 8, 8, 5]
 
     return (
-        <section>
-            <div className="py-4 px-10 pt-10 mb-4 bg-white rounded-3xl rounded-tr-none space-y-8">
-                <div className="flex">
-                    <div className="w-3/4">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Total de Gastos em Internos</p>
+        <section className="space-y-6 sm:space-y-8 md:space-y-10">
+            <div className="bg-white rounded-3xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10">
+                <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
+                    <div className="w-full xl:w-3/4 min-w-0">
+                        <div className="p-2 sm:p-4">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Total de Gastos em Internos</p>
                             <Bar
                                 data={{
                                     labels: labels,
@@ -73,25 +73,25 @@ export default function TotalDashboard({ resultados }) {
                             />
                         </div>
                     </div>
-                    <div className="w-2/6 pt-14 text-center">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                    <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
                     </div>
                 </div>
             </div>
-            <div className="py-4 px-10 pt-10 mb-4 bg-white rounded-3xl space-y-8">
-                <div className="flex">
-                    <div className="w-3/4">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Total de Gastos em Comissões</p>
+            <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+                <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
+                    <div className="w-full xl:w-3/4 min-w-0">
+                        <div className="p-2 sm:p-4">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Total de Gastos em Comissões</p>
                             <Bar
                                 data={{
                                     labels: labels,
@@ -144,25 +144,25 @@ export default function TotalDashboard({ resultados }) {
                             />
                         </div>
                     </div>
-                    <div className="w-2/6 pt-14 text-center">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                    <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
                     </div>
                 </div>
             </div>
-            <div className="py-4 px-10 pt-10 mb-4 bg-white rounded-3xl space-y-8">
-                <div className="flex">
-                    <div className="w-3/4">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Total de Gastos em Despesas</p>
+            <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+                <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
+                    <div className="w-full xl:w-3/4 min-w-0">
+                        <div className="p-2 sm:p-4">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Total de Gastos em Despesas</p>
                             <Bar
                                 data={{
                                     labels: labels,
@@ -215,16 +215,16 @@ export default function TotalDashboard({ resultados }) {
                             />
                         </div>
                     </div>
-                    <div className="w-2/6 pt-14 text-center">
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                    <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
-                        <div className="p-2">
-                            <p className="font-black text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-4xl pb-2 text-lf-orange">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center"><IoCaretUpOutline /> 30% vs mês passado</p>
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
+                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
                         </div>
                     </div>
                 </div>
