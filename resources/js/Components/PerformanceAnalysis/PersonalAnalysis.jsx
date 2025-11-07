@@ -1,6 +1,7 @@
 // Focus on the personal analysis form
-import { useForm } from "@inertiajs/react";
+import { useForm, router } from "@inertiajs/react";
 import { useEffect, useState } from "react";
+import { ArrowLeft } from "lucide-react";
 import PrimaryButton from "../PrimaryButton";
 import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
@@ -222,26 +223,21 @@ export default function PersonalAnalysis({
         <div className="flex flex-col">
             {/* Back Button for Historical View */}
             {isHistorical && (
-                <div>
-                    <div className="flex-col lg:flex lg:flex-row lg:justify-between space-y-5 lg:space-y-0">
+                <div className="mb-4">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                         <button
                             type="button"
-                            onClick={() => window.location.href = route('performance.analysis.personal')}
-                            className="px-4 py-2 w-full lg:w-auto text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-md hover:bg-gray-50 transition-colors flex items-center gap-2"
+                            onClick={() => router.get(route('performance.analysis.personal'))}
+                            className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
                         >
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                            </svg>
-                            Voltar à análise atual
+                            <ArrowLeft className="w-5 h-5" />
                         </button>
-                        <div>
-                            <div className="w-full lg:w-48">
-                                <PerformanceDatePicker
-                                    currentYear={currentYear}
-                                    currentMonth={currentMonth}
-                                    onDateChange={handleDateChange}
-                                />
-                            </div>
+                        <div className="w-full sm:w-auto">
+                            <PerformanceDatePicker
+                                currentYear={currentYear}
+                                currentMonth={currentMonth}
+                                onDateChange={handleDateChange}
+                            />
                         </div>
                     </div>
                 </div>
