@@ -185,17 +185,17 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Process Management
+                    Processos
                 </h2>
             }
         >
-            <Head title="Process Management" />
+            <Head title="Processos" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
                 {/* Header Section */}
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
-                            PROCESS MANAGEMENT
+                            PROCESSOS
                         </span>
                         <div className="w-full sm:w-auto">
                             <SearchInput placeholder="Procura aqui um tópico..." />

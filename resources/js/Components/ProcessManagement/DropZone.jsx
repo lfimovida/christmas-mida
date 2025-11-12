@@ -1,4 +1,5 @@
 import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { usePage } from "@inertiajs/react";
 
 // Priority Icon Components for Drop Zones
 function PriorityHighIcon({ className = "" }) {
@@ -96,6 +97,9 @@ function DropZoneIcon({ Icon, type, onDrop, onDragOver, isDraggingOver }) {
 }
 
 export default function DropZone({ onDrop, draggedOverZone, setDraggedOverZone, excludeType = null }) {
+    const { url } = usePage();
+    const isPriorityRoute = url.includes('/prioridade');
+
     const dropZones = [
         { type: "alta", Icon: PriorityHighIcon },
         { type: "media", Icon: PriorityMediumIcon },
@@ -108,6 +112,11 @@ export default function DropZone({ onDrop, draggedOverZone, setDraggedOverZone, 
     // Filter out the excluded type (e.g., don't show "alta" drop zone on "alta" priority page)
     const filteredDropZones = dropZones.filter(zone => zone.type !== excludeType);
 
+    // Determine grid columns based on route
+    const gridColsClass = isPriorityRoute
+        ? "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 sm:gap-6 md:gap-8"
+        : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4 sm:gap-6 md:gap-8";
+
     return (
         <section className="mt-8 sm:mt-10 md:mt-12">
             <p className="text-gray-600 text-base sm:text-lg md:text-xl text-left mb-6 sm:mb-8">
@@ -115,7 +124,7 @@ export default function DropZone({ onDrop, draggedOverZone, setDraggedOverZone, 
             </p>
 
             {/* Drop Zones Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4 sm:gap-6 md:gap-8">
+            <div className={gridColsClass}>
                 {filteredDropZones.map((zone) => (
                     <DropZoneIcon
                         key={zone.type}
