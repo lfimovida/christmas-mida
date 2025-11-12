@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
 import { useState } from "react";
-import { FaBars, FaArrowsAlt } from "react-icons/fa";
+import { FaBars, FaArrowsAlt, FaArrowLeft } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 
@@ -141,11 +141,26 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd }) {
 
 export default function Priority({ auth, priority = "alta" }) {
     // Dummy data for consultants
+    const clientNames = [
+        "Ana Rodrigues",
+        "Carlos Mendes",
+        "Sofia Almeida",
+        "Miguel Costa",
+        "Rita Ferreira",
+        "Pedro Santos",
+        "Mariana Oliveira",
+        "João Pereira",
+        "Catarina Silva",
+        "Luís Martins",
+        "Beatriz Sousa",
+        "Francisco Gomes"
+    ];
+
     const initialConsultants = [
         {
             id: 1,
             processId: "12345678",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[0],
             gcNumber: "1234 5678",
             submittedBy: "Nome do Consultor",
             stage: "Banco Selecionado"
@@ -153,7 +168,7 @@ export default function Priority({ auth, priority = "alta" }) {
         {
             id: 2,
             processId: "25443246",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[1],
             gcNumber: "2544 3246",
             submittedBy: "Nome do Consultor",
             stage: "Documentos Submetidos"
@@ -161,7 +176,7 @@ export default function Priority({ auth, priority = "alta" }) {
         {
             id: 3,
             processId: "89475896",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[2],
             gcNumber: "8947 5896",
             submittedBy: "Nome do Consultor",
             stage: "Banco Selecionado"
@@ -169,7 +184,7 @@ export default function Priority({ auth, priority = "alta" }) {
         {
             id: 4,
             processId: "76849856",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[3],
             gcNumber: "7684 9856",
             submittedBy: "Nome do Consultor",
             stage: "Simulação de Bancos Enviadas"
@@ -177,7 +192,7 @@ export default function Priority({ auth, priority = "alta" }) {
         {
             id: 5,
             processId: "79452568",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[4],
             gcNumber: "7945 2568",
             submittedBy: "Nome do Consultor",
             stage: "Documentos Submetidos"
@@ -185,7 +200,7 @@ export default function Priority({ auth, priority = "alta" }) {
         {
             id: 6,
             processId: "25463589",
-            clientName: "Nome do Cliente",
+            clientName: clientNames[5],
             gcNumber: "2546 3589",
             submittedBy: "Nome do Consultor",
             stage: "Banco Selecionado"
@@ -193,6 +208,8 @@ export default function Priority({ auth, priority = "alta" }) {
     ];
 
     const [consultants, setConsultants] = useState(initialConsultants);
+    const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
+    const [searchQuery, setSearchQuery] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -217,6 +234,9 @@ export default function Priority({ auth, priority = "alta" }) {
         "Carlos Ferreira",
         "Sofia Rodrigues",
         "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
     ];
 
     const priorityLabels = {
@@ -240,9 +260,35 @@ export default function Priority({ auth, priority = "alta" }) {
         }, 100);
     };
 
+    // Filter consultants based on search query
+    const handleSearch = (query) => {
+        setSearchQuery(query);
+        const lowerQuery = query.toLowerCase().trim();
+
+        if (!lowerQuery) {
+            setConsultants(allConsultants);
+            return;
+        }
+
+        const filtered = allConsultants.filter(consultant => {
+            const clientName = (consultant.clientName || "").toLowerCase();
+            const gcNumber = (consultant.gcNumber || "").toLowerCase().replace(/\s/g, "");
+            const processId = (consultant.processId || "").toLowerCase().replace(/\s/g, "");
+            const searchTerm = lowerQuery.replace(/\s/g, "");
+
+            return clientName.includes(lowerQuery) ||
+                   gcNumber.includes(searchTerm) ||
+                   processId.includes(searchTerm);
+        });
+
+        setConsultants(filtered);
+    };
+
     const handleDrop = (consultant, targetType) => {
         // Remove consultant from current list
         setConsultants(prev => prev.filter(c => c.id !== consultant.id));
+        // Also update allConsultants to keep it in sync
+        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
 
         // In a real app, you would make an API call here to update the priority/status
         console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
@@ -280,16 +326,15 @@ export default function Priority({ auth, priority = "alta" }) {
                             <div className="w-full">
                                 {/* Mobile Layout (<=1023px): Priority + Menu Button on top, Search below */}
                                 <div className="lg:hidden flex flex-col gap-4">
-                                    {/* Top Row: Priority Title + Menu Button */}
-                                    <div className="flex justify-between items-start">
-                                        <div className="flex flex-col">
-                                            <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
-                                                PRIORIDADE
-                                            </span>
-                                            <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
-                                                {priorityLabel}
-                                            </span>
-                                        </div>
+                                    {/* Top Row: Back Button + Menu Button */}
+                                    <div className="flex justify-between items-center">
+                                        <button
+                                            onClick={() => router.visit(route('processes'))}
+                                            className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                        >
+                                            <FaArrowLeft className="w-4 h-4" />
+                                            Voltar
+                                        </button>
                                         <button
                                             onClick={() => setIsMobileMenuOpen(true)}
                                             className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
@@ -298,9 +343,18 @@ export default function Priority({ auth, priority = "alta" }) {
                                             <FaBars className="w-6 h-6 text-lf-blue" />
                                         </button>
                                     </div>
+                                    {/* Priority Title */}
+                                    <div className="flex flex-col">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                            PRIORIDADE
+                                        </span>
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                            {priorityLabel}
+                                        </span>
+                                    </div>
                                     {/* Search Bar Below */}
                                     <div className="w-full">
-                                        <SearchInput placeholder="Procura aqui um tópico..." />
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
 
@@ -315,7 +369,7 @@ export default function Priority({ auth, priority = "alta" }) {
                                         </span>
                                     </div>
                                     <div className="w-auto">
-                                        <SearchInput placeholder="Procura aqui um tópico..." />
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
                             </div>

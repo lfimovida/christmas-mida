@@ -100,6 +100,9 @@ export default function ProcessManagementSideMenu({
         "Carlos Ferreira",
         "Sofia Rodrigues",
         "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
     ];
 
     const stagesData = stages || defaultStages;
@@ -397,8 +400,8 @@ export default function ProcessManagementSideMenu({
                 </div>
             </div>
 
-            {/* Voltar Button - Always Visible */}
-            <div className={`pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
+            {/* Voltar Button - Only visible on desktop */}
+            <div className={`hidden lg:block pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 <button
                     onClick={handleBack}
                     className="text-lf-blue font-bold text-base sm:text-lg hover:underline transition-colors"

@@ -85,7 +85,7 @@ function DropZoneIcon({ Icon, type, onDrop, onDragOver, isDraggingOver }) {
             onDrop={handleDrop}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
-            className={`bg-white rounded-lg p-4 sm:p-6 md:p-8 flex items-center justify-center cursor-pointer transition-all ${
+            className={`bg-white rounded-lg p-4 sm:p-6 md:p-8 flex items-center justify-center transition-all ${
                 isDraggingOver
                     ? 'ring-2 ring-lf-blue ring-offset-2 scale-105'
                     : ''

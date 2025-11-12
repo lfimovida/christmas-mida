@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
 import { useState } from "react";
-import { FaBars, FaArrowsAlt } from "react-icons/fa";
+import { FaBars, FaArrowsAlt, FaArrowLeft } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 
@@ -158,6 +158,9 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
         "Carlos Ferreira": 9,
         "Sofia Rodrigues": 7,
         "Miguel Alves": 11,
+        "Rita Martins": 9,
+        "Luís Pereira": 8,
+        "Catarina Sousa": 10,
     };
 
     // Generate dummy consultants based on issuer count
@@ -173,6 +176,12 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
             "Crédito Aprovado",
             "Escrituras Agendada",
         ];
+        const clientNames = [
+            "Ana Rodrigues", "Carlos Mendes", "Sofia Almeida", "Miguel Costa",
+            "Rita Ferreira", "Pedro Santos", "Mariana Oliveira", "João Pereira",
+            "Catarina Silva", "Luís Martins", "Beatriz Sousa", "Francisco Gomes",
+            "Inês Carvalho", "Ricardo Lopes", "Patrícia Rocha", "Daniel Nunes"
+        ];
 
         return Array.from({ length: count }, (_, index) => {
             const id = index + 1;
@@ -184,7 +193,7 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
             return {
                 id: id,
                 processId: processId,
-                clientName: "Nome do Cliente",
+                clientName: clientNames[index % clientNames.length],
                 gcNumber: formattedProcessId,
                 submittedBy: issuerName, // The issuer is the one who submitted
                 stage: stages[index % stages.length], // Cycle through stages
@@ -195,6 +204,8 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
 
     const initialConsultants = getConsultantsByIssuer(decodedIssuer);
     const [consultants, setConsultants] = useState(initialConsultants);
+    const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
+    const [searchQuery, setSearchQuery] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -219,6 +230,9 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
         "Carlos Ferreira",
         "Sofia Rodrigues",
         "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
     ];
 
     const handleDragStart = (e) => {
@@ -234,9 +248,35 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
         }, 100);
     };
 
+    // Filter consultants based on search query
+    const handleSearch = (query) => {
+        setSearchQuery(query);
+        const lowerQuery = query.toLowerCase().trim();
+
+        if (!lowerQuery) {
+            setConsultants(allConsultants);
+            return;
+        }
+
+        const filtered = allConsultants.filter(consultant => {
+            const clientName = (consultant.clientName || "").toLowerCase();
+            const gcNumber = (consultant.gcNumber || "").toLowerCase().replace(/\s/g, "");
+            const processId = (consultant.processId || "").toLowerCase().replace(/\s/g, "");
+            const searchTerm = lowerQuery.replace(/\s/g, "");
+
+            return clientName.includes(lowerQuery) ||
+                   gcNumber.includes(searchTerm) ||
+                   processId.includes(searchTerm);
+        });
+
+        setConsultants(filtered);
+    };
+
     const handleDrop = (consultant, targetType) => {
         // Remove consultant from current list
         setConsultants(prev => prev.filter(c => c.id !== consultant.id));
+        // Also update allConsultants to keep it in sync
+        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
 
         // In a real app, you would make an API call here to update the priority/status
         console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
@@ -274,16 +314,15 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
                             <div className="w-full">
                                 {/* Mobile Layout (<=1023px): Issuer + Menu Button on top, Search below */}
                                 <div className="lg:hidden flex flex-col gap-4">
-                                    {/* Top Row: Issuer Title + Menu Button */}
-                                    <div className="flex justify-between items-start">
-                                        <div className="flex flex-col">
-                                            <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
-                                                EMISSOR
-                                            </span>
-                                            <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
-                                                {decodedIssuer.toUpperCase()}
-                                            </span>
-                                        </div>
+                                    {/* Top Row: Back Button + Menu Button */}
+                                    <div className="flex justify-between items-center">
+                                        <button
+                                            onClick={() => router.visit(route('processes'))}
+                                            className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                        >
+                                            <FaArrowLeft className="w-4 h-4" />
+                                            Voltar
+                                        </button>
                                         <button
                                             onClick={() => setIsMobileMenuOpen(true)}
                                             className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
@@ -292,9 +331,18 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
                                             <FaBars className="w-6 h-6 text-lf-blue" />
                                         </button>
                                     </div>
+                                    {/* Issuer Title */}
+                                    <div className="flex flex-col">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                            EMISSOR
+                                        </span>
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                            {decodedIssuer.toUpperCase()}
+                                        </span>
+                                    </div>
                                     {/* Search Bar Below */}
                                     <div className="w-full">
-                                        <SearchInput placeholder="Procura aqui um tópico..." />
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
 
@@ -309,7 +357,7 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
                                         </span>
                                     </div>
                                     <div className="w-auto">
-                                        <SearchInput placeholder="Procura aqui um tópico..." />
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
                             </div>

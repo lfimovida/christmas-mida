@@ -2,7 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useState } from "react";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 
@@ -595,6 +595,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         "Carlos Ferreira",
         "Sofia Rodrigues",
         "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
     ];
 
     // Dummy data
@@ -701,15 +704,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         <section className="mb-6 sm:mb-8">
                             {/* Mobile Layout (<=1023px): Process Title + Menu Button on top, Contact Cards below */}
                             <div className="lg:hidden">
-                                <div className="flex justify-between items-start mb-4">
-                                    <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
-                                            PROCESSO
-                                        </span>
-                                        <span className="font-black text-xl sm:text-2xl text-lf-orange mt-1">
-                                            N° GC {processId}
-                                        </span>
-                                    </div>
+                                {/* Top Row: Back Button + Menu Button */}
+                                <div className="flex justify-between items-center mb-4">
+                                    <button
+                                        onClick={handleBack}
+                                        className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                    >
+                                        <FaArrowLeft className="w-4 h-4" />
+                                        Voltar
+                                    </button>
                                     <button
                                         onClick={() => setIsMobileMenuOpen(true)}
                                         className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
@@ -717,6 +720,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     >
                                         <FaBars className="w-6 h-6 text-lf-blue" />
                                     </button>
+                                </div>
+                                {/* Process Title */}
+                                <div className="flex flex-col mb-4">
+                                    <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                        PROCESSO
+                                    </span>
+                                    <span className="font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                        N° GC {processId}
+                                    </span>
                                 </div>
                                 {/* Contact Cards on Mobile */}
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">

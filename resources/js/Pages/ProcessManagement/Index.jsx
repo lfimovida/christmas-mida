@@ -1,6 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
-import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
 import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 
@@ -192,15 +191,10 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
             <Head title="Processos" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
                 {/* Header Section */}
-                <section className="flex justify-center">
-                    <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
-                            PROCESSOS
-                        </span>
-                        <div className="w-full sm:w-auto">
-                            <SearchInput placeholder="Procura aqui um tópico..." />
-                        </div>
-                    </div>
+                <section className="flex justify-start">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                        PROCESSOS
+                    </span>
                 </section>
 
                 {/* Priority Section */}
