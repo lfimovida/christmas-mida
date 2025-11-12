@@ -62,9 +62,18 @@ function PriorityCard({ Icon, label, priority }) {
 
 // Stage Component
 function Stage({ number, label }) {
+    const handleClick = () => {
+        // URL encode the stage label to handle spaces and special characters
+        const encodedStage = encodeURIComponent(label);
+        router.visit(route('process.stage', { stage: encodedStage }));
+    };
+
     return (
         <div className="flex flex-col items-center">
-            <div className="bg-lf-orange rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0">
+            <div
+                onClick={handleClick}
+                className="bg-lf-orange rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+            >
                 <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{number}</span>
             </div>
             <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
@@ -76,9 +85,18 @@ function Stage({ number, label }) {
 
 // Issuer Card Component
 function IssuerCard({ name }) {
+    const handleClick = () => {
+        // URL encode the issuer name to handle spaces and special characters
+        const encodedIssuer = encodeURIComponent(name);
+        router.visit(route('process.issuer', { issuer: encodedIssuer }));
+    };
+
     return (
         <div className="flex flex-col items-center w-full">
-            <div className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
                 <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue" />
             </div>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{name}</span>
@@ -108,9 +126,23 @@ function CanceladosIcon({ className = "" }) {
 
 // Completed Card Component
 function CompletedCard({ Icon, label }) {
+    const handleClick = () => {
+        // Map label to route status value
+        const statusMap = {
+            "Escriturados": "escriturados",
+            "Descontinuados": "descontinuados",
+            "Cancelados": "cancelados"
+        };
+        const status = statusMap[label] || label.toLowerCase();
+        router.visit(route('process.completed', { status: status }));
+    };
+
     return (
         <div className="flex flex-col items-center w-full">
-            <div className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
                 <Icon />
             </div>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
