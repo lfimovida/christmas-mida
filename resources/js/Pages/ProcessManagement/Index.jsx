@@ -206,10 +206,12 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
 
                         {/* Priority Cards */}
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
-                            <div className="flex flex-col sm:flex-row justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
                                 <PriorityCard Icon={PriorityHighIcon} label="Alta" priority="alta" />
                                 <PriorityCard Icon={PriorityMediumIcon} label="Média" priority="media" />
-                                <PriorityCard Icon={PriorityLowIcon} label="Baixa" priority="baixa" />
+                                <div className="col-span-2 sm:col-span-1 flex justify-center">
+                                    <PriorityCard Icon={PriorityLowIcon} label="Baixa" priority="baixa" />
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -266,10 +268,12 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
 
                         {/* Completed Cards */}
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
-                            <div className="flex flex-col sm:flex-row justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
                                 <CompletedCard Icon={EscrituradosIcon} label="Escriturados" />
                                 <CompletedCard Icon={DescontinuadosIcon} label="Descontinuados" />
-                                <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
+                                <div className="col-span-2 sm:col-span-1 flex justify-center">
+                                    <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
+                                </div>
                             </div>
                         </div>
                     </div>

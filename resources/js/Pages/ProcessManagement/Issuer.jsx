@@ -99,7 +99,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     // Detect if device is mobile/touch
     useEffect(() => {
         const checkMobile = () => {
-            setIsMobile(window.innerWidth < 768 || 'ontouchstart' in window);
+            setIsMobile(window.innerWidth < 1024 || 'ontouchstart' in window);
         };
         checkMobile();
         window.addEventListener('resize', checkMobile);
@@ -654,7 +654,7 @@ export default function Issuer({ auth, issuer = "João Silva" }) {
                         </section>
 
                         {/* Drag and Drop Instructions - Hidden on mobile (< md), using mobile menu instead */}
-                        <div className="hidden md:block">
+                        <div className="hidden lg:block">
                             <DropZone
                                 onDrop={handleDrop}
                                 draggedOverZone={draggedOverZone}

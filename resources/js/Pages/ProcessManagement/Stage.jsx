@@ -99,7 +99,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     // Detect if device is mobile/touch
     useEffect(() => {
         const checkMobile = () => {
-            setIsMobile(window.innerWidth < 768 || 'ontouchstart' in window);
+            setIsMobile(window.innerWidth < 1024 || 'ontouchstart' in window);
         };
         checkMobile();
         window.addEventListener('resize', checkMobile);
@@ -118,10 +118,10 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     });
                 }
             };
-            
+
             window.addEventListener('resize', updatePosition);
             window.addEventListener('scroll', updatePosition, true);
-            
+
             return () => {
                 window.removeEventListener('resize', updatePosition);
                 window.removeEventListener('scroll', updatePosition, true);
@@ -153,7 +153,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 document.addEventListener('touchstart', handleClickOutside);
             }, 0);
             window.addEventListener('scroll', handleScroll, true);
-            
+
             return () => {
                 clearTimeout(timeoutId);
                 document.removeEventListener('mousedown', handleClickOutside);
@@ -176,9 +176,9 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     const handleMobileMenuClick = (e) => {
         e.stopPropagation();
         e.preventDefault();
-        
+
         const willOpen = !showMobileMenu;
-        
+
         if (willOpen && buttonRef.current) {
             // Calculate position before opening
             const buttonRect = buttonRef.current.getBoundingClientRect();
@@ -642,7 +642,7 @@ export default function Stage({ auth, stage = "Novo" }) {
                         </section>
 
                         {/* Drag and Drop Instructions - Hidden on mobile (< md), using mobile menu instead */}
-                        <div className="hidden md:block">
+                        <div className="hidden lg:block">
                             <DropZone
                                 onDrop={handleDrop}
                                 draggedOverZone={draggedOverZone}
