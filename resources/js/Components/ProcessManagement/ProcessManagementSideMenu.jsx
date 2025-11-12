@@ -1,7 +1,7 @@
 import { router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
 
 // Priority Icon Components
@@ -55,7 +55,15 @@ function CanceladosIcon({ className = "" }) {
     );
 }
 
-export default function ProcessManagementSideMenu({
+/**
+ * ProcessManagementSideMenu Component
+ *
+ * Component optimized with React.memo to prevent unnecessary re-renders.
+ * See arePropsEqual() function below for details on the comparison logic.
+ *
+ * Computed values are memoized with useMemo to avoid unnecessary recalculations.
+ */
+function ProcessManagementSideMenu({
     stages = null,
     issuers = null,
     currentPriority = null,
@@ -105,20 +113,21 @@ export default function ProcessManagementSideMenu({
         "Catarina Sousa",
     ];
 
-    const stagesData = stages || defaultStages;
-    const issuersData = issuers || defaultIssuers;
+    // Memoize computed values to prevent recalculation on every render
+    const stagesData = useMemo(() => stages || defaultStages, [stages]);
+    const issuersData = useMemo(() => issuers || defaultIssuers, [issuers]);
 
-    const priorities = [
+    const priorities = useMemo(() => [
         { value: "alta", label: "Alta", Icon: PriorityHighIcon },
         { value: "media", label: "Média", Icon: PriorityMediumIcon },
         { value: "baixa", label: "Baixa", Icon: PriorityLowIcon },
-    ];
+    ], []);
 
-    const completedItems = [
+    const completedItems = useMemo(() => [
         { value: "escriturados", label: "Escriturados", Icon: EscrituradosIcon },
         { value: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIcon },
         { value: "cancelados", label: "Cancelados", Icon: CanceladosIcon },
-    ];
+    ], []);
 
     // Auto-scroll to selected item when it changes
     useEffect(() => {
@@ -454,4 +463,96 @@ export default function ProcessManagementSideMenu({
         </>
     );
 }
+
+/**
+ * Custom comparison function for React.memo to prevent unnecessary re-renders.
+ *
+ * PROBLEM SOLVED:
+ * The component was being re-rendered after every page event (clicks, drag, etc.),
+ * even when relevant props didn't change. This caused:
+ * - Unwanted auto-scroll
+ * - Loss of scroll position
+ * - Performance degradation
+ *
+ * SOLUTION:
+ * We use React.memo with a custom comparison function that only allows
+ * re-render when truly relevant props change:
+ * - Selected item (currentPriority, currentStage, currentCompleted, currentIssuer)
+ * - Stages/issuers arrays (content comparison)
+ * - Mobile menu state
+ *
+ * The component now only re-renders when:
+ * 1. Navigation to a different page (selected item changes)
+ * 2. Stages/issuers data actually changes
+ * 3. Mobile menu state changes
+ *
+ * Does NOT re-render when:
+ * - Event listeners are triggered on the page
+ * - Drag and drop occurs
+ * - Other events that don't affect relevant props
+ *
+ * @param {Object} prevProps - Previous props
+ * @param {Object} nextProps - New props
+ * @returns {boolean} true if props are equal (skip re-render), false if different (re-render)
+ */
+function arePropsEqual(prevProps, nextProps) {
+    // Check if selected items changed (these should trigger re-render)
+    if (prevProps.currentPriority !== nextProps.currentPriority) return false;
+    if (prevProps.currentStage !== nextProps.currentStage) return false;
+    if (prevProps.currentCompleted !== nextProps.currentCompleted) return false;
+    if (prevProps.currentIssuer !== nextProps.currentIssuer) return false;
+
+    // Check if mobile menu state changed
+    if (prevProps.isMobileMenuOpen !== nextProps.isMobileMenuOpen) return false;
+
+    // Check if stages array changed (compare by reference and length)
+    if (prevProps.stages !== nextProps.stages) {
+        // If both are null/undefined, they're equal
+        if (!prevProps.stages && !nextProps.stages) {
+            // Continue checking
+        } else if (!prevProps.stages || !nextProps.stages) {
+            return false; // One is null, other isn't
+        } else if (prevProps.stages.length !== nextProps.stages.length) {
+            return false; // Different lengths
+        } else {
+            // Check if any stage label changed
+            for (let i = 0; i < prevProps.stages.length; i++) {
+                if (prevProps.stages[i]?.label !== nextProps.stages[i]?.label ||
+                    prevProps.stages[i]?.number !== nextProps.stages[i]?.number) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Check if issuers array changed
+    if (prevProps.issuers !== nextProps.issuers) {
+        // If both are null/undefined, they're equal
+        if (!prevProps.issuers && !nextProps.issuers) {
+            // Continue checking
+        } else if (!prevProps.issuers || !nextProps.issuers) {
+            return false; // One is null, other isn't
+        } else if (prevProps.issuers.length !== nextProps.issuers.length) {
+            return false; // Different lengths
+        } else {
+            // Check if any issuer changed
+            for (let i = 0; i < prevProps.issuers.length; i++) {
+                if (prevProps.issuers[i] !== nextProps.issuers[i]) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Check if setIsMobileMenuOpen function reference changed
+    if (prevProps.setIsMobileMenuOpen !== nextProps.setIsMobileMenuOpen) return false;
+
+    // Check if onBack function reference changed
+    if (prevProps.onBack !== nextProps.onBack) return false;
+
+    // All important props are equal, skip re-render
+    return true;
+}
+
+export default memo(ProcessManagementSideMenu, arePropsEqual);
 
