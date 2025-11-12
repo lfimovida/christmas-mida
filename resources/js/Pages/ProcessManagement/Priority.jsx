@@ -2,8 +2,8 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
-import { useState } from "react";
-import { FaBars, FaArrowsAlt, FaArrowLeft } from "react-icons/fa";
+import { useState, useEffect, useRef } from "react";
+import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 
@@ -38,18 +38,171 @@ function PriorityLowIconCard({ className = "" }) {
     );
 }
 
+// Icon components for mobile menu
+function PriorityHighIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityMediumIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityLowIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function EscrituradosIconMenu({ className = "" }) {
+    return <FaStar className={`w-5 h-5 text-lf-blue ${className}`} />;
+}
+
+function DescontinuadosIconMenu({ className = "" }) {
+    return <FaTimes className={`w-5 h-5 text-lf-orange ${className}`} />;
+}
+
+function CanceladosIconMenu({ className = "" }) {
+    return (
+        <div className={`relative flex items-center justify-center ${className}`}>
+            <FaExclamationTriangle className="w-5 h-5 text-lf-orange" />
+            <span className="absolute text-white font-bold text-xs leading-none">!</span>
+        </div>
+    );
+}
+
 // Consultant Card Component
-function ConsultantCard({ consultant, priority, onDragStart, onDragEnd }) {
+function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, availableZones = [] }) {
     const [isDraggingLocal, setIsDraggingLocal] = useState(false);
+    const [showMobileMenu, setShowMobileMenu] = useState(false);
+    const [isMobile, setIsMobile] = useState(false);
+    const [menuPosition, setMenuPosition] = useState({ top: 0, right: 0 });
+    const [menuReady, setMenuReady] = useState(false);
+    const menuRef = useRef(null);
+    const buttonRef = useRef(null);
+
+    // Detect if device is mobile/touch
+    useEffect(() => {
+        const checkMobile = () => {
+            setIsMobile(window.innerWidth < 768 || 'ontouchstart' in window);
+        };
+        checkMobile();
+        window.addEventListener('resize', checkMobile);
+        return () => window.removeEventListener('resize', checkMobile);
+    }, []);
+
+    // Update menu position on window resize when menu is open
+    useEffect(() => {
+        if (showMobileMenu && buttonRef.current) {
+            const updatePosition = () => {
+                if (buttonRef.current) {
+                    const buttonRect = buttonRef.current.getBoundingClientRect();
+                    setMenuPosition({
+                        top: buttonRect.bottom + 8,
+                        right: window.innerWidth - buttonRect.right
+                    });
+                }
+            };
+            
+            window.addEventListener('resize', updatePosition);
+            window.addEventListener('scroll', updatePosition, true);
+            
+            return () => {
+                window.removeEventListener('resize', updatePosition);
+                window.removeEventListener('scroll', updatePosition, true);
+            };
+        }
+    }, [showMobileMenu]);
+
+    // Close menu when clicking outside or scrolling
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            // Don't close if clicking on the button (button handles its own toggle)
+            if (buttonRef.current && buttonRef.current.contains(event.target)) {
+                return;
+            }
+            // Close if clicking outside both button and menu
+            if (menuRef.current && !menuRef.current.contains(event.target)) {
+                setShowMobileMenu(false);
+            }
+        };
+
+        const handleScroll = () => {
+            setShowMobileMenu(false);
+        };
+
+        if (showMobileMenu) {
+            // Use a small delay to let button click handler run first
+            const timeoutId = setTimeout(() => {
+                document.addEventListener('mousedown', handleClickOutside);
+                document.addEventListener('touchstart', handleClickOutside);
+            }, 0);
+            window.addEventListener('scroll', handleScroll, true);
+            
+            return () => {
+                clearTimeout(timeoutId);
+                document.removeEventListener('mousedown', handleClickOutside);
+                document.removeEventListener('touchstart', handleClickOutside);
+                window.removeEventListener('scroll', handleScroll, true);
+            };
+        }
+    }, [showMobileMenu]);
 
     const handleClick = (e) => {
-        // Prevent navigation if we just finished dragging
-        if (isDraggingLocal) {
+        // Prevent navigation if we just finished dragging or if clicking menu
+        if (isDraggingLocal || e.target.closest('.mobile-menu-container') || e.target.closest('.mobile-menu-dropdown')) {
             e.preventDefault();
             return;
         }
         const url = route('process.detail', { processId: consultant.processId });
         router.visit(`${url}?from=priority&filter=${encodeURIComponent(priority)}`);
+    };
+
+    const handleMobileMenuClick = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        
+        const willOpen = !showMobileMenu;
+        
+        if (willOpen && buttonRef.current) {
+            // Calculate position before opening
+            const buttonRect = buttonRef.current.getBoundingClientRect();
+            setMenuPosition({
+                top: buttonRect.bottom + 8, // 8px spacing below button
+                right: window.innerWidth - buttonRect.right // Distance from right edge
+            });
+            // Open menu after position is set
+            requestAnimationFrame(() => {
+                setShowMobileMenu(true);
+                setMenuReady(true);
+            });
+        } else {
+            // Close menu
+            setShowMobileMenu(false);
+            setMenuReady(false);
+        }
+    };
+
+    const handleMoveToZone = (zoneType) => {
+        if (onMove) {
+            onMove(consultant, zoneType);
+        }
+        setShowMobileMenu(false);
     };
 
     // Get the appropriate priority icon based on priority level
@@ -123,14 +276,64 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd }) {
                     <div className="bg-lf-orange rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
                         <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                     </div>
-                    <div
-                        draggable
-                        onDragStart={handleDragStart}
-                        onDragEnd={handleDragEnd}
-                        onClick={handleIconClick}
-                        className="flex-shrink-0 cursor-move"
-                    >
-                        <FaArrowsAlt className="w-6 h-6 text-lf-blue" />
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        <div className="flex-shrink-0">
+                            {getPriorityIcon()}
+                        </div>
+                        <div className="relative mobile-menu-container">
+                            {isMobile ? (
+                                <>
+                                    <button
+                                        ref={buttonRef}
+                                        onClick={handleMobileMenuClick}
+                                        className="flex-shrink-0 p-2 -mr-2 -mt-2"
+                                        aria-label="Menu de opções"
+                                    >
+                                        <FaEllipsisV className="w-6 h-6 text-lf-blue" />
+                                    </button>
+                                    {showMobileMenu && menuReady && availableZones.length > 0 && (
+                                        <div
+                                            ref={menuRef}
+                                            className="mobile-menu-dropdown fixed bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] min-w-[200px] max-h-[300px] overflow-y-auto"
+                                            style={{
+                                                top: `${menuPosition.top}px`,
+                                                right: `${menuPosition.right}px`
+                                            }}
+                                        >
+                                            <div className="p-2">
+                                                <p className="text-xs font-semibold text-gray-500 px-2 py-1 mb-1">Mover para:</p>
+                                                {availableZones.map((zone) => (
+                                                    <button
+                                                        key={zone.type}
+                                                        onClick={() => handleMoveToZone(zone.type)}
+                                                        className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-lf-blue/10 rounded transition-colors flex items-center gap-2"
+                                                    >
+                                                        <div className="flex-shrink-0">
+                                                            {zone.type === "alta" || zone.type === "media" || zone.type === "baixa" ? (
+                                                                <zone.Icon />
+                                                            ) : (
+                                                                <zone.Icon className="w-5 h-5" />
+                                                            )}
+                                                        </div>
+                                                        <span className="capitalize">{zone.label || zone.type}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </>
+                            ) : (
+                                <div
+                                    draggable
+                                    onDragStart={handleDragStart}
+                                    onDragEnd={handleDragEnd}
+                                    onClick={handleIconClick}
+                                    className="flex-shrink-0 cursor-move"
+                                >
+                                    <FaArrowsAlt className="w-6 h-6 text-lf-blue" />
+                                </div>
+                            )}
+                        </div>
                     </div>
                 </div>
 
@@ -332,6 +535,21 @@ export default function Priority({ auth, priority = "alta" }) {
         // In production, you'd navigate to the new priority page or update the status
     };
 
+    // Handle move from mobile menu (same as handleDrop)
+    const handleMove = (consultant, targetType) => {
+        handleDrop(consultant, targetType);
+    };
+
+    // Available zones for mobile menu (exclude current priority)
+    const availableZones = [
+        ...(priority !== "alta" ? [{ type: "alta", label: "Alta Prioridade", Icon: PriorityHighIconMenu }] : []),
+        ...(priority !== "media" ? [{ type: "media", label: "Média Prioridade", Icon: PriorityMediumIconMenu }] : []),
+        ...(priority !== "baixa" ? [{ type: "baixa", label: "Baixa Prioridade", Icon: PriorityLowIconMenu }] : []),
+        { type: "escriturados", label: "Escriturados", Icon: EscrituradosIconMenu },
+        { type: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIconMenu },
+        { type: "cancelados", label: "Cancelados", Icon: CanceladosIconMenu },
+    ];
+
     return (
         <AuthenticatedLayout
             bgColor="bg-lf-gray"
@@ -422,6 +640,8 @@ export default function Priority({ auth, priority = "alta" }) {
                                                 priority={priority}
                                                 onDragStart={handleDragStart}
                                                 onDragEnd={handleDragEnd}
+                                                onMove={handleMove}
+                                                availableZones={availableZones}
                                             />
                                         ))}
                                     </div>
@@ -451,13 +671,15 @@ export default function Priority({ auth, priority = "alta" }) {
                             )}
                         </section>
 
-                        {/* Drag and Drop Instructions */}
-                        <DropZone
-                            onDrop={handleDrop}
-                            draggedOverZone={draggedOverZone}
-                            setDraggedOverZone={setDraggedOverZone}
-                            excludeType={priority}
-                        />
+                        {/* Drag and Drop Instructions - Hidden on mobile (< md), using mobile menu instead */}
+                        <div className="hidden md:block">
+                            <DropZone
+                                onDrop={handleDrop}
+                                draggedOverZone={draggedOverZone}
+                                setDraggedOverZone={setDraggedOverZone}
+                                excludeType={priority}
+                            />
+                        </div>
                     </div>
                 </div>
             </div>
