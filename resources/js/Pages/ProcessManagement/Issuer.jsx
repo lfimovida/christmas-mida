@@ -135,8 +135,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd }) {
             </div>
 
             {/* Bottom Section - Blue Background with rounded bottom corners */}
-            <div className="bg-lf-blue rounded-b-2xl px-4 sm:px-6 py-3">
-                <p className="text-white text-sm">
+            <div className="bg-lf-blue rounded-b-2xl px-4 sm:px-6 py-3 min-h-[60px] sm:min-h-[64px] flex items-center">
+                <p className="text-white text-sm leading-tight">
                     <span className="font-medium">Etapa: </span>
                     {consultant.stage}
                 </p>
