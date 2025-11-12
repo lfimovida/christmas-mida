@@ -68,9 +68,37 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd }) {
     };
 
     const handleDragStart = (e) => {
+        e.stopPropagation(); // Prevent card click
         setIsDraggingLocal(true);
         e.dataTransfer.setData('text/plain', JSON.stringify(consultant));
         e.dataTransfer.effectAllowed = 'move';
+
+        // Create a custom drag image from the card element
+        const cardElement = e.currentTarget.closest('.consultant-card');
+        if (cardElement) {
+            const dragImage = cardElement.cloneNode(true);
+            const cardRect = cardElement.getBoundingClientRect();
+            dragImage.style.width = cardRect.width + 'px';
+            dragImage.style.height = cardRect.height + 'px';
+            dragImage.style.maxHeight = cardRect.height + 'px';
+            dragImage.style.overflow = 'hidden';
+            dragImage.style.opacity = '0.8';
+            dragImage.style.position = 'absolute';
+            dragImage.style.top = '-1000px';
+            dragImage.style.left = '-1000px';
+            dragImage.style.pointerEvents = 'none';
+            dragImage.style.boxSizing = 'border-box';
+            document.body.appendChild(dragImage);
+
+            // Calculate offset relative to the card, not the icon
+            const iconRect = e.currentTarget.getBoundingClientRect();
+            const offsetX = iconRect.left - cardRect.left + (iconRect.width / 2);
+            const offsetY = iconRect.top - cardRect.top + (iconRect.height / 2);
+
+            e.dataTransfer.setDragImage(dragImage, offsetX, offsetY);
+            setTimeout(() => document.body.removeChild(dragImage), 0);
+        }
+
         if (onDragStart) onDragStart(e);
     };
 
@@ -79,13 +107,14 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd }) {
         if (onDragEnd) onDragEnd(e);
     };
 
+    const handleIconClick = (e) => {
+        e.stopPropagation(); // Prevent card click when clicking the drag icon
+    };
+
     return (
         <div
-            draggable
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
             onClick={handleClick}
-            className={`h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${
+            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${
                 isDraggingLocal ? 'opacity-50 scale-95' : ''
             }`}
         >
@@ -99,7 +128,13 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd }) {
                         <div className="flex-shrink-0">
                             {getPriorityIcon()}
                         </div>
-                        <div className="flex-shrink-0 cursor-move">
+                        <div
+                            draggable
+                            onDragStart={handleDragStart}
+                            onDragEnd={handleDragEnd}
+                            onClick={handleIconClick}
+                            className="flex-shrink-0 cursor-move"
+                        >
                             <FaArrowsAlt className="w-6 h-6 text-lf-blue" />
                         </div>
                     </div>
