@@ -4,7 +4,7 @@ import { Link } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
-export default function AuthenticatedLayout({ user, children, news = true }) {
+export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-lf-background-blue" }) {
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
 
@@ -18,7 +18,7 @@ export default function AuthenticatedLayout({ user, children, news = true }) {
 
 
     return (
-        <div className="outline w-full min-h-screen bg-lf-background-blue">
+        <div className={`outline w-full min-h-screen ${bgColor}`}>
             <header
                 style={{
                     backgroundImage: "url(img/login/background.png)",

@@ -1,0 +1,454 @@
+import { router } from "@inertiajs/react";
+import { PersonIcon } from "@/Components/Icons";
+import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { useState, useEffect, useRef } from "react";
+import { FaTimes as FaClose } from "react-icons/fa";
+
+// Priority Icon Components
+function PriorityHighIcon({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white rounded"></div>
+            <div className="w-4 h-1 bg-white rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityMediumIcon({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white/50 rounded"></div>
+            <div className="w-4 h-1 bg-white rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityLowIcon({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white/50 rounded"></div>
+            <div className="w-4 h-1 bg-white/50 rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+// Completed Status Icon Components
+function EscrituradosIcon({ className = "" }) {
+    return <FaStar className={`w-6 h-6 text-lf-blue ${className}`} />;
+}
+
+function DescontinuadosIcon({ className = "" }) {
+    return <FaTimes className={`w-6 h-6 text-lf-orange ${className}`} />;
+}
+
+function CanceladosIcon({ className = "" }) {
+    return (
+        <div className={`relative flex items-center justify-center ${className}`}>
+            <FaExclamationTriangle className="w-6 h-6 text-lf-orange" />
+            <span className="absolute text-white font-bold text-xs leading-none">
+                !
+            </span>
+        </div>
+    );
+}
+
+export default function ProcessManagementSideMenu({
+    stages = null,
+    issuers = null,
+    currentPriority = null,
+    currentStage = null,
+    currentCompleted = null,
+    currentIssuer = null,
+    onBack,
+    isMobileMenuOpen = false,
+    setIsMobileMenuOpen = null
+}) {
+    const [internalMobileMenuOpen, setInternalMobileMenuOpen] = useState(false);
+    const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalMobileMenuOpen;
+    const setMenuOpen = setIsMobileMenuOpen || setInternalMobileMenuOpen;
+    const [showMorePriority, setShowMorePriority] = useState(false);
+    const [showMoreStage, setShowMoreStage] = useState(false);
+    const [showMoreIssuer, setShowMoreIssuer] = useState(false);
+    const [showMoreCompleted, setShowMoreCompleted] = useState(false);
+
+    // Refs for selected items to enable auto-scroll
+    const priorityRef = useRef(null);
+    const stageRef = useRef(null);
+    const completedRef = useRef(null);
+    const issuerRef = useRef(null);
+    const scrollContainerRef = useRef(null);
+
+    // Dummy data
+    const defaultStages = [
+        { number: 3, label: "Novo" },
+        { number: 12, label: "RGPD Submetido" },
+        { number: 8, label: "Documentos Submetidos" },
+        { number: 8, label: "Simulação de Bancos Enviada" },
+        { number: 3, label: "Banco Selecionado" },
+        { number: 3, label: "Crédito Aprovado" },
+        { number: 1, label: "Escrituras Agendada" },
+    ];
+
+    const defaultIssuers = [
+        "João Silva",
+        "Maria Santos",
+        "Pedro Costa",
+        "Ana Oliveira",
+        "Carlos Ferreira",
+        "Sofia Rodrigues",
+        "Miguel Alves",
+    ];
+
+    const stagesData = stages || defaultStages;
+    const issuersData = issuers || defaultIssuers;
+
+    const priorities = [
+        { value: "alta", label: "Alta", Icon: PriorityHighIcon },
+        { value: "media", label: "Média", Icon: PriorityMediumIcon },
+        { value: "baixa", label: "Baixa", Icon: PriorityLowIcon },
+    ];
+
+    const completedItems = [
+        { value: "escriturados", label: "Escriturados", Icon: EscrituradosIcon },
+        { value: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIcon },
+        { value: "cancelados", label: "Cancelados", Icon: CanceladosIcon },
+    ];
+
+    // Auto-scroll to selected item when it changes
+    useEffect(() => {
+        // Only run auto-scroll if menu is open (for mobile) or always for desktop
+        // For desktop, the menu is always visible, so we can always scroll
+        // For mobile, only scroll if the menu is actually open
+        const isDesktop = window.innerWidth >= 1024;
+        if (!isDesktop && !menuOpen) {
+            return; // Don't scroll if mobile menu is closed
+        }
+
+        let selectedRef = null;
+        let shouldExpand = false;
+
+        if (currentPriority) {
+            selectedRef = priorityRef;
+            // Check if selected priority is beyond the initial 7 items
+            const selectedIndex = priorities.findIndex(p => p.value === currentPriority);
+            if (selectedIndex >= 7 && !showMorePriority) {
+                setShowMorePriority(true);
+                shouldExpand = true;
+            }
+        } else if (currentStage) {
+            selectedRef = stageRef;
+            // Check if selected stage is beyond the initial 7 items
+            const selectedIndex = stagesData.findIndex(s => s.label === currentStage);
+            if (selectedIndex >= 7 && !showMoreStage) {
+                setShowMoreStage(true);
+                shouldExpand = true;
+            }
+        } else if (currentCompleted) {
+            selectedRef = completedRef;
+            // Check if selected completed item is beyond the initial 7 items
+            const selectedIndex = completedItems.findIndex(c => c.value === currentCompleted);
+            if (selectedIndex >= 7 && !showMoreCompleted) {
+                setShowMoreCompleted(true);
+                shouldExpand = true;
+            }
+        } else if (currentIssuer) {
+            selectedRef = issuerRef;
+            // Check if selected issuer is beyond the initial 7 items
+            const selectedIndex = issuersData.findIndex(i => i === currentIssuer);
+            if (selectedIndex >= 7 && !showMoreIssuer) {
+                setShowMoreIssuer(true);
+                shouldExpand = true;
+            }
+        }
+
+        // If we expanded a section, wait a bit longer for DOM to update
+        const delay = shouldExpand ? 200 : 100;
+
+        if (selectedRef?.current && scrollContainerRef.current) {
+            const timeoutId = setTimeout(() => {
+                const container = scrollContainerRef.current;
+                const element = selectedRef.current;
+
+                // Double-check that elements still exist and menu is still open (for mobile)
+                if (!container || !element) return;
+                if (!isDesktop && !menuOpen) return;
+
+                // Calculate the position relative to the container
+                const containerRect = container.getBoundingClientRect();
+                const elementRect = element.getBoundingClientRect();
+
+                // Only proceed if container is actually visible
+                if (containerRect.width === 0 || containerRect.height === 0) return;
+
+                // Calculate the scroll position needed to center the element
+                const scrollTop = container.scrollTop;
+                const elementTop = elementRect.top - containerRect.top + scrollTop;
+                const containerHeight = container.clientHeight;
+                const elementHeight = elementRect.height;
+
+                // Center the element vertically in the container
+                const targetScrollTop = elementTop - (containerHeight / 2) + (elementHeight / 2);
+
+                // Smooth scroll only within the container
+                container.scrollTo({
+                    top: targetScrollTop,
+                    behavior: 'smooth'
+                });
+            }, delay);
+
+            // Cleanup timeout on unmount or dependency change
+            return () => clearTimeout(timeoutId);
+        }
+    }, [currentPriority, currentStage, currentCompleted, currentIssuer, showMorePriority, showMoreStage, showMoreIssuer, showMoreCompleted, priorities, stagesData, completedItems, issuersData, menuOpen]);
+
+    const handlePriorityClick = (priority) => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.priority', { priority }));
+        }, 50);
+    };
+
+    const handleStageClick = (stageLabel) => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // URL encode the stage name to handle spaces and special characters
+        const encodedStage = encodeURIComponent(stageLabel);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.stage', { stage: encodedStage }));
+        }, 50);
+    };
+
+    const handleCompletedClick = (completedStatus) => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.completed', { status: completedStatus }));
+        }, 50);
+    };
+
+    const handleIssuerClick = (issuerName) => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // URL encode the issuer name to handle spaces and special characters
+        const encodedIssuer = encodeURIComponent(issuerName);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.issuer', { issuer: encodedIssuer }));
+        }, 50);
+    };
+
+    const handleBack = () => {
+        if (onBack) {
+            onBack();
+        } else {
+            router.visit(route('processes'));
+        }
+        setMenuOpen(false);
+    };
+
+    const MenuContent = ({ isMobile = false }) => (
+        <div className={`flex flex-col ${isMobile ? 'h-full' : 'max-h-[calc(100vh-8rem)] bg-white rounded-2xl shadow-below'}`}>
+            {/* Scrollable Content */}
+            <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
+                {/* Title - Only show on desktop */}
+                {!isMobile && (
+                    <h2 className="text-lf-blue font-bold text-lg sm:text-xl mb-6">
+                        Processos
+                    </h2>
+                )}
+
+                {/* Por Prioridade */}
+                <div className="mb-6">
+                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                        Por prioridade
+                    </h3>
+                    <div className="space-y-2">
+                        {priorities.slice(0, showMorePriority ? priorities.length : 7).map((priority) => (
+                            <button
+                                key={priority.value}
+                                ref={currentPriority === priority.value ? priorityRef : null}
+                                onClick={() => handlePriorityClick(priority.value)}
+                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                    currentPriority === priority.value
+                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        : 'hover:bg-gray-100'
+                                }`}
+                            >
+                                <priority.Icon className="w-8 h-8 flex-shrink-0" />
+                                <span className="text-black text-sm">{priority.label}</span>
+                            </button>
+                        ))}
+                        {!showMorePriority && priorities.length > 7 && (
+                            <button
+                                onClick={() => setShowMorePriority(true)}
+                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                            >
+                                Ver mais
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Por Etapa */}
+                <div className="mb-6">
+                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                        Por etapa
+                    </h3>
+                    <div className="space-y-2">
+                        {stagesData.slice(0, showMoreStage ? stagesData.length : 7).map((stage, index) => (
+                            <button
+                                key={index}
+                                ref={currentStage === stage.label ? stageRef : null}
+                                onClick={() => handleStageClick(stage.label)}
+                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                    currentStage === stage.label
+                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        : 'hover:bg-gray-100'
+                                }`}
+                            >
+                                <span className="bg-lf-blue text-white text-xs font-bold w-8 h-8 rounded flex items-center justify-center flex-shrink-0">
+                                    {stage.number}
+                                </span>
+                                <span className="text-black text-sm text-left">{stage.label}</span>
+                            </button>
+                        ))}
+                        {!showMoreStage && stagesData.length > 7 && (
+                            <button
+                                onClick={() => setShowMoreStage(true)}
+                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                            >
+                                Ver mais
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* Por Emissor */}
+                <div className="mb-6">
+                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                        Por Emissor
+                    </h3>
+                    <div className="space-y-2">
+                        {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer, index) => (
+                            <button
+                                key={index}
+                                ref={currentIssuer === issuer ? issuerRef : null}
+                                onClick={() => handleIssuerClick(issuer)}
+                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                    currentIssuer === issuer
+                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        : 'hover:bg-gray-100'
+                                }`}
+                            >
+                                <div className="bg-lf-blue rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                    <PersonIcon className="w-5 h-5 text-white" />
+                                </div>
+                                <span className="text-black text-sm text-left">{issuer}</span>
+                            </button>
+                        ))}
+                        {!showMoreIssuer && issuersData.length > 7 && (
+                            <button
+                                onClick={() => setShowMoreIssuer(true)}
+                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                            >
+                                Ver mais
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                {/* CONCLUÍDOS */}
+                <div className="mb-6">
+                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                        CONCLUÍDOS
+                    </h3>
+                    <div className="space-y-2">
+                        {completedItems.slice(0, showMoreCompleted ? completedItems.length : 7).map((item) => (
+                            <button
+                                key={item.value}
+                                ref={currentCompleted === item.value ? completedRef : null}
+                                onClick={() => handleCompletedClick(item.value)}
+                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                    currentCompleted === item.value
+                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        : 'hover:bg-gray-100'
+                                }`}
+                            >
+                                <item.Icon />
+                                <span className="text-black text-sm">{item.label}</span>
+                            </button>
+                        ))}
+                        {!showMoreCompleted && completedItems.length > 7 && (
+                            <button
+                                onClick={() => setShowMoreCompleted(true)}
+                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                            >
+                                Ver mais
+                            </button>
+                        )}
+                    </div>
+                </div>
+            </div>
+
+            {/* Voltar Button - Always Visible */}
+            <div className={`pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
+                <button
+                    onClick={handleBack}
+                    className="text-lf-blue font-bold text-base sm:text-lg hover:underline transition-colors"
+                >
+                    Voltar
+                </button>
+            </div>
+        </div>
+    );
+
+    return (
+        <>
+            {/* Mobile Menu Button - Will be rendered by parent component */}
+
+            {/* Mobile Menu Overlay */}
+            <div
+                className={`lg:hidden fixed inset-0 z-40 transition-opacity duration-300 ${
+                    menuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+                }`}
+            >
+                <div
+                    className="fixed inset-0 bg-black/50"
+                    onClick={() => setMenuOpen(false)}
+                />
+                <div
+                    className={`absolute left-0 top-0 bottom-0 w-full bg-white shadow-xl flex flex-col transition-transform duration-300 ease-in-out ${
+                        menuOpen ? 'translate-x-0' : '-translate-x-full'
+                    }`}
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
+                        <h2 className="text-lf-blue font-bold text-lg">Processos</h2>
+                        <button
+                            onClick={() => setMenuOpen(false)}
+                            className="p-2 hover:bg-gray-100 rounded-lg"
+                        >
+                            <FaClose className="w-5 h-5 text-gray-600" />
+                        </button>
+                    </div>
+                    <div className="flex-1 overflow-hidden">
+                        <MenuContent isMobile={true} />
+                    </div>
+                </div>
+            </div>
+
+            {/* Desktop Side Menu */}
+            <aside className="hidden lg:block w-80 xl:w-96 flex-shrink-0 sticky top-24 self-start">
+                <MenuContent isMobile={false} />
+            </aside>
+        </>
+    );
+}
+

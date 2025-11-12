@@ -74,6 +74,35 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
+    Route::get('/processos', function () {
+        return Inertia::render('ProcessManagement/Index');
+    })->name('processes');
+
+    Route::group(['prefix' => 'processos'], function () {
+        Route::get('/prioridade/{priority}', function ($priority) {
+            return Inertia::render('ProcessManagement/Priority', ['priority' => $priority]);
+        })->name('process.priority');
+
+        Route::get('/etapa/{stage}', function ($stage) {
+            return Inertia::render('ProcessManagement/Stage', ['stage' => $stage]);
+        })->name('process.stage');
+
+        Route::get('/concluidos/{status}', function ($status) {
+            return Inertia::render('ProcessManagement/Completed', ['status' => $status]);
+        })->name('process.completed');
+
+        Route::get('/emissor/{issuer}', function ($issuer) {
+            return Inertia::render('ProcessManagement/Issuer', ['issuer' => $issuer]);
+        })->name('process.issuer');
+
+        Route::get('/detalhe/{processId}', function ($processId) {
+            return Inertia::render('ProcessManagement/Detail', [
+                'processId' => $processId,
+                'from' => request()->query('from'),
+                'filter' => request()->query('filter'),
+            ]);
+        })->name('process.detail');
+    });
 
     Route::group(['prefix' => 'analise-performance'], function () {
         // Main unified route for all performance analysis - redirects based on user role
