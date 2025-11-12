@@ -2,8 +2,9 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useState } from "react";
-import { FaCheck, FaBars, FaFile, FaPlus } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
+import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email }) {
@@ -318,6 +319,149 @@ function ProcessNotesCard() {
                     </button>
                 </div>
             </div>
+        </div>
+    );
+}
+
+// Simulation Map Card Component
+function SimulationMapCard({ processId }) {
+    const banks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+
+    // Dummy data for expenses - realistic values
+    const [expenses, setExpenses] = useState({
+        mensalidade: ["450,00 €", "465,00 €", "455,00 €", "470,00 €", "460,00 €", "475,00 €"],
+        duracao: ["360", "360", "360", "360", "360", "360"],
+        seguroVida: ["35,50 €", "38,00 €", "36,00 €", "39,50 €", "37,00 €", "40,00 €"],
+        multirriscos: ["28,00 €", "30,00 €", "29,00 €", "31,00 €", "29,50 €", "32,00 €"],
+        outrasObrigacoes: ["15,00 €", "18,00 €", "16,00 €", "20,00 €", "17,00 €", "22,00 €"],
+        custosOperacao: ["250,00 €", "280,00 €", "270,00 €", "300,00 €", "290,00 €", "320,00 €"],
+        despesasTotais: ["778,50€", "831,00€", "806,00€", "860,50€", "833,50€", "889,00€"]
+    });
+
+    // Dummy data for rates
+    const [rates, setRates] = useState({
+        spread: ["1,25", "1,30", "1,28", "1,35", "1,32", "1,40"],
+        euribor: ["3,50", "3,50", "3,50", "3,50", "3,50", "3,50"]
+    });
+
+    // Use the PDF generator hook
+    const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
+        expenses,
+        rates,
+        banks,
+        processId
+    });
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {/* Title */}
+            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+                Mapa de simulações
+            </h3>
+
+            {/* Expenses Table */}
+            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
+                <div className="min-w-[600px] sm:min-w-full">
+                    {/* Table Header */}
+                    <div className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-3">
+                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Despesas</div>
+                        {banks.map((bank, index) => (
+                            <div key={index} className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
+                                {bank}
+                            </div>
+                        ))}
+                    </div>
+
+                    {/* Expense Rows */}
+                    {[
+                        { key: "mensalidade", label: "Mensalidade" },
+                        { key: "duracao", label: "Duração" },
+                        { key: "seguroVida", label: "Seguro de Vida" },
+                        { key: "multirriscos", label: "Multirriscos" },
+                        { key: "outrasObrigacoes", label: "Outras Obrigações" },
+                        { key: "custosOperacao", label: "Custos da operação" }
+                    ].map((expense) => (
+                        <div key={expense.key} className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-2">
+                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
+                                {expense.label}
+                            </div>
+                            {banks.map((bank, bankIndex) => (
+                                <input
+                                    key={bankIndex}
+                                    type="text"
+                                    value={expenses[expense.key][bankIndex]}
+                                    onChange={(e) => {
+                                        const newExpenses = { ...expenses };
+                                        newExpenses[expense.key][bankIndex] = e.target.value;
+                                        setExpenses(newExpenses);
+                                    }}
+                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-lf-blue w-full"
+                                />
+                            ))}
+                        </div>
+                    ))}
+
+                    {/* Total Expenses Row */}
+                    <div className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mt-4">
+                        <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                            Despesas Totais
+                        </div>
+                        {banks.map((bank, bankIndex) => (
+                            <div
+                                key={bankIndex}
+                                className="bg-lf-blue rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-white text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px]"
+                            >
+                                {expenses.despesasTotais[bankIndex]}
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </div>
+
+            {/* Rates Table */}
+            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
+                <div className="min-w-[600px] sm:min-w-full">
+                    {[
+                        { key: "spread", label: "Spread" },
+                        { key: "euribor", label: "Euribor" }
+                    ].map((rate) => (
+                        <div key={rate.key} className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-2">
+                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
+                                {rate.label}
+                            </div>
+                            {banks.map((bank, bankIndex) => (
+                                <input
+                                    key={bankIndex}
+                                    type="text"
+                                    value={rates[rate.key][bankIndex]}
+                                    onChange={(e) => {
+                                        const newRates = { ...rates };
+                                        newRates[rate.key][bankIndex] = e.target.value;
+                                        setRates(newRates);
+                                    }}
+                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-lf-blue w-full"
+                                />
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            </div>
+
+            {/* Download Button */}
+            <button
+                onClick={handleDownloadPdf}
+                disabled={isGenerating}
+                className="bg-lf-blue text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+                {isGenerating ? (
+                    <>
+                        <FaSpinner className="animate-spin" />
+                        A gerar PDF...
+                    </>
+                ) : (
+                    "Faz Download do PDF"
+                )}
+            </button>
         </div>
     );
 }
@@ -666,8 +810,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
 
                         {/* Process Notes Section */}
-                        <section>
+                        <section className="mb-6 sm:mb-8">
                             <ProcessNotesCard />
+                        </section>
+
+                        {/* Simulation Map Section */}
+                        <section>
+                            <SimulationMapCard processId={processId} />
                         </section>
                     </div>
                 </div>
