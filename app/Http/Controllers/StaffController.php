@@ -52,7 +52,23 @@ class StaffController extends Controller
 
     private function getAllowedRolesToRegister()
     {
-        $roles = Role::whereIn('name', ['JuniorDistrictDirector', 'TeamDirector', 'Consultant'])->orderBy('display_name', 'asc')->get();
+        $roles = Role::whereIn('name', [
+            'JuniorDistrictDirector',
+            'TeamDirector',
+            'Consultant',
+            'Coordinator',
+            'CEO',
+            'OperationsDirector',
+            'NationalCoordinator',
+            'FinancialDirector',
+            'AdministrativeCoordinator',
+            'MarketingDirector',
+            'AcademyDirector',
+            'CreditManager',
+            'Inactive',
+            'NorthCoordinator',
+            'SouthCoordinator'
+        ])->orderBy('display_name', 'asc')->get();
         return $roles;
     }
 
