@@ -1,0 +1,658 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, router } from "@inertiajs/react";
+import SearchInput from "@/Components/SearchInput";
+import { PersonIcon } from "@/Components/Icons";
+import { useState, useEffect, useRef } from "react";
+import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
+import DropZone from "@/Components/ProcessManagement/DropZone";
+
+// Priority Icon Components for Cards
+function PriorityHighIconCard({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white rounded"></div>
+            <div className="w-4 h-1 bg-white rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityMediumIconCard({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white/50 rounded"></div>
+            <div className="w-4 h-1 bg-white rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityLowIconCard({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+            <div className="w-5 h-1 bg-white/50 rounded"></div>
+            <div className="w-4 h-1 bg-white/50 rounded"></div>
+            <div className="w-3 h-1 bg-white rounded"></div>
+        </div>
+    );
+}
+
+// Icon components for mobile menu
+function PriorityHighIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityMediumIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function PriorityLowIconMenu({ className = "" }) {
+    return (
+        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+            <div className="w-3 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2.5 h-0.5 bg-white/50 rounded"></div>
+            <div className="w-2 h-0.5 bg-white rounded"></div>
+        </div>
+    );
+}
+
+function EscrituradosIconMenu({ className = "" }) {
+    return <FaStar className={`w-5 h-5 text-lf-blue ${className}`} />;
+}
+
+function DescontinuadosIconMenu({ className = "" }) {
+    return <FaTimes className={`w-5 h-5 text-lf-orange ${className}`} />;
+}
+
+function CanceladosIconMenu({ className = "" }) {
+    return (
+        <div className={`relative flex items-center justify-center ${className}`}>
+            <FaExclamationTriangle className="w-5 h-5 text-lf-orange" />
+            <span className="absolute text-white font-bold text-xs leading-none">!</span>
+        </div>
+    );
+}
+
+// Consultant Card Component
+function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZones = [] }) {
+    const [isDraggingLocal, setIsDraggingLocal] = useState(false);
+    const [showMobileMenu, setShowMobileMenu] = useState(false);
+    const [isMobile, setIsMobile] = useState(false);
+    const [menuPosition, setMenuPosition] = useState({ top: 0, right: 0 });
+    const [menuReady, setMenuReady] = useState(false);
+    const menuRef = useRef(null);
+    const buttonRef = useRef(null);
+
+    // Detect if device is mobile/touch
+    useEffect(() => {
+        const checkMobile = () => {
+            setIsMobile(window.innerWidth < 1024 || 'ontouchstart' in window);
+        };
+        checkMobile();
+        window.addEventListener('resize', checkMobile);
+        return () => window.removeEventListener('resize', checkMobile);
+    }, []);
+
+    // Update menu position on window resize when menu is open
+    useEffect(() => {
+        if (showMobileMenu && buttonRef.current) {
+            const updatePosition = () => {
+                if (buttonRef.current) {
+                    const buttonRect = buttonRef.current.getBoundingClientRect();
+                    setMenuPosition({
+                        top: buttonRect.bottom + 8,
+                        right: window.innerWidth - buttonRect.right
+                    });
+                }
+            };
+
+            window.addEventListener('resize', updatePosition);
+            window.addEventListener('scroll', updatePosition, true);
+
+            return () => {
+                window.removeEventListener('resize', updatePosition);
+                window.removeEventListener('scroll', updatePosition, true);
+            };
+        }
+    }, [showMobileMenu]);
+
+    // Close menu when clicking outside or scrolling
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            // Don't close if clicking on the button (button handles its own toggle)
+            if (buttonRef.current && buttonRef.current.contains(event.target)) {
+                return;
+            }
+            // Close if clicking outside both button and menu
+            if (menuRef.current && !menuRef.current.contains(event.target)) {
+                setShowMobileMenu(false);
+            }
+        };
+
+        const handleScroll = () => {
+            setShowMobileMenu(false);
+        };
+
+        if (showMobileMenu) {
+            // Use a small delay to let button click handler run first
+            const timeoutId = setTimeout(() => {
+                document.addEventListener('mousedown', handleClickOutside);
+                document.addEventListener('touchstart', handleClickOutside);
+            }, 0);
+            window.addEventListener('scroll', handleScroll, true);
+
+            return () => {
+                clearTimeout(timeoutId);
+                document.removeEventListener('mousedown', handleClickOutside);
+                document.removeEventListener('touchstart', handleClickOutside);
+                window.removeEventListener('scroll', handleScroll, true);
+            };
+        }
+    }, [showMobileMenu]);
+
+    const handleClick = (e) => {
+        // Prevent navigation if we just finished dragging or if clicking menu
+        if (isDraggingLocal || e.target.closest('.mobile-menu-container') || e.target.closest('.mobile-menu-dropdown')) {
+            e.preventDefault();
+            return;
+        }
+        const url = route('process.detail', { processId: consultant.processId });
+        router.visit(`${url}?from=stage&filter=${encodeURIComponent(consultant.stage)}`);
+    };
+
+    const handleMobileMenuClick = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+
+        const willOpen = !showMobileMenu;
+
+        if (willOpen && buttonRef.current) {
+            // Calculate position before opening
+            const buttonRect = buttonRef.current.getBoundingClientRect();
+            setMenuPosition({
+                top: buttonRect.bottom + 8, // 8px spacing below button
+                right: window.innerWidth - buttonRect.right // Distance from right edge
+            });
+            // Open menu after position is set
+            requestAnimationFrame(() => {
+                setShowMobileMenu(true);
+                setMenuReady(true);
+            });
+        } else {
+            // Close menu
+            setShowMobileMenu(false);
+            setMenuReady(false);
+        }
+    };
+
+    const handleMoveToZone = (zoneType) => {
+        if (onMove) {
+            onMove(consultant, zoneType);
+        }
+        setShowMobileMenu(false);
+    };
+
+    // Get the appropriate priority icon based on priority level (default to medium if not specified)
+    const getPriorityIcon = () => {
+        const priority = consultant.priority || "media";
+        switch (priority) {
+            case "alta":
+                return <PriorityHighIconCard className="w-8 h-8" />;
+            case "media":
+                return <PriorityMediumIconCard className="w-8 h-8" />;
+            case "baixa":
+                return <PriorityLowIconCard className="w-8 h-8" />;
+            default:
+                return <PriorityMediumIconCard className="w-8 h-8" />;
+        }
+    };
+
+    const handleDragStart = (e) => {
+        e.stopPropagation(); // Prevent card click
+        setIsDraggingLocal(true);
+        e.dataTransfer.setData('text/plain', JSON.stringify(consultant));
+        e.dataTransfer.effectAllowed = 'move';
+
+        // Create a custom drag image from the card element
+        const cardElement = e.currentTarget.closest('.consultant-card');
+        if (cardElement) {
+            const dragImage = cardElement.cloneNode(true);
+            const cardRect = cardElement.getBoundingClientRect();
+            dragImage.style.width = cardRect.width + 'px';
+            dragImage.style.height = cardRect.height + 'px';
+            dragImage.style.maxHeight = cardRect.height + 'px';
+            dragImage.style.overflow = 'hidden';
+            dragImage.style.opacity = '0.8';
+            dragImage.style.position = 'absolute';
+            dragImage.style.top = '-1000px';
+            dragImage.style.left = '-1000px';
+            dragImage.style.pointerEvents = 'none';
+            dragImage.style.boxSizing = 'border-box';
+            document.body.appendChild(dragImage);
+
+            // Calculate offset relative to the card, not the icon
+            const iconRect = e.currentTarget.getBoundingClientRect();
+            const offsetX = iconRect.left - cardRect.left + (iconRect.width / 2);
+            const offsetY = iconRect.top - cardRect.top + (iconRect.height / 2);
+
+            e.dataTransfer.setDragImage(dragImage, offsetX, offsetY);
+            setTimeout(() => document.body.removeChild(dragImage), 0);
+        }
+
+        if (onDragStart) onDragStart(e);
+    };
+
+    const handleDragEnd = (e) => {
+        setIsDraggingLocal(false);
+        if (onDragEnd) onDragEnd(e);
+    };
+
+    const handleIconClick = (e) => {
+        e.stopPropagation(); // Prevent card click when clicking the drag icon
+    };
+
+    return (
+        <div
+            onClick={handleClick}
+            className={`consultant-card h-full flex flex-col rounded-2xl overflow-hidden cursor-pointer transition-all ${
+                isDraggingLocal ? 'opacity-50 scale-95' : ''
+            }`}
+        >
+            {/* Top Section - White Background with rounded top corners */}
+            <div className="bg-white rounded-t-2xl p-4 sm:p-6 flex-1 flex flex-col">
+                <div className="flex justify-between items-start mb-3">
+                    <div className="bg-lf-orange rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
+                        <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        <div className="flex-shrink-0">
+                            {getPriorityIcon()}
+                        </div>
+                        <div className="relative mobile-menu-container">
+                            {isMobile ? (
+                                <>
+                                    <button
+                                        ref={buttonRef}
+                                        onClick={handleMobileMenuClick}
+                                        className="flex-shrink-0 p-2 -mr-2 -mt-2"
+                                        aria-label="Menu de opções"
+                                    >
+                                        <FaEllipsisV className="w-6 h-6 text-lf-blue" />
+                                    </button>
+                                    {showMobileMenu && menuReady && availableZones.length > 0 && (
+                                        <div
+                                            ref={menuRef}
+                                            className="mobile-menu-dropdown fixed bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] min-w-[200px] max-h-[300px] overflow-y-auto"
+                                            style={{
+                                                top: `${menuPosition.top}px`,
+                                                right: `${menuPosition.right}px`
+                                            }}
+                                        >
+                                            <div className="p-2">
+                                                <p className="text-xs font-semibold text-gray-500 px-2 py-1 mb-1">Mover para:</p>
+                                                {availableZones.map((zone) => (
+                                                    <button
+                                                        key={zone.type}
+                                                        onClick={() => handleMoveToZone(zone.type)}
+                                                        className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-lf-blue/10 rounded transition-colors flex items-center gap-2"
+                                                    >
+                                                        <div className="flex-shrink-0">
+                                                            {zone.type === "alta" || zone.type === "media" || zone.type === "baixa" ? (
+                                                                <zone.Icon />
+                                                            ) : (
+                                                                <zone.Icon className="w-5 h-5" />
+                                                            )}
+                                                        </div>
+                                                        <span className="capitalize">{zone.label || zone.type}</span>
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </>
+                            ) : (
+                                <div
+                                    draggable
+                                    onDragStart={handleDragStart}
+                                    onDragEnd={handleDragEnd}
+                                    onClick={handleIconClick}
+                                    className="flex-shrink-0 cursor-move"
+                                >
+                                    <FaArrowsAlt className="w-6 h-6 text-lf-blue" />
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-2">
+                    {consultant.clientName}
+                </h3>
+
+                <p className="text-black text-sm mb-4">
+                    <span className="font-bold">N°</span> GC {consultant.gcNumber}
+                </p>
+
+                <div className="flex items-center gap-3 mb-3">
+                    <div className="flex gap-2">
+                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <span className="text-xs text-black">DE</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <span className="text-xs text-black">DDJ</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <span className="text-xs text-black">C</span>
+                    </div>
+                </div>
+
+                <div className="text-sm text-black">
+                    <span className="font-medium">Submetido por </span>
+                    <span>{consultant.submittedBy}</span>
+                </div>
+            </div>
+
+            {/* Bottom Section - Blue Background with rounded bottom corners */}
+            <div className="bg-lf-blue rounded-b-2xl px-4 sm:px-6 py-3 min-h-[60px] sm:min-h-[64px] flex items-center">
+                <p className="text-white text-sm leading-tight">
+                    <span className="font-medium">Etapa: </span>
+                    {consultant.stage}
+                </p>
+            </div>
+        </div>
+    );
+}
+
+export default function Stage({ auth, stage = "Novo" }) {
+    // Decode the stage name from URL (handles spaces and special characters)
+    const decodedStage = decodeURIComponent(stage);
+
+    // Stage counts matching the side menu
+    const stageCounts = {
+        "Novo": 3,
+        "RGPD Submetido": 12,
+        "Documentos Submetidos": 8,
+        "Simulação de Bancos Enviada": 8,
+        "Banco Selecionado": 3,
+        "Crédito Aprovado": 3,
+        "Escrituras Agendada": 1,
+    };
+
+    // Generate dummy consultants based on stage count
+    const getConsultantsByStage = (stageName) => {
+        const count = stageCounts[stageName] || 0;
+        const priorities = ["alta", "media", "baixa"];
+        const clientNames = [
+            "Ana Rodrigues", "Carlos Mendes", "Sofia Almeida", "Miguel Costa",
+            "Rita Ferreira", "Pedro Santos", "Mariana Oliveira", "João Pereira",
+            "Catarina Silva", "Luís Martins", "Beatriz Sousa", "Francisco Gomes",
+            "Inês Carvalho", "Ricardo Lopes", "Patrícia Rocha", "Daniel Nunes"
+        ];
+
+        return Array.from({ length: count }, (_, index) => {
+            const id = index + 1;
+            // Generate a unique process ID
+            const processId = String(10000000 + id + (stageName.length * 1000));
+            // Format as XXXX XXXX
+            const formattedProcessId = processId.slice(0, 4) + " " + processId.slice(4, 8);
+
+            return {
+                id: id,
+                processId: processId,
+                clientName: clientNames[index % clientNames.length],
+                gcNumber: formattedProcessId,
+                submittedBy: "Nome do Consultor",
+                stage: stageName,
+                priority: priorities[index % priorities.length] // Cycle through priorities
+            };
+        });
+    };
+
+    const initialConsultants = getConsultantsByStage(decodedStage);
+    const [consultants, setConsultants] = useState(initialConsultants);
+    const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
+    const [searchQuery, setSearchQuery] = useState("");
+    const [draggedOverZone, setDraggedOverZone] = useState(null);
+    const [draggedCard, setDraggedCard] = useState(null);
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [showAllCards, setShowAllCards] = useState(false);
+
+    // Dummy data for side menu
+    const defaultStages = [
+        { number: 3, label: "Novo" },
+        { number: 12, label: "RGPD Submetido" },
+        { number: 8, label: "Documentos Submetidos" },
+        { number: 8, label: "Simulação de Bancos Enviada" },
+        { number: 3, label: "Banco Selecionado" },
+        { number: 3, label: "Crédito Aprovado" },
+        { number: 1, label: "Escrituras Agendada" },
+    ];
+
+    const defaultIssuers = [
+        "João Silva",
+        "Maria Santos",
+        "Pedro Costa",
+        "Ana Oliveira",
+        "Carlos Ferreira",
+        "Sofia Rodrigues",
+        "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
+    ];
+
+    const handleDragStart = (e) => {
+        setDraggedCard(e.target);
+    };
+
+    const handleDragEnd = (e) => {
+        setDraggedCard(null);
+        setDraggedOverZone(null);
+        // Small delay to prevent click event after drag
+        setTimeout(() => {
+            setDraggedCard(null);
+        }, 100);
+    };
+
+    // Filter consultants based on search query
+    const handleSearch = (query) => {
+        setSearchQuery(query);
+        const lowerQuery = query.toLowerCase().trim();
+
+        if (!lowerQuery) {
+            setConsultants(allConsultants);
+            return;
+        }
+
+        const filtered = allConsultants.filter(consultant => {
+            const clientName = (consultant.clientName || "").toLowerCase();
+            const gcNumber = (consultant.gcNumber || "").toLowerCase().replace(/\s/g, "");
+            const processId = (consultant.processId || "").toLowerCase().replace(/\s/g, "");
+            const searchTerm = lowerQuery.replace(/\s/g, "");
+
+            return clientName.includes(lowerQuery) ||
+                   gcNumber.includes(searchTerm) ||
+                   processId.includes(searchTerm);
+        });
+
+        setConsultants(filtered);
+    };
+
+    const handleDrop = (consultant, targetType) => {
+        // Remove consultant from current list
+        setConsultants(prev => prev.filter(c => c.id !== consultant.id));
+        // Also update allConsultants to keep it in sync
+        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
+
+        // In a real app, you would make an API call here to update the priority/status
+        console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
+
+        // For demo purposes, we just remove it from the list
+        // In production, you'd navigate to the new priority page or update the status
+    };
+
+    // Handle move from mobile menu (same as handleDrop)
+    const handleMove = (consultant, targetType) => {
+        handleDrop(consultant, targetType);
+    };
+
+    // Available zones for mobile menu (all priorities and completed statuses)
+    const availableZones = [
+        { type: "alta", label: "Alta Prioridade", Icon: PriorityHighIconMenu },
+        { type: "media", label: "Média Prioridade", Icon: PriorityMediumIconMenu },
+        { type: "baixa", label: "Baixa Prioridade", Icon: PriorityLowIconMenu },
+        { type: "escriturados", label: "Escriturados", Icon: EscrituradosIconMenu },
+        { type: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIconMenu },
+        { type: "cancelados", label: "Cancelados", Icon: CanceladosIconMenu },
+    ];
+
+    return (
+        <AuthenticatedLayout
+            bgColor="bg-lf-gray"
+            user={auth.user}
+            header={
+                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    Etapa {decodedStage}
+                </h2>
+            }
+        >
+            <Head title={`Etapa ${decodedStage}`} />
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+                <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
+                    {/* Side Menu */}
+                    <ProcessManagementSideMenu
+                        currentStage={decodedStage}
+                        stages={defaultStages}
+                        issuers={defaultIssuers}
+                        isMobileMenuOpen={isMobileMenuOpen}
+                        setIsMobileMenuOpen={setIsMobileMenuOpen}
+                    />
+
+                    {/* Main Content */}
+                    <div className="flex-1 min-w-0">
+                        {/* Header Section */}
+                        <section className="flex justify-center mb-6 sm:mb-8">
+                            <div className="w-full">
+                                {/* Mobile Layout (<=1023px): Stage + Menu Button on top, Search below */}
+                                <div className="lg:hidden flex flex-col gap-4">
+                                    {/* Top Row: Back Button + Menu Button */}
+                                    <div className="flex justify-between items-center">
+                                        <button
+                                            onClick={() => router.visit(route('processes'))}
+                                            className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                        >
+                                            <FaArrowLeft className="w-4 h-4" />
+                                            Voltar
+                                        </button>
+                                        <button
+                                            onClick={() => setIsMobileMenuOpen(true)}
+                                            className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
+                                            aria-label="Abrir menu"
+                                        >
+                                            <FaBars className="w-6 h-6 text-lf-blue" />
+                                        </button>
+                                    </div>
+                                    {/* Stage Title */}
+                                    <div className="flex flex-col">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                            ETAPA
+                                        </span>
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                            {decodedStage.toUpperCase()}
+                                        </span>
+                                    </div>
+                                    {/* Search Bar Below */}
+                                    <div className="w-full">
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                    </div>
+                                </div>
+
+                                {/* Desktop Layout (>1023px): Stage + Search side by side */}
+                                <div className="hidden lg:flex flex-row justify-between items-start gap-4">
+                                    <div className="flex flex-col">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                                            ETAPA
+                                        </span>
+                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-lf-orange mt-1">
+                                            {decodedStage.toUpperCase()}
+                                        </span>
+                                    </div>
+                                    <div className="w-auto">
+                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* Consultants Cards Grid */}
+                        <section className="mt-8 sm:mt-10 md:mt-12">
+                            {consultants.length > 0 ? (
+                                <>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 items-stretch">
+                                        {(showAllCards ? consultants : consultants.slice(0, 9)).map((consultant) => (
+                                            <ConsultantCard
+                                                key={consultant.id}
+                                                consultant={consultant}
+                                                onDragStart={handleDragStart}
+                                                onDragEnd={handleDragEnd}
+                                                onMove={handleMove}
+                                                availableZones={availableZones}
+                                            />
+                                        ))}
+                                    </div>
+                                    {!showAllCards && consultants.length > 9 && (
+                                        <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">
+                                            <button
+                                                onClick={() => setShowAllCards(true)}
+                                                className="text-lf-orange font-bold text-base sm:text-lg hover:underline transition-colors"
+                                            >
+                                                Ver mais
+                                            </button>
+                                        </div>
+                                    )}
+                                </>
+                            ) : (
+                                <div className="flex flex-col items-center justify-center py-12 sm:py-16 md:py-20">
+                                    <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
+                                        <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
+                                        <h3 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
+                                            Nenhum cliente encontrado
+                                        </h3>
+                                        <p className="text-gray-600 text-sm sm:text-base">
+                                            Não há clientes na etapa "{decodedStage}" no momento.
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+                        </section>
+
+                        {/* Drag and Drop Instructions - Hidden on mobile (< md), using mobile menu instead */}
+                        <div className="hidden lg:block">
+                            <DropZone
+                                onDrop={handleDrop}
+                                draggedOverZone={draggedOverZone}
+                                setDraggedOverZone={setDraggedOverZone}
+                            />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+

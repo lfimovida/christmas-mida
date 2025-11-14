@@ -1,0 +1,285 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, router } from "@inertiajs/react";
+import { PersonIcon } from "@/Components/Icons";
+import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+
+// Priority Icon Components
+function PriorityHighIcon({ className = "" }) {
+    return (
+        <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
+            <div className="w-16 h-3 bg-lf-blue rounded"></div>
+            <div className="w-14 h-3 bg-lf-blue rounded"></div>
+            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+        </div>
+    );
+}
+
+function PriorityMediumIcon({ className = "" }) {
+    return (
+        <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
+            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
+            <div className="w-14 h-3 bg-lf-blue rounded"></div>
+            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+        </div>
+    );
+}
+
+function PriorityLowIcon({ className = "" }) {
+    return (
+        <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
+            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
+            <div className="w-14 h-3 bg-lf-light-blue rounded"></div>
+            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+        </div>
+    );
+}
+
+// Priority Card Component
+function PriorityCard({ Icon, label, priority }) {
+    const handleClick = () => {
+        const priorityMap = {
+            "Alta": "alta",
+            "Média": "media",
+            "Baixa": "baixa"
+        };
+        const priorityValue = priorityMap[label] || "alta";
+        router.visit(route('process.priority', { priority: priorityValue }));
+    };
+
+    return (
+        <div className="flex flex-col items-center w-full">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
+                <Icon className="w-12 sm:w-14 md:w-16" />
+            </div>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
+        </div>
+    );
+}
+
+// Stage Component
+function Stage({ number, label }) {
+    const handleClick = () => {
+        // URL encode the stage label to handle spaces and special characters
+        const encodedStage = encodeURIComponent(label);
+        router.visit(route('process.stage', { stage: encodedStage }));
+    };
+
+    return (
+        <div className="flex flex-col items-center">
+            <div
+                onClick={handleClick}
+                className="bg-lf-orange rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+            >
+                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{number}</span>
+            </div>
+            <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
+                {label}
+            </span>
+        </div>
+    );
+}
+
+// Issuer Card Component
+function IssuerCard({ name }) {
+    const handleClick = () => {
+        // URL encode the issuer name to handle spaces and special characters
+        const encodedIssuer = encodeURIComponent(name);
+        router.visit(route('process.issuer', { issuer: encodedIssuer }));
+    };
+
+    return (
+        <div className="flex flex-col items-center w-full">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
+                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue" />
+            </div>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{name}</span>
+        </div>
+    );
+}
+
+// Completed Status Icon Components
+function EscrituradosIcon({ className = "" }) {
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue ${className}`} />;
+}
+
+function DescontinuadosIcon({ className = "" }) {
+    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange ${className}`} />;
+}
+
+function CanceladosIcon({ className = "" }) {
+    return (
+        <div className={`relative flex items-center justify-center ${className}`}>
+            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange" />
+            <span className="absolute text-white font-bold text-lg sm:text-xl leading-none">
+                !
+            </span>
+        </div>
+    );
+}
+
+// Completed Card Component
+function CompletedCard({ Icon, label }) {
+    const handleClick = () => {
+        // Map label to route status value
+        const statusMap = {
+            "Escriturados": "escriturados",
+            "Descontinuados": "descontinuados",
+            "Cancelados": "cancelados"
+        };
+        const status = statusMap[label] || label.toLowerCase();
+        router.visit(route('process.completed', { status: status }));
+    };
+
+    return (
+        <div className="flex flex-col items-center w-full">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
+                <Icon />
+            </div>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{label}</span>
+        </div>
+    );
+}
+
+export default function ProcessManagement({ auth, stages = null, issuers = null }) {
+    // Dummy data for stages - will be replaced with dynamic data later
+    const defaultStages = [
+        { number: 3, label: "Novo" },
+        { number: 12, label: "RGPD Submetido" },
+        { number: 8, label: "Documentos Submetidos" },
+        { number: 8, label: "Simulação de Bancos Enviada" },
+        { number: 3, label: "Banco Selecionado" },
+        { number: 3, label: "Crédito Aprovado" },
+        { number: 1, label: "Escrituras Agendada" },
+    ];
+
+    // Dummy data for issuers - will be replaced with dynamic data later
+    const defaultIssuers = [
+        "João Silva",
+        "Maria Santos",
+        "Pedro Costa",
+        "Ana Oliveira",
+        "Carlos Ferreira",
+        "Sofia Rodrigues",
+        "Miguel Alves",
+        "Rita Martins",
+        "Luís Pereira",
+        "Catarina Sousa",
+    ];
+
+    const stagesData = stages || defaultStages;
+    const issuersData = issuers || defaultIssuers;
+
+    return (
+        <AuthenticatedLayout
+            bgColor="bg-lf-gray"
+            user={auth.user}
+            header={
+                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    Processos
+                </h2>
+            }
+        >
+            <Head title="Processos" />
+            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
+                {/* Header Section */}
+                <section className="flex justify-start">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                        PROCESSOS
+                    </span>
+                </section>
+
+                {/* Priority Section */}
+                <section className="mt-6 sm:mt-8 md:mt-10">
+                    <div className="flex flex-col items-center">
+                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                            POR PRIORIDADE
+                        </span>
+
+                        {/* Priority Cards */}
+                        <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                                <PriorityCard Icon={PriorityHighIcon} label="Alta" priority="alta" />
+                                <PriorityCard Icon={PriorityMediumIcon} label="Média" priority="media" />
+                                <div className="col-span-2 sm:col-span-1 flex justify-center">
+                                    <PriorityCard Icon={PriorityLowIcon} label="Baixa" priority="baixa" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* Stage Section */}
+                <section className="mt-10 sm:mt-12 md:mt-16">
+                    <div className="flex flex-col items-center">
+                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                            POR ETAPA
+                        </span>
+
+                        {/* Stages Flow */}
+                        <div className="mt-6 sm:mt-8 md:mt-10 w-full">
+                            {/* Stages */}
+                            <div className="flex flex-wrap justify-between items-start gap-2 sm:gap-4 md:gap-6 w-full px-2 sm:px-4">
+                                {stagesData.map((stage, index) => (
+                                    <div key={index} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
+                                        <Stage number={stage.number} label={stage.label} />
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* Issuer Section */}
+                <section className="mt-10 sm:mt-12 md:mt-16">
+                    <div className="flex flex-col items-center">
+                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                            POR EMISSOR
+                        </span>
+                        <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                            *Apenas com pendências
+                        </span>
+
+                        {/* Issuer Cards Grid */}
+                        <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                {issuersData.map((issuer, index) => (
+                                    <IssuerCard key={index} name={issuer} />
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                {/* Completed Section */}
+                <section className="mt-10 sm:mt-12 md:mt-16">
+                    <div className="flex flex-col items-center">
+                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                            CONCLUÍDOS
+                        </span>
+
+                        {/* Completed Cards */}
+                        <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                                <CompletedCard Icon={EscrituradosIcon} label="Escriturados" />
+                                <CompletedCard Icon={DescontinuadosIcon} label="Descontinuados" />
+                                <div className="col-span-2 sm:col-span-1 flex justify-center">
+                                    <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+
