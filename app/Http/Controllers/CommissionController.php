@@ -306,7 +306,10 @@ class CommissionController extends Controller
             ]];
         });
 
-        // Transform policies
+        // Transform policies - add debug logging
+        $policiesCount = $commission->policies->count();
+        Log::info("Commission {$commissionId}: Found {$policiesCount} policies for user {$user->id}");
+        
         $policies = $commission->policies->map(function ($policy) {
             return [
                 'id' => $policy->id,
@@ -331,7 +334,14 @@ class CommissionController extends Controller
                 'months_paid' => $policy->months_paid,
             ];
         });
+        
+        Log::info("Commission {$commissionId}: Returning " . $policies->count() . " transformed policies");
 
+        // Ensure policies is always an array (even if empty)
+        $policiesArray = $policies->values()->toArray();
+        
+        Log::info("Commission {$commissionId}: Returning response with " . count($policiesArray) . " policies");
+        
         return response()->json([
             'id' => $commission->id,
             'month' => $commission->month,
@@ -345,7 +355,7 @@ class CommissionController extends Controller
             'commission_refund_total' => (float) $commission->commission_refund_total,
             'total_charged' => (float) $commission->total_charged,
             'insurance_totals' => $insuranceTotals,
-            'policies' => $policies,
+            'policies' => $policiesArray,
             'created_at' => $commission->created_at,
             'updated_at' => $commission->updated_at,
         ]);

@@ -12,7 +12,7 @@ export default function ConsultantDashboard({ role, reference, resultados }) {
                 </div>
             </div>
 
-            {reference === "people" && <PersonalDashboard />}
+            {reference === "people" && <PersonalDashboard resultados={resultados} />}
         </>
     );
 }

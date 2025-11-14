@@ -15,6 +15,7 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 
@@ -39,7 +40,7 @@ class ProposalsController extends Controller
         return Inertia::render('Proposal/ReviewProposals', ['proposals' => $proposals, 'businessSector' => $businessSector]);
     }
 
-    public function reviewInsuranceProposal($id): Response
+    public function reviewInsuranceProposal($id): Response|RedirectResponse
     {
         $user_role = Auth::user()->getRoleNames()->first();
         if (!in_array($user_role, ['AdministrativeCoordinator'])) {
@@ -52,7 +53,26 @@ class ProposalsController extends Controller
             'creator',
         ])->findOrFail($id);
 
+        // Validate that the proposal is actually an insurance proposal
+        if ($proposal->business_sector_id != 1) {
+            // If it's a funding proposal, redirect to the correct route
+            if ($proposal->business_sector_id == 2) {
+                return redirect()->route('proposal.review-funding-specific', ['id' => $id]);
+            }
+            abort(404);
+        }
+
+        // Validate that the proposal is in a pending status (security check)
+        if (!str_starts_with($proposal->status->slug, 'insurance-pending')) {
+            abort(404, 'This proposal is not pending review');
+        }
+
         $proposal->loadProposalDetails();
+        
+        // Ensure proposal details exist
+        if (!$proposal->proposalDetails) {
+            abort(404, 'Insurance proposal details not found');
+        }
 
 
         $statuses =  ProposalStatus::insuranceStatuses();
@@ -113,6 +133,23 @@ class ProposalsController extends Controller
 
     public function reviewInsuranceProposalPost(Request $request, $id)
     {
+        $user_role = Auth::user()->getRoleNames()->first();
+        if (!in_array($user_role, ['AdministrativeCoordinator'])) {
+            abort(404);
+        }
+
+        $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
+        
+        // Validate that the proposal is actually an insurance proposal
+        if ($proposal->business_sector_id != 1) {
+            abort(404);
+        }
+
+        // Validate that the proposal is in a pending status (security check)
+        if (!str_starts_with($proposal->status->slug, 'insurance-pending')) {
+            abort(404, 'This proposal is not pending review');
+        }
+
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
             'base_api' => [$this->validateApprovedStatus($request->input('new_status'), 'numeric')],
@@ -122,7 +159,6 @@ class ProposalsController extends Controller
         ]);
 
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        $proposal = Proposal::where('id', $id)->first();
 
         if ($newStatus->slug == 'insurance-approved') {
             $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
@@ -154,11 +190,10 @@ class ProposalsController extends Controller
     }
 
 
-    public function reviewFundingProposal($id): Response
+    public function reviewFundingProposal($id): Response|RedirectResponse
     {
-
         $user_role = Auth::user()->getRoleNames()->first();
-        if (!in_array($user_role, ['CreditManager'])) {
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator'])) {
             abort(404);
         }
 
@@ -168,7 +203,27 @@ class ProposalsController extends Controller
             'creator',
         ])->findOrFail($id);
 
+        // Validate that the proposal is actually a funding proposal
+        if ($proposal->business_sector_id != 2) {
+            // If it's an insurance proposal, redirect to the correct route
+            if ($proposal->business_sector_id == 1) {
+                return redirect()->route('proposal.review-insurance-specific', ['id' => $id]);
+            }
+            abort(404);
+        }
+
+        // Validate that the proposal is in a pending status (security check)
+        if (!str_starts_with($proposal->status->slug, 'funding-pending')) {
+            abort(404, 'This proposal is not pending review');
+        }
+
         $proposal->loadProposalDetails();
+        
+        // Ensure proposal details exist
+        if (!$proposal->proposalDetails) {
+            abort(404, 'Funding proposal details not found');
+        }
+        
         $statuses =  ProposalStatus::fundingStatuses();
 
         $proposal['supervisor'] = $proposal->creator->supervisor;
@@ -191,6 +246,23 @@ class ProposalsController extends Controller
 
     public function reviewFundingProposalPost(Request $request, $id)
     {
+        $user_role = Auth::user()->getRoleNames()->first();
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator'])) {
+            abort(404);
+        }
+
+        $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
+        
+        // Validate that the proposal is actually a funding proposal
+        if ($proposal->business_sector_id != 2) {
+            abort(404);
+        }
+
+        // Validate that the proposal is in a pending status (security check)
+        if (!str_starts_with($proposal->status->slug, 'funding-pending')) {
+            abort(404, 'This proposal is not pending review');
+        }
+
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
             'notes' => 'nullable|string',
@@ -201,7 +273,6 @@ class ProposalsController extends Controller
         ]);
 
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        $proposal = Proposal::where('id', $id)->first();
         if (!empty($validatedData['number'])) {
             $proposal->number = $validatedData['number'];
         }
