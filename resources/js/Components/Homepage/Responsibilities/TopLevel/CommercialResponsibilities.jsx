@@ -36,7 +36,7 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             <OrganizationalChartCard />
             <EmitProposalsCard />
             <RecruitmentCard />
-            <DashboardCard title={getCommercialDashboardTitle()} />
+            <DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" />
             <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
             <CandidatesCard />

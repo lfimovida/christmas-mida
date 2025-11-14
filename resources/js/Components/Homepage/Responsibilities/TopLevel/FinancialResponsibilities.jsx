@@ -10,7 +10,7 @@ export default function FinancialResponsibilities({ isOpen }) {
     );
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            <DashboardCard title={getDashboardTitle()} />
+            <DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />
             <StaffEvaluationCard />
         </ResponsibilityContainer>
     );

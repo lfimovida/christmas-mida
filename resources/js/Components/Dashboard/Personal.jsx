@@ -195,29 +195,29 @@ export default function PersonalDashboard({ resultados }) {
                     <div className="grid grid-cols-2 sm:hidden gap-2">
                         <CardObjective
                             title="Apoio ao Cliente"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`}
                         />
                         <CardObjective
                             title="Propostas"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`}
                         />
                         <CardObjective
                             title="Simular"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Simular")}`}
                         />
                         <CardObjective
                             title="Criar User"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`}
                         />
                         <CardObjective
                             title="Cancelados"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Cancelados")}`}
                         />
                         <CardObjective
                             title="Pagamento em Atraso"
-                            route={route("homepage")}
+                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`}
                         />
-                        <CardObjective title="Submeter" route={route("homepage")} />
+                        <CardObjective title="Submeter" route={`${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}`} />
                     </div>
 
                     {/* Desktop: Horizontal scroll layout */}
@@ -229,29 +229,29 @@ export default function PersonalDashboard({ resultados }) {
                         <div className="flex space-x-2 overflow-x-auto flex-1">
                             <CardObjective
                                 title="Apoio ao Cliente"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`}
                             />
                             <CardObjective
                                 title="Propostas"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`}
                             />
                             <CardObjective
                                 title="Simular"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Simular")}`}
                             />
                             <CardObjective
                                 title="Criar User"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`}
                             />
                             <CardObjective
                                 title="Cancelados"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Cancelados")}`}
                             />
                             <CardObjective
                                 title="Pagamento em Atraso"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`}
                             />
-                            <CardObjective title="Submeter" route={route("homepage")} />
+                            <CardObjective title="Submeter" route={`${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}`} />
                         </div>
                     </div>
                 </div>

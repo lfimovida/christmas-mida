@@ -98,13 +98,13 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
                     {/* Mobile: Grid layout */}
                     <div className="grid grid-cols-2 sm:hidden gap-2">
-                        <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                        <CardObjective title="Propostas" route={route("homepage")} />
-                        <CardObjective title="Produção" route={route("homepage")} />
-                        <CardObjective title="Criar User" route={route("homepage")} />
-                        <CardObjective title="Homepage" route={route("homepage")} />
-                        <CardObjective title="Pagamentos em Atraso" route={route("homepage")} />
-                        <CardObjective title="Emitir Proposta" route={route("homepage")} />
+                        <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
+                        <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
+                        <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
+                        <CardObjective title="Criar User" route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`} />
+                        <CardObjective title="Homepage" route={`${route("coming-soon")}?feature=${encodeURIComponent("Homepage")}`} />
+                        <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
+                        <CardObjective title="Emitir Proposta" route={`${route("coming-soon")}?feature=${encodeURIComponent("Emitir Proposta")}`} />
                         <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
                     </div>
 
@@ -112,13 +112,13 @@ export default function LeadsDashboard({ resultados }) {
                     <div className="hidden sm:flex items-center min-h-[7rem]">
                         <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
                         <div className="flex space-x-2 overflow-x-auto flex-1">
-                            <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                            <CardObjective title="Propostas" route={route("homepage")} />
-                            <CardObjective title="Produção" route={route("homepage")} />
-                            <CardObjective title="Criar User" route={route("homepage")} />
-                            <CardObjective title="Homepage" route={route("homepage")} />
-                            <CardObjective title="Pagamentos em Atraso" route={route("homepage")} />
-                            <CardObjective title="Emitir Proposta" route={route("homepage")} />
+                            <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
+                            <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
+                            <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
+                            <CardObjective title="Criar User" route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`} />
+                            <CardObjective title="Homepage" route={`${route("coming-soon")}?feature=${encodeURIComponent("Homepage")}`} />
+                            <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
+                            <CardObjective title="Emitir Proposta" route={`${route("coming-soon")}?feature=${encodeURIComponent("Emitir Proposta")}`} />
                             <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
                         </div>
                     </div>

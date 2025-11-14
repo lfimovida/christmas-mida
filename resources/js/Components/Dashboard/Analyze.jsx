@@ -82,20 +82,20 @@ export default function AnalyseDashboard({ resultados }) {
                     <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
-                            <CardObjective title="Propostas" route={route("homepage")} />
-                            <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                            <CardObjective title="Produção" route={route("homepage")} />
-                            <CardObjective backgroundColor="bg-lf-blue" title="Pagamentos em Atraso" route={route("homepage")} />
+                            <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
+                            <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
+                            <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
+                            <CardObjective backgroundColor="bg-lf-blue" title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
                         </div>
 
                         {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-center min-h-[7rem]">
                             <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
-                                <CardObjective title="Propostas" route={route("homepage")} />
-                                <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                                <CardObjective title="Produção" route={route("homepage")} />
-                                <CardObjective backgroundColor="bg-lf-blue" title="Pagamentos em Atraso" route={route("homepage")} />
+                                <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
+                                <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
+                                <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
+                                <CardObjective backgroundColor="bg-lf-blue" title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
                             </div>
                         </div>
                     </div>

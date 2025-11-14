@@ -58,20 +58,20 @@ export default function ContractsDashboard({ resultados }) {
                     <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5 flex-1 flex flex-col min-h-[7rem] sm:min-h-[8rem]">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
-                            <CardObjective title="Propostas" route={route("homepage")} />
-                            <CardObjective title="Apoio ao Cliente" route={route("homepage")} />
-                            <CardObjective title="Pagamento em Atraso" route={route("homepage")} />
-                            <CardObjective title="Pagamentos em Atraso" route={route("homepage")} />
+                            <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
+                            <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
+                            <CardObjective title="Pagamento em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`} />
+                            <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
                         </div>
 
                         {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-stretch h-full">
                             <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange self-center">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1 items-stretch">
-                                <CardObjective title="Propostas" route={route("homepage")} fullHeight={true} />
-                                <CardObjective title="Apoio ao Cliente" route={route("homepage")} fullHeight={true} />
-                                <CardObjective title="Pagamento em Atraso" route={route("homepage")} fullHeight={true} />
-                                <CardObjective title="Pagamentos em Atraso" route={route("homepage")} fullHeight={true} />
+                                <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} fullHeight={true} />
+                                <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} fullHeight={true} />
+                                <CardObjective title="Pagamento em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`} fullHeight={true} />
+                                <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} fullHeight={true} />
                             </div>
                         </div>
                     </div>
