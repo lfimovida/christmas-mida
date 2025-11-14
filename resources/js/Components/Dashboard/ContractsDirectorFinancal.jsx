@@ -181,7 +181,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                             <div className="grid grid-cols-2 sm:hidden gap-2">
                                 <CardObjective title="Calendário" route={route("calendar")} />
                                 <CardObjective title="Documentos" route={route("documents")} />
-                                <CardObjective title="Carteiras" route={route("coming-soon", { feature: "Carteiras" })} />
+                                <CardObjective title="Carteiras" route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`} />
                                 <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                             </div>
 
@@ -191,7 +191,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                                 <div className="flex space-x-2 overflow-x-auto flex-1">
                                     <CardObjective title="Calendário" route={route("calendar")} />
                                     <CardObjective title="Documentos" route={route("documents")} />
-                                    <CardObjective title="Carteiras" route={route("coming-soon", { feature: "Carteiras" })} />
+                                    <CardObjective title="Carteiras" route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`} />
                                     <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                                 </div>
                             </div>

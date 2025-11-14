@@ -175,7 +175,7 @@ export default function ExpensesDashboard({ resultados }) {
                             />
                             <CardObjective
                                 title="Carteiras"
-                                route={route("coming-soon", { feature: "Carteiras" })}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                             />
                             <CardObjective
                                 title="Efetuar Pagamentos"
@@ -197,7 +197,7 @@ export default function ExpensesDashboard({ resultados }) {
                                 />
                                 <CardObjective
                                     title="Carteiras"
-                                    route={route("coming-soon", { feature: "Carteiras" })}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                                 />
                                 <CardObjective
                                     title="Efetuar Pagamentos"

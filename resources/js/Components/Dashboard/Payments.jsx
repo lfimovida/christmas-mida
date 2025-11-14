@@ -286,11 +286,11 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                             <CardObjective
                                 title="Vouchers"
-                                route={route("coming-soon", { feature: "Vouchers" })}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
                             />
                             <CardObjective
                                 title="Carteiras"
-                                route={route("coming-soon", { feature: "Carteiras" })}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                             />
                             <CardObjective
                                 title="Avaliar"
@@ -320,11 +320,11 @@ export default function PaymentsDashboard({ resultados }) {
                                 />
                                 <CardObjective
                                     title="Vouchers"
-                                    route={route("coming-soon", { feature: "Vouchers" })}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
                                 />
                                 <CardObjective
                                     title="Carteiras"
-                                    route={route("coming-soon", { feature: "Carteiras" })}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                                 />
                                 <CardObjective
                                     title="Avaliar"

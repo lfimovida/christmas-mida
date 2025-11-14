@@ -54,11 +54,20 @@ export default function FinancialDirectorResponsibilities() {
             />
             <PaymentsCard title={getStaffPaymentsTitle()} invertColors specificRoute="payments.internal" />
             <DocumentsCard invertColors />
-            <InvoiceReceiptAcademyCard invertColors />
+            <InvoiceReceiptAcademyCard 
+                invertColors 
+                onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Fatura/Recibo (inscritos da academia)")}`}
+            />
             <StaffEvaluationCard invertColors />
-            <VouchersAndAwardsCard invertColors />
+            <VouchersAndAwardsCard 
+                invertColors 
+                onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers e Prémios")}`}
+            />
             <CalendarCard invertColors />
-            <WalletsCard invertColors />
+            <WalletsCard 
+                invertColors 
+                onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
+            />
             <GenerateCommissionsCard invertColors />
         </ResponsibilityContainer>
     );
