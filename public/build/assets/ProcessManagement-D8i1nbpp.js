@@ -1,0 +1,1 @@
+import{j as s}from"./app-D-YwITYv.js";import{b as r}from"./Icons-DWhu7WEH.js";import{R as e}from"./Calendar-fI_bvc01.js";function a({...o}){return s.jsx(e,{Icon:r,title:"Processos",onClick:route("processes"),...o})}export{a as P};

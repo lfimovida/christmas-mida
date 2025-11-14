@@ -16,7 +16,7 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
             </div>
 
             {/* {reference === "team" && <TeamDashboard />} */}
-            <TeamDashboard />
+            <TeamDashboard resultados={resultados} />
         </>
     );
 }

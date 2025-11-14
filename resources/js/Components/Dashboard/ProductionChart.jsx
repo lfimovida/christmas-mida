@@ -1,7 +1,7 @@
 import React from "react";
 import Chart from "../Chart";
 
-export default function ProductionChart({ inputData = [1000, 12000,15000, 15000,5000, 10000, 1200, 12000, 16000, 13000,30000] }) {
+export default function ProductionChart({ inputData = [] }) {
     const labels = [
         "jan",
         "fev",

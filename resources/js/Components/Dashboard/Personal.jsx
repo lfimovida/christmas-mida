@@ -115,7 +115,7 @@ export default function PersonalDashboard({ resultados }) {
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Seguros" />
+                    <TopWorkers type="Seguros" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <ProductionChart />
@@ -175,7 +175,7 @@ export default function PersonalDashboard({ resultados }) {
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Financiamentos" />
+                    <TopWorkers type="Financiamentos" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <ProductionChart />
