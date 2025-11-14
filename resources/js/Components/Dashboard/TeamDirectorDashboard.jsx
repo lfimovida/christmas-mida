@@ -13,7 +13,7 @@ export default function TeamDirectorDashboard({ role, reference, resultados }) {
                 </div>
             </div>
 
-            {reference === "people" && <PersonalDashboard />}
+            {reference === "people" && <PersonalDashboard resultados={resultados} />}
             {reference === "team" && <TeamDashboard />}
         </>
     );

@@ -1,0 +1,1 @@
+import{j as t}from"./app-kN6DpGjw.js";import{G as i}from"./GenericResponsibilityLayout-biRhnr6k.js";function a({auth:s,children:o,news:e=!0}){return t.jsx(i,{auth:s,headerTitle:"Comissões",news:e,children:o})}export{a as C};

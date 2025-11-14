@@ -20,7 +20,8 @@ class DashboardController extends Controller
 {
     public function index()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
         $roles_reference_map = config('lf.role_reference');
@@ -31,9 +32,114 @@ class DashboardController extends Controller
             return redirect()->intended(route($target_route));
         }
 
+        // Get API values
+        $currentValueAPI = $user->visiblePolicies()
+            ->whereNull('cancel_date')
+            ->get()
+            ->sum(fn($policy) => $policy->totalApi());
+        
+        $maxValueAPI = config("commissions.insurances.api_for_wallet_unlock.{$user_role}", 20000);
+
+        // Get Funding values
+        $currentValueFunding = $user->fundings()->sum('deed_amount');
+        $maxValueFunding = 375000; // Fixed target value
+
+        // Get Policy Statuses
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+
+        // Get user's policies counts
+        $aprovadasCount = $user->policies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->count();
+        
+        $canceladasCount = $user->policies()
+            ->where('policy_status_id', $cancelledStatus->id ?? 0)
+            ->count();
+
+        // Get Proposal Statuses
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $fundingSector = BusinessSector::where('slug', 'fundings')->first();
+        
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('slug', 'like', 'insurance-pending%')
+            ->pluck('id');
+
+        // Get user's insurance proposals counts
+        $negadasCount = $user->proposals()
+            ->where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        $pendentesInsuranceCount = $user->proposals()
+            ->where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        // Get Funding Proposal Statuses
+        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+        $pendingDeedStatus = ProposalStatus::where('slug', 'funding-pending-deed')->first();
+        $discontinuedStatus = ProposalStatus::where('slug', 'funding-discontinued')->first();
+        $fundingPendingStatuses = ProposalStatus::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('slug', 'like', 'funding-pending%')
+            ->pluck('id');
+
+        // Get user's funding counts
+        $efetuadasCount = $user->fundings()->count(); // Escrituras efetuadas = all fundings
+        
+        $agendadasCount = $user->proposals()
+            ->where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
+            ->count();
+
+        $escrituradosCount = $user->proposals()
+            ->where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $deededStatus->id ?? 0)
+            ->count();
+
+        $descontinuadosCount = $user->proposals()
+            ->where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $discontinuedStatus->id ?? 0)
+            ->count();
+
+        $pendentesFundingCount = $user->proposals()
+            ->where('business_sector_id', $fundingSector->id ?? 0)
+            ->whereIn('proposal_status_id', $fundingPendingStatuses)
+            ->count();
+
+        $resultados = [
+            'api' => [
+                'current' => $currentValueAPI,
+                'max' => $maxValueAPI
+            ],
+            'funding' => [
+                'current' => $currentValueFunding,
+                'max' => $maxValueFunding
+            ],
+            'policies' => [
+                'aprovadas' => $aprovadasCount,
+                'canceladas' => $canceladasCount
+            ],
+            'proposals_insurance' => [
+                'negadas' => $negadasCount,
+                'pendentes' => $pendentesInsuranceCount
+            ],
+            'fundings' => [
+                'efetuadas' => $efetuadasCount,
+                'agendadas' => $agendadasCount
+            ],
+            'proposals_funding' => [
+                'escriturados' => $escrituradosCount,
+                'descontinuados' => $descontinuadosCount,
+                'pendentes' => $pendentesFundingCount
+            ]
+        ];
+
         $props = [
             'role' => $user_role,
-            'reference' => 'people'
+            'reference' => 'people',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
