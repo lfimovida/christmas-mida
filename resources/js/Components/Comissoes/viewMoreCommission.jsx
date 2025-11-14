@@ -262,9 +262,22 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 commissions={commissionSummary.policies || []}
               />
             ) : (
-              <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                <p className="text-sm text-slate-500">Dados da comissão não disponíveis</p>
-              </div>
+              commissionSummary && (
+                <ComissionPdfGenerator
+                  groupData={{
+                    id: commissionSummary.id,
+                    name: `Comissão ${commissionSummary.month}/${commissionSummary.year}`,
+                    month: commissionSummary.month,
+                    year: commissionSummary.year,
+                    status: commissionSummary.status,
+                    total_amount: commissionSummary.gross_commission,
+                    total_value: commissionSummary.net_amount,
+                    publication_date: commissionSummary.created_at,
+                    insurance_totals: commissionSummary.insurance_totals,
+                  }}
+                  commissions={commissionSummary.policies || []}
+                />
+              )
             )}
           </TabsContent>
         </Tabs>
