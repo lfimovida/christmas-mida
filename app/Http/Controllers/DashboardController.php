@@ -203,7 +203,7 @@ class DashboardController extends Controller
         $cancelados = Policy::whereNotNull('cancel_date')
             ->whereYear('cancel_date', $currentYear)
             ->selectRaw('MONTH(cancel_date) as month, COUNT(*) as count')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(cancel_date)'))
             ->pluck('count', 'month')
             ->toArray();
 
@@ -211,7 +211,7 @@ class DashboardController extends Controller
         $recuperados = Policy::whereNull('cancel_date')
             ->whereYear('start_date', $currentYear)
             ->selectRaw('MONTH(start_date) as month, COUNT(*) as count')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('count', 'month')
             ->toArray();
 
@@ -446,7 +446,7 @@ class DashboardController extends Controller
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
 
@@ -1083,7 +1083,7 @@ class DashboardController extends Controller
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
 
@@ -1091,7 +1091,7 @@ class DashboardController extends Controller
         $entradas = PolicyPayment::where('payment_status', 'paid')
             ->whereYear('payment_date', $currentYear)
             ->selectRaw('MONTH(payment_date) as month, SUM(premium_total) as total')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(payment_date)'))
             ->pluck('total', 'month')
             ->toArray();
 
@@ -1102,7 +1102,7 @@ class DashboardController extends Controller
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
 
@@ -1239,14 +1239,14 @@ class DashboardController extends Controller
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
 
         $recuperados = PolicyPayment::where('payment_status', 'paid')
             ->whereYear('payment_date', $currentYear)
             ->selectRaw('MONTH(payment_date) as month, SUM(premium_total) as total')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(payment_date)'))
             ->pluck('total', 'month')
             ->toArray();
 

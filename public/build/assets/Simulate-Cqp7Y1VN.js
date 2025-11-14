@@ -1,1 +1,0 @@
-import{j as o}from"./app-D-YwITYv.js";import{S as r}from"./Icons-DWhu7WEH.js";import{R as t}from"./Calendar-fI_bvc01.js";function n({...i}){return o.jsx(t,{Icon:r,title:"Simular",...i})}export{n as S};
