@@ -9,18 +9,13 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 
 export default function CreditManagerResponsibilities() {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard invertColors />
-                <ClientsCard invertColors />
-                <ReviewProposalsCard title="Rever Financiamentos" invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <SimulationComparisonCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <DashboardCard invertColors />
+            <ClientsCard invertColors />
+            <ReviewProposalsCard title="Rever Financiamentos" invertColors />
+            <SimulationComparisonCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+        </ResponsibilityContainer>
     );
 }

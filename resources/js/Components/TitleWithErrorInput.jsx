@@ -13,9 +13,9 @@ export default function TitleWithErrorInput({
             {title && (
                 <div className="inline-flex">
                     <span className={`uppercase font-bold ${titleColor} ${disabled && 'opacity-50'}`}>
-                        {title} {!optional && (
+                        {title}{!optional && (
                         <span className={`text-lf-orange uppercase font-bold ${disabled && 'opacity-50'}`}>
-                            *
+                        *
                         </span>)}
                     </span>
                 </div>

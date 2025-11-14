@@ -12,22 +12,17 @@ import ProductionCard from "../ResponsibilityCards/Production";
 
 export default function TeamDirectorResponsibilities() {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <SimulateCard invertColors />
-                <DashboardCard invertColors />
-                <EmitProposalsCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <ProductionCard invertColors />
-                <RecruitmentCard invertColors />
-                <OrganizationalChartCard invertColors />
-                <PerformanceEvaluationCard invertColors />
-                <NationalRankingCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <SimulateCard invertColors />
+            <DashboardCard invertColors />
+            <EmitProposalsCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <ProductionCard invertColors />
+            <RecruitmentCard invertColors />
+            <OrganizationalChartCard invertColors />
+            <PerformanceEvaluationCard invertColors />
+            <NationalRankingCard invertColors />
+        </ResponsibilityContainer>
     );
 }

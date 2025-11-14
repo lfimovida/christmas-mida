@@ -37,7 +37,7 @@ export default forwardRef(function TextAreaInput(
                 {...props}
                 type={type}
                 className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    "focus:ring-0 rounded-3xl min-h-[6rem] mt-1 block w-full bg-lf-light-gray text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +

@@ -20,17 +20,17 @@ import Calendar from "../CalendarBox";
 
 export default function MarketingDashboard({ role, reference, resultados }) {
     return (
-        <>
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="relative">
-                <div className="absolute z-10 top-0 right-0 -translate-y-12">
+                <div className="absolute z-10 top-0 right-0 -translate-y-8 sm:-translate-y-12">
                     <MonthSelect />
                 </div>
-                <div className="relative mt-8 grid grid-cols-2">
-                    <div className="pr-4">
-                        <div className="bg-white p-4 grid grid-cols-3">
-                            <div className="pr-4">
-                                <div className="bg-lf-light-blue rounded-xl p-4 relative">
-                                    <div className="fill-lf-orange absolute right-1 top-8">
+                <div className="relative mt-8 sm:mt-12 flex flex-col xl:grid xl:grid-cols-2 gap-4 sm:gap-6">
+                    <div className="xl:pr-4 min-w-0">
+                        <div className="bg-white p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                            <div>
+                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
                                         <IconLFFormatura
                                             width={50}
                                             height={50}
@@ -39,18 +39,18 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-xs text-lf-blue">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-3xl font-bold text-lf-blue">
+                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
                                         <b>105</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange">
+                                    <p className="text-xs flex text-lf-orange mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
                                 </div>
                             </div>
-                            <div className="pr-4">
-                                <div className="bg-lf-light-blue rounded-xl p-4 relative">
-                                    <div className="fill-lf-orange absolute right-1 top-8">
+                            <div>
+                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
                                         <IconLFFormacao
                                             width={50}
                                             height={50}
@@ -59,18 +59,18 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-xs text-lf-blue">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-3xl font-bold text-lf-blue">
+                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
                                         <b>02</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange">
+                                    <p className="text-xs flex text-lf-orange mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-lf-light-blue rounded-xl p-4 relative">
-                                    <div className="fill-lf-orange absolute right-1 top-8">
+                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
                                         <IconLFCalendario
                                             width={50}
                                             height={50}
@@ -79,128 +79,136 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <p className="text-xs text-lf-blue">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-3xl font-bold text-lf-blue">
+                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
                                         <b>02</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange">
+                                    <p className="text-xs flex text-lf-orange mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
                                 </div>
                             </div>
                         </div>
-                        <div className="pt-8 grid grid-cols-2">
-                            <div className="pr-2">
-                                <div className="p-4 bg-white">
-                                    <p className="font-bold uppercase pb-2 text-lf-blue">
+                        <div className="pt-6 sm:pt-8 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">
+                            <div className="sm:pr-2">
+                                <div className="p-3 sm:p-4 bg-white rounded-2xl">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-blue">
                                         <b>Última Formação de Consultores</b>
                                     </p>
-                                    <div className="grid grid-cols-2">
+                                    <div className="grid grid-cols-2 gap-2 sm:gap-0">
                                         <div>
-                                            <p className="text-xs">
+                                            <p className="text-xs break-words">
                                                 Número de presenças
                                                 <br />
                                                 <b>30</b>
                                             </p>
-                                            <p className="text-xs">
+                                            <p className="text-xs break-words">
                                                 Número de faltas
                                                 <br />
                                                 <b>15</b>
                                             </p>
                                         </div>
-                                        <div className="pl-4">
-                                            <Doughnut
-                                                data={{
-                                                    datasets: [
-                                                        {
-                                                            data: [30, 15],
-                                                            backgroundColor: [
-                                                                "#00a4df",
-                                                                "#ccedf9",
-                                                            ],
-                                                            borderWidth: 3,
+                                        <div className="pl-2 sm:pl-4 flex items-center justify-center">
+                                            <div className="w-full max-w-[100px] sm:max-w-[120px]">
+                                                <Doughnut
+                                                    data={{
+                                                        datasets: [
+                                                            {
+                                                                data: [30, 15],
+                                                                backgroundColor: [
+                                                                    "#00a4df",
+                                                                    "#ccedf9",
+                                                                ],
+                                                                borderWidth: 3,
+                                                            },
+                                                        ],
+                                                    }}
+                                                    options={{
+                                                        responsive: true,
+                                                        maintainAspectRatio: true,
+                                                        cutout: "80%",
+                                                        plugins: {
+                                                            tooltip: {
+                                                                enabled: false,
+                                                            },
+                                                            legend: {
+                                                                display: false,
+                                                            },
                                                         },
-                                                    ],
-                                                }}
-                                                options={{
-                                                    cutout: "80%",
-                                                    plugins: {
-                                                        tooltip: {
-                                                            enabled: false,
-                                                        },
-                                                        legend: {
-                                                            display: false,
-                                                        },
-                                                    },
-                                                }}
-                                            />
+                                                    }}
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
-                            <div className="pl-2">
-                                <div className="p-4 bg-white">
-                                    <p className="font-bold uppercase pb-2 text-lf-orange">
+                            <div className="sm:pl-2">
+                                <div className="p-3 sm:p-4 bg-white rounded-2xl">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-orange">
                                         <b>Última Formação de Diretores</b>
                                     </p>
-                                    <div className="grid grid-cols-2">
+                                    <div className="grid grid-cols-2 gap-2 sm:gap-0">
                                         <div>
-                                            <p className="text-xs">
+                                            <p className="text-xs break-words">
                                                 Número de presenças
                                                 <br />
                                                 <b>30</b>
                                             </p>
-                                            <p className="text-xs">
+                                            <p className="text-xs break-words">
                                                 Número de faltas
                                                 <br />
                                                 <b>10</b>
                                             </p>
                                         </div>
-                                        <div className="pl-4">
-                                            <Doughnut
-                                                data={{
-                                                    datasets: [
-                                                        {
-                                                            data: [30, 10],
-                                                            backgroundColor: [
-                                                                "#fe690a",
-                                                                "#fde5d5",
-                                                            ],
-                                                            borderWidth: 3,
+                                        <div className="pl-2 sm:pl-4 flex items-center justify-center">
+                                            <div className="w-full max-w-[100px] sm:max-w-[120px]">
+                                                <Doughnut
+                                                    data={{
+                                                        datasets: [
+                                                            {
+                                                                data: [30, 10],
+                                                                backgroundColor: [
+                                                                    "#fe690a",
+                                                                    "#fde5d5",
+                                                                ],
+                                                                borderWidth: 3,
+                                                            },
+                                                        ],
+                                                    }}
+                                                    options={{
+                                                        responsive: true,
+                                                        maintainAspectRatio: true,
+                                                        cutout: "80%",
+                                                        plugins: {
+                                                            tooltip: {
+                                                                enabled: false,
+                                                            },
+                                                            legend: {
+                                                                display: false,
+                                                            },
                                                         },
-                                                    ],
-                                                }}
-                                                options={{
-                                                    cutout: "80%",
-                                                    plugins: {
-                                                        tooltip: {
-                                                            enabled: false,
-                                                        },
-                                                        legend: {
-                                                            display: false,
-                                                        },
-                                                    },
-                                                }}
-                                            />
+                                                    }}
+                                                />
+                                            </div>
                                         </div>
                                     </div>
                                 </div>
                             </div>
                         </div>
 
-                        <div className="pt-8">
-                            <div className="bg-white p-4 relative">
-                                <div className="absolute right-0 text-xs top-4 flex">
-                                    <span className="text-orange-300 flex pr-2">
+                        <div className="pt-6 sm:pt-8">
+                            <div className="bg-white p-3 sm:p-4 rounded-2xl relative">
+                                <div className="absolute right-0 text-xs top-3 sm:top-4 flex flex-col sm:flex-row gap-1 sm:gap-0">
+                                    <span className="text-orange-300 flex pr-2 whitespace-nowrap">
                                         <BiSolidBox className="text-xs" />{" "}
                                         Objetivo
                                     </span>
-                                    <span className="flex text-lf-orange  pr-2">
+                                    <span className="flex text-lf-orange pr-2 whitespace-nowrap">
                                         <BiSolidBox className="text-xs" />{" "}
                                         Produção
                                     </span>
                                 </div>
-                                <p className="font-bold uppercase pb-2 text-lf-orange">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-orange pr-24 sm:pr-32">
                                     <b>Objetivo da Academia</b>
                                 </p>
                                 <Bar
@@ -245,6 +253,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     }}
                                     options={{
                                         responsive: true,
+                                        maintainAspectRatio: true,
                                         plugins: {
                                             legend: { display: false },
                                         },
@@ -252,29 +261,31 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                             x: {
                                                 stacked: true,
                                                 ticks: {
-                                                    display: true, // Show only the labels (values)
+                                                    display: true,
+                                                    maxRotation: 45,
+                                                    minRotation: 45,
                                                 },
                                                 border: {
-                                                    display: false, // Completely remove the X-axis line
+                                                    display: false,
                                                 },
                                                 grid: {
-                                                    drawOnChartArea: false, // Remove the vertical grid lines on the chart area
-                                                    drawBorder: false, // Remove the line at the x-axis border
-                                                    lineWidth: 0, // Completely remove x-axis line
+                                                    drawOnChartArea: false,
+                                                    drawBorder: false,
+                                                    lineWidth: 0,
                                                 },
                                             },
                                             y: {
                                                 beginAtZero: true,
                                                 ticks: {
-                                                    display: true, // Show only the labels (values)
+                                                    display: true,
                                                 },
                                                 border: {
-                                                    display: false, // Completely remove the X-axis line
+                                                    display: false,
                                                 },
                                                 grid: {
-                                                    drawOnChartArea: false, // Remove the vertical grid lines on the chart area
-                                                    drawBorder: false, // Remove the line at the x-axis border
-                                                    lineWidth: 0, // Completely remove x-axis line
+                                                    drawOnChartArea: false,
+                                                    drawBorder: false,
+                                                    lineWidth: 0,
                                                 },
                                             },
                                         },
@@ -282,67 +293,73 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 />
                             </div>
                         </div>
-                        <div className="pt-8">
-                            <div className="bg-white p-4 relative">
-                                <p className="font-bold uppercase pb-2 text-lf-blue text-center">
+                        <div className="pt-6 sm:pt-8">
+                            <div className="bg-white p-3 sm:p-4 rounded-2xl relative">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-blue text-center">
                                     <b>PERFORMANCE DA ÚLTIMA TURMA</b>
                                 </p>
-                                <div className="grid grid-cols-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">
                                     <div>
-                                        <div className="p-4 relative">
-                                            <Doughnut
-                                                data={{
-                                                    datasets: [
-                                                        {
-                                                            data: [30, 10],
-                                                            backgroundColor: [
-                                                                "#00a4df",
-                                                                "#ccedf9",
-                                                            ],
-                                                            borderWidth: 10,
+                                        <div className="p-2 sm:p-4 relative flex justify-center">
+                                            <div className="w-full max-w-[200px] sm:max-w-[250px]">
+                                                <Doughnut
+                                                    data={{
+                                                        datasets: [
+                                                            {
+                                                                data: [30, 10],
+                                                                backgroundColor: [
+                                                                    "#00a4df",
+                                                                    "#ccedf9",
+                                                                ],
+                                                                borderWidth: 10,
+                                                            },
+                                                        ],
+                                                    }}
+                                                    options={{
+                                                        responsive: true,
+                                                        maintainAspectRatio: true,
+                                                        cutout: "80%",
+                                                        plugins: {
+                                                            tooltip: {
+                                                                enabled: false,
+                                                            },
+                                                            legend: {
+                                                                display: false,
+                                                            },
                                                         },
-                                                    ],
-                                                }}
-                                                options={{
-                                                    cutout: "80%",
-                                                    plugins: {
-                                                        tooltip: {
-                                                            enabled: false,
-                                                        },
-                                                        legend: {
-                                                            display: false,
-                                                        },
-                                                    },
-                                                }}
-                                            />
-                                            <div className="absolute top-0 left-0 w-full text-center pt-20 font-bold text-lf-orange text-3xl">
-                                                <b>85%</b>
+                                                    }}
+                                                />
                                             </div>
-                                            <div className="absolute top-0 left-0 w-full text-center pt-32 text-xs">
-                                                Boa pontuação
+                                            <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center">
+                                                <div className="font-bold text-lf-orange text-2xl sm:text-3xl">
+                                                    <b>85%</b>
+                                                </div>
+                                                <div className="text-xs mt-1">
+                                                    Boa pontuação
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
-                                    <div className="pt-12 p-4 grid grid-cols-2 text-xs">
+                                    <div className="pt-4 sm:pt-12 p-2 sm:p-4 grid grid-cols-2 gap-2 sm:gap-0 text-xs">
                                         <div>
-                                            <p>Percentagem de Presenças</p>
-                                            <p className="text-lg text-lf-blue">
+                                            <p className="break-words">Percentagem de Presenças</p>
+                                            <p className="text-base sm:text-lg text-lf-blue break-words">
                                                 85%
                                             </p>
                                             <br />
-                                            <p>Classificação Média</p>
-                                            <p className="text-lg text-lf-blue">
+                                            <p className="break-words">Classificação Média</p>
+                                            <p className="text-base sm:text-lg text-lf-blue break-words">
                                                 85%
                                             </p>
                                         </div>
                                         <div>
-                                            <p>Percentagem de Presenças</p>
-                                            <p className="text-lg text-lf-blue">
+                                            <p className="break-words">Percentagem de Presenças</p>
+                                            <p className="text-base sm:text-lg text-lf-blue break-words">
                                                 85%
                                             </p>
                                             <br />
-                                            <p>Classificação Média</p>
-                                            <p className="text-lg text-lf-blue">
+                                            <p className="break-words">Classificação Média</p>
+                                            <p className="text-base sm:text-lg text-lf-blue break-words">
                                                 85%
                                             </p>
                                         </div>
@@ -351,16 +368,16 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             </div>
                         </div>
                     </div>
-                    <div className="pl-4">
-                        <div className="bg-white p-4 mb-8 relative">
+                    <div className="xl:pl-4 min-w-0">
+                        <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl relative">
                             <Calendar />
                         </div>
-                        <div className="bg-white p-4 mb-8 relative">
-                            <div className="absolute right-4 top-4 flex text-xs">
+                        <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl relative">
+                            <div className="absolute right-3 sm:right-4 top-3 sm:top-4 flex text-xs">
                                 ver mais{" "}
                                 <FaArrowRight className="ml-1 pt-1 w-2" />
                             </div>
-                            <p>
+                            <p className="text-sm sm:text-base">
                                 <b>Este Mês</b>
                             </p>
                             {[
@@ -377,15 +394,15 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         "2 a 7 de setembro de 2024 - 18h/22h",
                                 },
                             ].map((item, index) => (
-                                <div className="flex mt-4">
-                                    <div className="mr-4 w-14 h-14 text-center bg-lf-blue rounded-full p-4 font-bold text-white">
+                                <div key={index} className="flex mt-4 gap-3 sm:gap-4">
+                                    <div className="w-12 h-12 sm:w-14 sm:h-14 flex-shrink-0 text-center bg-lf-blue rounded-full flex items-center justify-center font-bold text-white text-xs sm:text-sm">
                                         {item.dia}
                                     </div>
-                                    <div>
-                                        <p>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-xs sm:text-sm break-words">
                                             <b>{item.title}</b>
                                             <br />
-                                            <small className="text-lf-blue font-bold">
+                                            <small className="text-lf-blue font-bold break-words">
                                                 {item.schedule}
                                             </small>
                                         </p>
@@ -393,12 +410,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 </div>
                             ))}
                         </div>
-                        <div className="bg-white p-4 mb-8">
+                        <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl">
                             <NavigatePerObjective />
                         </div>
                     </div>
                 </div>
             </section>
-        </>
+        </div>
     );
 }

@@ -14,22 +14,24 @@ export default function Homepage({ auth }) {
             }
         >
             <Head title="Dashboard" />
-            <div className="pt-12 px-40">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
-                    <div className="w-full flex justify-between items-center">
-                        <span className="uppercase font-black text-5xl text-lf-blue">
+                    <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
+                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
                             Página inicial
                         </span>
-                        <SearchInput />
+                        <div className="w-full sm:w-auto">
+                            <SearchInput />
+                        </div>
                     </div>
                 </section>
 
-                <section className="mt-10 py-10 flex bg-white rounded-lg">
-                    <div className="px-10 flex flex-col space-y-6  w-1/2">
+                <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row bg-white rounded-lg">
+                    <div className="px-4 sm:px-6 md:px-10 flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/2">
                         <span className="text-lf-orange text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-lf-blue text-5xl font-black uppercase">
+                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
                         <span className="text-xs font-normal">
@@ -47,28 +49,30 @@ export default function Homepage({ auth }) {
                             </button>
                         </div>
                     </div>
-                    <img src="img/BannerHomepage.png"></img>
+                    <div className="w-full md:w-1/2 mt-4 md:mt-0 flex justify-center md:justify-end">
+                        <img src="img/BannerHomepage.png" className="w-full max-w-md md:max-w-none h-auto object-contain" alt="Banner" />
+                    </div>
                 </section>
 
-                <section className="mt-10 py-10 flex flex-col items-center bg-white rounded-lg">
+                <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col items-center bg-white rounded-lg px-4 sm:px-6">
                     <span className="text-xs font-normal text-lf-orange">
                         Não percas tempo
                     </span>
-                    <span className="mt-4 uppercase font-black text-5xl text-lf-blue">
+                    <span className="mt-2 sm:mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue text-center">
                         Navega aqui
                     </span>
 
-                    <div className="mt-10 flex flex-col items-center space-y-10">
+                    <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col items-center space-y-6 sm:space-y-8 md:space-y-10 w-full">
                         <ResponsibilitiesContainer user={auth.user} />
                     </div>
                 </section>
 
-                <section className="mt-10 px-10 py-10 flex space-x-4 bg-white rounded-lg w-full">
-                    <div className=" flex flex-col space-y-6 w-1/3">
+                <section className="mt-6 sm:mt-8 md:mt-10 px-4 sm:px-6 md:px-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row gap-4 md:gap-6 bg-white rounded-lg w-full">
+                    <div className="flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/3">
                         <span className="text-lf-orange text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-lf-blue text-5xl font-black uppercase">
+                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             As nossas novidades
                         </span>
                         <span className="text-xs font-normal">
@@ -112,8 +116,8 @@ export default function Homepage({ auth }) {
                             </button>
                         </div>
                     </div>
-                    <div>
-                        <img src="img/DetalhedoPdfdoJornal.png"></img>
+                    <div className="w-full md:w-2/3 flex justify-center md:justify-end">
+                        <img src="img/DetalhedoPdfdoJornal.png" className="w-full max-w-md md:max-w-none h-auto object-contain" alt="Jornal" />
                     </div>
                 </section>
             </div>

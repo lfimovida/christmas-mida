@@ -2,7 +2,9 @@
 export default function Maps({ params }) {
 	return (
 		<svg version="1.1" id="Layer_1" x="0px" y="0px"
-			viewBox="0 0 457 487" enableBackground="new 0 0 457 487" >
+			viewBox="0 0 457 487" enableBackground="new 0 0 457 487" 
+			className="w-full h-auto max-w-full"
+			preserveAspectRatio="xMidYMid meet">
 			<g>
 				<path className="cursor-pointer hover:opacity-40" fill="#4EC4D2" d="M60.6,381.1c-0.9-4.2,0.9-9.4-4.5-12c-1-0.5-0.3-1.6,0.2-2.5c5.6-9,7.7-18.7,6-29.2
 		c-0.5-3.2-2.2-5.8-3.9-8.4c4.2-1.4,7.7,1.3,11.8,2.4c-5.2-2.5-1.2-8.2-4.3-11.5c-1,6.1-2,6.6-6.8,3.5c-2.7-1.8-4.6-1.6-5.6,1.6

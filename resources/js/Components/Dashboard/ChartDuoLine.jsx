@@ -39,41 +39,47 @@ export const ChartDuoLine = ({ name }) => {
     };
 
     const options = {
+        responsive: true,
+        maintainAspectRatio: true,
         plugins: {
             legend: { display: false },
         },
         scales: {
             x: {
                 ticks: {
-                    display: true, // Show only the labels (values)
+                    display: true,
+                    maxRotation: 45,
+                    minRotation: 45,
                 },
                 border: {
-                    display: false, // Completely remove the X-axis line
+                    display: false,
                 },
                 grid: {
-                    drawOnChartArea: false, // Remove the vertical grid lines on the chart area
-                    drawBorder: false, // Remove the line at the x-axis border
-                    lineWidth: 0, // Completely remove x-axis line
+                    drawOnChartArea: false,
+                    drawBorder: false,
+                    lineWidth: 0,
                 },
             },
             y: {
                 beginAtZero: true,
                 ticks: {
-                    display: true, // Show only the labels (values)
+                    display: true,
                 },
                 border: {
-                    display: false, // Completely remove the X-axis line
+                    display: false,
                 },
                 grid: {
-                    drawOnChartArea: false, // Remove the vertical grid lines on the chart area
-                    drawBorder: false, // Remove the line at the x-axis border
-                    lineWidth: 0, // Completely remove x-axis line
+                    drawOnChartArea: false,
+                    drawBorder: false,
+                    lineWidth: 0,
                 },
             },
         },
     };
 
     return (
-        <Line data={chartData} options={options} />
+        <div className="w-full min-w-0 overflow-hidden">
+            <Line data={chartData} options={options} />
+        </div>
     );
 };

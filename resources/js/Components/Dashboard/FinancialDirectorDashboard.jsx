@@ -18,11 +18,13 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
 
     return (
         <>
-            <div className="flex justify-end">
-                <NavButton label="Contratos" path="dashboard.contracts" active={reference === 'contracts'} />
-                <NavButton label="Total" path="dashboard.total" active={reference === 'total'} />
-                <NavButton label="Despesas" path="dashboard.expenses" active={reference === 'expenses'} />
-                <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
+            <div className="flex flex-col sm:flex-row justify-start sm:justify-end gap-2 sm:gap-0 overflow-x-auto pb-2 sm:pb-0">
+                <div className="flex gap-2 sm:gap-0 min-w-max sm:min-w-0">
+                    <NavButton label="Contratos" path="dashboard.contracts" active={reference === 'contracts'} />
+                    <NavButton label="Total" path="dashboard.total" active={reference === 'total'} />
+                    <NavButton label="Despesas" path="dashboard.expenses" active={reference === 'expenses'} />
+                    <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
+                </div>
             </div>
 
             {reference === "payments" && <PaymentsDashboard resultados={resultados} />}

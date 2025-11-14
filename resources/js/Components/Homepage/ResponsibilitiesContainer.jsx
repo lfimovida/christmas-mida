@@ -9,7 +9,7 @@ import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/To
 import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
 
-export default function ResponsibilitiesContainer({ disableFinancial, user }) {
+export default function ResponsibilitiesContainer({ disableFinancial, user, userRole }) {
     const [areaToShow, setAreaToShow] = useState("");
 
     const onButtonClicked = (event) => {
@@ -24,7 +24,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user }) {
     };
 
     return (
-        <>
+        <div className="flex flex-col items-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
             <ResponsibilityButton
                 title="Área Administrativa"
                 onButtonClicked={onButtonClicked}
@@ -39,6 +39,7 @@ export default function ResponsibilitiesContainer({ disableFinancial, user }) {
                 checkIfVisible={checkIfVisible}
                 Responsibility={CommercialResponsibilities}
                 user={user}
+                userRole={userRole}
             />
 
             <ResponsibilityButton
@@ -82,6 +83,6 @@ export default function ResponsibilitiesContainer({ disableFinancial, user }) {
                 Responsibility={GeneralResponsibilities}
                 user={user}
             />
-        </>
+        </div>
     );
 }

@@ -63,7 +63,7 @@ export default function PerformanceAnalysisPage({
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
             {/* Desktop Navigation - lg and above */}
-            <div className="hidden lg:flex justify-end">
+            <div className="flex justify-end mt-4">
                 {userRole !== 'Consultant' && (
                     <div
                         onClick={() => handleTabChange('team')}
@@ -77,7 +77,7 @@ export default function PerformanceAnalysisPage({
                         Equipa
                     </div>
                 )}
-                {(userRole !== 'CEO' && userRole !== 'Consultant') && (
+                {(userRole !== 'CEO') && (
                     <div
                         onClick={() => handleTabChange('personal')}
                         className={`
@@ -92,21 +92,6 @@ export default function PerformanceAnalysisPage({
                 )}
             </div>
 
-            {/* Mobile Navigation - lg and below */}
-            <div className="lg:hidden flex justify-end mb-4">
-                <select
-                    value={activeTab}
-                    onChange={(e) => handleTabChange(e.target.value)}
-                    className="px-4 py-2 border border-gray-300 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-2 focus:ring-lf-blue focus:border-transparent min-w-[200px]"
-                >
-                    {userRole !== 'Consultant' && (
-                        <option value="team">Equipa</option>
-                    )}
-                    {(userRole !== 'CEO' && userRole !== 'Consultant') && (
-                        <option value="personal">Pessoal</option>
-                    )}
-                </select>
-            </div>
 
             {/* Team Tab Content */}
             {activeTab === 'team' && (

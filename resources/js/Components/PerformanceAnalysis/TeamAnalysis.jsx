@@ -221,7 +221,7 @@ export default function TeamAnalysis({
     const handleBackToList = () => {
         // Navigate back to clean URL without any query parameters
         router.get(
-            route('performance.analysis'),
+            route('performance.analysis.team'),
             {},
             { preserveScroll: false, preserveState: true }
         );
@@ -468,7 +468,7 @@ export default function TeamAnalysis({
                                 )}
                             </div>
                             <h2 className="text-2xl font-bold text-gray-900">{getPhaseTitle()}</h2>
-                            <p className="text-gray-600">{getPhaseDescription()}</p>
+                            <p className="text-sm text-gray-600">{getPhaseDescription()}</p>
                         </div>
 
                         {/* Search Input */}
@@ -476,6 +476,7 @@ export default function TeamAnalysis({
                             <SearchInput
                                 placeholder={`Procura aqui um ${getSubordinateTitle()}...`}
                                 onSearch={handleSearch}
+                                bgColor="bg-lf-light-gray"
                             />
                         </div>
                     </div>

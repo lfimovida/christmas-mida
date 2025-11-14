@@ -24,50 +24,50 @@ export default function PaymentsDashboard({ resultados }) {
     };
 
     return (
-        <section className="flex">
+        <section className="flex flex-col xl:flex-row gap-4 sm:gap-6">
             <div
                 className={
-                    "w-1/4 justify-between flex flex-col text-center pr-4"
+                    "w-full xl:w-1/4 justify-between flex flex-col text-center xl:pr-4 gap-4 sm:gap-6"
                 }
             >
-                <div className={"bg-white p-4"}>
-                    <p className="text-lf-blue text-lg font-bold">
+                <div className={"bg-white p-4 sm:p-6"}>
+                    <p className="text-lf-blue text-base sm:text-lg font-bold">
                         <b>Total de Gastos</b>
                     </p>
-                    <p className="text-black text-lg m-2">146 321.79€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">146 321.79€</p>
                     <p className="text-green-600 text-xs">
-                        <IoCaretUpOutline className="absolute" /> 30% vs mês
+                        <IoCaretUpOutline className="inline" /> 30% vs mês
                         passado
                     </p>
                 </div>
-                <div className={"bg-white p-4 mt-4"}>
-                    <p className="text-lf-blue text-lg font-bold">
+                <div className={"bg-white p-4 sm:p-6"}>
+                    <p className="text-lf-blue text-base sm:text-lg font-bold">
                         <b>Último mês</b>
                     </p>
-                    <p className="text-black text-lg m-2">196 321.79€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
                     <p className="text-red-600 text-xs">
-                        <IoCaretDownOutline className="absolute" /> 30% vs mês
+                        <IoCaretDownOutline className="inline" /> 30% vs mês
                         passado
                     </p>
                 </div>
-                <div className={"bg-white p-4 mt-4"}>
-                    <p className="text-lf-blue text-lg font-bold">
+                <div className={"bg-white p-4 sm:p-6"}>
+                    <p className="text-lf-blue text-base sm:text-lg font-bold">
                         <b>Objetivo Mensal</b>
                     </p>
-                    <p className="text-black text-lg m-2">196 321.79€</p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
                     <p className="text-green-600 text-xs">
-                        <IoCaretUpOutline className="absolute" /> 30% vs mês
+                        <IoCaretUpOutline className="inline" /> 30% vs mês
                         passado
                     </p>
                 </div>
             </div>
-            <div className={"w-full bg-white p-6"}>
-                <div className="flex">
-                    <div className={"w-1/2 pr-4"}>
-                        <div className="text-lf-blue font-black text-xl">
+            <div className={"w-full xl:w-3/4 bg-white p-4 sm:p-6"}>
+                <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
+                    <div className={"w-full xl:w-1/2 xl:pr-4"}>
+                        <div className="text-lf-blue font-black text-lg sm:text-xl">
                             Pagamentos Grupo Interno
                         </div>
-                        <div className="mt-5 mb-8 grid grid-cols-3 gap-x-5">
+                        <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
                                 numberOfPolicies={8}
@@ -97,10 +97,10 @@ export default function PaymentsDashboard({ resultados }) {
                                 }
                             />
                         </div>
-                        <div className="text-lf-blue font-black text-xl">
+                        <div className="text-lf-blue font-black text-lg sm:text-xl">
                             Pagamentos de Comissões
                         </div>
-                        <div className="mt-5 mb-8 grid grid-cols-3 gap-x-5">
+                        <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
                                 numberOfPolicies={32}
@@ -130,10 +130,10 @@ export default function PaymentsDashboard({ resultados }) {
                                 }
                             />
                         </div>
-                        <div className="text-lf-blue font-black text-xl">
+                        <div className="text-lf-blue font-black text-lg sm:text-xl">
                             Pagamentos de Carteiras
                         </div>
-                        <div className="mt-5 mb-8 grid grid-cols-3 gap-x-5">
+                        <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
                                 numberOfPolicies={32}
@@ -164,15 +164,15 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                         </div>
                     </div>
-                    <div className={"w-1/2 pl-4"}>
-                        <div className="flex justify-between">
-                            <span className="text-lf-blue font-black text-xl">
+                    <div className={"w-full xl:w-1/2 xl:pl-4"}>
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                            <span className="text-lf-blue font-black text-lg sm:text-xl">
                                 Vouchers Entregues
                             </span>
                             <CampanhaSelect />
                         </div>
                         <div
-                            className="h-56 mt-4 pr-2 overflow-y-scroll"
+                            className="h-56 sm:h-64 mt-4 pr-2 overflow-y-scroll"
                             style={{
                                 scrollbarColor: "rgb(0 164 223) #FFF",
                                 scrollbarWidth: "thin",
@@ -214,63 +214,58 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                         </div>
 
-                        <div className="text-lf-blue mb-4 mt-4 font-black text-xl">
+                        <div className="text-lf-blue mb-4 mt-4 font-black text-lg sm:text-xl">
                             Lucros e Prejuízos
                         </div>
-                        <div
-                            style={{
-                                display: "flex",
-                                justifyContent: "space-around",
-                            }}
-                        >
+                        <div className="flex flex-wrap sm:flex-nowrap justify-center sm:justify-around gap-4 sm:gap-2">
                             {lucros.values.map((value, index) => (
                                 <div
                                     key={index}
-                                    style={{ textAlign: "center", width: 80 }}
+                                    className="text-center flex-shrink-0 min-w-[70px] sm:min-w-[80px] max-w-[90px] sm:max-w-[100px]"
                                 >
-                                    <p className="mb-2 text-xs">
-                                        {lucros.labels[index]}{" "}
+                                    <p className="mb-2 text-xs whitespace-nowrap">
+                                        {lucros.labels[index]}
                                     </p>
-                                    <Doughnut
-                                        data={{
-                                            datasets: [
-                                                {
-                                                    data: [
-                                                        value,
-                                                        value - lucros.valueMax,
-                                                    ], // Totaliza 10 para facilitar o visual
-                                                    backgroundColor: [
-                                                        value > 0
-                                                            ? lucros.colors
-                                                                  .primary
-                                                            : lucros.colors.red,
-                                                        lucros.colors.secondary,
-                                                    ],
-                                                    borderWidth: 0,
+                                    <div className="relative w-full aspect-square max-w-[80px] sm:max-w-[90px] mx-auto">
+                                        <Doughnut
+                                            data={{
+                                                datasets: [
+                                                    {
+                                                        data: [
+                                                            value,
+                                                            value - lucros.valueMax,
+                                                        ],
+                                                        backgroundColor: [
+                                                            value > 0
+                                                                ? lucros.colors
+                                                                      .primary
+                                                                : lucros.colors.red,
+                                                            lucros.colors.secondary,
+                                                        ],
+                                                        borderWidth: 0,
+                                                    },
+                                                ],
+                                            }}
+                                            options={{
+                                                cutout: "80%",
+                                                plugins: {
+                                                    tooltip: { enabled: false },
+                                                    legend: { display: false },
                                                 },
-                                            ],
-                                        }}
-                                        options={{
-                                            cutout: "80%",
-                                            plugins: {
-                                                tooltip: { enabled: false },
-                                                legend: { display: false },
-                                            },
-                                        }}
-                                    />
-                                    <div
-                                        style={{
-                                            position: "relative",
-                                            top: "-55px",
-                                            fontSize: ".8rem",
-                                            fontWeight: "bold",
-                                            color:
-                                                value > 0
-                                                    ? lucros.colors.primary
-                                                    : lucros.colors.red,
-                                        }}
-                                    >
-                                        {(value > 9 ? "+" : "-") + value}
+                                                maintainAspectRatio: true,
+                                                responsive: true,
+                                            }}
+                                        />
+                                        <div className="absolute inset-0 flex items-center justify-center">
+                                            <span className="text-xs sm:text-sm font-bold" style={{
+                                                color:
+                                                    value > 0
+                                                        ? lucros.colors.primary
+                                                        : lucros.colors.red,
+                                            }}>
+                                                {(value > 9 ? "+" : "-") + value}
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
                             ))}
@@ -278,13 +273,13 @@ export default function PaymentsDashboard({ resultados }) {
                     </div>
                 </div>
                 {/* Navegar por Objetivo */}
-                <div className="w-full pt-4">
-                    <div className="text-lf-blue mb-6 font-black text-xl">
+                <div className="w-full pt-4 sm:pt-6">
+                    <div className="text-lf-blue mb-4 sm:mb-6 font-black text-lg sm:text-xl">
                         Navegar por objetivo
                     </div>
-                    <div className="relative flex items-center bg-lf-light-blue rounded-3xl h-36 pl-5 space-x-4">
-                        <span className="text-sm text-lf-blue">{`<< Mais`}</span>
-                        <div className="flex space-x-2">
+                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                        {/* Mobile: Grid layout */}
+                        <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
                                 title="Canlendário"
                                 route={route("homepage")}
@@ -313,6 +308,41 @@ export default function PaymentsDashboard({ resultados }) {
                                 title="Efetuar Pagamentos"
                                 route={route("homepage")}
                             />
+                        </div>
+
+                        {/* Desktop: Horizontal scroll layout */}
+                        <div className="hidden sm:flex items-center min-h-[7rem]">
+                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
+                            <div className="flex space-x-2 overflow-x-auto flex-1">
+                                <CardObjective
+                                    title="Canlendário"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Documentos"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Pagamentos"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Vouchers"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Carteiras"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Avaliar"
+                                    route={route("homepage")}
+                                />
+                                <CardObjective
+                                    title="Efetuar Pagamentos"
+                                    route={route("homepage")}
+                                />
+                            </div>
                         </div>
                     </div>
                 </div>

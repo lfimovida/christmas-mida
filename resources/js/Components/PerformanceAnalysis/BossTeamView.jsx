@@ -521,6 +521,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
+                            bgColor="bg-lf-light-gray"
                         />
                     </div>
                 </div>
@@ -551,6 +552,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
+                            bgColor="bg-lf-light-gray"
                         />
                     </div>
                 </div>
@@ -581,35 +583,37 @@ export default function BossTeamView({
                                 {/* Mobile Boss Navigation - Show on small screens */}
                                 <div className="lg:hidden mb-4">
                                     {availableBosses.length > 1 && (
-                                        <div className="flex items-center justify-center gap-4">
+                                        <div className="flex items-center justify-center gap-1 sm:gap-3 md:gap-4 px-2">
                                             <button
                                                 onClick={handlePrevious}
                                                 disabled={shouldDisableLeftArrow()}
-                                                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableLeftArrow()
                                                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                                                         : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
                                                 }`}
                                             >
-                                                <ChevronLeft className="w-4 h-4" />
-                                                Equipa Anterior
+                                                <ChevronLeft className="w-4 h-4 flex-shrink-0" />
+                                                <span className="hidden sm:inline">Equipa Anterior</span>
+                                                <span className="sm:hidden">Anterior</span>
                                             </button>
 
-                                            <span className="text-sm text-gray-600">
+                                            <span className="text-xs sm:text-sm text-gray-600 whitespace-nowrap px-1 sm:px-2 flex-shrink-0">
                                                 {availableBosses.findIndex(b => b.id === boss.id) + 1} de {availableBosses.length}
                                             </span>
 
                                             <button
                                                 onClick={handleNext}
                                                 disabled={shouldDisableRightArrow()}
-                                                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                                                className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableRightArrow()
                                                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
                                                         : 'bg-lf-blue text-white hover:bg-lf-blue-hover'
                                                 }`}
                                             >
-                                                Próxima Equipa
-                                                <ChevronRight className="w-4 h-4" />
+                                                <span className="hidden sm:inline">Próxima Equipa</span>
+                                                <span className="sm:hidden">Próxima</span>
+                                                <ChevronRight className="w-4 h-4 flex-shrink-0" />
                                             </button>
                                         </div>
                                     )}

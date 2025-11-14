@@ -13,22 +13,17 @@ import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
-        <div className="flex flex-col space-y-8">
-            <ResponsibilityContainer isOpen>
-                <DashboardCard invertColors />
-                <DocumentsCard invertColors />
-                <CalendarCard invertColors />
-                <NationalRankingCard invertColors />
-                <LeadsCard invertColors />
-            </ResponsibilityContainer>
-
-            <ResponsibilityContainer isOpen>
-                <SettingsCard invertColors />
-                {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
-                <AnnouncementsCard invertColors />
-                <ProductivityCampaignsCard invertColors />
-                <OrganizationalChartCard invertColors />
-            </ResponsibilityContainer>
-        </div>
+        <ResponsibilityContainer isOpen>
+            <DashboardCard invertColors />
+            <DocumentsCard invertColors />
+            <CalendarCard invertColors />
+            <NationalRankingCard invertColors />
+            <LeadsCard invertColors />
+            <SettingsCard invertColors />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <AnnouncementsCard invertColors />
+            <ProductivityCampaignsCard invertColors />
+            <OrganizationalChartCard invertColors />
+        </ResponsibilityContainer>
     );
 }

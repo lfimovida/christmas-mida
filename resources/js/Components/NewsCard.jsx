@@ -43,27 +43,26 @@ function NewsCard({ news }) {
     const textColor = getTextColorForCategory();
     const buttonColor = getButtonColorForCategory();
     const buttonTextColor = getButtonTextColorForCategory();
-    const CardSizeClasses = "w-48 h-48";
+    const CardSizeClasses = "w-40 h-40 sm:w-44 sm:h-44 md:w-48 md:h-48";
     const charLimit = 25;
 
     return (
         <div
             className={
-                `flex flex-col items-center justify-center space-y-2 rounded-3xl p-6 ${cardColor} ` +
+                `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-3xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
                 CardSizeClasses
             }
         >
             <div
                 className={`inline-flex items-center space-x-1 text-${textColor}`}
             >
-                <CiClock1 />
-                <span className={`font-medium text-xs opacity-50`}>
-                    {`
-                    há ${news.time_elapsed}`}
+                <CiClock1 className="w-3 h-3 sm:w-4 sm:h-4" />
+                <span className={`font-medium text-[10px] sm:text-xs opacity-50`}>
+                    há {news.time_elapsed}
                 </span>
             </div>
             <span
-                className={`text-center font-black text-${textColor} break-words`}
+                className={`text-center font-black text-${textColor} break-words text-xs sm:text-sm md:text-base`}
                 style={{
                     overflowWrap: "break-word", // Standard for breaking long words
                     wordBreak: "break-word", // Fallback for older browsers
@@ -79,12 +78,12 @@ function NewsCard({ news }) {
                 className={`flex justify-center items-center text-${textColor} opacity-50 space-x-1`}
             >
                 <div className="flex flex-col justify-center items-center">
-                    <BiSolidHeart />
-                    <span className="text-xs">{news.likes}</span>
+                    <BiSolidHeart className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="text-[10px] sm:text-xs">{news.likes}</span>
                 </div>
                 <div className="flex flex-col justify-center items-center">
-                    <FaRegEye />
-                    <span className="text-xs">{news.views}</span>
+                    <FaRegEye className="w-3 h-3 sm:w-4 sm:h-4" />
+                    <span className="text-[10px] sm:text-xs">{news.views}</span>
                 </div>
             </div>
 
@@ -92,7 +91,7 @@ function NewsCard({ news }) {
                 href={news.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-xs font-bold px-4 py-2`}
+                className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-[10px] sm:text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
             >
                 Novidades
             </a>
