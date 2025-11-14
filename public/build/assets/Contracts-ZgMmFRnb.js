@@ -1,0 +1,1 @@
+import{j as o}from"./app-BOcHhy69.js";import{c as s,d as n}from"./Icons-CXVNwGpA.js";import{R as r}from"./Calendar-CRZuENnA.js";function p({...t}){return o.jsx(r,{Icon:s,title:"Apoio ao Cliente",...t})}function C({...t}){return o.jsx(r,{Icon:n,title:"Contratos",...t})}export{p as C,C as a};
