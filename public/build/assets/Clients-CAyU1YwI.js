@@ -1,1 +1,0 @@
-import{j as r}from"./app-kN6DpGjw.js";import{b as t}from"./Icons-DQJYj-bh.js";import{R as s}from"./Calendar-BRHMdlv2.js";function m({...o}){return r.jsx(s,{Icon:t,title:"Clientes",...o})}export{m as C};

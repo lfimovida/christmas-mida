@@ -1,0 +1,1 @@
+import{j as s}from"./app-BOcHhy69.js";import{E as r}from"./Icons-CXVNwGpA.js";import{R as t}from"./Calendar-CRZuENnA.js";function m({...o}){return s.jsx(t,{Icon:r,title:"Emitir Propostas",onClick:route("proposal.business-sector"),...o})}export{m as E};
