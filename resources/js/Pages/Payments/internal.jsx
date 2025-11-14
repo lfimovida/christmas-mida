@@ -4,7 +4,7 @@ import PaymentsLayout from "@/Layouts/PaymentsLayout";
 export default function PaymentsInternalScreen({ auth, role, reference, resultados }) {
     return (
         <PaymentsLayout auth={auth} news={true}>
-            <PaymentsInternal />
+            <PaymentsInternal resultados={resultados} />
         </PaymentsLayout>
     );
 }

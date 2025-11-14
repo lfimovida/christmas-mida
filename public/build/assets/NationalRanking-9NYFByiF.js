@@ -1,0 +1,1 @@
+import{j as n}from"./app-B1e8RBUY.js";import{O as i,k as o}from"./Icons-zrnhqspw.js";import{R as r}from"./Calendar-CTWadzLH.js";function c({...a}){return n.jsx(r,{Icon:i,title:"Organograma",...a})}function e({...a}){return n.jsx(r,{Icon:o,title:"Ranking Nacional",...a})}export{e as N,c as O};

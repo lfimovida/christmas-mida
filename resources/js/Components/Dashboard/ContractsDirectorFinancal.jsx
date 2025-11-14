@@ -179,20 +179,20 @@ export default function ContractsDirectorFinancal({ resultados }) {
                         <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
                             {/* Mobile: Grid layout */}
                             <div className="grid grid-cols-2 sm:hidden gap-2">
-                                <CardObjective title="Canlendário" route={route("homepage")} />
-                                <CardObjective title="Documentos" route={route("homepage")} />
-                                <CardObjective title="Carteiras" route={route("homepage")} />
-                                <CardObjective title="Efetuar Pagamentos" route={route("homepage")} />
+                                <CardObjective title="Calendário" route={route("calendar")} />
+                                <CardObjective title="Documentos" route={route("documents")} />
+                                <CardObjective title="Carteiras" route={route("coming-soon", { feature: "Carteiras" })} />
+                                <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                             </div>
 
                             {/* Desktop: Horizontal scroll layout */}
                             <div className="hidden sm:flex items-center min-h-[7rem]">
                                 <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
                                 <div className="flex space-x-2 overflow-x-auto flex-1">
-                                    <CardObjective title="Canlendário" route={route("homepage")} />
-                                    <CardObjective title="Documentos" route={route("homepage")} />
-                                    <CardObjective title="Carteiras" route={route("homepage")} />
-                                    <CardObjective title="Efetuar Pagamentos" route={route("homepage")} />
+                                    <CardObjective title="Calendário" route={route("calendar")} />
+                                    <CardObjective title="Documentos" route={route("documents")} />
+                                    <CardObjective title="Carteiras" route={route("coming-soon", { feature: "Carteiras" })} />
+                                    <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                                 </div>
                             </div>
                         </div>

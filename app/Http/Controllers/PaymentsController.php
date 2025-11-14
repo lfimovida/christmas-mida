@@ -9,12 +9,10 @@ use Inertia\Inertia;
 class PaymentsController extends Controller
 {
 
-    public function internal()
-    {
-        return Inertia::render('Payments/internal');
-    }
-
-    public function consultant()
+    /**
+     * Get users grouped by role for payments pages
+     */
+    private function getUsersByGroups()
     {
         // Get users by role groups
         $internos = User::whereHas('roles', function($query) {
@@ -145,7 +143,7 @@ class PaymentsController extends Controller
                 ];
             });
 
-        $resultados = [
+        return [
             'groups' => [
                 'internos' => $internos,
                 'c' => $coordinators,
@@ -157,6 +155,20 @@ class PaymentsController extends Controller
                 'df' => $financialDirectors
             ]
         ];
+    }
+
+    public function internal()
+    {
+        $resultados = $this->getUsersByGroups();
+
+        return Inertia::render('Payments/internal', [
+            'resultados' => $resultados
+        ]);
+    }
+
+    public function consultant()
+    {
+        $resultados = $this->getUsersByGroups();
 
         return Inertia::render('Payments/consultant', [
             'resultados' => $resultados

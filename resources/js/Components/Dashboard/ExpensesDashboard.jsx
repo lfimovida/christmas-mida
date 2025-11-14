@@ -167,19 +167,19 @@ export default function ExpensesDashboard({ resultados }) {
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
                                 title="Calendário"
-                                route={route("homepage")}
+                                route={route("calendar")}
                             />
                             <CardObjective
                                 title="Documentos"
-                                route={route("homepage")}
+                                route={route("documents")}
                             />
                             <CardObjective
                                 title="Carteiras"
-                                route={route("homepage")}
+                                route={route("coming-soon", { feature: "Carteiras" })}
                             />
                             <CardObjective
                                 title="Efetuar Pagamentos"
-                                route={route("homepage")}
+                                route={route("payments.internal")}
                             />
                         </div>
 
@@ -189,19 +189,19 @@ export default function ExpensesDashboard({ resultados }) {
                             <div className="flex space-x-2 overflow-x-auto flex-1">
                                 <CardObjective
                                     title="Calendário"
-                                    route={route("homepage")}
+                                    route={route("calendar")}
                                 />
                                 <CardObjective
                                     title="Documentos"
-                                    route={route("homepage")}
+                                    route={route("documents")}
                                 />
                                 <CardObjective
                                     title="Carteiras"
-                                    route={route("homepage")}
+                                    route={route("coming-soon", { feature: "Carteiras" })}
                                 />
                                 <CardObjective
                                     title="Efetuar Pagamentos"
-                                    route={route("homepage")}
+                                    route={route("payments.internal")}
                                 />
                             </div>
                         </div>

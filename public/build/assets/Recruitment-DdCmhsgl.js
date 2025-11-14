@@ -1,0 +1,1 @@
+import{j as r}from"./app-B1e8RBUY.js";import{R as o}from"./Calendar-CTWadzLH.js";import{i}from"./Icons-zrnhqspw.js";function s({...t}){return r.jsx(o,{Icon:i,title:"Recrutamento",...t})}export{s as R};

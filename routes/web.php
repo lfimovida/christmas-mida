@@ -126,6 +126,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/internal', [PaymentsController::class, 'internal'])->name('payments.internal');
         Route::get('/consultant', [PaymentsController::class, 'consultant'])->name('payments.consultant');
     });
+
+    Route::get('/coming-soon', function () {
+        return Inertia::render('ComingSoon', [
+            'feature' => request()->query('feature')
+        ]);
+    })->name('coming-soon');
 });
 
 require __DIR__ . '/auth.php';
