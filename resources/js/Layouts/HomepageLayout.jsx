@@ -13,22 +13,22 @@ export default function Homepage({ auth, children }) {
             }
         >
             <Head title="Homepage" />
-            <div className="pt-12 px-40">
+            <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
-                    <div className="w-full flex justify-between items-center">
-                        <span className="uppercase font-black text-5xl text-lf-blue">
+                    <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
+                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
                             Página inicial
                         </span>
                         <SearchInput />
                     </div>
                 </section>
 
-                <section className="mt-10 py-10 flex bg-white rounded-lg">
-                    <div className="px-10 flex flex-col space-y-6  w-1/2">
+                <section className="mt-10 py-10 flex flex-col md:flex-row bg-white rounded-lg gap-6">
+                    <div className="px-6 md:px-10 flex flex-col space-y-6 w-full md:w-1/2">
                         <span className="text-lf-orange text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-lf-blue text-5xl font-black uppercase">
+                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
                         <span className="text-xs font-normal">
@@ -51,17 +51,19 @@ export default function Homepage({ auth, children }) {
                             </a>
                         </div>
                     </div>
-                    <img src="img/BannerHomepage.png"></img>
+                    <div className="w-full md:w-1/2 flex justify-center md:justify-end">
+                        <img src="img/BannerHomepage.png" className="h-auto w-auto max-w-full object-contain" alt="Homepage Banner"></img>
+                    </div>
                 </section>
 
                 {children}
 
-                <section className="mt-10 px-10 py-10 flex space-x-4 bg-white rounded-lg w-full">
-                    <div className=" flex flex-col space-y-6 w-1/3">
+                <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
+                    <div className="flex flex-col space-y-6 w-full md:w-1/3">
                         <span className="text-lf-orange text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-lf-blue text-5xl font-black uppercase">
+                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             As nossas novidades
                         </span>
                         <span className="text-xs font-normal">
@@ -110,8 +112,8 @@ export default function Homepage({ auth, children }) {
                             </a>
                         </div>
                     </div>
-                    <div>
-                        <img src="img/DetalhedoPdfdoJornal.png"></img>
+                    <div className="w-full md:w-auto flex justify-center md:justify-start">
+                        <img src="img/DetalhedoPdfdoJornal.png" className="h-auto w-auto max-w-full object-contain" alt="Journal Details"></img>
                     </div>
                 </section>
             </div>

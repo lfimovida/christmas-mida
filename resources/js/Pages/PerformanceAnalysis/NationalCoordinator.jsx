@@ -7,8 +7,8 @@ export default function AnalisePerfromanceNationalCoordinator({ auth, reference 
         <AnalisePerformanceLayout auth={auth} news={true}>
 
             <div className="flex justify-end">
-                <NavButton label="Equipa" path="performance.analysis-team" active={reference === 'team'} />
-                <NavButton label="Pessoal" path="performance.analysis-personal" active={reference === 'personal'} />
+                <NavButton label="Equipa" path="performance.analysis.team" active={reference === 'team'} />
+                <NavButton label="Pessoal" path="performance.analysis.personal" active={reference === 'personal'} />
             </div>
 
             <AnalisePerformancePessoal team={reference === 'team'} />

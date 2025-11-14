@@ -8,18 +8,21 @@ export default function SearchInput({ placeholder, onSearch }) {
     const handleSearch = (e) => {
         const value = e.target.value;
         setQuery(value);
-        onSearch(value); // Call parent function
+        if (onSearch && typeof onSearch === 'function') {
+            onSearch(value); // Call parent function
+        }
     };
 
     return (
-        <div className="flex items-center rounded-full bg-white">
-            <TextInput
-                className="bg-white"
+        <div className="flex items-center rounded-full bg-lf-light-gray px-4 py-2 focus-within:outline-none focus-within:ring-0">
+            <input
+                type="text"
+                className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-0"
                 placeholder={placeholder ?? "Procura aqui um tópico..."}
                 value={query}
                 onChange={handleSearch}
             />
-            <FaSearch className="mx-2 text-lf-blue" />
+            <FaSearch className="w-4 h-4 text-lf-blue" />
         </div>
     );
 }

@@ -9,6 +9,7 @@ export default forwardRef(function MonetaryInput(
         title = null,
         optional = false,
         disabled = null,
+        value = "",
         onChange, // Parent function to handle final value
         ...props
     },
@@ -23,12 +24,21 @@ export default forwardRef(function MonetaryInput(
         }
     }, [isFocused]);
 
+    // Initialize display value when value prop changes
+    useEffect(() => {
+        if (value && value !== "") {
+            setDisplayValue(formatForDisplay(value));
+        } else {
+            setDisplayValue("");
+        }
+    }, [value]);
+
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {
         if (!value) return "";
         return parseFloat(value).toLocaleString("de-DE", {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 4,
+            minimumFractionDigits: 0,
+            maximumFractionDigits: 2,
         });
     };
 
@@ -82,6 +92,7 @@ export default forwardRef(function MonetaryInput(
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 " : " ") +
                     " " +
                     className
                 }

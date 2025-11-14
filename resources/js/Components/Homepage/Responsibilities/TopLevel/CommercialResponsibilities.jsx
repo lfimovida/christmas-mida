@@ -3,8 +3,7 @@ import SimulateCard from "../../ResponsibilityCards/Simulate";
 import OrganizationalChartCard from "../../ResponsibilityCards/OrganizationalChart";
 import EmitProposalsCard from "../../ResponsibilityCards/EmitProposals";
 import RecruitmentCard from "../../ResponsibilityCards/Recruitment";
-
-import EvaluationAnalysisCard from "../../ResponsibilityCards/EvaluationAnalysis";
+import PerformanceEvaluationCard from "../../ResponsibilityCards/PerformanceEvaluation";
 import StaffRegistrationsCard from "../../ResponsibilityCards/StaffRegistrations";
 import CandidatesCard from "../../ResponsibilityCards/Candidates";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
@@ -17,6 +16,7 @@ export default function CommercialResponsibilities({ isOpen, user }) {
             Dashboard<br></br>Comercial
         </>
     );
+
     return (
         <>
             <ResponsibilityContainer isOpen={isOpen}>
@@ -28,7 +28,7 @@ export default function CommercialResponsibilities({ isOpen, user }) {
             <ResponsibilityContainer isOpen={isOpen}>
                 <RecruitmentCard />
                 <DashboardCard title={getCommercialDashboardTitle()} />
-                <EvaluationAnalysisCard />
+                <PerformanceEvaluationCard />
             </ResponsibilityContainer>
 
             <ResponsibilityContainer isOpen={isOpen}>

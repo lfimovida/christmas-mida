@@ -26,7 +26,6 @@ export default function CoordinatorResponsibilities() {
                 <RecruitmentCard invertColors />
                 <OrganizationalChartCard invertColors />
                 <PerformanceEvaluationCard invertColors />
-                <EvaluationAnalysisCard invertColors />
             </ResponsibilityContainer>
         </div>
     );

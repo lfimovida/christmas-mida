@@ -173,39 +173,61 @@ class CommissionToDBConverter
         if (!isset($policySources[$type])) {
             return;
         }
+        
+        $totalPolicies = 0;
         foreach (['active' => 'A', 'cancelled' => 'C'] as $key => $status) {
-            foreach ($policySources[$type][$key] as $policy) {
+            $policies = $policySources[$type][$key];
+            $count = $policies->count();
+            $totalPolicies += $count;
+            Log::info("Commission {$commission->id}: Saving {$count} {$status} policies for type {$type}");
+            
+            foreach ($policies as $policy) {
                 self::createPolicy($commission, $policy, $status, $type, $userId);
             }
         }
+        
+        Log::info("Commission {$commission->id}: Saved total of {$totalPolicies} policies for type {$type}");
     }
 
     private static function createPolicy(Commission $commission, $policy, string $status, string $type, int $userId)
     {
-        $policyDBData = $policy['policy'];
-        CommissionPolicy::create([
-            'commission_id' => $commission->id,
-            'status' => $status,
-            'type' => $type,
-            'policy_number' => $policyDBData->number,
-            'start_date' => $policyDBData->start_date,
-            'cancel_date' => $policyDBData->cancel_date,
-            'nif' => $policyDBData->taxpayer_number,
-            'insurance_type' => $policyDBData->insuranceType->acronym,
-            'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
-            'total_api' => $policy['total_api'],
-            'total_commission' => $policy['total_commission'] ?? 0,
-            'charged_base_ammount' => $policy['charged_base_ammount'] ?? 0,
-            'base_api' => $policy['base_api'] ?? 0,
-            'base_rate' => $policy['base_rate'] ?? 0,
-            'base_commission' => $policy['base_commission'] ?? 0,
-            'charged_complementary_ammount' => $policy['charged_complementary_ammount'] ?? 0,
-            'complementary_api' => $policy['complementary_api'] ?? 0,
-            'complementary_rate' => $policy['complementary_rate'] ?? 0,
-            'complementary_commission' => $policy['complementary_commission'] ?? 0,
-            'months_paid' => $policy['months_paid'] ?? 0,
-            'user_id' => $userId,
-        ]);
+        try {
+            $policyDBData = $policy['policy'];
+            $policyRecord = CommissionPolicy::create([
+                'commission_id' => $commission->id,
+                'status' => $status,
+                'type' => $type,
+                'policy_number' => $policyDBData->number,
+                'start_date' => $policyDBData->start_date,
+                'cancel_date' => $policyDBData->cancel_date,
+                'nif' => $policyDBData->taxpayer_number,
+                'insurance_type' => $policyDBData->insuranceType->acronym,
+                'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
+                'total_api' => $policy['total_api'],
+                'total_commission' => $policy['total_commission'] ?? 0,
+                'charged_base_ammount' => $policy['charged_base_ammount'] ?? 0,
+                'base_api' => $policy['base_api'] ?? 0,
+                'base_rate' => $policy['base_rate'] ?? 0,
+                'base_commission' => $policy['base_commission'] ?? 0,
+                'charged_complementary_ammount' => $policy['charged_complementary_ammount'] ?? 0,
+                'complementary_api' => $policy['complementary_api'] ?? 0,
+                'complementary_rate' => $policy['complementary_rate'] ?? 0,
+                'complementary_commission' => $policy['complementary_commission'] ?? 0,
+                'months_paid' => $policy['months_paid'] ?? 0,
+                'user_id' => $userId,
+            ]);
+            
+            Log::info("Commission {$commission->id}: Created policy {$policyRecord->id} - {$policyDBData->number} for user {$userId}");
+        } catch (\Exception $e) {
+            Log::error("Commission {$commission->id}: Error creating policy - " . $e->getMessage());
+            Log::error("Policy data: " . json_encode([
+                'policy_number' => $policyDBData->number ?? 'N/A',
+                'commission_id' => $commission->id,
+                'status' => $status,
+                'type' => $type,
+            ]));
+            throw $e;
+        }
     }
 
 

@@ -12,7 +12,7 @@ export default function ResponsibilityContainer({ isOpen, children }) {
                 leaveFrom="opacity-100 scale-100"
                 leaveTo="opacity-0 scale-95"
             >
-                <div className="flex space-x-4">{children}</div>
+                <div className="flex flex-col sm:flex-row sm:space-x-4 space-y-4 sm:space-y-0">{children}</div>
             </Transition>
         </>
     );
