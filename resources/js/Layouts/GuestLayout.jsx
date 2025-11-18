@@ -10,7 +10,7 @@ export default function GuestLayout({ title, children }) {
         <div className="outline w-full min-h-screen bg-neutral-100">
             <header
                 style={{
-                    backgroundImage: "url(img/login/background.png)",
+                    backgroundImage: "url(img/background.png)",
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",

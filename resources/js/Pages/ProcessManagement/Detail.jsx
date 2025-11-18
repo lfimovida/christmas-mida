@@ -1,7 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -643,7 +643,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     // Handle back navigation based on where user came from
-    const handleBack = () => {
+    // Memoized with useCallback to prevent re-renders of ProcessManagementSideMenu
+    const handleBack = useCallback(() => {
         if (!from || !filter) {
             // Default: go to processes index
             router.visit(route('processes'));
@@ -670,7 +671,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             default:
                 router.visit(route('processes'));
         }
-    };
+    }, [from, filter]);
 
     return (
         <AuthenticatedLayout
