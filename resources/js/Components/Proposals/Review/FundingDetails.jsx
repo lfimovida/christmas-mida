@@ -17,7 +17,7 @@ export default function FundingDetailsProposal({ proposal }) {
             <p className="uppercase font-black text-lg text-lf-orange">
                 Nº {proposal.id}
             </p>
-            <h2 className="uppercase mb-6 mt-6 font-black text-4xl text-lf-blue">
+            <h2 className="uppercase mb-6 mt-6 font-black text-4xl text-neutral-800">
                 Revisão do Financiamento
             </h2>
             <div className="bg-lf-blue text-white p-8 rounded-3xl">

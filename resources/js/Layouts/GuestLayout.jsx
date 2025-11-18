@@ -7,7 +7,7 @@ import { VscSearch } from "react-icons/vsc";
 
 export default function GuestLayout({ title, children }) {
     return (
-        <div className="outline w-full min-h-screen bg-lf-gray">
+        <div className="outline w-full min-h-screen bg-neutral-100">
             <header
                 style={{
                     backgroundImage: "url(img/login/background.png)",
@@ -15,6 +15,7 @@ export default function GuestLayout({ title, children }) {
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
                     minHeight: "300px",
+                    backgroundColor: "var(--color-neutral-900)",
                 }}
                 className="w-full pb-10 lg:pt-12 lg:px-12"
             >
@@ -22,7 +23,7 @@ export default function GuestLayout({ title, children }) {
                     <Link href={route("home")}>
                         <ApplicationLogo
                             src="img/logo.png"
-                            className="size-20"
+                            className="w-auto h-12 sm:h-16 md:h-20"
                         />
                     </Link>
                     <span className="uppercase font-black text-6xl text-white">

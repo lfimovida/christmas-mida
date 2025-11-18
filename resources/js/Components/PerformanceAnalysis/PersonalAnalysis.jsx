@@ -228,7 +228,7 @@ export default function PersonalAnalysis({
                         <button
                             type="button"
                             onClick={() => router.get(route('performance.analysis.personal'))}
-                            className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-neutral-100 rounded-full text-lf-blue hover:bg-neutral-50 transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
                         </button>
@@ -257,9 +257,9 @@ export default function PersonalAnalysis({
             )}
 
             {/* Personal Analysis Status Alert */}
-            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue/10 border-lf-blue/30' : 'bg-lf-green/10 border-lf-green/30') : 'bg-lf-orange/10 border-lf-orange/30'}`}>
+            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue/10 border-lf-blue/30' : 'bg-success/10 border-success/30') : 'bg-lf-orange/10 border-lf-orange/30'}`}>
                 <div className="flex items-center gap-3">
-                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue' : 'bg-lf-green') : 'bg-lf-orange'}`}></div>
+                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue' : 'bg-success') : 'bg-lf-orange'}`}></div>
                     <div className="flex-1">
                         <p className={`text-sm font-semibold text-gray-900`}>
                             {currentAnalysis
@@ -427,7 +427,7 @@ export default function PersonalAnalysis({
                                 disabled={processing}
                                 className="px-6 py-3"
                             >
-                                {currentAnalysis ? 'ATUALIZAR' : 'SUBMETER'}
+                                {currentAnalysis ? 'Atualizar' : 'Submeter'}
                             </PrimaryButton>
                         </div>
                     )}
@@ -437,7 +437,7 @@ export default function PersonalAnalysis({
             {/* Confirmation Modal */}
             <Modal show={showConfirmModal} onClose={() => setShowConfirmModal(false)} maxWidth="2xl">
                 <div className="p-6">
-                    <h2 className="text-xl font-bold text-lf-blue mb-4">
+                    <h2 className="text-xl font-bold text-neutral-800 mb-4">
                         Confirmar Submissão da Análise de Performance
                     </h2>
                     <p className="text-sm text-gray-600 mb-6">

@@ -338,7 +338,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                     </div>
                 </div>
 
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-2">
+                <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-2">
                     {consultant.clientName}
                 </h3>
 
@@ -523,7 +523,7 @@ export default function Stage({ auth, stage = "Novo" }) {
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-neutral-100"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -532,7 +532,7 @@ export default function Stage({ auth, stage = "Novo" }) {
             }
         >
             <Head title={`Etapa ${decodedStage}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-neutral-100 min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -569,7 +569,7 @@ export default function Stage({ auth, stage = "Novo" }) {
                                     </div>
                                     {/* Stage Title */}
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl text-neutral-800">
                                             ETAPA
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
@@ -585,7 +585,7 @@ export default function Stage({ auth, stage = "Novo" }) {
                                 {/* Desktop Layout (>1023px): Stage + Search side by side */}
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
                                             ETAPA
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-lf-orange mt-1">
@@ -630,7 +630,7 @@ export default function Stage({ auth, stage = "Novo" }) {
                                 <div className="flex flex-col items-center justify-center py-12 sm:py-16 md:py-20">
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
-                                        <h3 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
+                                        <h3 className="text-neutral-800 font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
                                             Nenhum cliente encontrado
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">

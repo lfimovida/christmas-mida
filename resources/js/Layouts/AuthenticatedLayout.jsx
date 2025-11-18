@@ -4,7 +4,7 @@ import { Link } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
-export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-lf-background-blue" }) {
+export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-neutral-100" }) {
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
 
@@ -25,6 +25,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
+                    backgroundColor: "var(--color-neutral-900)",
                 }}
                 className="w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:h-[450px] lg:pt-12 lg:px-12"
             >
@@ -34,7 +35,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <Link href={route('homepage')}>
                             <ApplicationLogo
                                 src="img/logo.png"
-                                className="size-12 sm:size-16 lg:size-20"
+                                className="w-auto h-12 sm:h-16 md:h-20"
                             />
                         </Link>
                         <div className="inline-flex items-center sm:hidden">

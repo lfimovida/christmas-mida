@@ -143,7 +143,7 @@ export default function ReviewFundingProposal({
                                         <div className="flex space-x-2 w-full">
                                             <input
                                                 value={data.number}
-                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-full  ${
+                                                className={`mt-2 rounded-lg bg-neutral-50 text-center w-full  ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -212,7 +212,7 @@ export default function ReviewFundingProposal({
                                         />
 
                                         <select
-                                            className={`rounded-lg h-full block w-full bg-lf-light-gray text-black disabled:opacity-100 ${
+                                            className={`rounded-lg h-full block w-full bg-neutral-50 text-black disabled:opacity-100 ${
                                                 errors.bank
                                                     ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                                                     : "border-none focus:border-none focus:ring-0 "
@@ -249,7 +249,7 @@ export default function ReviewFundingProposal({
                                     {false && (
                                         <>
                                             <div>
-                                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                                <label className="uppercase text-xs font-bold text-neutral-800">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
                                                 <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-lf-blue">

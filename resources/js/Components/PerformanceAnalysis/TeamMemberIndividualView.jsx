@@ -96,7 +96,7 @@ export default function TeamMemberIndividualView({
                             <div className="flex justify-start">
                                 <button
                                     onClick={onBackToList}
-                                    className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                                    className="flex items-center justify-center w-10 h-10 bg-neutral-100 rounded-full text-lf-blue hover:bg-neutral-50 transition-colors"
                                 >
                                     <ArrowLeft className="w-5 h-5" />
                                 </button>
@@ -134,7 +134,7 @@ export default function TeamMemberIndividualView({
                             {/* Back Button */}
                             <button
                                 onClick={onBackToList}
-                                className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                                className="flex items-center justify-center w-10 h-10 bg-neutral-100 rounded-full text-lf-blue hover:bg-neutral-50 transition-colors"
                             >
                                 <ArrowLeft className="w-5 h-5" />
                             </button>

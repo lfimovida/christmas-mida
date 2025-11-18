@@ -1,20 +1,25 @@
+/**
+ * LoginButton Component
+ *
+ * Usa cores semânticas para facilitar rebranding.
+ * Antes: bg-lf-orange (hardcoded)
+ * Agora: bg-secondary (usa CSS variable)
+ */
+import SecondaryButton from "@/Components/SecondaryButton";
+
 export default function LoginButton({
-    className = "",
     disabled,
     children,
     ...props
 }) {
     return (
-        <button
+        <SecondaryButton
             {...props}
-            className={
-                `inline-flex items-center px-[60px] py-[10px] bg-lf-orange border border-transparent rounded-full font-black text-md text-white uppercase tracking-widest focus:outline-none transition ease-in-out duration-150 ${
-                    disabled && "opacity-25"
-                } ` + className
-            }
+            type="submit"
+            className="!px-20 !py-3"
             disabled={disabled}
         >
             {children}
-        </button>
+        </SecondaryButton>
     );
 }

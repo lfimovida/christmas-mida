@@ -406,7 +406,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
 
                 {receipts && receipts.length > 0 && (
                   <div className="mt-6 px-2">
-                    <h4 className="text-sm font-medium text-lf-blue mb-3">Recibos enviados</h4>
+                    <h4 className="text-sm font-medium text-neutral-800 mb-3">Recibos enviados</h4>
                     <div className="space-y-2">
                       {receipts.map((receipt) => (
                         <div key={receipt.id} className="flex items-center justify-between p-3 bg-white border rounded-lg">

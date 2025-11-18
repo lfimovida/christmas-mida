@@ -271,7 +271,7 @@ function ProcessManagementSideMenu({
             <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 {/* Title - Only show on desktop */}
                 {!isMobile && (
-                    <h2 className="text-lf-blue font-bold text-lg sm:text-xl mb-6">
+                    <h2 className="text-neutral-800 font-bold text-lg sm:text-xl mb-6">
                         Processos
                     </h2>
                 )}
@@ -442,7 +442,7 @@ function ProcessManagementSideMenu({
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 className="text-lf-blue font-bold text-lg">Processos</h2>
+                        <h2 className="text-neutral-800 font-bold text-lg">Processos</h2>
                         <button
                             onClick={() => setMenuOpen(false)}
                             className="p-2 hover:bg-gray-100 rounded-lg"

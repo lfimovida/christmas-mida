@@ -19,7 +19,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                 <div className="pt-12 px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-lf-blue">
+                            <span className="uppercase font-black text-5xl text-neutral-800">
                                 SIMULADOR
                             </span>
                         </div>
@@ -38,7 +38,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                         ></TextInput>
                     </section>
                     <section className="mb-8">
-                        <span className="uppercase text-1xl font-bold text-lf-blue">
+                        <span className="uppercase text-1xl font-bold text-neutral-800">
                             SELECIONE O NÚMERO DE PESSOAS SEGURAS
                             <ButtonStyle1
                                 click={(ref) => {

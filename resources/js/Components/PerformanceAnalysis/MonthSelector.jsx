@@ -57,7 +57,7 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
             {/* Month Display Button - Pill Style */}
             <button
                 onClick={handleToggle}
-                className={`px-4 py-2 bg-lf-light-gray rounded-full text-lf-black font-medium text-sm flex items-center gap-2 hover:bg-lf-gray transition-colors focus:outline-none focus:ring-2 focus:ring-lf-blue focus:ring-opacity-50 ${fullWidth ? 'w-full justify-between' : ''}`}
+                className={`px-4 py-2 bg-neutral-50 rounded-full text-neutral-900 font-medium text-sm flex items-center gap-2 hover:bg-neutral-100 transition-colors focus:outline-none focus:ring-2 focus:ring-lf-blue focus:ring-opacity-50 ${fullWidth ? 'w-full justify-between' : ''}`}
             >
                 <span>{selectedMonthLabel}</span>
                 <FaCalendarAlt className="w-4 h-4 text-lf-blue" />
@@ -65,10 +65,10 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
 
             {/* Month Dropdown */}
             {isOpen && (
-                <div className="absolute top-full left-0 mt-2 w-64 bg-white border border-lf-gray rounded-xl shadow-xl z-50 overflow-hidden">
+                <div className="absolute top-full left-0 mt-2 w-64 bg-white border border-neutral-100 rounded-xl shadow-xl z-50 overflow-hidden">
                     <div className="p-4">
                         {/* Year Header */}
-                        <div className="text-center text-base font-bold text-lf-black mb-4 border-b border-lf-gray pb-2">
+                        <div className="text-center text-base font-bold text-neutral-900 mb-4 border-b border-neutral-100 pb-2">
                             {currentYear}
                         </div>
 
@@ -81,7 +81,7 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
                                     className={`px-4 py-3 text-sm font-medium rounded-lg transition-all duration-200 ${
                                         selectedMonth === month.value
                                             ? 'bg-lf-blue text-white shadow-md transform scale-105'
-                                            : 'text-lf-black hover:bg-lf-light-gray hover:text-lf-black hover:shadow-sm'
+                                            : 'text-neutral-900 hover:bg-neutral-50 hover:text-neutral-900 hover:shadow-sm'
                                     }`}
                                 >
                                     {month.label}
@@ -90,10 +90,10 @@ export default function MonthSelector({ currentYear, currentMonth, onMonthChange
                         </div>
 
                         {/* Current Month Quick Action */}
-                        <div className="mt-4 pt-3 border-t border-lf-gray">
+                        <div className="mt-4 pt-3 border-t border-neutral-100">
                             <button
                                 onClick={() => handleMonthSelect(new Date().getMonth() + 1)}
-                                className="w-full px-4 py-2 text-sm text-lf-blue hover:bg-lf-background-blue hover:text-lf-blue rounded-lg transition-colors font-medium"
+                                className="w-full px-4 py-2 text-sm text-lf-blue hover:bg-neutral-100 hover:text-lf-blue rounded-lg transition-colors font-medium"
                             >
                                 Mês Atual
                             </button>

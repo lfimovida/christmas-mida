@@ -79,7 +79,7 @@ export default function TeamCard({
         if (member.has_submitted && !hasZeroIndividualApi) {
             return {
                 show: true,
-                color: 'bg-lf-green'
+                color: 'bg-success'
             };
         }
         return { show: false };
@@ -88,7 +88,7 @@ export default function TeamCard({
     const submissionStatus = getSubmissionStatus();
 
     return (
-        <div className="bg-lf-gray rounded-2xl p-6 relative w-full h-full flex flex-col">
+        <div className="bg-neutral-100 rounded-2xl p-6 relative w-full h-full flex flex-col">
             {/* Status Circle */}
             {submissionStatus.show && (
                 <div className="absolute top-4 right-4">
@@ -156,7 +156,7 @@ export default function TeamCard({
             <div className="flex gap-2 mt-auto">
                 <button
                     onClick={() => onViewPersonalAnalysis(member.id)}
-                    className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                    className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                 >
                     <FaFileAlt className="w-3 h-3" />
                     <span className="text-xs text-white">Ver análise</span>
@@ -165,7 +165,7 @@ export default function TeamCard({
                 {member.role_name !== 'Consultant' && (
                     <button
                         onClick={() => onViewTeam(member.id)}
-                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaUsers className="w-3 h-3" />
                         <span className="text-xs text-white">Ver equipa</span>

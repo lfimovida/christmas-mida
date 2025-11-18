@@ -112,33 +112,33 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     return (
         <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
             {/* First Card - Submitted by Member */}
-            <div className="rounded-2xl p-6 border shadow-sm bg-lf-gray border-lf-gray">
+            <div className="rounded-2xl p-6 border shadow-sm bg-neutral-100 border-neutral-100">
                 <div className="flex items-center space-x-5">
                     <div className="flex-1 min-w-0">
                         {/* Data de submissão */}
-                        <div className="text-xs text-lf-black mb-1">
+                        <div className="text-xs text-neutral-900 mb-1">
                             {submissionStatus.hasSubmitted ? `Data de submissão: ${formatSubmissionDate()}` : 'Por submeter'}
                         </div>
 
                         {/* Nome */}
-                        <div className="font-bold text-lf-black mb-1 text-lg">
+                        <div className="font-bold text-neutral-900 mb-1 text-lg">
                             {selectedMember?.name || 'Nome não disponível'}
                         </div>
 
                         {/* Telefone */}
                         {formatPhoneNumber(selectedMember) ? (
-                            <div className="text-xs text-lf-black mb-1">
+                            <div className="text-xs text-neutral-900 mb-1">
                                 {formatPhoneNumber(selectedMember)}
                             </div>
                         ) : (
-                            <div className="text-xs text-lf-red mb-1">
+                            <div className="text-xs text-error mb-1">
                                 (telefone não disponível)
                             </div>
                         )}
 
                         {/* Email */}
                         {formatEmail(selectedMember) && (
-                            <div className="text-xs text-lf-black">
+                            <div className="text-xs text-neutral-900">
                                 {formatEmail(selectedMember)}
                             </div>
                         )}
@@ -151,33 +151,33 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
 
             {/* Second Card - Hierarchical Superior - Only show if current user is NOT the direct supervisor */}
             {!isDirectSupervisor && (
-                <div className="rounded-2xl p-6 border shadow-sm bg-lf-gray border-lf-gray">
+                <div className="rounded-2xl p-6 border shadow-sm bg-neutral-100 border-neutral-100">
                     <div className="flex items-center space-x-5">
                         <div className="flex-1 min-w-0">
                             {/* Título */}
-                            <div className="text-xs text-lf-black mb-1">
+                            <div className="text-xs text-neutral-900 mb-1">
                                 Superior Hierárquico
                             </div>
 
                             {/* Nome */}
-                            <div className="font-bold text-lf-black mb-1 text-lg">
+                            <div className="font-bold text-neutral-900 mb-1 text-lg">
                                 {hierarchicalSuperior?.name || 'Nome não disponível'}
                             </div>
 
                             {/* Telefone */}
                             {formatPhoneNumber(hierarchicalSuperior) ? (
-                                <div className="text-xs text-lf-black mb-1">
+                                <div className="text-xs text-neutral-900 mb-1">
                                     {formatPhoneNumber(hierarchicalSuperior)}
                                 </div>
                             ) : (
-                                <div className="text-xs text-lf-red mb-1">
+                                <div className="text-xs text-error mb-1">
                                     (telefone não disponível)
                                 </div>
                             )}
 
                             {/* Email */}
                             {formatEmail(hierarchicalSuperior) && (
-                                <div className="text-xs text-lf-black">
+                                <div className="text-xs text-neutral-900">
                                     {formatEmail(hierarchicalSuperior)}
                                 </div>
                             )}

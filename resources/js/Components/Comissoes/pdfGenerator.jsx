@@ -220,7 +220,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Calcular valores para o recibo
   const totalComissao = commissions.reduce((sum, item) => sum + item.total_commission, 0);
   const totalApi = commissions.reduce((sum, item) => sum + item.total_api, 0);
-  
+
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
   const bonusReceivable = insuranceTotals?.P?.bonus_receivable || insuranceTotals?.T?.bonus_receivable || 0;
   const bonusRefund = insuranceTotals?.P?.bonus_refund || insuranceTotals?.T?.bonus_refund || 0;
@@ -558,7 +558,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
       <Card className="p-6 bg-white border-0 ">
         <div className="flex flex-col space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-lf-blue">Recibo de Comissões</h3>
+            <h3 className="text-base font-semibold text-neutral-800">Recibo de Comissões</h3>
             <span className="text-sm text-slate-500">
               Total: {formatarCurrency(groupData?.total_value || 0)}
             </span>
@@ -614,7 +614,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
             <div className="flex items-start space-x-3">
 
               <div>
-                <h4 className="text-sm font-medium text-lf-blue">Informação</h4>
+                <h4 className="text-sm font-medium text-neutral-800">Informação</h4>
                 <p className="text-xs text-slate-600 mt-1">
                   Este recibo contém todas as comissões agrupadas neste grupo. Após gerar o recibo,
                   você pode visualizá-lo, baixá-lo ou salvá-lo no sistema para referência futura.

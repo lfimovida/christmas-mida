@@ -194,7 +194,7 @@ export default function GenerateCommissions({ auth }) {
                 <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100]" onClick={() => setShowStatsModal(false)}>
                     <div className="bg-white rounded-2xl p-8 max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-between items-center mb-6">
-                            <h2 className="text-2xl font-bold text-lf-blue">📊 Resumo da Importação</h2>
+                            <h2 className="text-2xl font-bold text-neutral-800">📊 Resumo da Importação</h2>
                             <button onClick={() => setShowStatsModal(false)} className="text-gray-500 hover:text-gray-700 text-3xl">×</button>
                         </div>
                         
@@ -323,7 +323,7 @@ export default function GenerateCommissions({ auth }) {
                     {/* Real Vida Seguros Files Section */}
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
-                            <h2 className="text-xl font-bold text-lf-blue">Ficheiros Real Vida Seguros</h2>
+                            <h2 className="text-xl font-bold text-neutral-800">Ficheiros Real Vida Seguros</h2>
                             <p className="text-sm text-gray-600 mt-1">Todos os ficheiros são opcionais. Carregue apenas os que tem disponíveis.</p>
                         </div>
 

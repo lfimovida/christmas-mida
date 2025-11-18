@@ -59,7 +59,7 @@ export default function ComissaoLast() {
                         <div className="absolute right-4 top-6">
                             <WeekSelect className={"bg-lf-blue"} />
                         </div>
-                        <p className="text-lf-blue font-bold uppercase">
+                        <p className="text-neutral-800 font-bold uppercase">
                             Levantamentos por efetuar
                         </p>
                         <br />

@@ -10,7 +10,7 @@ export function DialogDeleteGroup({ isVisibleDeleteGroup, onVisibleDeleteGroup, 
     <Dialog open={isVisibleDeleteGroup} onOpenChange={onVisibleDeleteGroup}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
-                        <DialogTitle className="text-xl font-semibold text-lf-blue">
+                        <DialogTitle className="text-xl font-semibold text-neutral-800">
                           Deletar Agrupamento 
                         </DialogTitle>
                     </DialogHeader>

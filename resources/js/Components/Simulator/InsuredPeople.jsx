@@ -10,7 +10,7 @@ export default function InsuredPeople({ formData, onChange }) {
     return (
         <>
             <div className="mb-4">
-                <span className="uppercase text-1xl font-bold text-lf-blue">
+                <span className="uppercase text-1xl font-bold text-neutral-800">
                     SELECIONE O NÚMERO DE PESSOAS SEGURAS
                     <ButtonStyle1
                         click={(ref) =>

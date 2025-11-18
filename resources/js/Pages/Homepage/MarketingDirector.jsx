@@ -8,7 +8,7 @@ export default function MarketingDirectorHomepage({ auth }) {
                 <span className="text-xs font-normal text-lf-orange">
                     Não percas tempo
                 </span>
-                <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
                     Navega aqui
                 </span>
 

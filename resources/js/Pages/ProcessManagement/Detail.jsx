@@ -10,7 +10,7 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 function ContactCard({ title, name, phone, email }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-lf-blue font-extrabold text-sm sm:text-base mb-4">{title}</h3>
+            <h3 className="text-neutral-800 font-extrabold text-sm sm:text-base mb-4">{title}</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-lf-orange rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
                     <PersonIcon className="w-6 h-6 text-white" />
@@ -35,7 +35,7 @@ function PendingSideCard({ pendingSide, onSideChange }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-6">
                 De que lado estão as pendências?
             </h3>
             <div className="flex flex-col items-center flex-1">
@@ -78,7 +78,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-6">
                 Em que etapa se encontra o processo?
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
@@ -167,7 +167,7 @@ function HolderCard({ holderNumber, holderName, email, phone, documents = [] }) 
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header: Title and Edit Button */}
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">
+                <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
                 <button
@@ -226,7 +226,7 @@ function HolderCard({ holderNumber, holderName, email, phone, documents = [] }) 
 
             {/* Documents Section */}
             <div>
-                <h4 className="text-lf-blue font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
+                <h4 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
                 <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                     {documentsToShow.map((doc, index) => (
                         <DocumentItem
@@ -272,7 +272,7 @@ function ProcessNotesCard() {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header: Title and Histórico Button */}
             <div className="flex justify-between items-center mb-4">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">
+                <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg">
                     Notas sobre o processo
                 </h3>
                 <button
@@ -355,7 +355,7 @@ function SimulationMapCard({ processId }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Title */}
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-6">
                 Mapa de simulações
             </h3>
 
@@ -483,7 +483,7 @@ function DetailsCard({ details, onEdit }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">Detalhes</h3>
+                <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg">Detalhes</h3>
                 <button
                     onClick={isEditing ? handleSave : handleEdit}
                     className="bg-lf-orange text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors"
@@ -674,7 +674,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-neutral-100"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -683,7 +683,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             }
         >
             <Head title={`Processo N° GC ${processId}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-neutral-100 min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -723,7 +723,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 </div>
                                 {/* Process Title */}
                                 <div className="flex flex-col mb-4">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                    <span className="uppercase font-black text-2xl sm:text-3xl text-neutral-800">
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl text-lf-orange mt-1">
@@ -750,7 +750,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
                             <div className="hidden lg:flex flex-row flex-wrap justify-between items-start gap-6">
                                 <div className="flex flex-col flex-shrink-0">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-lf-orange mt-1">

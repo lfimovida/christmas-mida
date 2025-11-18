@@ -59,7 +59,7 @@ export default function DocumentsUploaderInput({
 
                 <label
                     htmlFor="file-upload"
-                    className="cursor-pointer inline-flex items-center mt-1 bg-lf-light-gray focus:ring-0 rounded-3xl shadow-sm p-3 text-xs text-lf-blue uppercase"
+                    className="cursor-pointer inline-flex items-center mt-1 bg-neutral-50 focus:ring-0 rounded-3xl shadow-sm p-3 text-xs text-lf-blue uppercase"
                 >
                     <MdOutlineFileUpload size={20} />
                 </label>

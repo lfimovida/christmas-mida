@@ -180,7 +180,7 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-neutral-100"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -189,10 +189,10 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
             }
         >
             <Head title="Processos" />
-            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-neutral-100 min-h-screen">
                 {/* Header Section */}
                 <section className="flex justify-start">
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
                         PROCESSOS
                     </span>
                 </section>

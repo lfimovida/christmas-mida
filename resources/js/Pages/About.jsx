@@ -94,7 +94,7 @@ export default function AboutUsPage() {
                         <Link href={route("welcome")}>
                             <ApplicationLogo
                                 src="img/logo.png"
-                                className="size-20"
+                                className="w-auto h-12 sm:h-16 md:h-20"
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-6">
@@ -131,7 +131,7 @@ export default function AboutUsPage() {
 
                 <section className="p-20">
                     <div className="flex justify-center">
-                        <span className="font-black uppercase text-7xl text-lf-blue">
+                        <span className="font-black uppercase text-7xl text-neutral-800">
                             Sobre Nós
                         </span>
                     </div>

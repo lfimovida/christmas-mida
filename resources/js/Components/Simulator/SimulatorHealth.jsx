@@ -120,7 +120,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                 <div className="pt-12 px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-lf-blue">
+                            <span className="uppercase font-black text-5xl text-neutral-800">
                                 SIMULADOR
                             </span>
                         </div>

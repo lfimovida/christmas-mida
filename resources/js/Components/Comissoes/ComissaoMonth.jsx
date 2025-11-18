@@ -236,7 +236,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             <Dialog open={isGroupDialogOpen} onOpenChange={setIsGroupDialogOpen}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
-                        <DialogTitle className="text-xl font-semibold text-lf-blue">
+                        <DialogTitle className="text-xl font-semibold text-neutral-800">
                             Agrupar Comissões
                         </DialogTitle>
                     </DialogHeader>

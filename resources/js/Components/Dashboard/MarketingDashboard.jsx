@@ -92,7 +92,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                         <div className="pt-6 sm:pt-8 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">
                             <div className="sm:pr-2">
                                 <div className="p-3 sm:p-4 bg-white rounded-2xl">
-                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-blue">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-neutral-800">
                                         <b>Última Formação de Consultores</b>
                                     </p>
                                     <div className="grid grid-cols-2 gap-2 sm:gap-0">
@@ -295,7 +295,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                         </div>
                         <div className="pt-6 sm:pt-8">
                             <div className="bg-white p-3 sm:p-4 rounded-2xl relative">
-                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-blue text-center">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-neutral-800 text-center">
                                     <b>PERFORMANCE DA ÚLTIMA TURMA</b>
                                 </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">

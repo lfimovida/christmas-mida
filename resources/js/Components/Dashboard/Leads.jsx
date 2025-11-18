@@ -30,7 +30,7 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     {/* Leads - Recrutamento */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
+                        <h2 className="text-neutral-800 font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
@@ -72,7 +72,7 @@ export default function LeadsDashboard({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
+                        <h2 className="text-neutral-800 font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
                         <MonthSelect />
                     </div>
                     <div className="w-full overflow-x-auto">

@@ -165,7 +165,7 @@ export default function ReviewInsuranceProposal({
                                                         .insurance_type.rv_code
                                                 }
                                                 disabled={!statusIsApproved()}
-                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-1/3 ${
+                                                className={`mt-2 rounded-lg bg-neutral-50 text-center w-1/3 ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -174,7 +174,7 @@ export default function ReviewInsuranceProposal({
                                             />
                                             <input
                                                 type="text"
-                                                className={`mt-2 rounded-lg bg-lf-light-gray w-full ${
+                                                className={`mt-2 rounded-lg bg-neutral-50 w-full ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -204,7 +204,7 @@ export default function ReviewInsuranceProposal({
                                     {false && (
                                         <>
                                             <div>
-                                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                                <label className="uppercase text-xs font-bold text-neutral-800">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
                                                 <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-lf-blue">

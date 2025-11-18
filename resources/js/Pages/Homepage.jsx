@@ -17,7 +17,7 @@ export default function Homepage({ auth }) {
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
                             Página inicial
                         </span>
                         <div className="w-full sm:w-auto">
@@ -31,7 +31,7 @@ export default function Homepage({ auth }) {
                         <span className="text-lf-orange text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-neutral-800 text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
                         <span className="text-xs font-normal">
@@ -58,7 +58,7 @@ export default function Homepage({ auth }) {
                     <span className="text-xs font-normal text-lf-orange">
                         Não percas tempo
                     </span>
-                    <span className="mt-2 sm:mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue text-center">
+                    <span className="mt-2 sm:mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800 text-center">
                         Navega aqui
                     </span>
 
@@ -72,7 +72,7 @@ export default function Homepage({ auth }) {
                         <span className="text-lf-orange text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-lf-blue text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-neutral-800 text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             As nossas novidades
                         </span>
                         <span className="text-xs font-normal">
