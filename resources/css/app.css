@@ -218,6 +218,12 @@ textarea::placeholder {
         /* Neutral Colors - Neutral colors */
         --color-neutral-900: #212121;
         --color-neutral-800: #333333;
+        --color-neutral-700: #4A4A4A;
+        --color-neutral-600: #616161;
+        --color-neutral-500: #787878;
+        --color-neutral-400: #9E9E9E;
+        --color-neutral-300: #BDBDBD;
+        --color-neutral-200: #D4D4D4;
         --color-neutral-100: #E6E6E6;
         --color-neutral-50: #F5F5F5;
         --color-white: #ffffff;

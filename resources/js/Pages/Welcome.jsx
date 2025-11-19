@@ -48,7 +48,7 @@ export default function WelcomePage() {
         <>
             <Head title="Welcome" />
 
-            <div className="relative min-h-screen flex flex-col">
+            <div className="relative min-h-screen flex flex-col overflow-x-hidden">
                 <section
                     style={{
                         backgroundImage: "url(img/background.png)",
@@ -169,11 +169,11 @@ export default function WelcomePage() {
                                     Conheça-nos melhor
                                 </NeutralButton>
                             </Link>
-                            <Link href={route("simulate.vh")}>
-                                <PrimaryButton>
-                                    Simule agora
-                                </PrimaryButton>
-                            </Link>
+                            <PrimaryButton  onClick={() => {
+                                produtosServicosRef.current?.scrollIntoView({ behavior: "smooth" });
+                            }}>
+                                Simule agora
+                            </PrimaryButton>
                             <Link href={route("about")}>
                                 <PrimaryButton>
                                     Contacte-nos
@@ -234,8 +234,8 @@ export default function WelcomePage() {
                     </div>
                 </section>
 
-                <section ref={produtosServicosRef} className="py-10 sm:py-16 md:py-20 relative px-4 sm:px-6 md:px-0">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-0">
+                <section ref={produtosServicosRef} className="py-10 sm:py-16 md:py-20 relative px-4 sm:px-6 md:px-8 lg:px-12 overflow-x-hidden">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-0 max-w-7xl mx-auto">
                         <div className="flex justify-center items-center">
                             <div className="flex flex-col space-y-1 sm:space-y-2">
                                 <span className="font-black uppercase text-xl sm:text-2xl md:text-3xl lg:text-4xl text-neutral-900 text-center md:text-left">
@@ -247,85 +247,96 @@ export default function WelcomePage() {
                             </div>
                         </div>
 
-                        <div className="flex justify-center flex-wrap gap-6 sm:gap-10 md:space-x-14">
-                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (serviceToShow == "Vida Habitação")
-                                            setServiceToShow("");
-                                        else setServiceToShow("Vida Habitação");
-                                    }}
-                                >
-                                    <BsFillHouseFill className="size-8 sm:size-10 text-lf-blue" />
-                                    <span className="uppercase text-center text-sm sm:text-base group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Vida<br></br>Habitação
-                                    </span>
-                                </div>
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (
-                                            serviceToShow ==
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-6 lg:gap-8 xl:gap-10 w-full">
+                            {/* Primeira Linha */}
+                            {/* Coluna 1: Vida Habitação */}
+                            <div
+                                className="group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Vida Habitação")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Vida Habitação");
+                                }}
+                            >
+                                <BsFillHouseFill className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Vida<br></br>Habitação
+                                </span>
+                            </div>
+
+                            {/* Coluna 2: Vida Pleno */}
+                            <div
+                                className="group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Vida Pleno")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Vida Pleno");
+                                }}
+                            >
+                                <FaCloudRain className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Vida<br></br>Pleno
+                                </span>
+                            </div>
+
+                            {/* Coluna 3: Acidentes Pessoais Global */}
+                            <div
+                                className="group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (
+                                        serviceToShow ==
+                                        "Acidentes Pessoais Global"
+                                    )
+                                        setServiceToShow("");
+                                    else
+                                        setServiceToShow(
                                             "Acidentes Pessoais Global"
-                                        )
-                                            setServiceToShow("");
-                                        else
-                                            setServiceToShow(
-                                                "Acidentes Pessoais Global"
-                                            );
-                                    }}
-                                >
-                                    <FaPersonFalling className="size-8 sm:size-10 text-lf-blue" />
-                                    <span className="uppercase text-center text-sm sm:text-base group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Acidentes<br></br>Pessoais Global
-                                    </span>
-                                </div>
+                                        );
+                                }}
+                            >
+                                <FaPersonFalling className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Acidentes<br></br>Pessoais Global
+                                </span>
                             </div>
 
-                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (serviceToShow == "Vida Pleno")
-                                            setServiceToShow("");
-                                        else setServiceToShow("Vida Pleno");
-                                    }}
-                                >
-                                    <FaCloudRain className="size-8 sm:size-10 text-lf-blue" />
-                                    <span className="uppercase text-center text-sm sm:text-base group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Vida<br></br>Pleno
-                                    </span>
-                                </div>
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (serviceToShow == "Financiamento")
-                                            setServiceToShow("");
-                                        else setServiceToShow("Financiamento");
-                                    }}
-                                >
-                                    <FaEuroSign className="size-8 sm:size-10 text-lf-blue" />
-                                    <span className="uppercase text-center text-sm sm:text-base group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Financiamento
-                                    </span>
-                                </div>
+                            {/* Segunda Linha */}
+                            {/* Coluna 1: Seguro Saúde */}
+                            <div
+                                className="group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Seguro Saúde")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Seguro Saúde");
+                                }}
+                            >
+                                <GiHealthNormal className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Seguro<br></br>Saúde
+                                </span>
                             </div>
 
-                            <div className="flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
-                                <div
-                                    className="group cursor-grab flex flex-col items-center space-y-2"
-                                    onClick={() => {
-                                        if (serviceToShow == "Seguro Saúde")
-                                            setServiceToShow("");
-                                        else setServiceToShow("Seguro Saúde");
-                                    }}
-                                >
-                                    <GiHealthNormal className="size-8 sm:size-10 text-lf-blue" />
-                                    <span className="uppercase text-center text-sm sm:text-base group-hover:translate-y-5 transform transition-all duration-300 ease-in-out">
-                                        Seguro<br></br>Saúde
-                                    </span>
-                                </div>
+                            {/* Coluna 2: Imobiliário */}
+                            <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
+                                <BsFillHouseFill className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Imobiliário
+                                </span>
+                            </Link>
+
+                            {/* Coluna 3: Financiamento */}
+                            <div
+                                className="group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Financiamento")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Financiamento");
+                                }}
+                            >
+                                <FaEuroSign className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Financiamento
+                                </span>
                             </div>
                         </div>
                     </div>
