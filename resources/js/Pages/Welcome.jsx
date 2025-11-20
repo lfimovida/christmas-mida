@@ -53,10 +53,9 @@ export default function WelcomePage() {
                     style={{
                         backgroundImage: "url(img/background.png)",
                         backgroundSize: "cover",
-                        backgroundPosition: "bottom",
-                        backgroundColor: "var(--color-neutral-900)",
+                        backgroundPosition: "bottom"
                     }}
-                    className="min-h-[100dvh] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10"
+                    className="min-h-[100dvh] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
                 >
                     <div className="flex justify-end px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
                         { /* <ApplicationLogo
@@ -251,7 +250,7 @@ export default function WelcomePage() {
                             {/* Primeira Linha */}
                             {/* Coluna 1: Vida Habitação */}
                             <div
-                                className="group flex flex-col items-center space-y-2 w-full"
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Habitação")
                                         setServiceToShow("");
@@ -266,7 +265,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 2: Vida Pleno */}
                             <div
-                                className="group flex flex-col items-center space-y-2 w-full"
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Pleno")
                                         setServiceToShow("");
@@ -281,7 +280,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 3: Acidentes Pessoais Global */}
                             <div
-                                className="group flex flex-col items-center space-y-2 w-full"
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (
                                         serviceToShow ==
@@ -303,7 +302,7 @@ export default function WelcomePage() {
                             {/* Segunda Linha */}
                             {/* Coluna 1: Seguro Saúde */}
                             <div
-                                className="group flex flex-col items-center space-y-2 w-full"
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Seguro Saúde")
                                         setServiceToShow("");
@@ -326,7 +325,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 3: Financiamento */}
                             <div
-                                className="group flex flex-col items-center space-y-2 w-full"
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Financiamento")
                                         setServiceToShow("");
@@ -350,10 +349,9 @@ export default function WelcomePage() {
                                 backgroundImage: "url(img/background.png)",
                                 backgroundSize: "cover",
                                 backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat",
-                                backgroundColor: "var(--color-neutral-900)",
+                                backgroundRepeat: "no-repeat"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
+                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -425,10 +423,9 @@ export default function WelcomePage() {
                                 backgroundImage: "url(img/background.png)",
                                 backgroundSize: "cover",
                                 backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat",
-                                backgroundColor: "var(--color-neutral-900)",
+                                backgroundRepeat: "no-repeat"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
+                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -512,10 +509,9 @@ export default function WelcomePage() {
                                 backgroundImage: "url(img/background.png)",
                                 backgroundSize: "cover",
                                 backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat",
-                                backgroundColor: "var(--color-neutral-900)",
+                                backgroundRepeat: "no-repeat"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
+                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">

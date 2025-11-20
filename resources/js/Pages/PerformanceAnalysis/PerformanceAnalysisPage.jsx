@@ -70,7 +70,7 @@ export default function PerformanceAnalysisPage({
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
-                            ${activeTab === 'team' ? "bg-white font-black" : "bg-gray-200"}
+                            ${activeTab === 'team' ? "bg-white font-black" : "bg-neutral-50"}
                             text-lf-blue
                         `}
                     >
@@ -83,7 +83,7 @@ export default function PerformanceAnalysisPage({
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
-                            ${activeTab === 'personal' ? "bg-white font-black" : "bg-gray-200"}
+                            ${activeTab === 'personal' ? "bg-white font-black" : "bg-neutral-50"}
                             text-lf-blue
                         `}
                     >

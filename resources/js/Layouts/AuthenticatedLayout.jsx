@@ -24,10 +24,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     backgroundImage: "url(img/background.png)",
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
-                    backgroundRepeat: "no-repeat",
-                    backgroundColor: "var(--color-neutral-900)",
+                    backgroundRepeat: "no-repeat"
                 }}
-                className="w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:h-[450px] lg:pt-12 lg:px-12"
+                className="w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}

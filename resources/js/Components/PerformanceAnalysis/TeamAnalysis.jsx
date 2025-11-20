@@ -16,7 +16,7 @@ const LeftArrow = ({ onClick, disabled = false }) => (
         disabled={disabled}
         className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
             disabled
-                ? 'text-white bg-lf-blue/50 cursor-not-allowed'
+                ? 'text-white bg-secondary/50 cursor-not-allowed'
                 : 'text-white bg-lf-blue cursor-pointer'
         }`}
         aria-label="Página anterior"
@@ -31,7 +31,7 @@ const RightArrow = ({ onClick, disabled = false }) => (
         disabled={disabled}
         className={`absolute right-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
             disabled
-                ? 'text-white bg-lf-blue/50 cursor-not-allowed'
+                ? 'text-white bg-secondary/50 cursor-not-allowed'
                 : 'text-white bg-lf-blue cursor-pointer'
         }`}
         aria-label="Próxima página"
@@ -509,7 +509,7 @@ export default function TeamAnalysis({
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableLeftArrow()
                                                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                    : 'bg-lf-blue text-white hover:bg-primary-hover'
+                                                    : 'bg-lf-blue text-white hover:bg-secondary-hover'
                                             }`}
                                         >
                                             <ChevronLeft className="w-4 h-4" />
@@ -526,7 +526,7 @@ export default function TeamAnalysis({
                                             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                 shouldDisableRightArrow()
                                                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                    : 'bg-lf-blue text-white hover:bg-primary-hover'
+                                                    : 'bg-lf-blue text-white hover:bg-secondary-hover'
                                             }`}
                                         >
                                             Seguinte

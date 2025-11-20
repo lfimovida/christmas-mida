@@ -196,48 +196,7 @@ textarea::placeholder {
 @layer base {
   :root {
         --radius: 0.5rem;
-        color: var(--color-neutral-900);
-        /* Design Tokens - Semantic Colors */
-        /* These colors can be easily changed for rebranding */
-
-        /* Primary Colors - Main brand color */
-        --color-primary: #EAB849;
-        --color-primary-hover: #D4A43F;
-        --color-primary-light: #F8E9B8;
-
-        /* Secondary Colors - Secondary color (blue) */
-        --color-secondary: #00A4DF;
-        --color-secondary-hover: #2EC8FF;
-        --color-secondary-light: #B8E6F5;
-
-        /* Accent Colors - Accent colors (orange) */
-        --color-accent: #FE690A;
-        --color-accent-hover: #E55A00;
-        --color-accent-light: #FF8335;
-
-        /* Neutral Colors - Neutral colors */
-        --color-neutral-900: #212121;
-        --color-neutral-800: #333333;
-        --color-neutral-700: #4A4A4A;
-        --color-neutral-600: #616161;
-        --color-neutral-500: #787878;
-        --color-neutral-400: #9E9E9E;
-        --color-neutral-300: #BDBDBD;
-        --color-neutral-200: #D4D4D4;
-        --color-neutral-100: #E6E6E6;
-        --color-neutral-50: #F5F5F5;
-        --color-white: #ffffff;
-
-        /* Status Colors - Status colors */
-        --color-success: #00FF00;
-        --color-warning: #FFFF00;
-        --color-error: #FF0000;
-
-        /* Legacy Support - Maintains compatibility with old colors */
-        /* These values point to the semantic colors above */
-        --lf-blue: var(--color-secondary);
-        --lf-orange: var(--color-accent);
-        --lf-light-blue: var(--color-secondary-light);
+        color: rgb(33, 33, 33);
     }
 }
 

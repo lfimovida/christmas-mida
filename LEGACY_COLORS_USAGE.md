@@ -37,14 +37,14 @@
 
 ## 🔄 Current Mapping (after rebranding)
 
-Based on changes made in `app.css`:
+Based on changes made in `tailwind.config.js`:
 
-- `lf-blue` → `primary` (yellow #EAB849)
-- `lf-blue-hover` → `primary-hover` ✅ **MIGRATED**
-- `lf-light-blue` → `primary-light`
+- `lf-blue` → `secondary` (blue rgb(0, 164, 223))
+- `lf-blue-hover` → `secondary-hover` ✅ **MIGRATED**
+- `lf-light-blue` → `secondary-light` (rgb(184, 230, 245))
 - `lf-blue-soft` → `primary-soft` ✅ **MIGRATED**
 - `lf-background-blue` → `neutral-100` ✅ **MIGRATED**
-- `lf-orange` → `accent` (orange #FE690A)
+- `lf-orange` → `accent` (orange rgb(254, 105, 10))
 - `lf-orange-light` → `accent-light` ✅ **MIGRATED**
 - `lf-yellow` → `warning` ✅ **MIGRATED**
 - `lf-black` → `neutral-900` ✅ **MIGRATED**
@@ -60,4 +60,4 @@ Based on changes made in `app.css`:
 - 3 classes still in use: `lf-blue` (594 occurrences), `lf-orange` (245 occurrences), `lf-light-blue` (47 occurrences)
 - 11 classes migrated: `lf-red` → `error`, `lf-blue-soft` → `primary-soft`, `lf-light-gray` → `neutral-50`, `lf-orange-light` → `accent-light`, `lf-background-blue` → `neutral-100`, `lf-blue-hover` → `primary-hover`, `lf-white` → `white`, `lf-yellow` → `warning`, `lf-black` → `neutral-900`, `lf-gray` → `neutral-100`, `lf-green` → `success`
 
-**Note:** The `lf-blue` class has been updated in `app.css` to use `var(--color-primary)`, but it is still widely used in the code (594 occurrences in 118 files). Migration to `primary` can be done gradually.
+**Note:** The `lf-blue` class has been updated in `tailwind.config.js` to use `rgb(0, 164, 223)` (secondary color), but it is still widely used in the code (594 occurrences in 118 files). Migration to `secondary` can be done gradually. All colors are now defined in `tailwind.config.js` using RGB values instead of CSS variables.

@@ -8,9 +8,8 @@ export default function LoginLayout({ children }) {
                 backgroundImage: "url(img/background.png)",
                 backgroundSize: "cover",
                 backgroundPosition: "center",
-                backgroundColor: "var(--color-neutral-900)",
             }}
-            className="min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20"
+            className="min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900"
         >
             <div>
                 <Link href={route("home")}>

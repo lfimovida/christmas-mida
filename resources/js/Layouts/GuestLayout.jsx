@@ -14,10 +14,9 @@ export default function GuestLayout({ title, children }) {
                     backgroundSize: "cover",
                     backgroundPosition: "bottom",
                     backgroundRepeat: "no-repeat",
-                    minHeight: "300px",
-                    backgroundColor: "var(--color-neutral-900)",
+                    minHeight: "300px"
                 }}
-                className="w-full pb-10 lg:pt-12 lg:px-12"
+                className="w-full pb-10 lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex justify-between items-center">
                     <Link href={route("home")}>
