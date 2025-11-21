@@ -46,16 +46,16 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
     return (
         <>
             <GuestLayout title="Simulador">
-                <div className="pt-12 px-40">
+                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-lf-blue">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-lf-blue">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
-                    <section className="mb-10">
-                        <span className="uppercase text-1xl text-lf-orange">
+                    <section className="mb-6 md:mb-10">
+                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-lf-orange">
                             SEGURO DE VIDA HABITAÇÃO
                         </span>
                     </section>
@@ -67,9 +67,10 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                             onChange={(e) => console.log(e)}
                         ></TextInput>
                     </section>
-                    <section className="mb-8">
-                        <span className="uppercase text-1xl font-bold text-lf-blue">
-                            SELECIONE O NÚMERO DE PESSOAS SEGURAS
+                    <section className="mb-6 md:mb-8">
+                        <span className="uppercase text-base md:text-xl lg:text-1xl font-bold text-lf-blue flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4">
+                            <span>SELECIONE O NÚMERO DE PESSOAS SEGURAS</span>
+                            <div className="flex gap-2">
                             <ButtonStyle1
                                 click={(ref) => {
                                     setNumPessoas(ref);
@@ -86,12 +87,13 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 value={2}
                                 active={numPessoas == 2}
                             ></ButtonStyle1>
+                            </div>
                         </span>
                     </section>
-                    <div className="w-full flex p-8 mb-8 bg-white rounded-3xl">
-                        <div className="w-1/2 p-4">
+                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                        <div className="w-full md:w-1/2 p-2 md:p-4">
                             <p className="text-center">
-                                <span className="cursor-pointer font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">
+                                <span className="cursor-pointer font-bold bg-lf-blue text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
                                     1 PESSOA SEGURA
                                 </span>
                             </p>
@@ -116,14 +118,14 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 ></TextInput>
                             </div>
                         </div>
-                        <div className="w-1/2 p-4">
+                        <div className="w-full md:w-1/2 p-2 md:p-4">
                             <p className="text-center">
                                 <span
-                                    className={`cursor-pointer font-bold ml-4 ${
+                                    className={`cursor-pointer font-bold ${
                                         numPessoas == 2
                                             ? "bg-lf-blue text-white"
                                             : "bg-gray-100 text-gray-400"
-                                    }  ml-4 p-3 pl-8 pr-8 rounded-3xl`}
+                                    } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
                                 >
                                     2 PESSOA SEGURA
                                 </span>
@@ -164,11 +166,11 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                             </div>
                         </div>
                     </div>
-                    <div className="w-full flex p-8 bg-white rounded-3xl">
-                        <div className="w-1/2 p-4">
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
+                    <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
+                        <div className="w-full md:w-1/2 p-2 md:p-4">
+                            <div className="w-full pb-2 uppercase text-lf-blue flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div>Atualização de Capitais</div>
-                                <div className="space-x-2">
+                                <div className="flex gap-2">
                                     {["SIM", "NÃO"].map((label, index) => {
                                         const isActive =
                                             label === "SIM" &&
@@ -190,9 +192,9 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     })}
                                 </div>
                             </div>
-                            <div className="w-full mt-4 pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">SPREAD</div>
-                                <div className="w-3/4 relative">
+                            <div className="w-full mt-4 pb-2 uppercase text-lf-blue flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">SPREAD</div>
+                                <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         %
                                     </span>
@@ -205,9 +207,9 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     ></NumberInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">EURIBOR</div>
-                                <div className="w-3/4 relative">
+                            <div className="w-full pb-2 uppercase text-lf-blue flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">EURIBOR</div>
+                                <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         %
                                     </span>
@@ -220,11 +222,11 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     ></NumberInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">
+                            <div className="w-full pb-2 uppercase text-lf-blue flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                     CAPITAL EM DÍVIDA
                                 </div>
-                                <div className="w-2/4 relative">
+                                <div className="w-full md:w-2/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                         €
                                     </span>
@@ -246,7 +248,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 />
                             </div>
                         </div>
-                        <div className="w-1/2 p-4 pt-0">
+                        <div className="w-full md:w-1/2 p-2 md:p-4 pt-0">
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between"></div>
                             <div className="w-full pb-2 uppercase text-lf-blue flex justify-between">
                                 <div className="w-full relative">
@@ -259,12 +261,12 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     ></DateInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-lf-blue flex justify-between ">
-                                <div className="pt-4 pb-4">
+                            <div className="w-full pb-2 uppercase text-lf-blue flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                     PRAZO{" "}
                                     <span className="text-red-500">*</span>
                                 </div>
-                                <div className="w-3/4 relative">
+                                <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-8 top-2/4 transform -translate-y-2/4 text-lf-blue font-semibold lowercase">
                                         anos
                                     </span>
@@ -306,7 +308,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                             </div>
                         </div>
                     </div>
-                    <div className="p-10 flex justify-center">
+                    <div className="p-4 md:p-10 flex justify-center">
                         {loading && <Loader></Loader>}
                         <Button
                             onClick={async () => {
@@ -358,30 +360,30 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
 
                                 setLoading(false);
                             }}
-                            className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
+                            className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             SIMULAR
                         </Button>
-                    </div>{" "}
+                    </div>
                 </div>
                 {isResult && resultData && (
-                    <div className="pt-32 mt-8 pb-12 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                        <section className="flex mt-8 pl-4 justify-center">
+                    <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
                             <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-5xl text-white">
+                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                                     RESULTADOS DA SIMULAÇÃO
                                 </span>
                             </div>
                         </section>
 
-                        <section className="mb-18 pl-4">
-                            <span className="uppercase text-1xl text-white">
+                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
+                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
                                 SEGURO DE VIDA HABITAÇÃO
                             </span>
                         </section>
-                        <section className="mt-8 w-full flex uppercase">
-                            <div className="w-1/2 p-2 pl-0 ">
-                                <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                        <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row uppercase">
+                            <div className="w-full md:w-1/2 p-2 md:pl-0">
+                                <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                                     <p>
                                         <b>NOME DA 1º PESSOA</b>
                                     </p>
@@ -418,7 +420,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                         </>
                                     )}
                                 </div>
-                                <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
+                                <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-lf-blue">
                                     <p>
                                         <b>COBERTURAS</b>
                                     </p>
@@ -435,8 +437,8 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     )}
                                 </div>
                             </div>
-                            <div className="w-1/2 p-2 pr-0 ">
-                                <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                            <div className="w-full md:w-1/2 p-2 md:pr-0">
+                                <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                                     <p>
                                         <b>DATA DO INÍCIO DO CONTRATO</b>
                                     </p>
@@ -458,8 +460,8 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                         </small>
                                     </p>
                                 </div>
-                                <div className="mt-44 text-end">
-                                    <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
+                                <div className="mt-8 md:mt-44 text-center md:text-end">
+                                    <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                                         PRÊMIO POR MÊS: {resultData.premioTotalFracionado
                                             ? new Intl.NumberFormat("pt-PT", {
                                                   minimumFractionDigits: 2,
@@ -482,7 +484,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 resultData.detalheSimulacaoProjectado.slice(0, parseInt(formData.prazo) || 10).map((item, index) => (
                                     <div
                                         key={index}
-                                        className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue"
+                                        className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-lf-blue text-xs md:text-base"
                                     >
                                         <div className="bg-white p-3">{item.ano}</div>
                                         <div className="bg-white p-3">
@@ -500,27 +502,27 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     </div>
                                 ))
                             ) : (
-                                <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                    <div className="bg-white p-3 col-span-3">Sem dados disponíveis</div>
+                                <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-lf-blue text-xs md:text-base">
+                                    <div className="bg-white p-2 md:p-3 col-span-1 md:col-span-3">Sem dados disponíveis</div>
                                 </div>
                             )}
                         </section>
-                        <section className="flex mt-8 pl-4 justify-center">
+                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
                             <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-5xl text-white">
+                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                                     DESCONTOS
                                 </span>
                             </div>
                         </section>
 
-                        <section className="mb-18 pl-4">
-                            <span className="uppercase text-1xl text-white">
+                        <section className="mb-8 md:mb-18 pl-2 md:pl-4">
+                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
                                 REAL VIDA
                             </span>
                         </section>
 
-                        <section className="text-white p-4 mt-4 w-full uppercase">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
+                        <section className="text-white p-2 md:p-4 mt-4 w-full uppercase">
+                            <div className="grid mb-4 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-xs md:text-base">
                                 <div className="bg-lf-orange p-3">
                                     OPÇÕES DISPONÍVEIS
                                 </div>
@@ -529,25 +531,25 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 </div>
                                 <div className="bg-lf-orange p-3">DESCONTO</div>
                             </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-lf-blue text-xs md:text-base">
+                                <div className="bg-white p-2 md:p-3">
                                     CASO SUBSCREVA 3 TIPOS DE PRODUTOS
                                     <span className="text-red-400">*</span>
                                 </div>
-                                <div className="bg-white p-3">15,37 €</div>
-                                <div className="bg-white p-3">7,50 €</div>
+                                <div className="bg-white p-2 md:p-3">15,37 €</div>
+                                <div className="bg-white p-2 md:p-3">7,50 €</div>
                             </div>
-                            <div className="grid mb-1 grid-cols-3 text-center gap-1 font-bold text-lf-blue">
-                                <div className="bg-white p-3">
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-lf-blue text-xs md:text-base">
+                                <div className="bg-white p-2 md:p-3">
                                     CASO SUBSCREVA 4 TIPOS DE PRODUTOS
                                     <span className="text-red-400">*</span>
                                 </div>
-                                <div className="bg-white p-3">14,95 €</div>
-                                <div className="bg-white p-3">11,50 €</div>
+                                <div className="bg-white p-2 md:p-3">14,95 €</div>
+                                <div className="bg-white p-2 md:p-3">11,50 €</div>
                             </div>
                         </section>
-                        <div className="mt-4 text-center">
-                            <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
+                        <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                            <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                                 IMPRIMIR SIMULAÇÃO
                             </Button>
                         </div>

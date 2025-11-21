@@ -72,25 +72,25 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
     return (
         <div
             ref={ref}
-            className="pt-32 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
+            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
         >
             <section className="flex justify-center">
                 <div className="w-full flex justify-between items-center">
-                    <span className="uppercase font-black text-5xl text-white">
+                    <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                         RESULTADOS DA SIMULAÇÃO
                     </span>
                 </div>
             </section>
 
-            <section className="mb-18">
-                <span className="uppercase text-1xl text-white">
+            <section className="mb-8 md:mb-18">
+                <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
                     SEGURO DE VIDA PLENO
                 </span>
             </section>
 
-            <section className="mt-8 w-full flex uppercase">
-                <div className="w-1/2 p-2 pl-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+            <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row uppercase">
+                <div className="w-full md:w-1/2 p-2 md:pl-0">
+                    <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>1º PESSOA</b>
                         </p>
@@ -127,7 +127,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </>
                         )}
                     </div>
-                    <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
+                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>COBERTURAS</b>
                         </p>
@@ -144,8 +144,8 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         )}
                     </div>
                 </div>
-                <div className="w-1/2 p-2 pr-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                <div className="w-full md:w-1/2 p-2 md:pr-0">
+                    <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>DATA DO INÍCIO DO CONTRATO</b>
                         </p>
@@ -187,8 +187,8 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </>
                         )}
                     </div>
-                    <div className="mt-44 text-end">
-                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
+                    <div className="mt-8 md:mt-44 text-center md:text-end">
+                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                             PRÊMIO POR MÊS: {resultData ? formatCurrency(resultData.premioTotalFrac) + " €" : "N/A"}
                         </Button>
                     </div>
@@ -201,27 +201,27 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
 
             {resultData && resultData.premioComercialAnual && (
                 <>
-                    <section className="flex mt-8 pl-4 justify-center">
+                    <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-white">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                                 DETALHES DO PRÉMIO
                             </span>
                         </div>
                     </section>
 
                     <section className="mt-4 w-full uppercase">
-                        <div className="grid mb-4 grid-cols-2 text-center gap-1 font-bold">
+                        <div className="grid mb-4 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold">
                             <div className="bg-lf-orange p-3">CONCEITO</div>
                             <div className="bg-lf-orange p-3">VALOR</div>
                         </div>
-                        <div className="grid mb-1 grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                        <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
                             <div className="bg-white p-3">Prémio Comercial Anual</div>
                             <div className="bg-white p-3">
                                 {formatCurrency(resultData.premioComercialAnual)} €
                             </div>
                         </div>
                         {resultData.premioTotal && (
-                            <div className="grid mb-1 grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
                                 <div className="bg-white p-3">Prémio Total</div>
                                 <div className="bg-white p-3">
                                     {formatCurrency(resultData.premioTotal)} €
@@ -229,7 +229,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </div>
                         )}
                         {resultData.custpApolice && (
-                            <div className="grid mb-1 grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
                                 <div className="bg-white p-3">Custo Apólice</div>
                                 <div className="bg-white p-3">
                                     {formatCurrency(resultData.custpApolice)} €
@@ -237,7 +237,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </div>
                         )}
                         {resultData.inem && (
-                            <div className="grid mb-1 grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
                                 <div className="bg-white p-3">INEM</div>
                                 <div className="bg-white p-3">
                                     {formatCurrency(resultData.inem)} €
@@ -247,11 +247,11 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </section>
                 </>
             )}
-            <div className="mt-4 pb-12 text-center">
+            <div className="mt-4 pb-8 md:pb-12 text-center px-4">
                 <Button
                     type="button"
                     onClick={props.onPrint}
-                    className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full"
+                    className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     IMPRIMIR SIMULAÇÃO
                 </Button>

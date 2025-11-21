@@ -176,26 +176,26 @@ export default function SimulatorPersonalAccidents() {
         <>
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador">
-                <div className="pt-12 px-40">
+                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-lf-blue">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-lf-blue">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
-                    <section className="mb-8">
-                        <span className="uppercase text-1xl text-lf-orange">
+                    <section className="mb-6 md:mb-8">
+                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-lf-orange">
                             SEGURO DE ACIDENTES PESSOAIS
                         </span>
                     </section>
 
                     <form onSubmit={handleSubmit}>
                         {/* Profession Selection */}
-                        <section className="mb-8">
-                            <div className="w-full p-8 bg-white rounded-3xl">
+                        <section className="mb-6 md:mb-8">
+                            <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
                                 <div className="w-full pb-4 uppercase text-lf-blue">
-                                    <div className="pt-4 pb-4 font-bold">PROFISSÃO</div>
+                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">PROFISSÃO</div>
                                     {loadingProfessions ? (
                                         <div className="text-center py-4">A carregar profissões...</div>
                                     ) : (
@@ -215,7 +215,7 @@ export default function SimulatorPersonalAccidents() {
                                                             key={professionCode}
                                                             type="button"
                                                             onClick={() => handleProfessionChange(profession)}
-                                                            className={`p-4 text-left rounded-lg border-2 transition-all ${
+                                                            className={`p-3 md:p-4 text-left rounded-lg border-2 transition-all ${
                                                                 selectedProfession?.code === professionCode ||
                                                                 selectedProfession?.Code === professionCode
                                                                     ? "border-lf-orange bg-lf-orange bg-opacity-10"
@@ -240,10 +240,10 @@ export default function SimulatorPersonalAccidents() {
 
                         {/* Questions Section */}
                         {selectedProfession && (
-                            <section className="mb-8">
-                                <div className="w-full p-8 bg-white rounded-3xl">
+                            <section className="mb-6 md:mb-8">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
                                     <div className="w-full pb-4 uppercase text-lf-blue">
-                                        <div className="pt-4 pb-4 font-bold">QUESTÕES</div>
+                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
                                         {loadingQuestions ? (
                                             <div className="text-center py-4">A carregar questões...</div>
                                         ) : questions.length === 0 ? (
@@ -266,12 +266,12 @@ export default function SimulatorPersonalAccidents() {
                                                     return (
                                                         <div
                                                             key={questionNumber}
-                                                            className="p-4 border border-gray-200 rounded-lg"
+                                                            className="p-3 md:p-4 border border-gray-200 rounded-lg"
                                                         >
-                                                            <div className="font-semibold text-lf-blue mb-3">
+                                                            <div className="font-semibold text-lf-blue mb-2 md:mb-3 text-sm md:text-base">
                                                                 {questionNumber}: {questionText}
                                                             </div>
-                                                            <div className="flex gap-4">
+                                                            <div className="flex flex-col sm:flex-row gap-2 md:gap-4">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() =>
@@ -280,7 +280,7 @@ export default function SimulatorPersonalAccidents() {
                                                                             true
                                                                         )
                                                                     }
-                                                                    className={`px-6 py-2 rounded-lg font-semibold transition-all ${
+                                                                    className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
                                                                         currentAnswer === true
                                                                             ? "bg-lf-orange text-white"
                                                                             : "bg-gray-200 text-lf-blue hover:bg-gray-300"
@@ -296,7 +296,7 @@ export default function SimulatorPersonalAccidents() {
                                                                             false
                                                                         )
                                                                     }
-                                                                    className={`px-6 py-2 rounded-lg font-semibold transition-all ${
+                                                                    className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
                                                                         currentAnswer === false
                                                                             ? "bg-lf-orange text-white"
                                                                             : "bg-gray-200 text-lf-blue hover:bg-gray-300"
@@ -315,11 +315,11 @@ export default function SimulatorPersonalAccidents() {
                             </section>
                         )}
 
-                        <div className="w-full pb-12 flex justify-center">
+                        <div className="w-full pb-8 md:pb-12 flex justify-center px-4">
                             <Button
                                 type="submit"
                                 disabled={!selectedProfession || loadingQuestions}
-                                className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 SIMULAR
                             </Button>
@@ -327,22 +327,22 @@ export default function SimulatorPersonalAccidents() {
                     </form>
                 </div>
                 {isResult && resultData && (
-                    <div className="mt-8 pb-12">
-                        <div ref={printRef} className="p-8 bg-white rounded-3xl">
-                            <h2 className="text-2xl font-bold text-lf-blue mb-4">
+                    <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
+                        <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
+                            <h2 className="text-xl md:text-2xl font-bold text-lf-blue mb-4">
                                 Resultado da Simulação - Acidentes Pessoais
                             </h2>
-                            <div className="text-lf-blue">
-                                <pre className="whitespace-pre-wrap">
+                            <div className="text-lf-blue text-sm md:text-base">
+                                <pre className="whitespace-pre-wrap overflow-x-auto">
                                     {JSON.stringify(resultData, null, 2)}
                                 </pre>
                             </div>
                         </div>
-                        <div className="mt-4 pb-12 text-center">
+                        <div className="mt-4 pb-8 md:pb-12 text-center px-4">
                             <Button
                                 type="button"
                                 onClick={handlePrint}
-                                className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full"
+                                className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 IMPRIMIR SIMULAÇÃO
                             </Button>

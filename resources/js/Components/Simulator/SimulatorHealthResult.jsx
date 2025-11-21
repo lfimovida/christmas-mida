@@ -56,7 +56,7 @@ const CardResult = ({ name, mandatory, optional, optional2, simple, monthlyPremi
                         );
                     })}
                     <div className="w-full pb-4 mt-4">
-                        <div className="bg-lf-blue text-white p-4 text-sm font-bold rounded-full w-1/4 text-center">
+                        <div className="bg-lf-blue text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
                             Opcionais
                         </div>
                     </div>
@@ -412,19 +412,19 @@ export default function SimulatorHealthResult({ data }) {
 
     return (
         <>
-            <section className="pt-32 pb-12 px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                 <section className="flex justify-center">
                     <div className="w-full text-center">
-                        <span className="uppercase font-black text-5xl text-white">
+                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                             RESULTADOS DA SIMULAÇÃO
                         </span>
                     </div>
                 </section>
-                <section className="mb-18 mt-2 uppercase text-center text-lf-orange text-1xl">
+                <section className="mb-8 md:mb-18 mt-2 uppercase text-center text-lf-orange text-lg md:text-xl lg:text-1xl">
                     SEGURO DE saúde para <b>1 pessoa</b>
                 </section>
-                <section className="text-white p-4 mt-4 w-full">
-                    <div className="grid mb-4 grid-cols-3 gap-1 font-bold">
+                <section className="text-white p-2 md:p-4 mt-4 w-full">
+                    <div className="grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 font-bold">
                         <CardResult
                             name="Simples"
                             mandatory={processedPlans.simples?.mandatory || simple.mandatory}
@@ -459,16 +459,16 @@ export default function SimulatorHealthResult({ data }) {
                         />
                     </div>
                 </section>
-                <div className="w-full pb-8 text-center uppercase">
+                <div className="w-full pb-8 text-center uppercase px-4">
                     <Button
                         onClick={() => {}}
-                        className="m-8 bg-lf-orange text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
+                        className="m-2 md:m-8 bg-lf-orange text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         IMPRIMIR
                     </Button>
                     <Button
                         onClick={() => {}}
-                        className="m-8 bg-lf-orange text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
+                        className="m-2 md:m-8 bg-lf-orange text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         Nova Simulação
                     </Button>
