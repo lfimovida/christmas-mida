@@ -74,34 +74,58 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/processos', function () {
-        return Inertia::render('ProcessManagement/Index');
-    })->name('processes');
+    Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
     Route::group(['prefix' => 'processos'], function () {
-        Route::get('/prioridade/{priority}', function ($priority) {
-            return Inertia::render('ProcessManagement/Priority', ['priority' => $priority]);
-        })->name('process.priority');
+        Route::get('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'create'])->name('process.create');
+        Route::post('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'store'])->name('process.store');
+        
+        Route::get('/prioridade/{priority}', [\App\Http\Controllers\ProcessManagementController::class, 'showByPriority'])
+            ->name('process.priority');
 
-        Route::get('/etapa/{stage}', function ($stage) {
-            return Inertia::render('ProcessManagement/Stage', ['stage' => $stage]);
-        })->name('process.stage');
+        Route::get('/etapa/{stage}', [\App\Http\Controllers\ProcessManagementController::class, 'showByStage'])
+            ->name('process.stage');
 
-        Route::get('/concluidos/{status}', function ($status) {
-            return Inertia::render('ProcessManagement/Completed', ['status' => $status]);
-        })->name('process.completed');
+        Route::get('/concluidos/{status}', [\App\Http\Controllers\ProcessManagementController::class, 'showCompleted'])
+            ->name('process.completed');
 
-        Route::get('/emissor/{issuer}', function ($issuer) {
-            return Inertia::render('ProcessManagement/Issuer', ['issuer' => $issuer]);
-        })->name('process.issuer');
+        Route::get('/emissor/{issuer}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
+            ->name('process.issuer');
 
-        Route::get('/detalhe/{processId}', function ($processId) {
-            return Inertia::render('ProcessManagement/Detail', [
-                'processId' => $processId,
-                'from' => request()->query('from'),
-                'filter' => request()->query('filter'),
-            ]);
-        })->name('process.detail');
+        Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
+            ->name('process.detail');
+
+        // API endpoints for drag-and-drop
+        Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
+            ->name('process.update-priority');
+
+        Route::patch('/{id}/stage', [\App\Http\Controllers\ProcessManagementController::class, 'updateStage'])
+            ->name('process.update-stage');
+
+        Route::patch('/{id}/stage-detail', [\App\Http\Controllers\ProcessManagementController::class, 'updateStageFromDetail'])
+            ->name('process.update-stage-detail');
+
+        // Detail page updates
+        Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
+            ->name('process.update-holder');
+
+        Route::post('/{proposalId}/documents', [\App\Http\Controllers\ProcessManagementController::class, 'uploadDocument'])
+            ->name('process.upload-document');
+
+        Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
+            ->name('process.delete-document');
+
+        Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->name('process.add-note');
+
+        Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
+            ->name('process.update-funding-details');
+
+        Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->name('process.update-simulation-map');
+
+        Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
+            ->name('process.update-pending-side');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {

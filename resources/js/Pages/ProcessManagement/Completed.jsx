@@ -442,29 +442,9 @@ export default function Completed({ auth, status = "escriturados" }) {
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [showAllCards, setShowAllCards] = useState(false);
 
-    // Dummy data for side menu
-    const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
-    ];
-
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
+    // Get stage counts and issuers from backend
+    const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
+    const issuersData = issuers;
 
     const handleDragStart = (e) => {
         setDraggedCard(e.target);
@@ -503,22 +483,46 @@ export default function Completed({ auth, status = "escriturados" }) {
         setConsultants(filtered);
     };
 
-    const handleDrop = (consultant, targetType) => {
-        // Remove consultant from current list
-        setConsultants(prev => prev.filter(c => c.id !== consultant.id));
-        // Also update allConsultants to keep it in sync
-        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
-
-        // In a real app, you would make an API call here to update the priority/status
-        console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
-
-        // For demo purposes, we just remove it from the list
-        // In production, you'd navigate to the new priority page or update the status
+    const handleDrop = async (consultant, targetType) => {
+        try {
+            if (targetType === "alta" || targetType === "media" || targetType === "baixa") {
+                // Update priority
+                await router.patch(route('process.update-priority', { id: consultant.id }), {
+                    priority: targetType
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            } else {
+                // Update stage (shouldn't happen from completed, but handle it)
+                const stageMap = {
+                    "escriturados": "Escriturado",
+                    "descontinuados": "Descontinuado",
+                    "cancelados": "Cancelado"
+                };
+                const newStage = stageMap[targetType] || targetType;
+                
+                await router.patch(route('process.update-stage', { id: consultant.id }), {
+                    stage: newStage
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            }
+        } catch (error) {
+            console.error('Error updating proposal:', error);
+        }
     };
 
     // Handle move from mobile menu (same as handleDrop)
-    const handleMove = (consultant, targetType) => {
-        handleDrop(consultant, targetType);
+    const handleMove = async (consultant, targetType) => {
+        await handleDrop(consultant, targetType);
     };
 
     // Available zones for mobile menu (exclude current status)
@@ -546,8 +550,8 @@ export default function Completed({ auth, status = "escriturados" }) {
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
-                        stages={defaultStages}
-                        issuers={defaultIssuers}
+                        stages={stagesData}
+                        issuers={issuersData}
                         currentCompleted={status}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
