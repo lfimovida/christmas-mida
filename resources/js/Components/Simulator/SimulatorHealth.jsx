@@ -15,6 +15,7 @@ import MonetaryInputWithEuro from "../MonetaryInputWithEuro";
 export default function SimulatorHealth({ familyRelationships }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
+    const [resultData, setResultData] = useState(null);
     const [householdSelected, setHouseholdSelected] = useState(false);
     const [hasPolicyholder, setHasPolicyholder] = useState(false);
     const [householdInputs, setHouseholdInputs] = useState([{ id: 0 }]);
@@ -274,22 +275,35 @@ export default function SimulatorHealth({ familyRelationships }) {
                                             }
                                         );
 
-                                        if (!response.ok) {
+                                        const result = await response.json();
+
+                                        if (!response.ok || (result.success === false)) {
                                             setLoading(false);
-                                            throw new Error(
-                                                `Error: ${response.statusText}`
-                                            );
+                                            const errorMessage = result.error || `Error: ${response.statusText}`;
+                                            alert("Erro na simulação: " + errorMessage);
+                                            setIsResult(false);
+                                            return;
                                         }
 
-                                        const result = await response.json();
+                                        setResultData(result);
                                         setIsResult(true);
                                         console.log(
-                                            "Form submited successfuly"
+                                            "Form submitted successfully",
+                                            result
                                         );
-                                    } catch (error) {}
+                                        
+                                        // Scroll to results
+                                        setTimeout(() => {
+                                            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                                        }, 100);
+                                    } catch (error) {
+                                        setLoading(false);
+                                        console.error("Simulation error:", error);
+                                        alert("Erro ao enviar simulação: " + error.message);
+                                        setIsResult(false);
+                                    }
 
                                     setLoading(false);
-                                    setIsResult(true);
                                 }
                             }}
                             className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
@@ -298,7 +312,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                         </Button>
                     </div>
                 </div>
-                {isResult && <SimulatorHealthResult />}
+                {isResult && resultData && <SimulatorHealthResult data={resultData} />}
             </GuestLayout>
         </>
     );

@@ -19,6 +19,7 @@ export default function SimulatorVP({
     paymentOptions,
 }) {
     const [isResult, setIsResult] = useState(false);
+    const [resultData, setResultData] = useState(null);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         numberOfInsurances: 1,
@@ -99,15 +100,28 @@ export default function SimulatorVP({
                 body: JSON.stringify(updatedFormData)
             });
 
-            if (!response.ok) {
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
                 setLoading(false);
-                throw new Error(`Error: ${response.statusText}`);
+                const errorMessage = result.error || `Error: ${response.statusText}`;
+                alert("Erro na simulação: " + errorMessage);
+                return;
             }
 
-            const result = await response.json(); // Parse the response
+            setResultData(result.data);
             setIsResult(true);
-            console.log("Form submited successfuly");
-        } catch (error) {}
+            console.log("Form submitted successfully", result);
+            
+            // Scroll to results
+            setTimeout(() => {
+                window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+            }, 100);
+        } catch (error) {
+            setLoading(false);
+            console.error("Simulation error:", error);
+            alert("Erro ao enviar simulação: " + error.message);
+        }
 
         setLoading(false);
     };
@@ -440,18 +454,15 @@ export default function SimulatorVP({
                         </div>
                     </form>
                 </div>
-                {isResult && (
+                {isResult && resultData && (
                     <div className="mt-8 pb-12">
-                        <PrintableVPResult formData={formData} ref={printRef} />
-                        <div className="mt-4 pb-12 text-center">
-                            <Button
-                                type="button"
-                                onClick={handlePrint}
-                                className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full"
-                            >
-                                IMPRIMIR SIMULAÇÃO
-                            </Button>
-                        </div>
+                        <PrintableVPResult 
+                            formData={formData} 
+                            resultData={resultData}
+                            paymentOptions={paymentOptions}
+                            onPrint={handlePrint}
+                            ref={printRef} 
+                        />
                     </div>
                 )}
             </GuestLayout>
