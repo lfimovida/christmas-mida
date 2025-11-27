@@ -190,7 +190,7 @@ export default function PropertyDetails({ propertyId }) {
                                 <div className="bg-primary-light rounded-2xl p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-6 relative z-10 lg:max-h-[640px] lg:flex lg:flex-col">
                                     {/* Price and Type */}
                                     <div>
-                                        <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-primary mb-2">
+                                        <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent mb-2">
                                             {property.price}
                                         </h1>
                                         <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-neutral-900 mb-2">

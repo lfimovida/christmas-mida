@@ -329,7 +329,7 @@ export default function RealEstate() {
                         <h1 className="text-white text-4xl sm:text-5xl lg:text-6xl xl:text-7xl font-extrabold text-center lg:text-left mb-4 sm:mb-6">
                             Encontra a casa
                             <br />
-                            dos teus <span className="text-primary">sonhos</span> hoje!
+                            dos teus <span className="text-accent">sonhos</span> hoje!
                         </h1>
                         <p className="text-white text-base sm:text-lg lg:text-xl text-center lg:text-left mb-8 sm:mb-10 lg:mb-12">
                             O Grupo L&F tem propriedades para venda em +19 países
@@ -559,7 +559,7 @@ export default function RealEstate() {
                                             </h2>
                                             <span className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
                                                 searchTab === "buy"
-                                                    ? "bg-primary/10 text-primary border border-primary/20"
+                                                    ? "bg-accent/10 text-accent border border-accent/20"
                                                     : "bg-secondary text-neutral-700 border border-neutral-200"
                                             }`}>
                                                 {searchTab === "buy" ? "Para comprar" : "Para arrendar"}
