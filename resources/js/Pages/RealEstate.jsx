@@ -341,8 +341,8 @@ export default function RealEstate() {
                                 onClick={() => setSearchTab("buy")}
                                 className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
                                     searchTab === "buy"
-                                        ? "bg-neutral-100 text-neutral-900 border-b-4 border-primary"
-                                        : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                        : "bg-white text-neutral-900 hover:bg-secondary"
                                 }`}
                             >
                                 Para comprar
@@ -351,8 +351,8 @@ export default function RealEstate() {
                                 onClick={() => setSearchTab("rent")}
                                 className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
                                     searchTab === "rent"
-                                        ? "bg-neutral-100 text-neutral-900 border-b-4 border-primary"
-                                        : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                        : "bg-white text-neutral-900 hover:bg-secondary"
                                 }`}
                             >
                                 Para arrendar
@@ -369,8 +369,8 @@ export default function RealEstate() {
                                         onClick={() => setSearchTab("buy")}
                                         className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
                                             searchTab === "buy"
-                                                ? "bg-neutral-100 text-neutral-900 border-b-4 border-primary"
-                                                : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                                ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                                : "bg-white text-neutral-900 hover:bg-secondary"
                                         }`}
                                     >
                                         Para comprar
@@ -379,8 +379,8 @@ export default function RealEstate() {
                                         onClick={() => setSearchTab("rent")}
                                         className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
                                             searchTab === "rent"
-                                                ? "bg-neutral-100 text-neutral-900 border-b-4 border-primary"
-                                                : "bg-white text-neutral-900 hover:bg-neutral-100"
+                                                ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                                : "bg-white text-neutral-900 hover:bg-secondary"
                                         }`}
                                     >
                                         Para arrendar
@@ -397,7 +397,7 @@ export default function RealEstate() {
                                             <select
                                                 value={location}
                                                 onChange={(e) => setLocation(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-neutral-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -422,7 +422,7 @@ export default function RealEstate() {
                                             <select
                                                 value={propertyType}
                                                 onChange={(e) => setPropertyType(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-neutral-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -449,7 +449,7 @@ export default function RealEstate() {
                                                 <select
                                                     value={priceRange}
                                                     onChange={(e) => setPriceRange(e.target.value)}
-                                                    className="w-full lg:flex-1 px-4 py-2.5 sm:py-3 border border-neutral-100 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white lg:min-w-[180px]"
+                                                    className="w-full lg:flex-1 px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white lg:min-w-[180px]"
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -481,7 +481,7 @@ export default function RealEstate() {
                                 href="mailto:geral@lfimovida.pt?subject=Contacto sobre imobiliário&body=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
                                 className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
                             >
-                                <div className="bg-primary rounded-full p-3 sm:p-4 flex-shrink-0">
+                                <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
                                     <FaPhone className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                                 </div>
                                 <div className="flex flex-col">
@@ -509,7 +509,7 @@ export default function RealEstate() {
                                 backgroundPosition: "center",
                             }}
                         >
-                            <div className="absolute inset-0 bg-primary opacity-80"></div>
+                            <div className="absolute inset-0 bg-accent opacity-80"></div>
                             <div className="relative z-10 text-center px-4">
                                 <h3 className="text-white text-2xl sm:text-3xl lg:text-4xl font-bold">
                                     10.000 Clientes Satisfeitos
@@ -527,7 +527,7 @@ export default function RealEstate() {
                                 filter: "grayscale(100%)",
                             }}
                         >
-                            <div className="absolute inset-0 bg-neutral-800 opacity-80"></div>
+                            <div className="absolute inset-0 bg-primary opacity-80"></div>
                             <div className="relative z-10 text-center px-4">
                                 <h3 className="text-white text-2xl sm:text-3xl lg:text-4xl font-bold">
                                     + 5.000 Propriedades de Luxo
@@ -536,7 +536,7 @@ export default function RealEstate() {
                         </div>
 
                         {/* Card 3 */}
-                        <div className="bg-neutral-100 rounded-2xl h-48 sm:h-56 lg:h-64 flex items-center justify-center">
+                        <div className="bg-secondary rounded-2xl h-48 sm:h-56 lg:h-64 flex items-center justify-center">
                             <div className="text-center px-4">
                                 <h3 className="text-neutral-900 text-2xl sm:text-3xl lg:text-4xl font-bold">
                                     7 anos de experiência
@@ -560,7 +560,7 @@ export default function RealEstate() {
                                             <span className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
                                                 searchTab === "buy"
                                                     ? "bg-primary/10 text-primary border border-primary/20"
-                                                    : "bg-neutral-100 text-neutral-700 border border-neutral-200"
+                                                    : "bg-secondary text-neutral-700 border border-neutral-200"
                                             }`}>
                                                 {searchTab === "buy" ? "Para comprar" : "Para arrendar"}
                                             </span>
@@ -571,7 +571,7 @@ export default function RealEstate() {
                                     </div>
                                     <button
                                         onClick={closeSearchResults}
-                                        className="flex-shrink-0 p-2 hover:bg-neutral-100 rounded-full transition-colors group"
+                                        className="flex-shrink-0 p-2 hover:bg-secondary rounded-full transition-colors group"
                                         aria-label="Fechar resultados da pesquisa"
                                         title="Fechar resultados e voltar às novidades"
                                     >
@@ -679,7 +679,7 @@ export default function RealEstate() {
                                                         </div>
                                                     </div>
                                                 </div>
-                                                <p className="text-xs text-neutral-500 mt-1">
+                                                <p className="text-xs text-primary-light0 mt-1">
                                                     Introduza apenas números (ex: 150000 ou 150.000)
                                                 </p>
                                             </div>
@@ -801,10 +801,10 @@ export default function RealEstate() {
                                                                         e.stopPropagation();
                                                                         toggleFavorite(property.id);
                                                                     }}
-                                                                    className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-neutral-50 transition-colors z-10"
+                                                                    className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                                                 >
                                                                     <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                                        favorites.has(property.id) ? "text-primary fill-primary" : "text-neutral-600"
+                                                                        favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
                                                                     }`} />
                                                                 </button>
                                                                 {/* Navigation Arrows */}
@@ -816,7 +816,7 @@ export default function RealEstate() {
                                                                                 e.stopPropagation();
                                                                                 navigateImage(property.id, 'prev');
                                                                             }}
-                                                                            className="absolute left-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                                            className="absolute left-3 top-1/2 -translate-y-1/2 bg-white hover:bg-primary-light rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
                                                                         >
                                                                             <FaChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
                                                                         </button>
@@ -826,7 +826,7 @@ export default function RealEstate() {
                                                                                 e.stopPropagation();
                                                                                 navigateImage(property.id, 'next');
                                                                             }}
-                                                                            className="absolute right-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                                            className="absolute right-3 top-1/2 -translate-y-1/2 bg-white hover:bg-primary-light rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
                                                                         >
                                                                             <FaChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
                                                                         </button>
@@ -867,7 +867,7 @@ export default function RealEstate() {
                                                         {/* Colored Section - Type, Badge and Icons */}
                                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                                             property.priceDrop ? "justify-between" : "justify-start gap-4"
-                                                        } ${property.priceDrop ? "bg-primary" : "bg-neutral-800"}`}>
+                                                        } ${property.priceDrop ? "bg-accent" : "bg-primary"}`}>
                                                             {/* Top section: Type and Icons (when badge exists) */}
                                                             <div className="flex items-center justify-between">
                                                                 <p className="text-white font-bold text-base sm:text-lg">
@@ -944,7 +944,7 @@ export default function RealEstate() {
                 )}
 
                 {/* Novidades Section */}
-                <section className={`py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 ${searchActive ? 'bg-neutral-50' : 'bg-neutral-50'}`}>
+                <section className={`py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 ${searchActive ? 'bg-primary-light' : 'bg-primary-light'}`}>
                     <div className="max-w-7xl mx-auto">
                         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-neutral-900 mb-8 sm:mb-10 lg:mb-12">
                             Novidades
@@ -973,10 +973,10 @@ export default function RealEstate() {
                                                     e.stopPropagation();
                                                     toggleFavorite(property.id);
                                                 }}
-                                                className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-neutral-50 transition-colors z-10"
+                                                className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                             >
                                                 <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                    favorites.has(property.id) ? "text-primary fill-primary" : "text-neutral-600"
+                                                    favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
                                                 }`} />
                                             </button>
                                             {/* Navigation Arrows */}
@@ -988,7 +988,7 @@ export default function RealEstate() {
                                                             e.stopPropagation();
                                                             navigateImage(property.id, 'prev');
                                                         }}
-                                                        className="absolute left-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                        className="absolute left-3 top-1/2 -translate-y-1/2 bg-white hover:bg-primary-light rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
                                                     >
                                                         <FaChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
                                                     </button>
@@ -998,7 +998,7 @@ export default function RealEstate() {
                                                             e.stopPropagation();
                                                             navigateImage(property.id, 'next');
                                                         }}
-                                                        className="absolute right-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                        className="absolute right-3 top-1/2 -translate-y-1/2 bg-white hover:bg-primary-light rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
                                                     >
                                                         <FaChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
                                                     </button>
@@ -1039,7 +1039,7 @@ export default function RealEstate() {
                                     {/* Colored Section - Type, Badge and Icons */}
                                     <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                         property.priceDrop ? "justify-between" : "justify-start gap-4"
-                                    } ${property.priceDrop ? "bg-primary" : "bg-neutral-800"}`}>
+                                    } ${property.priceDrop ? "bg-accent" : "bg-primary"}`}>
                                         {/* Top section: Type and Icons (when badge exists) */}
                                         <div className="flex items-center justify-between">
                                             <p className="text-white font-bold text-base sm:text-lg">

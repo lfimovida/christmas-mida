@@ -5,7 +5,7 @@
  * O traço é centrado e tem a cor primary, ajustando-se ao tamanho do título.
  *
  * @param {string} title - Texto do título
- * @param {string} titleColor - Cor do texto (default: text-neutral-800)
+ * @param {string} titleColor - Cor do texto (default: text-primary)
  * @param {string} size - Tamanho do texto (default: text-2xl)
  * @param {string} className - Classes adicionais para o container
  * @param {string} underlineWidth - Largura do traço (default: 'w-1/2' - metade do texto)

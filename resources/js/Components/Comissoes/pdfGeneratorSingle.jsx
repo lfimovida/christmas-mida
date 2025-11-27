@@ -590,7 +590,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
       <Card className="p-6 bg-white border border-slate-200 rounded-lg">
         <div className="flex flex-col space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-lg font-semibold text-neutral-800">Gerar Fatura da Comissão</h3>
+            <h3 className="text-lg font-semibold text-primary">Gerar Fatura da Comissão</h3>
             <span className="text-sm text-slate-500">
               Apólice: {policyData?.policy_number || 'N/A'} | Valor: {formatarCurrency(policyData?.total_commission || 0)}
             </span>
@@ -604,7 +604,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
 
               <div className="flex items-start justify-start flex-col">
                 <div className="text-sm">
-                  <p className="font-medium text-lf-blue">Apólice: {policyData.policy_number}</p>
+                  <p className="font-medium text-primary">Apólice: {policyData.policy_number}</p>
                   <p className="text-slate-500">Status: {translateStatus(policyData.status)}</p>
                   <p className="text-slate-500">Data: {formatDatePt(policyData.start_date)}</p>
                 </div>
@@ -613,7 +613,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
                   <Button
                     onClick={handlePreviewPdf}
                     disabled={isGenerating}
-                    className="bg-lf-blue hover:bg-blue-600 text-white"
+                    className="bg-primary hover:bg-blue-600 text-white"
                     size="sm"
                   >
                     {isGenerating ? (
@@ -647,7 +647,7 @@ const InvoicePdfGeneratorSingle = ({ policyData }) => {
           <div className="bg-blue-50 p-4 rounded-md border border-blue-200">
             <div className="flex items-start space-x-3">
               <div>
-                <h4 className="text-sm font-medium text-neutral-800">Sobre a Fatura</h4>
+                <h4 className="text-sm font-medium text-primary">Sobre a Fatura</h4>
                 <p className="text-xs text-slate-600 mt-1">
                   Este documento segue o modelo de fatura do Grupo Liberty, com design profissional
                   em fundo escuro. Você pode adicionar o logo da empresa antes de gerar o PDF.

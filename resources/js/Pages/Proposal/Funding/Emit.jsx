@@ -24,7 +24,7 @@ export default function Emit({ auth, month, previousRoute }) {
             <SuccessPopup isOpen={showSuccessPopup} />
 
             <div className="flex flex-col gap-5">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     Propostas de {month}
                 </span>
                 <span className="text-normal text-black">

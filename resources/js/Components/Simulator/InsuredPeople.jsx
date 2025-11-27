@@ -10,7 +10,7 @@ export default function InsuredPeople({ formData, onChange }) {
     return (
         <>
             <div className="mb-4">
-                <span className="uppercase text-1xl font-bold text-neutral-800">
+                <span className="uppercase text-1xl font-bold text-primary">
                     SELECIONE O NÚMERO DE PESSOAS SEGURAS
                     <ButtonStyle1
                         click={(ref) =>
@@ -41,15 +41,15 @@ export default function InsuredPeople({ formData, onChange }) {
             <div className="w-full flex p-8 mb-8 bg-white rounded-3xl">
                 <div className="w-1/2 p-4">
                     <p className="text-center">
-                        <span className="font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">
+                        <span className="font-bold bg-primary ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">
                             1 PESSOA SEGURA
                         </span>
                     </p>
-                    <div className="flex flex-col space-y-4 bg-lf-blue p-4 mt-8 rounded-3xl">
+                    <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl">
                         <DateInput
                             title="Data de nascimento da 1º Pessoa Segura"
                             titleColor="text-white"
-                            className={`bg-white text-lf-blue p-4 uppercase ${
+                            className={`bg-white text-primary p-4 uppercase ${
                                 formData.birthDay1Insurance !== "" &&
                                 "font-semibold"
                             }`}
@@ -64,7 +64,7 @@ export default function InsuredPeople({ formData, onChange }) {
                         <TextInput
                             title="Nome da 1º Pessoa Segura"
                             titleColor="text-white"
-                            className={`bg-white text-lf-blue p-4 font-semibold uppercase`}
+                            className={`bg-white text-primary p-4 font-semibold uppercase`}
                             value={formData.name1}
                             optional
                             onChange={(e) =>
@@ -78,7 +78,7 @@ export default function InsuredPeople({ formData, onChange }) {
                         <span
                             className={`font-bold ml-4 ${
                                 formData.numberOfInsurances == 2
-                                    ? "bg-lf-blue text-white"
+                                    ? "bg-primary text-white"
                                     : "bg-gray-100 text-gray-400"
                             }  ml-4 p-3 pl-8 pr-8 rounded-3xl`}
                         >
@@ -88,7 +88,7 @@ export default function InsuredPeople({ formData, onChange }) {
                     <div
                         className={`${
                             formData.numberOfInsurances == 2
-                                ? "bg-lf-blue  text-white"
+                                ? "bg-primary  text-white"
                                 : "bg-gray-100 text-gray-400"
                         } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
                     >
@@ -101,7 +101,7 @@ export default function InsuredPeople({ formData, onChange }) {
                             }`}
                             className={`bg-white ${
                                 formData.numberOfInsurances == 2
-                                    ? "text-lf-blue"
+                                    ? "text-primary"
                                     : "text-gray-300"
                             } p-4 uppercase ${
                                 formData.birthDay2Insurance !== "" &&
@@ -125,7 +125,7 @@ export default function InsuredPeople({ formData, onChange }) {
                                     ? "text-white"
                                     : "text-gray-300"
                             }`}
-                            className={`bg-white text-lf-blue p-4 font-semibold uppercase`}
+                            className={`bg-white text-primary p-4 font-semibold uppercase`}
                             disabled={
                                 formData.numberOfInsurances == 2 ? false : true
                             }

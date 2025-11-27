@@ -7,7 +7,7 @@ import { FaTimes as FaClose } from "react-icons/fa";
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white rounded"></div>
             <div className="w-4 h-1 bg-white rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -17,7 +17,7 @@ function PriorityHighIcon({ className = "" }) {
 
 function PriorityMediumIcon({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white/50 rounded"></div>
             <div className="w-4 h-1 bg-white rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -27,7 +27,7 @@ function PriorityMediumIcon({ className = "" }) {
 
 function PriorityLowIcon({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white/50 rounded"></div>
             <div className="w-4 h-1 bg-white/50 rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -37,17 +37,17 @@ function PriorityLowIcon({ className = "" }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-6 h-6 text-lf-blue ${className}`} />;
+    return <FaStar className={`w-6 h-6 text-accent ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-6 h-6 text-lf-orange ${className}`} />;
+    return <FaTimes className={`w-6 h-6 text-accent ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-6 h-6 text-lf-orange" />
+            <FaExclamationTriangle className="w-6 h-6 text-accent" />
             <span className="absolute text-white font-bold text-xs leading-none">
                 !
             </span>
@@ -271,14 +271,14 @@ function ProcessManagementSideMenu({
             <div ref={scrollContainerRef} className={`flex-1 overflow-y-auto ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 {/* Title - Only show on desktop */}
                 {!isMobile && (
-                    <h2 className="text-neutral-800 font-bold text-lg sm:text-xl mb-6">
+                    <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">
                         Processos
                     </h2>
                 )}
 
                 {/* Por Prioridade */}
                 <div className="mb-6">
-                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
                         Por prioridade
                     </h3>
                     <div className="space-y-2">
@@ -289,7 +289,7 @@ function ProcessManagementSideMenu({
                                 onClick={() => handlePriorityClick(priority.value)}
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentPriority === priority.value
-                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        ? 'bg-primary/10 border-2 border-primary'
                                         : 'hover:bg-gray-100'
                                 }`}
                             >
@@ -300,7 +300,7 @@ function ProcessManagementSideMenu({
                         {!showMorePriority && priorities.length > 7 && (
                             <button
                                 onClick={() => setShowMorePriority(true)}
-                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                                className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
                             >
                                 Ver mais
                             </button>
@@ -310,7 +310,7 @@ function ProcessManagementSideMenu({
 
                 {/* Por Etapa */}
                 <div className="mb-6">
-                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
                         Por etapa
                     </h3>
                     <div className="space-y-2">
@@ -321,11 +321,11 @@ function ProcessManagementSideMenu({
                                 onClick={() => handleStageClick(stage.label)}
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentStage === stage.label
-                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        ? 'bg-primary/10 border-2 border-primary'
                                         : 'hover:bg-gray-100'
                                 }`}
                             >
-                                <span className="bg-lf-blue text-white text-xs font-bold w-8 h-8 rounded flex items-center justify-center flex-shrink-0">
+                                <span className="bg-primary text-white text-xs font-bold w-8 h-8 rounded flex items-center justify-center flex-shrink-0">
                                     {stage.number}
                                 </span>
                                 <span className="text-black text-sm text-left">{stage.label}</span>
@@ -334,7 +334,7 @@ function ProcessManagementSideMenu({
                         {!showMoreStage && stagesData.length > 7 && (
                             <button
                                 onClick={() => setShowMoreStage(true)}
-                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                                className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
                             >
                                 Ver mais
                             </button>
@@ -344,7 +344,7 @@ function ProcessManagementSideMenu({
 
                 {/* Por Emissor */}
                 <div className="mb-6">
-                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
                         Por Emissor
                     </h3>
                     <div className="space-y-2">
@@ -355,11 +355,11 @@ function ProcessManagementSideMenu({
                                 onClick={() => handleIssuerClick(issuer)}
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentIssuer === issuer
-                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        ? 'bg-primary/10 border-2 border-primary'
                                         : 'hover:bg-gray-100'
                                 }`}
                             >
-                                <div className="bg-lf-blue rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
                                     <PersonIcon className="w-5 h-5 text-white" />
                                 </div>
                                 <span className="text-black text-sm text-left">{issuer}</span>
@@ -368,7 +368,7 @@ function ProcessManagementSideMenu({
                         {!showMoreIssuer && issuersData.length > 7 && (
                             <button
                                 onClick={() => setShowMoreIssuer(true)}
-                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                                className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
                             >
                                 Ver mais
                             </button>
@@ -378,7 +378,7 @@ function ProcessManagementSideMenu({
 
                 {/* CONCLUÍDOS */}
                 <div className="mb-6">
-                    <h3 className="text-lf-orange font-bold text-sm sm:text-base mb-3 uppercase">
+                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
                         CONCLUÍDOS
                     </h3>
                     <div className="space-y-2">
@@ -389,7 +389,7 @@ function ProcessManagementSideMenu({
                                 onClick={() => handleCompletedClick(item.value)}
                                 className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                     currentCompleted === item.value
-                                        ? 'bg-lf-blue/10 border-2 border-lf-blue'
+                                        ? 'bg-primary/10 border-2 border-primary'
                                         : 'hover:bg-gray-100'
                                 }`}
                             >
@@ -400,7 +400,7 @@ function ProcessManagementSideMenu({
                         {!showMoreCompleted && completedItems.length > 7 && (
                             <button
                                 onClick={() => setShowMoreCompleted(true)}
-                                className="text-lf-blue text-sm font-medium hover:underline w-full text-left p-2"
+                                className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
                             >
                                 Ver mais
                             </button>
@@ -413,7 +413,7 @@ function ProcessManagementSideMenu({
             <div className={`hidden lg:block pt-4 border-t border-gray-200 flex-shrink-0 ${isMobile ? 'p-4' : 'p-4 sm:p-6'}`}>
                 <button
                     onClick={handleBack}
-                    className="text-lf-blue font-bold text-base sm:text-lg hover:underline transition-colors"
+                    className="text-primary font-bold text-base sm:text-lg hover:underline transition-colors"
                 >
                     Voltar
                 </button>
@@ -442,7 +442,7 @@ function ProcessManagementSideMenu({
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 className="text-neutral-800 font-bold text-lg">Processos</h2>
+                        <h2 className="text-primary font-bold text-lg">Processos</h2>
                         <button
                             onClick={() => setMenuOpen(false)}
                             className="p-2 hover:bg-gray-100 rounded-lg"

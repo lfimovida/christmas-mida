@@ -9,7 +9,7 @@ export default forwardRef(function TextAreaInput(
         errorMessage = null,
         title = null,
         optional = false,
-        titleColor = "text-lf-blue",
+        titleColor = "text-primary",
         disabled = false,
         ...props
     },
@@ -37,7 +37,7 @@ export default forwardRef(function TextAreaInput(
                 {...props}
                 type={type}
                 className={
-                    "focus:ring-0 rounded-3xl min-h-[6rem] mt-1 block w-full bg-neutral-50 text-black " +
+                    "focus:ring-0 rounded-3xl min-h-[6rem] mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +

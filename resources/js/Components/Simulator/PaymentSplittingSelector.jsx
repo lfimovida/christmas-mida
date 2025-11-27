@@ -41,13 +41,13 @@ export default function PaymentSplittingSelector({
             <div className="w-2/4 relative" ref={dropdownRef}>
                 <span
                     onClick={toggleDropdown}
-                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold"
+                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold"
                 >
                     <BiChevronDown></BiChevronDown>
                 </span>
                 <TextInput
                     onClick={toggleDropdown}
-                    className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue`}
+                    className={`bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
                     value={paymentSplitting}
                     readOnly
                 ></TextInput>

@@ -92,7 +92,7 @@ export default function ReviewFundingProposal({
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-lf-orange font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -143,7 +143,7 @@ export default function ReviewFundingProposal({
                                         <div className="flex space-x-2 w-full">
                                             <input
                                                 value={data.number}
-                                                className={`mt-2 rounded-lg bg-neutral-50 text-center w-full  ${
+                                                className={`mt-2 rounded-lg bg-primary-light text-center w-full  ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -164,7 +164,7 @@ export default function ReviewFundingProposal({
                                     </div>
                                 )}
 
-                                <span className="mt-10 underline font-bold text-lf-blue mb-5 uppercase">
+                                <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
                                     Preencher em caso de escriturado
                                 </span>
 
@@ -212,7 +212,7 @@ export default function ReviewFundingProposal({
                                         />
 
                                         <select
-                                            className={`rounded-lg h-full block w-full bg-neutral-50 text-black disabled:opacity-100 ${
+                                            className={`rounded-lg h-full block w-full bg-primary-light text-black disabled:opacity-100 ${
                                                 errors.bank
                                                     ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                                                     : "border-none focus:border-none focus:ring-0 "
@@ -237,22 +237,22 @@ export default function ReviewFundingProposal({
 
                                     <div className="flex justify-end p-4">
                                         <Link href={route("proposal.review")}>
-                                            <button className="px-6 py-2 bg-lf-orange text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                            <button className="px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
                                                 Voltar
                                             </button>
                                         </Link>
 
-                                        <button className="ml-2 px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                        <button className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition">
                                             CONFIRMAR
                                         </button>
                                     </div>
                                     {false && (
                                         <>
                                             <div>
-                                                <label className="uppercase text-xs font-bold text-neutral-800">
+                                                <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-lf-blue">
+                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -263,7 +263,7 @@ export default function ReviewFundingProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-lf-orange cursor-pointer">
+                                                    <b className="text-accent cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
@@ -282,7 +282,7 @@ export default function ReviewFundingProposal({
                                             </div>
                                             <div className="flex justify-end p-4">
                                                 <button
-                                                    className="px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition"
+                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL

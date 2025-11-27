@@ -40,13 +40,13 @@ export default function FamilyRelationshipSelector({
             <div className="w-full relative" ref={dropdownRef}>
                 <span
                     onClick={toggleDropdown}
-                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-orange font-bold"
+                    className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold"
                 >
                     <BiChevronDown></BiChevronDown>
                 </span>
                 <TextInput
                     onClick={toggleDropdown}
-                    className={`bg-gray-200 text-lf-blue p-4 uppercase font-semibold placeholder:font-light placeholder:text-lf-blue text-center`}
+                    className={`bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary text-center`}
                     value={familyRelationship}
                     placeholder="Grau de Parentesco"
                     readOnly
@@ -54,7 +54,7 @@ export default function FamilyRelationshipSelector({
                 {isDropdownOpen && (
                     <div className="absolute  w-full bg-white border border-gray-300 rounded shadow-lg z-10 text-center">
                         <div
-                            className="px-4 py-2 hover:bg-gray-100 cursor-pointer text-lf-blue"
+                            className="px-4 py-2 hover:bg-gray-100 cursor-pointer text-primary"
                             onClick={() => {
                                 setFamilyRelationship("");
                                 setIsDropdownOpen(false);
@@ -65,7 +65,7 @@ export default function FamilyRelationshipSelector({
                         {familyRelationships.map((option, index) => (
                             <div
                                 key={index}
-                                className="px-4 py-2 hover:bg-gray-100 cursor-pointer text-lf-blue"
+                                className="px-4 py-2 hover:bg-gray-100 cursor-pointer text-primary"
                                 onClick={() => handleOptionClick(option)}
                             >
                                 {option.name}

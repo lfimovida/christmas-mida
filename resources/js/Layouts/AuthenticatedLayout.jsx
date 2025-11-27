@@ -4,7 +4,7 @@ import { Link } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import NewsContainer from "@/Components/NewsContainer";
 
-export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-neutral-100" }) {
+export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
 

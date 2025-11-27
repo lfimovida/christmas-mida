@@ -6,8 +6,8 @@ export default function CheckBox({
     const style = {
         default: {
             color: "text-white",
-            bgColor: "bg-lf-light-blue",
-            bgChecked: "checked:bg-lf-orange hover:bg-lf-orange text-lf-orange",
+            bgColor: "bg-primary-light",
+            bgChecked: "checked:bg-accent hover:bg-accent text-accent",
         },
         gray: {
             color: "text-black",

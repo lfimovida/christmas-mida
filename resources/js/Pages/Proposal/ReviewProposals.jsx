@@ -42,7 +42,7 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
                     <div className="w-full flex justify-between items-center">
                         <span
                             dangerouslySetInnerHTML={{ __html: title }}
-                            className="uppercase font-black text-5xl text-neutral-800"
+                            className="uppercase font-black text-5xl text-primary"
                         ></span>
                         <SearchInput />
                     </div>

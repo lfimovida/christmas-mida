@@ -88,7 +88,7 @@ export default function PropertyMap({
 
     if (loading) {
         return (
-            <div className={`w-full h-full flex items-center justify-center bg-neutral-50 ${className}`}>
+            <div className={`w-full h-full flex items-center justify-center bg-primary-light ${className}`}>
                 <div className="text-center">
                     <div className="w-16 h-16 mx-auto mb-4 bg-neutral-200 rounded-full flex items-center justify-center animate-pulse">
                         <div className="w-4 h-4 bg-neutral-400 rounded-full"></div>
@@ -101,13 +101,13 @@ export default function PropertyMap({
 
     if (!position) {
         return (
-            <div className={`w-full h-full flex items-center justify-center bg-neutral-50 ${className}`}>
+            <div className={`w-full h-full flex items-center justify-center bg-primary-light ${className}`}>
                 <div className="text-center p-8">
                     <div className="w-16 h-16 mx-auto mb-4 bg-neutral-200 rounded-full flex items-center justify-center">
                         <div className="w-4 h-4 bg-neutral-400 rounded-full"></div>
                     </div>
                     <p className="text-neutral-600 text-sm">Mapa não disponível</p>
-                    {error && <p className="text-neutral-500 text-xs mt-2">{error}</p>}
+                    {error && <p className="text-primary-light0 text-xs mt-2">{error}</p>}
                 </div>
             </div>
         );

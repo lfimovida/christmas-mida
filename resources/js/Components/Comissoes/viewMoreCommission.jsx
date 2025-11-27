@@ -12,7 +12,7 @@ import { FaSpinner } from "react-icons/fa";
 import ComissionPdfGenerator from "./pdfGenerator";
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
-  
+
   const { data: commissionSummary, isLoading, error, isError } = useQuery({
     queryKey: ["commission-summary", commissionId],
     queryFn: async () => {
@@ -22,13 +22,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         const currentPath = window.location.pathname;
         const baseTag = document.querySelector('base');
         const baseHref = baseTag ? baseTag.getAttribute('href') : '/';
-        
+
         console.log('Current pathname:', currentPath);
         console.log('Base href from tag:', baseHref);
-        
+
         // Determine base path - prioritize base tag, then pathname detection
         let basePath = '';
-        
+
         // Method 1: Use base tag if it's set and not just '/'
         if (baseHref && baseHref !== '/' && baseHref !== '') {
           basePath = baseHref.replace(/\/$/, ''); // Remove trailing slash
@@ -41,7 +41,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         else if (currentPath.startsWith('/app/public')) {
           basePath = '/app/public';
         }
-        
+
         // Construct URL with base path
         if (basePath) {
           url = `${basePath}/api/commission-summary/${commissionId}`;
@@ -57,11 +57,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         } else {
           url = `/api/commission-summary/${commissionId}`;
         }
-        
+
         console.log('Base path detected:', basePath || 'none (using root)');
         console.log('Final API URL:', url);
         console.log('Full URL will be:', window.location.origin + url);
-        
+
         // Use window.axios to get default headers from bootstrap.js
         const response = await window.axios.get(url);
         console.log('Commission summary response:', response.data);
@@ -92,11 +92,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         {children}
       </SheetTrigger>
       <SheetContent className='rounded-xl shadow-xl mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
-        <SheetHeader className='bg-lf-blue overflow-hidden'>
+        <SheetHeader className='bg-primary overflow-hidden'>
           <div className="flex items-start px-4 py-8 flex-col justify-center">
             <h2 className="text-2xl font-medium text-white">Resumo da Comissão</h2>
             <div className="w-full flex items-center gap-2 ">
-              <span className="mt-4 uppercase bg-white p-2 text-xs text-lf-orange font-bold rounded-md w-full max-w-[200px]">
+              <span className="mt-4 uppercase bg-white p-2 text-xs text-accent font-bold rounded-md w-full max-w-[200px]">
                 {commissionSummary ? translateStatus(commissionSummary.status) : '...'}
               </span>
             </div>
@@ -106,27 +106,27 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         <Tabs defaultValue="detail" className="w-full border-0 mt-4">
           <TabsList className='flex items-center gap-2 bg-transparent border-b border-b-slate-100 shadow-none'>
             <TabsTrigger value="detail"
-              className='data-[state=active]:border-0 
-          data-[state=active]:shadow-none 
-          data-[state=active]:border-b-2 
-          data-[state=active]:rounded-none 
-          data-[state=active]:border-b-lf-blue
-           data-[state=active]:text-lf-blue
+              className='data-[state=active]:border-0
+          data-[state=active]:shadow-none
+          data-[state=active]:border-b-2
+          data-[state=active]:rounded-none
+          data-[state=active]:border-b-primary
+           data-[state=active]:text-primary
           '>
               Detalhes
             </TabsTrigger>
             <TabsTrigger value="generate-receipt"
-              className='data-[state=active]:border-0 
-          data-[state=active]:shadow-none 
-          data-[state=active]:border-b-2 
-          data-[state=active]:rounded-none 
-          data-[state=active]:border-b-lf-blue
-           data-[state=active]:text-lf-blue'
+              className='data-[state=active]:border-0
+          data-[state=active]:shadow-none
+          data-[state=active]:border-b-2
+          data-[state=active]:rounded-none
+          data-[state=active]:border-b-primary
+           data-[state=active]:text-primary'
             >
               Gerar Recibo
             </TabsTrigger>
           </TabsList>
-          
+
           <TabsContent value="detail" className=''>
             {isError ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
@@ -147,11 +147,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
               <div className="flex  border-b-slate-100 flex-col ">
                 <div className="px-4 flex items-center gap-2 mt-4">
                   <div className="p-3 bg-sky-100 rounded-lg">
-                    <ReceiptEuroIcon className="text-lf-blue" />
+                    <ReceiptEuroIcon className="text-accent" />
                   </div>
                   <div className="flex flex-col">
-                    <span className="font-medium text-lf-blue">Comissão {month}/{year}</span>
-                    <span className="text-sm font-bold text-lf-blue">
+                    <span className="font-medium text-primary">Comissão {month}/{year}</span>
+                    <span className="text-sm font-bold text-primary">
                       Valor Bruto: {formatarCurrency(commissionSummary?.gross_commission || 0)}
                     </span>
                     <span className="text-sm font-bold text-green-600">
@@ -162,10 +162,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
                 <div className="px-4 flex items-center gap-2 mt-4">
                   <div className="p-3 bg-sky-100 rounded-lg">
-                    <Calendar className="text-lf-blue" />
+                    <Calendar className="text-primary" />
                   </div>
                   <div className="flex flex-col">
-                    <span className="font-medium text-lf-blue">Total API</span>
+                    <span className="font-medium text-primary">Total API</span>
                     <span className="text-sm">{formatarCurrency(commissionSummary?.total_api || 0)}</span>
                   </div>
                 </div>
@@ -198,13 +198,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
                 <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
                 <div className="mt-2">
-                  <span className="uppercase text-xs text-lf-blue px-4 font-bold">Apólices:</span>
+                  <span className="uppercase text-xs text-primary px-4 font-bold">Apólices:</span>
 
                   <ScrollArea className='h-[250px] mt-4'>
                     {
                       isLoading ? (
                         <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                          <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                          <FaSpinner size={32} className="text-accent animate-spin" />
                           <span className="text-sm text-center">Carregando...</span>
                         </div>
                       ) : commissionSummary?.policies && commissionSummary.policies.length > 0 ? (
@@ -212,7 +212,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           <Card key={policy.id} className='my-2 border-0 shadow-none rounded-none'>
                             <CardContent className='p-0 border-b border-b-slate-200'>
                               <div className="flex flex-col p-4">
-                                <span className="text-sm font-bold uppercase text-lf-blue">{policy.policy_number}</span>
+                                <span className="text-sm font-bold uppercase text-primary">{policy.policy_number}</span>
                                 <span className="text-slate-500 font-medium">{formatarCurrency(policy.total_commission)}</span>
                                 <span className="text-xs text-slate-400">{policy.insurance_type}</span>
                               </div>
@@ -234,7 +234,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
           <TabsContent value="generate-receipt">
             {isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                <FaSpinner size={32} className="text-accent animate-spin" />
                 <span className="text-sm text-center">Carregando dados para o recibo...</span>
               </div>
             ) : isError ? (

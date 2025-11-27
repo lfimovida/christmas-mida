@@ -46,7 +46,7 @@ const ChooseCommissionType = ({
     return (
         <div className={`bg-white rounded-2xl p-10 flex flex-col gap-y-5 ${!selectedRoleIsConsultant() && 'opacity-50'}`}>
             <div className="flex flex-col">
-                <span className="text-neutral-800 font-bold uppercase text-sm">
+                <span className="text-primary font-bold uppercase text-sm">
                     Tipo de comissão
                 </span>
                 <span className="text-xs font-thin">

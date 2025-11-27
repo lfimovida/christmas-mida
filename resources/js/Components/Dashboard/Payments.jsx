@@ -31,7 +31,7 @@ export default function PaymentsDashboard({ resultados }) {
                 }
             >
                 <div className={"bg-white p-4 sm:p-6"}>
-                    <p className="text-lf-blue text-base sm:text-lg font-bold">
+                    <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Total de Gastos</b>
                     </p>
                     <p className="text-black text-base sm:text-lg m-2 break-words">146 321.79€</p>
@@ -41,7 +41,7 @@ export default function PaymentsDashboard({ resultados }) {
                     </p>
                 </div>
                 <div className={"bg-white p-4 sm:p-6"}>
-                    <p className="text-lf-blue text-base sm:text-lg font-bold">
+                    <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Último mês</b>
                     </p>
                     <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
@@ -51,7 +51,7 @@ export default function PaymentsDashboard({ resultados }) {
                     </p>
                 </div>
                 <div className={"bg-white p-4 sm:p-6"}>
-                    <p className="text-lf-blue text-base sm:text-lg font-bold">
+                    <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Objetivo Mensal</b>
                     </p>
                     <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
@@ -64,7 +64,7 @@ export default function PaymentsDashboard({ resultados }) {
             <div className={"w-full xl:w-3/4 bg-white p-4 sm:p-6"}>
                 <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
                     <div className={"w-full xl:w-1/2 xl:pr-4"}>
-                        <div className="text-lf-blue font-black text-lg sm:text-xl">
+                        <div className="text-primary font-black text-lg sm:text-xl">
                             Pagamentos Grupo Interno
                         </div>
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
@@ -97,7 +97,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 }
                             />
                         </div>
-                        <div className="text-lf-blue font-black text-lg sm:text-xl">
+                        <div className="text-primary font-black text-lg sm:text-xl">
                             Pagamentos de Comissões
                         </div>
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
@@ -130,7 +130,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 }
                             />
                         </div>
-                        <div className="text-lf-blue font-black text-lg sm:text-xl">
+                        <div className="text-primary font-black text-lg sm:text-xl">
                             Pagamentos de Carteiras
                         </div>
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
@@ -166,7 +166,7 @@ export default function PaymentsDashboard({ resultados }) {
                     </div>
                     <div className={"w-full xl:w-1/2 xl:pl-4"}>
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                            <span className="text-lf-blue font-black text-lg sm:text-xl">
+                            <span className="text-primary font-black text-lg sm:text-xl">
                                 Vouchers Entregues
                             </span>
                             <CampanhaSelect />
@@ -214,7 +214,7 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                         </div>
 
-                        <div className="text-lf-blue mb-4 mt-4 font-black text-lg sm:text-xl">
+                        <div className="text-primary mb-4 mt-4 font-black text-lg sm:text-xl">
                             Lucros e Prejuízos
                         </div>
                         <div className="flex flex-wrap sm:flex-nowrap justify-center sm:justify-around gap-4 sm:gap-2">
@@ -274,10 +274,10 @@ export default function PaymentsDashboard({ resultados }) {
                 </div>
                 {/* Navegar por Objetivo */}
                 <div className="w-full pt-4 sm:pt-6">
-                    <div className="text-lf-blue mb-4 sm:mb-6 font-black text-lg sm:text-xl">
+                    <div className="text-primary mb-4 sm:mb-6 font-black text-lg sm:text-xl">
                         Navegar por objetivo
                     </div>
-                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
@@ -312,7 +312,7 @@ export default function PaymentsDashboard({ resultados }) {
 
                         {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-center min-h-[7rem]">
-                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
+                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
                                 <CardObjective
                                     title="Canlendário"

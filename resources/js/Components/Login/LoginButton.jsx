@@ -2,7 +2,7 @@
  * LoginButton Component
  *
  * Usa cores semânticas para facilitar rebranding.
- * Antes: bg-lf-orange (hardcoded)
+ * Antes: bg-accent (hardcoded)
  * Agora: bg-secondary (usa CSS variable)
  */
 import SecondaryButton from "@/Components/SecondaryButton";

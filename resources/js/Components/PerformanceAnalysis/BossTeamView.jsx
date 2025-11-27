@@ -12,8 +12,8 @@ const LeftArrow = ({ onClick, disabled = false }) => (
         disabled={disabled}
         className={`absolute left-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
             disabled
-                ? 'text-white bg-secondary/50 cursor-not-allowed'
-                : 'text-white bg-lf-blue cursor-pointer'
+                ? 'text-white bg-primary/50 cursor-not-allowed'
+                : 'text-white bg-primary cursor-pointer'
         }`}
         aria-label="Página anterior"
     >
@@ -27,8 +27,8 @@ const RightArrow = ({ onClick, disabled = false }) => (
         disabled={disabled}
         className={`absolute right-0 top-1/2 -translate-y-1/2 z-10 p-2 transition-colors rounded-full shadow-lg ${
             disabled
-                ? 'text-white bg-secondary/50 cursor-not-allowed'
-                : 'text-white bg-lf-blue cursor-pointer'
+                ? 'text-white bg-primary/50 cursor-not-allowed'
+                : 'text-white bg-primary cursor-pointer'
         }`}
         aria-label="Próxima página"
     >
@@ -261,10 +261,10 @@ export default function BossTeamView({
 
         const hasNotSubmitted = !member.has_submitted;
         const hasZeroIndividualApi = isNaN(individualApiValue) || individualApiValue === 0;
-        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-lf-orange' : 'bg-success';
+        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-warning' : 'bg-success';
 
         return (
-            <div className="bg-neutral-100 rounded-2xl p-4 lg:p-6 relative w-full h-full flex flex-col">
+            <div className="bg-secondary rounded-2xl p-4 lg:p-6 relative w-full h-full flex flex-col">
                 {/* Status Circle */}
                 <div className="absolute top-3 right-3 lg:top-4 lg:right-4">
                     <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
@@ -276,7 +276,7 @@ export default function BossTeamView({
                         <h3 className="text-base lg:text-lg font-extrabold text-neutral-900 mb-1 leading-tight">
                             {member.name}
                         </h3>
-                        <p className="text-xs lg:text-sm text-lf-blue font-bold">
+                        <p className="text-xs lg:text-sm text-primary font-bold">
                             {getRoleDisplayText(member.role_name)}
                         </p>
                     </div>
@@ -290,7 +290,7 @@ export default function BossTeamView({
                                 className="w-20 h-20 lg:w-28 lg:h-28 rounded-full object-cover"
                             />
                         ) : (
-                            <div className="w-20 h-20 lg:w-28 lg:h-28 rounded-full bg-lf-blue flex items-center justify-center">
+                            <div className="w-20 h-20 lg:w-28 lg:h-28 rounded-full bg-primary flex items-center justify-center">
                                 <FaUser className="w-10 h-10 lg:w-14 lg:h-14 text-white" />
                             </div>
                         )}
@@ -304,14 +304,14 @@ export default function BossTeamView({
                                 <h4 className="text-xs lg:text-sm font-bold text-neutral-900 mb-2">Produção Pessoal:</h4>
                                 <div className="space-y-1">
                                     <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                        <FaPlus className="w-3 h-3 text-lf-blue" />
-                                        <span className="text-xs lg:text-sm text-lf-blue">
+                                        <FaPlus className="w-3 h-3 text-accent" />
+                                        <span className="text-xs lg:text-sm text-primary">
                                             {individualApiValue.toLocaleString('pt-PT')} API
                                         </span>
                                     </div>
                                     <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                        <FaHome className="w-3 h-3 text-lf-blue" />
-                                        <span className="text-xs lg:text-sm text-lf-blue">
+                                        <FaHome className="w-3 h-3 text-accent" />
+                                        <span className="text-xs lg:text-sm text-primary">
                                             {individualCreditsValue.toLocaleString('pt-PT')} €
                                         </span>
                                     </div>
@@ -326,14 +326,14 @@ export default function BossTeamView({
                                         <h4 className="text-sm sm:text-base font-bold text-neutral-900 mb-2 text-center">Produção Pessoal:</h4>
                                         <div className="space-y-1">
                                             <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                                <FaPlus className="w-3 h-3 text-lf-blue" />
-                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                <FaPlus className="w-3 h-3 text-accent" />
+                                                <span className="text-xs lg:text-sm text-primary">
                                                     {individualApiValue.toLocaleString('pt-PT')} API
                                                 </span>
                                             </div>
                                             <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                                <FaHome className="w-3 h-3 text-lf-blue" />
-                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                <FaHome className="w-3 h-3 text-accent" />
+                                                <span className="text-xs lg:text-sm text-primary">
                                                     {individualCreditsValue.toLocaleString('pt-PT')} €
                                                 </span>
                                             </div>
@@ -345,14 +345,14 @@ export default function BossTeamView({
                                         <h4 className="text-sm sm:text-base font-bold text-neutral-900 mb-2 text-center">Produção de Equipa:</h4>
                                         <div className="space-y-1">
                                             <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                                <FaPlus className="w-3 h-3 text-lf-blue" />
-                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                <FaPlus className="w-3 h-3 text-accent" />
+                                                <span className="text-xs lg:text-sm text-primary">
                                                     {teamApiValue.toLocaleString('pt-PT')} API
                                                 </span>
                                             </div>
                                             <div className="flex items-center justify-center gap-1 lg:gap-2">
-                                                <FaHome className="w-3 h-3 text-lf-blue" />
-                                                <span className="text-xs lg:text-sm text-lf-blue">
+                                                <FaHome className="w-3 h-3 text-accent" />
+                                                <span className="text-xs lg:text-sm text-primary">
                                                     {teamCreditsValue.toLocaleString('pt-PT')} €
                                                 </span>
                                             </div>
@@ -368,7 +368,7 @@ export default function BossTeamView({
                 <div className="flex flex-col lg:flex-row gap-2 mt-auto">
                     <button
                         onClick={() => onViewPersonalAnalysis(member.id)}
-                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-secondary-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                        className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaFileAlt className="w-3 h-3" />
                         <span className="text-xs lg:text-xs text-white">Ver análise</span>
@@ -377,7 +377,7 @@ export default function BossTeamView({
                     {member.role_name !== 'Consultant' && (
                         <button
                             onClick={() => onViewTeam(member.id)}
-                            className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-secondary-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                            className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-xs lg:text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                         >
                             <FaUsers className="w-3 h-3" />
                             <span className="text-xs lg:text-xs text-white">Ver equipa</span>
@@ -410,10 +410,10 @@ export default function BossTeamView({
 
         const hasNotSubmitted = !boss.has_submitted;
         const hasZeroIndividualApi = isNaN(individualApiValue) || individualApiValue === 0;
-        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-lf-orange' : 'bg-success';
+        const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-warning' : 'bg-success';
 
         return (
-            <div className="bg-secondary rounded-2xl flex flex-col p-6 relative w-full h-full">
+            <div className="bg-accent rounded-2xl flex flex-col p-6 relative w-full h-full">
                 {/* Status Circle - Top Right */}
                 <div className="absolute top-4 right-4">
                     <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
@@ -422,7 +422,7 @@ export default function BossTeamView({
                 <div className="flex-1 flex flex-col">
                     {/* Header */}
                     <div className="text-center mb-4 h-16 flex flex-col justify-center">
-                        <h3 className="text-lg font-extrabold text-lf-orange mb-1 leading-tight">Equipa do {boss.name}</h3>
+                        <h3 className="text-lg font-extrabold text-white mb-1 leading-tight">Equipa do {boss.name}</h3>
                         <p className="text-white text-sm font-bold">{getRoleDisplayText(boss.role_name)}</p>
                     </div>
 
@@ -435,8 +435,8 @@ export default function BossTeamView({
                                 className="w-20 h-20 rounded-full object-cover"
                             />
                         ) : (
-                            <div className="w-40 h-40 rounded-full bg-white flex items-center justify-center">
-                                <FaUser className="w-20 h-20 text-secondary" />
+                            <div className="w-40 h-40 rounded-full bg-primary flex items-center justify-center">
+                                <FaUser className="w-20 h-20 text-white" />
                             </div>
                         )}
                     </div>
@@ -480,7 +480,7 @@ export default function BossTeamView({
                 <div className="mt-auto">
                     <button
                         onClick={() => onViewPersonalAnalysis(boss.id)}
-                        className="w-full bg-accent text-white py-2 px-3 rounded-lg font-medium hover:bg-accent-hover transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
+                        className="w-full bg-primary text-white py-2 px-3 rounded-lg font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
                     >
                         <FaFileAlt className="w-3 h-3" />
                         <span>Ver análise</span>
@@ -500,7 +500,7 @@ export default function BossTeamView({
                     <div className="flex items-center">
                         <button
                             onClick={onBack}
-                            className="flex items-center justify-center w-10 h-10 bg-neutral-100 rounded-full text-lf-blue hover:bg-neutral-50 transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-secondary rounded-full text-primary hover:bg-primary-light transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
                         </button>
@@ -521,7 +521,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
-                            bgColor="bg-neutral-50"
+                            bgColor="bg-primary-light"
                         />
                     </div>
                 </div>
@@ -531,7 +531,7 @@ export default function BossTeamView({
                     <div className="flex items-center gap-6">
                         <button
                             onClick={onBack}
-                            className="flex items-center justify-center w-10 h-10 bg-neutral-100 rounded-full text-lf-blue hover:bg-neutral-50 transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-secondary rounded-full text-primary hover:bg-primary-light transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
                         </button>
@@ -552,7 +552,7 @@ export default function BossTeamView({
                         <SearchInput
                             placeholder={`Procura aqui um ${getSubordinateTitle(boss.role_name)}...`}
                             onSearch={handleSearch}
-                            bgColor="bg-neutral-50"
+                            bgColor="bg-primary-light"
                         />
                     </div>
                 </div>
@@ -590,7 +590,7 @@ export default function BossTeamView({
                                                 className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableLeftArrow()
                                                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                        : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                        : 'bg-primary text-white hover:bg-primary-hover'
                                                 }`}
                                             >
                                                 <ChevronLeft className="w-4 h-4 flex-shrink-0" />
@@ -608,7 +608,7 @@ export default function BossTeamView({
                                                 className={`flex items-center gap-1 sm:gap-2 px-2 sm:px-3 md:px-4 py-2 rounded-lg text-xs sm:text-sm font-medium transition-colors flex-shrink-0 ${
                                                     shouldDisableRightArrow()
                                                         ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                        : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                        : 'bg-primary text-white hover:bg-primary-hover'
                                                 }`}
                                             >
                                                 <span className="hidden sm:inline">Próxima Equipa</span>
@@ -659,7 +659,7 @@ export default function BossTeamView({
                                                             className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                                 currentPage === 1
                                                                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                                    : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                                    : 'bg-primary text-white hover:bg-primary-hover'
                                                             }`}
                                                         >
                                                             <ChevronLeft className="w-4 h-4" />
@@ -672,7 +672,7 @@ export default function BossTeamView({
                                                             className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                                 currentPage === totalPages
                                                                     ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                                    : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                                    : 'bg-primary text-white hover:bg-primary-hover'
                                                             }`}
                                                         >
                                                             <span className="hidden sm:inline">Seguinte</span>
@@ -689,7 +689,7 @@ export default function BossTeamView({
                                                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                             currentPage === 1
                                                                 ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                                : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                                : 'bg-primary text-white hover:bg-primary-hover'
                                                         }`}
                                                     >
                                                         <ChevronLeft className="w-4 h-4" />
@@ -711,7 +711,7 @@ export default function BossTeamView({
                                                         className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
                                                             currentPage === totalPages
                                                                 ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
-                                                                : 'bg-lf-blue text-white hover:bg-secondary-hover'
+                                                                : 'bg-primary text-white hover:bg-primary-hover'
                                                         }`}
                                                     >
                                                         Seguinte

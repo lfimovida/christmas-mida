@@ -6,7 +6,7 @@ import { Button } from "@headlessui/react";
 const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
     return (
         <div className="p-2">
-            <div className="bg-lf-orange rounded-3xl">
+            <div className="bg-accent rounded-3xl">
                 <div className="p-4 pl-6 relative">
                     <div className="flex justify-between">
                         <div className="flex flex-col space-y-2">
@@ -14,14 +14,14 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                                 <b>{name}</b>
                             </p>
                             <p>
-                                <small className="cursor-pointer text-xs  bg-white p-2 rounded-full text-lf-blue">
+                                <small className="cursor-pointer text-xs  bg-white p-2 rounded-full text-primary">
                                     Saiba mais
                                 </small>
                             </p>
                         </div>
 
                         <div className="flex flex-col space-y-2">
-                            <span className="font-bold text-lf-blue bg-white p-1 px-2 text-lg rounded-lg">
+                            <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                 <b>20,23 €</b>
                             </span>
                             <div className=" cursor-pointer text-white flex justify-end text-xs rounded-full">
@@ -30,12 +30,12 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                         </div>
                     </div>
                 </div>
-                <div className="bg-white p-6 text-lf-blue rounded-3xl">
+                <div className="bg-white p-6 text-primary rounded-3xl">
                     {mandatory.map((item, i) => {
                         return (
                             <div
                                 key={i}
-                                className="flex justify-between space-x-10 border-b-2 p-2 border-lf-blue"
+                                className="flex justify-between space-x-10 border-b-2 p-2 border-primary"
                             >
                                 <span className="font-light abs">
                                     {item.l}
@@ -45,12 +45,12 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                         );
                     })}
                     <div className="w-full pb-4 mt-4">
-                        <div className="bg-lf-blue text-white p-4 text-sm font-bold rounded-full w-1/4 text-center">
+                        <div className="bg-primary text-white p-4 text-sm font-bold rounded-full w-1/4 text-center">
                             Opcionais
                         </div>
                     </div>
-                    <div className="bg-lf-blue p-4 text-lf-blue rounded-3xl">
-                        <div className="uppercase text-lf-orange">
+                    <div className="bg-primary p-4 text-primary rounded-3xl">
+                        <div className="uppercase text-accent">
                             <span>Ambulatório</span>
                         </div>
                         <div className="w-full uppercase text-white ">
@@ -60,7 +60,7 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                                         key={i}
                                         className="p-2 pl-8 pr-0 relative"
                                     >
-                                        <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
+                                        <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-accent text-accent focus:ring-accent"></Checkbox>
                                         <p
                                             className={`font-light pt-1 ${
                                                 !item.r && "pt-3"
@@ -80,7 +80,7 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                             })}
                         </div>
 
-                        <div className="uppercase text-lf-orange">
+                        <div className="uppercase text-accent">
                             <span>Estomatologia / Rede Dentária</span>
                         </div>
                         <div className="w-full uppercase text-white ">
@@ -90,7 +90,7 @@ const CardResult = ({ name, mandatory, optional, optional2, simple }) => {
                                         key={i}
                                         className="p-2 pl-8 pr-0 relative"
                                     >
-                                        <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"></Checkbox>
+                                        <Checkbox className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-accent text-accent focus:ring-accent"></Checkbox>
                                         <p
                                             className={`font-light pt-1 ${
                                                 !item.r && "pt-3"
@@ -242,7 +242,7 @@ export default function SimulatorHealthResult() {
 
     return (
         <>
-            <section className="pt-32 pb-12 px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-32 pb-12 px-20 bg-gradient-to-br from-primary to-primary-light">
                 <section className="flex justify-center">
                     <div className="w-full text-center">
                         <span className="uppercase font-black text-5xl text-white">
@@ -250,7 +250,7 @@ export default function SimulatorHealthResult() {
                         </span>
                     </div>
                 </section>
-                <section className="mb-18 mt-2 uppercase text-center text-lf-orange text-1xl">
+                <section className="mb-18 mt-2 uppercase text-center text-accent text-1xl">
                     SEGURO DE saúde para <b>1 pessoa</b>
                 </section>
                 <section className="text-white p-4 mt-4 w-full">
@@ -283,13 +283,13 @@ export default function SimulatorHealthResult() {
                 <div className="w-full pb-8 text-center uppercase">
                     <Button
                         onClick={() => {}}
-                        className="m-8 bg-lf-orange text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
+                        className="m-8 bg-accent text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
                     >
                         IMPRIMIR
                     </Button>
                     <Button
                         onClick={() => {}}
-                        className="m-8 bg-lf-orange text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
+                        className="m-8 bg-accent text-white p-4 text-lg font-bold pl-12 pr-12 rounded-full"
                     >
                         Nova Simulação
                     </Button>
@@ -297,14 +297,14 @@ export default function SimulatorHealthResult() {
             </section>
 
             <section className="pt-12 pb-12 px-20 bg-gradient-to-br from-gray-100 to-gray-200">
-                <div className="text-lf-blue p-4 mt-4 w-full">
+                <div className="text-primary p-4 mt-4 w-full">
                     <div className="grid mb-4 grid-cols-3 gap-1 font-bold">
                         <div className="p-2 text-center">
                             <p className="pb-4 text-4xl">
                                 <b>SIMPLES</b>
                             </p>
                             <p>
-                                <span className="font-bold text-lf-blue bg-white p-1 px-2 text-lg rounded-lg">
+                                <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                     <b>10,23 €</b>
                                 </span>
                             </p>
@@ -313,7 +313,7 @@ export default function SimulatorHealthResult() {
                                     Na rede Fora da Rede
                                 </small>
                             </p>
-                            <div className="bg-white mt-8 p-6 text-lf-blue rounded-3xl">
+                            <div className="bg-white mt-8 p-6 text-primary rounded-3xl">
                                 {simple.benefit.map((item, i) => {
                                     return (
                                         <div key={i} className="w-full pb-4">
@@ -333,7 +333,7 @@ export default function SimulatorHealthResult() {
                                 <b>COMPLETO</b>
                             </p>
                             <p>
-                                <span className="font-bold text-lf-blue bg-white p-1 px-2 text-lg rounded-lg">
+                                <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                     <b>20,23 €</b>
                                 </span>
                             </p>
@@ -342,7 +342,7 @@ export default function SimulatorHealthResult() {
                                     Na rede Fora da Rede
                                 </small>
                             </p>
-                            <div className="bg-white mt-8 p-6 text-lf-blue rounded-3xl">
+                            <div className="bg-white mt-8 p-6 text-primary rounded-3xl">
                                 {simple.benefit.map((item, i) => {
                                     return (
                                         <div key={i} className="w-full pb-4">
@@ -362,7 +362,7 @@ export default function SimulatorHealthResult() {
                                 <b>TOTAL</b>
                             </p>
                             <p>
-                                <span className="font-bold text-lf-blue bg-white p-1 px-2 text-lg rounded-lg">
+                                <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                     <b>76,23 €</b>
                                 </span>
                             </p>
@@ -371,7 +371,7 @@ export default function SimulatorHealthResult() {
                                     Na rede Fora da Rede
                                 </small>
                             </p>
-                            <div className="bg-white mt-8 p-6 text-lf-blue rounded-3xl">
+                            <div className="bg-white mt-8 p-6 text-primary rounded-3xl">
                                 {simple.benefit.map((item, i) => {
                                     return (
                                         <div key={i} className="w-full pb-4">

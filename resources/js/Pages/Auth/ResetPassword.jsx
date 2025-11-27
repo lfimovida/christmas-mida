@@ -76,7 +76,7 @@ export default function ResetPassword({ token, email }) {
                 </div>
 
                 <div className="flex items-center justify-end mt-4">
-                    <PrimaryButton className="ms-4 bg-lf-orange" disabled={processing}>
+                    <PrimaryButton className="ms-4 bg-accent" disabled={processing}>
                         Reset Password
                     </PrimaryButton>
                 </div>

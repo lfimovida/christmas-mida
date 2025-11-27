@@ -120,13 +120,13 @@ export default function SimulatorHealth({ familyRelationships }) {
                 <div className="pt-12 px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-neutral-800">
+                            <span className="uppercase font-black text-5xl text-primary">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
                     <section className="mb-12">
-                        <span className="uppercase text-1xl text-lf-orange">
+                        <span className="uppercase text-1xl text-accent">
                             SEGURO DE SAÚDE
                         </span>
                     </section>
@@ -135,7 +135,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                         <NumberInput
                             name="policyHolderNIF"
                             title="NIF DO TOMADOR"
-                            className={`bg-white text-lf-blue p-4 mb-10`}
+                            className={`bg-white text-primary p-4 mb-10`}
                             value={formData.policyHolderNIF}
                             onChange={handleInputChange}
                             optional
@@ -143,7 +143,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                     </div>
 
                     <div className="w-full p-8 mb-8 bg-white rounded-3xl">
-                        <div className="p-4 pb-2 text-lf-blue">
+                        <div className="p-4 pb-2 text-primary">
                             {errors.generic && (
                                 <InputError
                                     className="mb-5"
@@ -152,7 +152,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                             )}
                             <div>
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-lf-blue"
+                                    className="bg-gray-100 p-3 checked:bg-primary"
                                     onClick={() => {
                                         if (hasPolicyholder) {
                                             setFormData((prev) => ({
@@ -172,7 +172,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                 <div className="p-4 w-1/4 rounded-3xl">
                                     <NumberInput
                                         name="policyHolderAge"
-                                        className={`text-center font-semibold bg-gray-100 text-lf-blue p-4 uppercase placeholder:text-lf-blue placeholder:font-light`}
+                                        className={`text-center font-semibold bg-gray-100 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
                                         placeholder={"IDADE"}
                                         value={formData.policyHolderAge}
                                         onChange={handleInputChange}
@@ -182,10 +182,10 @@ export default function SimulatorHealth({ familyRelationships }) {
                                 </div>
                             )}
                         </div>
-                        <div className="p-4 mt-2 pb-2 uppercase text-lf-blue">
+                        <div className="p-4 mt-2 pb-2 uppercase text-primary">
                             <div>
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-lf-blue"
+                                    className="bg-gray-100 p-3 checked:bg-primary"
                                     onClick={() => {
                                         if (!householdSelected) {
                                             setHouseholdInputs([{ id: 0 }]);
@@ -225,7 +225,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                             ))}
 
                         {(householdSelected || hasPolicyholder) && (
-                            <div className="mt-6 pb-2 uppercase text-lf-blue">
+                            <div className="mt-6 pb-2 uppercase text-primary">
                                 <div>
                                     <span className="p-4">
                                         Quanto quer pagar por mês?
@@ -237,7 +237,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                         name="amount"
                                         value={formData.amount}
                                         onChange={handleInputChange}
-                                        className={` font-semibold bg-gray-100 text-lf-blue p-2 uppercase placeholder:text-lf-blue placeholder:font-light w-1/2`}
+                                        className={` font-semibold bg-gray-100 text-primary p-2 uppercase placeholder:text-primary placeholder:font-light w-1/2`}
                                     />
                                 </div>
                             </div>
@@ -292,7 +292,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                     setIsResult(true);
                                 }
                             }}
-                            className="bg-lf-orange hover:bg-lf-blue text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
+                            className="bg-accent hover:bg-primary text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
                         >
                             SIMULAR
                         </Button>

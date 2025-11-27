@@ -43,12 +43,12 @@ export function CardComissionGroup({ id,
   }
 
   return (
-    <Card key={id} className="w-full bg-lf-light-blue border-none shadow-xl rounded-3xl">
-      <CardContent className='p-8 border-0 text-lf-blue'>
+    <Card key={id} className="w-full bg-primary-light border-none shadow-xl rounded-3xl">
+      <CardContent className='p-8 border-0 text-primary'>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
            
-            <Group className="text-lf-orange w-14 h-14" />
+            <Group className="text-accent w-14 h-14" />
             <div className="flex flex-col">
               <span className="font-bold">{name}</span>
               <span className="font-medium">Total de recibos: {totalComission}</span>
@@ -81,7 +81,7 @@ export function CardComissionGroup({ id,
           >
             <Button
               variant="outline"
-              className="border-none bg-lf-orange text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+              className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
             >
               <BsEye size={14} className="mr-1" /> Ver mais
             </Button>

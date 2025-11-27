@@ -31,8 +31,8 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
             <div className="lg:space-y-6">
                 {renderTitle()}
                 <div className="text-center py-8">
-                    <div className="w-20 h-20 bg-lf-orange/10 rounded-full flex items-center justify-center mx-auto mb-4">
-                        <FaExclamationTriangle className="w-10 h-10 text-lf-orange" />
+                    <div className="w-20 h-20 bg-accent/10 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <FaExclamationTriangle className="w-10 h-10 text-accent" />
                     </div>
                     <h4 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma performance registada</h4>
                     <div className="flex items-center justify-center gap-2 mb-3">
@@ -78,7 +78,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                     const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
+                            <div className="w-36 h-36 rounded-full bg-accent flex items-center justify-center overflow-hidden">
                                 {performer.user?.photo ? (
                                     <img
                                         src={performer.user.photo}
@@ -90,11 +90,11 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                 )}
                             </div>
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                            <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />
                                 <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>
                             </div>
-                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                            <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaHome className="w-3 h-3" />
                                 <span>{individualCreditsValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €</span>
                             </div>
@@ -111,7 +111,7 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                     const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-lf-orange flex items-center justify-center overflow-hidden">
+                            <div className="w-36 h-36 rounded-full bg-accent flex items-center justify-center overflow-hidden">
                                 {performer.user?.photo ? (
                                     <img
                                         src={performer.user.photo}
@@ -123,11 +123,11 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                                 )}
                             </div>
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
-                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                            <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />
                                 <span>{api.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} API</span>
                             </div>
-                            <div className="mt-1 flex items-center justify-center gap-1 text-lf-blue font-medium text-sm md:text-base">
+                            <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaHome className="w-3 h-3" />
                                 <span>{individualCreditsValue.toLocaleString('pt-PT', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} €</span>
                             </div>

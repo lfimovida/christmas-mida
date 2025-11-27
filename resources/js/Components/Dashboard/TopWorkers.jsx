@@ -5,7 +5,7 @@ export default function TopWorkers({ type }) {
     return (
         <div>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                <span className="text-lf-blue font-black text-lg sm:text-xl">
+                <span className="text-primary font-black text-lg sm:text-xl">
                     Top 3 {type}
                 </span>
                 <span className="text-xs">{`Ver mais rankings >>`}</span>

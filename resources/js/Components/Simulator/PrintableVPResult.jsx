@@ -9,7 +9,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
     return (
         <div
             ref={ref}
-            className="pt-32 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
+            className="pt-32 px-40 bg-gradient-to-br from-primary to-primary-light"
         >
             <section className="flex justify-center">
                 <div className="w-full flex justify-between items-center">
@@ -27,7 +27,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
 
             <section className="mt-8 w-full flex uppercase">
                 <div className="w-1/2 p-2 pl-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                    <div className="p-8 bg-white rounded-3xl text-primary">
                         <p>
                             <b>1º PESSOA</b>
                         </p>
@@ -46,7 +46,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </small>
                         </p>
                     </div>
-                    <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
+                    <div className="p-8 mt-8 bg-white rounded-3xl text-primary">
                         <p>
                             <b>COBERTURAS</b>
                         </p>
@@ -66,7 +66,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </div>
                 </div>
                 <div className="w-1/2 p-2 pr-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                    <div className="p-8 bg-white rounded-3xl text-primary">
                         <p>
                             <b>DATA DO INÍCIO DO CONTRATO</b>
                         </p>
@@ -82,7 +82,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         </p>
                     </div>
                     <div className="mt-44 text-end">
-                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
+                        <Button className="bg-accent hover:bg-white hover:text-primary text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
                             PRÊMIO POR MÊS
                         </Button>
                     </div>

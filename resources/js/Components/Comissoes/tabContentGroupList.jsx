@@ -45,14 +45,14 @@ export function TabContentGroup({ tabValue, nameGroup, statusGroup }) {
 
       <Card className="border-0 border-none shadow-none rounded-3xl">
         <CardContent className='py-5 px-10 '>
-          <CardTitle className="flex flex-col w-full items-start justify-center gap-1 text-lf-blue">
+          <CardTitle className="flex flex-col w-full items-start justify-center gap-1 text-primary">
 
           </CardTitle>
 
           {
             isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                <FaSpinner size={32} className="text-accent animate-spin" />
                 <span className="text-sm text-center">Carregando comissões...</span>
               </div>
             ) : (

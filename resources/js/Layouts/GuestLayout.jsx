@@ -7,7 +7,7 @@ import { VscSearch } from "react-icons/vsc";
 
 export default function GuestLayout({ title, children }) {
     return (
-        <div className="outline w-full min-h-screen bg-neutral-100">
+        <div className="outline w-full min-h-screen bg-secondary">
             <header
                 style={{
                     backgroundImage: "url(img/background.png)",

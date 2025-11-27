@@ -29,7 +29,7 @@ export default forwardRef(function PersonSelectorInput(
             <select
                 {...props}
                 ref={input}
-                className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-neutral-50 text-black "
+                className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black "
             >
                 <option value=""></option>
                 {people.map((person, i) => (

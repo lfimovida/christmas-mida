@@ -21,20 +21,20 @@ export default {
     		},
     		colors: {
     			// Design Tokens - Cores Semânticas (use estas para novo código)
-    			primary: {
+                primary: {
+                    DEFAULT: '#333333',
+                    hover: '#404040',
+                    light: '#F5F5F5',
+                },
+                secondary: {
+                    DEFAULT: '#E6E6E6',
+                    hover: '#D4D4D4',
+                    light: '#F0F0F0',
+                },
+    			accent: {
     				DEFAULT: '#EAB849',
     				hover: '#D4A43F',
     				light: '#F8E9B8',
-    			},
-    			secondary: {
-    				DEFAULT: '#00A4DF',
-    				hover: '#2EC8FF',
-    				light: '#B8E6F5',
-    			},
-    			accent: {
-    				DEFAULT: '#FE690A',
-    				hover: '#E55A00',
-    				light: '#FF8335',
     			},
     			neutral: {
     				900: '#212121',
@@ -52,11 +52,6 @@ export default {
     			success: '#00FF00',
     			warning: '#FFFF00',
     			error: '#FF0000',
-
-    			// Legacy Support - Mantém compatibilidade (deprecated, use cores semânticas)
-    			'lf-blue': '#00A4DF',
-    			'lf-orange': '#FE690A',
-    			'lf-light-blue': '#B8E6F5',
     		},
     		boxShadow: {
     			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',

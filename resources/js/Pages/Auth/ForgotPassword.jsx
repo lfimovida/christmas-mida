@@ -20,7 +20,7 @@ export default function ForgotPassword({ status }) {
     const errorClasses = hasErrorMessage
         ? "border-2 border-red-500"
         : "border-none";
-    const iconColor = hasErrorMessage ? "text-red-500" : "text-lf-blue";
+    const iconColor = hasErrorMessage ? "text-red-500" : "text-accent";
 
     return (
         <GuestLayout>

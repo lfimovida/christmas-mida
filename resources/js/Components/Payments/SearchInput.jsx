@@ -9,7 +9,7 @@ export default forwardRef(function SearchInput(
         isFocused = false,
         errorMessage = null,
         title = null,
-        titleColor = "text-lf-blue",
+        titleColor = "text-primary",
         optional = false,
         ...props
     },
@@ -31,7 +31,7 @@ export default forwardRef(function SearchInput(
                 optional={optional}
                 titleColor={titleColor}
             />
-            <SearchIcon className="absolute right-5 top-5 text-lf-blue" />
+            <SearchIcon className="absolute right-5 top-5 text-accent" />
             <input
                 {...props}
                 type={type}

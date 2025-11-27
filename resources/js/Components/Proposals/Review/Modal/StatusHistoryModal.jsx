@@ -7,7 +7,7 @@ import useEscapeKey from "@/Components/useEscapeKey";
 const HistoryEntry = ({ title, text }) => {
     return (
         <>
-            <span className="text-lf-blue text-lg font-semibold">{title}</span>
+            <span className="text-primary text-lg font-semibold">{title}</span>
             <span className="text-black">{text}</span>
         </>
     );
@@ -57,7 +57,7 @@ export default function StatusHistoryModal({ isOpen, onClose, statusHistory }) {
         <>
             {/* Modal */}
             {isOpen && (
-                <div className="fixed inset-0 text-white bg-lf-blue overflow-auto z-50">
+                <div className="fixed inset-0 text-white bg-primary overflow-auto z-50">
                     <div className="pt-12 px-10 scroll-m-4">
                         <div className="flex justify-end">
                             <div

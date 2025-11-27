@@ -67,7 +67,7 @@ function NewsContainer() {
             <FaChevronLeft
                 className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
                 size={chevronSize}
-                onClick={shiftLeft}
+                onClick={shiftRight}
                 style={{
                     left: chevronPosition,
                     top: "50%",
@@ -135,7 +135,7 @@ function NewsContainer() {
             <FaChevronRight
                 className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
                 size={chevronSize}
-                onClick={shiftRight}
+                onClick={shiftLeft}
                 style={{
                     right: chevronPosition,
                     top: "50%",

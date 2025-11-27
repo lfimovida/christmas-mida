@@ -54,7 +54,7 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
 
         // Fallback to icon avatar
         return (
-            <div className="w-20 h-20 rounded-full bg-orange-500 flex items-center justify-center flex-shrink-0">
+            <div className="w-20 h-20 rounded-full bg-accent flex items-center justify-center flex-shrink-0">
                 <FaUser className="w-10 h-10 text-white" />
             </div>
         );
@@ -112,7 +112,7 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     return (
         <div className="grid gap-6 grid-cols-1 xl:grid-cols-2">
             {/* First Card - Submitted by Member */}
-            <div className="rounded-2xl p-6 border shadow-sm bg-neutral-100 border-neutral-100">
+            <div className="rounded-2xl p-6 border shadow-sm bg-secondary border-secondary">
                 <div className="flex items-center space-x-5">
                     <div className="flex-1 min-w-0">
                         {/* Data de submissão */}
@@ -151,7 +151,7 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
 
             {/* Second Card - Hierarchical Superior - Only show if current user is NOT the direct supervisor */}
             {!isDirectSupervisor && (
-                <div className="rounded-2xl p-6 border shadow-sm bg-neutral-100 border-neutral-100">
+                <div className="rounded-2xl p-6 border shadow-sm bg-secondary border-secondary">
                     <div className="flex items-center space-x-5">
                         <div className="flex-1 min-w-0">
                             {/* Título */}

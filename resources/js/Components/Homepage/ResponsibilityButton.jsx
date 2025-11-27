@@ -10,7 +10,7 @@ export default function ResponsibilityButton({
         return (
             <button
                 onClick={onClick}
-                className="inline-flex justify-center items-center rounded-full text-white text-sm sm:text-base md:text-lg lg:text-xl font-bold bg-lf-orange uppercase px-6 sm:px-10 py-3 sm:py-4 w-full sm:w-[400px]"
+                className="inline-flex justify-center items-center rounded-full text-white text-sm sm:text-base md:text-lg lg:text-xl font-bold bg-accent uppercase px-6 sm:px-10 py-3 sm:py-4 w-full sm:w-[400px]"
             >
                 {children}
             </button>

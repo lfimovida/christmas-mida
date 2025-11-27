@@ -29,60 +29,60 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                     <div className="xl:pr-4 min-w-0">
                         <div className="bg-white p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                             <div>
-                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
-                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
+                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormatura
                                             width={50}
                                             height={50}
                                         />
                                     </div>
-                                    <p className="text-xs text-lf-blue">
+                                    <p className="text-xs text-primary">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
+                                    <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>105</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <p className="text-xs flex text-accent mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
-                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
+                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFFormacao
                                             width={50}
                                             height={50}
                                         />
                                     </div>
-                                    <p className="text-xs text-lf-blue">
+                                    <p className="text-xs text-primary">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
+                                    <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>02</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <p className="text-xs flex text-accent mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
                                 </div>
                             </div>
                             <div>
-                                <div className="bg-lf-light-blue rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
-                                    <div className="fill-lf-orange absolute right-1 top-6 sm:top-8">
+                                <div className="bg-primary-light rounded-xl p-3 sm:p-4 relative min-h-[120px] sm:min-h-[140px]">
+                                    <div className="fill-accent absolute right-1 top-6 sm:top-8">
                                         <IconLFCalendario
                                             width={50}
                                             height={50}
                                         />
                                     </div>
-                                    <p className="text-xs text-lf-blue">
+                                    <p className="text-xs text-primary">
                                         Número de Formandos
                                     </p>
-                                    <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
+                                    <p className="text-2xl sm:text-3xl font-bold text-primary break-words">
                                         <b>02</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <p className="text-xs flex text-accent mt-2">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
                                     </p>
@@ -92,7 +92,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                         <div className="pt-6 sm:pt-8 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">
                             <div className="sm:pr-2">
                                 <div className="p-3 sm:p-4 bg-white rounded-2xl">
-                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-neutral-800">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-primary">
                                         <b>Última Formação de Consultores</b>
                                     </p>
                                     <div className="grid grid-cols-2 gap-2 sm:gap-0">
@@ -144,7 +144,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             </div>
                             <div className="sm:pl-2">
                                 <div className="p-3 sm:p-4 bg-white rounded-2xl">
-                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-orange">
+                                    <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent">
                                         <b>Última Formação de Diretores</b>
                                     </p>
                                     <div className="grid grid-cols-2 gap-2 sm:gap-0">
@@ -203,12 +203,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         <BiSolidBox className="text-xs" />{" "}
                                         Objetivo
                                     </span>
-                                    <span className="flex text-lf-orange pr-2 whitespace-nowrap">
+                                    <span className="flex text-accent pr-2 whitespace-nowrap">
                                         <BiSolidBox className="text-xs" />{" "}
                                         Produção
                                     </span>
                                 </div>
-                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-lf-orange pr-24 sm:pr-32">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-accent pr-24 sm:pr-32">
                                     <b>Objetivo da Academia</b>
                                 </p>
                                 <Bar
@@ -295,7 +295,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                         </div>
                         <div className="pt-6 sm:pt-8">
                             <div className="bg-white p-3 sm:p-4 rounded-2xl relative">
-                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-neutral-800 text-center">
+                                <p className="font-bold uppercase pb-2 text-xs sm:text-sm text-primary text-center">
                                     <b>PERFORMANCE DA ÚLTIMA TURMA</b>
                                 </p>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0">
@@ -331,7 +331,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                                 />
                                             </div>
                                             <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center">
-                                                <div className="font-bold text-lf-orange text-2xl sm:text-3xl">
+                                                <div className="font-bold text-accent text-2xl sm:text-3xl">
                                                     <b>85%</b>
                                                 </div>
                                                 <div className="text-xs mt-1">
@@ -343,23 +343,23 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                     <div className="pt-4 sm:pt-12 p-2 sm:p-4 grid grid-cols-2 gap-2 sm:gap-0 text-xs">
                                         <div>
                                             <p className="break-words">Percentagem de Presenças</p>
-                                            <p className="text-base sm:text-lg text-lf-blue break-words">
+                                            <p className="text-base sm:text-lg text-primary break-words">
                                                 85%
                                             </p>
                                             <br />
                                             <p className="break-words">Classificação Média</p>
-                                            <p className="text-base sm:text-lg text-lf-blue break-words">
+                                            <p className="text-base sm:text-lg text-primary break-words">
                                                 85%
                                             </p>
                                         </div>
                                         <div>
                                             <p className="break-words">Percentagem de Presenças</p>
-                                            <p className="text-base sm:text-lg text-lf-blue break-words">
+                                            <p className="text-base sm:text-lg text-primary break-words">
                                                 85%
                                             </p>
                                             <br />
                                             <p className="break-words">Classificação Média</p>
-                                            <p className="text-base sm:text-lg text-lf-blue break-words">
+                                            <p className="text-base sm:text-lg text-primary break-words">
                                                 85%
                                             </p>
                                         </div>
@@ -395,14 +395,14 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 },
                             ].map((item, index) => (
                                 <div key={index} className="flex mt-4 gap-3 sm:gap-4">
-                                    <div className="w-12 h-12 sm:w-14 sm:h-14 flex-shrink-0 text-center bg-lf-blue rounded-full flex items-center justify-center font-bold text-white text-xs sm:text-sm">
+                                    <div className="w-12 h-12 sm:w-14 sm:h-14 flex-shrink-0 text-center bg-primary rounded-full flex items-center justify-center font-bold text-white text-xs sm:text-sm">
                                         {item.dia}
                                     </div>
                                     <div className="min-w-0 flex-1">
                                         <p className="text-xs sm:text-sm break-words">
                                             <b>{item.title}</b>
                                             <br />
-                                            <small className="text-lf-blue font-bold break-words">
+                                            <small className="text-primary font-bold break-words">
                                                 {item.schedule}
                                             </small>
                                         </p>

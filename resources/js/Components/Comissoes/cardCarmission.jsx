@@ -39,15 +39,15 @@ export function CardComission({ id, onCheckBoxSelected, date, name, value, statu
   }
 
   return (
-    <Card key={id} className="w-full bg-lf-light-blue border-none shadow-xl rounded-3xl">
-      <CardContent className='p-8 border-0 text-lf-blue'>
+    <Card key={id} className="w-full bg-primary-light border-none shadow-xl rounded-3xl">
+      <CardContent className='p-8 border-0 text-primary'>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
             {
               !hideCheckbox && statusSelected === 'pending-receipt' && (
                 <Checkbox
                   id={`commission-${id}`}
-                  className="border-orange-500 data-[state=checked]:bg-orange-500 data-[state=checked]:border-none"
+                  className="border-accent data-[state=checked]:bg-accent data-[state=checked]:border-none"
                   checked={isChecked}
                   onCheckedChange={() => onCheckBoxSelected(id)}
                 />
@@ -56,7 +56,7 @@ export function CardComission({ id, onCheckBoxSelected, date, name, value, statu
 
 
 
-            <FaFileAlt className="text-lf-orange w-16 h-16 transform -scale-x-100 rotate-180" />
+            <FaFileAlt className="text-accent w-16 h-16 transform -scale-x-100 rotate-180" />
             <div className="flex flex-col">
               <span className="font-bold">{name}</span>
               <span className="font-medium">Pdf</span>
@@ -91,7 +91,7 @@ export function CardComission({ id, onCheckBoxSelected, date, name, value, statu
             >
               <Button
                 variant="outline"
-                className="border-none bg-lf-orange text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+                className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
                 title="Ver apólice individual"
               >
                 <FileText size={14} className="mr-1" /> Apólice

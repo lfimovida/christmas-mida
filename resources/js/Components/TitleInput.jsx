@@ -1,6 +1,6 @@
 export default function TitleInput({
     title,
-    titleColor = "text-lf-blue",
+    titleColor = "text-primary",
     disabled,
 }) {
     return (

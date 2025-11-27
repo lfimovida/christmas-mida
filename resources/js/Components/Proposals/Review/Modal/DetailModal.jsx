@@ -80,7 +80,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
         <>
             {/* Modal */}
             {isOpen && (
-                <div className="fixed inset-0 flex justify-center text-white bg-lf-blue overflow-auto z-50">
+                <div className="fixed inset-0 flex justify-center text-white bg-primary overflow-auto z-50">
                     <div className="pt-12 px-10 scroll-m-4">
                         <div className="flex justify-end">
                             <div

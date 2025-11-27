@@ -13,9 +13,9 @@ export default function PolicyStatusCounter({
                 <span className="text-xs sm:text-sm font-medium whitespace-nowrap">{status}</span>
                 <div className="flex-shrink-0">{Icon}</div>
             </div>
-            <div className="h-0.5 w-full bg-lf-blue"></div>
+            <div className="h-0.5 w-full bg-primary"></div>
             <div className="flex items-center justify-between gap-2">
-                <span className="text-lf-orange text-xl sm:text-2xl md:text-3xl font-black">
+                <span className="text-accent text-xl sm:text-2xl md:text-3xl font-black">
                     {numberOfPolicies}
                 </span>
 

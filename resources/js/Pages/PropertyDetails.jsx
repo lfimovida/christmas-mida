@@ -105,12 +105,12 @@ export default function PropertyDetails({ propertyId }) {
                 <main className="flex-1 px-4 sm:px-6 lg:px-8 xl:px-12 pb-8 lg:pb-12">
                     <div className="max-w-7xl mx-auto">
                         {/* Top Section: Image and Details */}
-                        <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4 sm:gap-6 lg:gap-8 mb-8 sm:mb-12 lg:mb-16 lg:min-h-[calc(100dvh-136px)]">
+                        <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4 sm:gap-6 lg:gap-8 lg:min-h-[calc(100dvh-136px)]">
                             {/* Left: Property Images */}
                             <div className="space-y-3 sm:space-y-4 order-1 lg:order-1">
                                 {/* Main Image */}
                                 <div
-                                    className="relative rounded-2xl overflow-hidden w-full h-[300px] sm:h-[400px] md:h-[500px] lg:h-[700px] bg-neutral-100 cursor-pointer group"
+                                    className="relative rounded-2xl overflow-hidden w-full h-[300px] sm:h-[400px] md:h-[500px] lg:h-[700px] bg-secondary cursor-pointer group"
                                     onClick={() => openLightbox(currentImageIndex)}
                                 >
                                     <img
@@ -120,7 +120,7 @@ export default function PropertyDetails({ propertyId }) {
                                     />
                                     {/* Price Drop Banner */}
                                     {property.priceDrop && (
-                                        <div className="absolute bottom-0 left-0 bg-primary px-6 py-3 shadow-lg z-10 pointer-events-none">
+                                        <div className="absolute bottom-0 left-0 bg-accent px-6 py-3 shadow-lg z-10 pointer-events-none">
                                             <span className="text-white font-bold text-sm sm:text-base">
                                                 Descida de Preço
                                             </span>
@@ -139,7 +139,7 @@ export default function PropertyDetails({ propertyId }) {
                                     <div className="flex items-center gap-2">
                                         <button
                                             onClick={() => navigateImage('prev')}
-                                            className="flex-shrink-0 p-2 hover:bg-neutral-100 rounded-lg transition-colors"
+                                            className="flex-shrink-0 p-2 hover:bg-secondary rounded-lg transition-colors"
                                             aria-label="Anterior"
                                         >
                                             <FaChevronLeft className="w-4 h-4 text-neutral-600" />
@@ -165,7 +165,7 @@ export default function PropertyDetails({ propertyId }) {
                                         </div>
                                         <button
                                             onClick={() => navigateImage('next')}
-                                            className="flex-shrink-0 p-2 hover:bg-neutral-100 rounded-lg transition-colors"
+                                            className="flex-shrink-0 p-2 hover:bg-secondary rounded-lg transition-colors"
                                             aria-label="Seguinte"
                                         >
                                             <FaChevronRight className="w-4 h-4 text-neutral-600" />
@@ -181,13 +181,13 @@ export default function PropertyDetails({ propertyId }) {
                                     href={route("real-estate")}
                                     className="inline-block"
                                 >
-                                    <button className="bg-neutral-800 hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors w-full sm:w-auto">
+                                    <button className="bg-primary hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors w-full sm:w-auto">
                                         Voltar
                                     </button>
                                 </Link>
 
                                 {/* Light Gray Content Box */}
-                                <div className="bg-neutral-50 rounded-2xl p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-6 relative z-10 lg:max-h-[640px] lg:flex lg:flex-col">
+                                <div className="bg-primary-light rounded-2xl p-4 sm:p-6 lg:p-8 space-y-4 sm:space-y-6 relative z-10 lg:max-h-[640px] lg:flex lg:flex-col">
                                     {/* Price and Type */}
                                     <div>
                                         <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-primary mb-2">
@@ -255,7 +255,7 @@ export default function PropertyDetails({ propertyId }) {
                 </main>
 
                 {/* Bottom Section: Details and Location */}
-                <section className="bg-neutral-50 py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
+                <section className="bg-primary-light py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
                     <div className="max-w-7xl mx-auto">
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
                             {/* Left: Property Details and Location Text */}
@@ -311,7 +311,7 @@ export default function PropertyDetails({ propertyId }) {
 
                             {/* Right: Map */}
                             <div className="lg:sticky lg:top-4 h-[500px] lg:h-[600px]">
-                                <div className="w-full h-full bg-neutral-100 rounded-2xl overflow-hidden border border-neutral-200">
+                                <div className="w-full h-full bg-secondary rounded-2xl overflow-hidden border border-neutral-200">
                                     <PropertyMap
                                         location={property.location}
                                         coordinates={property.coordinates} // Optional: { lat: 41.2953, lng: -7.7453 }

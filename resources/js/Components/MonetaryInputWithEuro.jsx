@@ -10,8 +10,8 @@ export default forwardRef(function MonetaryInputWithEuro(
         title = null,
         optional = false,
         disabled = null,
-        titleColor = 'text-lf-blue',
-        iconColor = 'text-lf-blue',
+        titleColor = 'text-primary',
+        iconColor = 'text-accent',
         onChange, // Parent function to handle final value
         ...props
     },
@@ -77,7 +77,7 @@ export default forwardRef(function MonetaryInputWithEuro(
             />
             <div
                 className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-neutral-50 text-black " +
+                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ") +

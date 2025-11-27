@@ -24,7 +24,7 @@ const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
 
             <div className="flex flex-col justify-center">
                 <span
-                    className="text-4xl text-lf-orange font-black"
+                    className="text-4xl text-accent font-black"
                     dangerouslySetInnerHTML={{ __html: firstText }}
                 />
                 <span
@@ -131,7 +131,7 @@ export default function AboutUsPage() {
 
                 <section className="p-20">
                     <div className="flex justify-center">
-                        <span className="font-black uppercase text-7xl text-neutral-800">
+                        <span className="font-black uppercase text-7xl text-primary">
                             Sobre Nós
                         </span>
                     </div>
@@ -151,20 +151,20 @@ export default function AboutUsPage() {
                         </div>
                     </div>
                     <div className="flex justify-center mt-5">
-                        <button className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                        <button className="inline-flex items-center rounded-full text-white font-bold bg-primary px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
                             Candidata-te
                         </button>
                     </div>
                 </section>
 
-                <section className="bg-lf-blue p-20">
+                <section className="bg-primary p-20">
                     <div className="grid grid-cols-2">
                         <div className="flex justify-center">
                             <div className="flex flex-col items-center w-auto justify-center">
                                 <span className="uppercase text-6xl text-white font-black">
                                     Os nossos
                                 </span>
-                                <span className="mt-2 uppercase text-6xl text-lf-orange font-black">
+                                <span className="mt-2 uppercase text-6xl text-accent font-black">
                                     Números
                                 </span>
                             </div>

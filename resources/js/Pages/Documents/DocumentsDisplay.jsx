@@ -99,7 +99,7 @@ const DocumentDisplay = ({ auth, documents }) => {
         >
             <div className="mt-5">
                 {currentPath.length > 0 && (
-                    <div className="inline-flex text-sm text-lf-orange space-x-1">
+                    <div className="inline-flex text-sm text-accent space-x-1">
                         <span onClick={goUpOneLevel} className="cursor-pointer underline">
                             Documentos
                         </span>

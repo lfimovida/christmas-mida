@@ -187,7 +187,7 @@ export default function WelcomePage() {
                         {/* Título com traço */}
                         <TitleWithUnderline
                             title="SEGURO DE VIDA CRÉDITO HABITAÇÃO"
-                            titleColor="text-neutral-800"
+                            titleColor="text-primary"
                             size="text-xl sm:text-2xl md:text-3xl lg:text-4xl"
                             className="mb-6 sm:mb-8"
                             underlineWidth="w-1/2"
@@ -212,9 +212,9 @@ export default function WelcomePage() {
                             href={route("simulate.vh")}
                             className="mt-8 sm:mt-10 md:mt-12"
                         >
-                            <NeutralButton variant="dark">
+                            <PrimaryButton>
                                 Quero simular
-                            </NeutralButton>
+                            </PrimaryButton>
                         </Link>
                     </div>
                 </section>
@@ -257,7 +257,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Vida Habitação");
                                 }}
                             >
-                                <BsFillHouseFill className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Habitação
                                 </span>
@@ -272,7 +272,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Vida Pleno");
                                 }}
                             >
-                                <FaCloudRain className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <FaCloudRain className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Pleno
                                 </span>
@@ -293,7 +293,7 @@ export default function WelcomePage() {
                                         );
                                 }}
                             >
-                                <FaPersonFalling className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <FaPersonFalling className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Acidentes<br></br>Pessoais Global
                                 </span>
@@ -309,7 +309,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Seguro Saúde");
                                 }}
                             >
-                                <GiHealthNormal className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <GiHealthNormal className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Seguro<br></br>Saúde
                                 </span>
@@ -317,7 +317,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 2: Imobiliário */}
                             <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
-                                <BsFillHouseFill className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Imobiliário
                                 </span>
@@ -332,7 +332,7 @@ export default function WelcomePage() {
                                     else setServiceToShow("Financiamento");
                                 }}
                             >
-                                <FaEuroSign className="size-8 sm:size-10 text-primary flex-shrink-0" />
+                                <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Financiamento
                                 </span>
@@ -584,7 +584,7 @@ export default function WelcomePage() {
                 {serviceToShow == "Seguro Saúde Único" && (
                     <>
                         <section
-                            className="grid grid-cols-1 md:grid-cols-2 bg-lf-blue py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
+                            className="grid grid-cols-1 md:grid-cols-2 bg-primary py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -642,7 +642,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPills>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <button className="inline-flex items-center rounded-full text-lf-blue font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <button className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                             Simular
                                         </button>
                                     </div>

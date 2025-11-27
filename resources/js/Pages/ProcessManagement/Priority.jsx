@@ -10,7 +10,7 @@ import DropZone from "@/Components/ProcessManagement/DropZone";
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white rounded"></div>
             <div className="w-4 h-1 bg-white rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -20,7 +20,7 @@ function PriorityHighIconCard({ className = "" }) {
 
 function PriorityMediumIconCard({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white/50 rounded"></div>
             <div className="w-4 h-1 bg-white rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -30,7 +30,7 @@ function PriorityMediumIconCard({ className = "" }) {
 
 function PriorityLowIconCard({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
+        <div className={`bg-primary rounded-lg p-2 flex flex-col items-center justify-center gap-1 ${className}`}>
             <div className="w-5 h-1 bg-white/50 rounded"></div>
             <div className="w-4 h-1 bg-white/50 rounded"></div>
             <div className="w-3 h-1 bg-white rounded"></div>
@@ -41,7 +41,7 @@ function PriorityLowIconCard({ className = "" }) {
 // Icon components for mobile menu
 function PriorityHighIconMenu({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
             <div className="w-3 h-0.5 bg-white rounded"></div>
             <div className="w-2.5 h-0.5 bg-white rounded"></div>
             <div className="w-2 h-0.5 bg-white rounded"></div>
@@ -51,7 +51,7 @@ function PriorityHighIconMenu({ className = "" }) {
 
 function PriorityMediumIconMenu({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
             <div className="w-3 h-0.5 bg-white/50 rounded"></div>
             <div className="w-2.5 h-0.5 bg-white rounded"></div>
             <div className="w-2 h-0.5 bg-white rounded"></div>
@@ -61,7 +61,7 @@ function PriorityMediumIconMenu({ className = "" }) {
 
 function PriorityLowIconMenu({ className = "" }) {
     return (
-        <div className={`bg-lf-blue rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
+        <div className={`bg-primary rounded p-1.5 flex flex-col items-center justify-center gap-0.5 ${className}`}>
             <div className="w-3 h-0.5 bg-white/50 rounded"></div>
             <div className="w-2.5 h-0.5 bg-white/50 rounded"></div>
             <div className="w-2 h-0.5 bg-white rounded"></div>
@@ -70,17 +70,17 @@ function PriorityLowIconMenu({ className = "" }) {
 }
 
 function EscrituradosIconMenu({ className = "" }) {
-    return <FaStar className={`w-5 h-5 text-lf-blue ${className}`} />;
+    return <FaStar className={`w-5 h-5 text-accent ${className}`} />;
 }
 
 function DescontinuadosIconMenu({ className = "" }) {
-    return <FaTimes className={`w-5 h-5 text-lf-orange ${className}`} />;
+    return <FaTimes className={`w-5 h-5 text-warning ${className}`} />;
 }
 
 function CanceladosIconMenu({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-5 h-5 text-lf-orange" />
+            <FaExclamationTriangle className="w-5 h-5 text-warning" />
             <span className="absolute text-white font-bold text-xs leading-none">!</span>
         </div>
     );
@@ -273,7 +273,7 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
             {/* Top Section - White Background with rounded top corners */}
             <div className="bg-white rounded-t-2xl p-4 sm:p-6 flex-1 flex flex-col">
                 <div className="flex justify-between items-start mb-3">
-                    <div className="bg-lf-orange rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
+                    <div className="bg-accent rounded-full w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center flex-shrink-0">
                         <PersonIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
@@ -289,7 +289,7 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
                                         className="flex-shrink-0 p-2 -mr-2 -mt-2"
                                         aria-label="Menu de opções"
                                     >
-                                        <FaEllipsisV className="w-6 h-6 text-lf-blue" />
+                                        <FaEllipsisV className="w-6 h-6 text-accent" />
                                     </button>
                                     {showMobileMenu && menuReady && availableZones.length > 0 && (
                                         <div
@@ -306,7 +306,7 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
                                                     <button
                                                         key={zone.type}
                                                         onClick={() => handleMoveToZone(zone.type)}
-                                                        className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-lf-blue/10 rounded transition-colors flex items-center gap-2"
+                                                        className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-primary/10 rounded transition-colors flex items-center gap-2"
                                                     >
                                                         <div className="flex-shrink-0">
                                                             {zone.type === "alta" || zone.type === "media" || zone.type === "baixa" ? (
@@ -330,14 +330,14 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
                                     onClick={handleIconClick}
                                     className="flex-shrink-0 cursor-move"
                                 >
-                                    <FaArrowsAlt className="w-6 h-6 text-lf-blue" />
+                                    <FaArrowsAlt className="w-6 h-6 text-accent" />
                                 </div>
                             )}
                         </div>
                     </div>
                 </div>
 
-                <h3 className="text-neutral-800 font-extrabold text-base sm:text-lg mb-2">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
                     {consultant.clientName}
                 </h3>
 
@@ -347,15 +347,15 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
 
                 <div className="flex items-center gap-3 mb-3">
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <PersonIcon className="w-4 h-4 text-accent" />
                         <span className="text-xs text-black">DE</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <PersonIcon className="w-4 h-4 text-accent" />
                         <span className="text-xs text-black">DDJ</span>
                     </div>
                     <div className="flex gap-2">
-                        <PersonIcon className="w-4 h-4 text-lf-orange" />
+                        <PersonIcon className="w-4 h-4 text-accent" />
                         <span className="text-xs text-black">C</span>
                     </div>
                 </div>
@@ -367,7 +367,7 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
             </div>
 
             {/* Bottom Section - Blue Background with rounded bottom corners */}
-            <div className="bg-lf-blue rounded-b-2xl px-4 sm:px-6 py-3 min-h-[60px] sm:min-h-[64px] flex items-center">
+            <div className="bg-primary rounded-b-2xl px-4 sm:px-6 py-3 min-h-[60px] sm:min-h-[64px] flex items-center">
                 <p className="text-white text-sm leading-tight">
                     <span className="font-medium">Etapa: </span>
                     {consultant.stage}
@@ -552,7 +552,7 @@ export default function Priority({ auth, priority = "alta" }) {
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-neutral-100"
+            bgColor="bg-secondary"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -561,7 +561,7 @@ export default function Priority({ auth, priority = "alta" }) {
             }
         >
             <Head title={`Prioridade ${priorityLabel}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-neutral-100 min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -583,7 +583,7 @@ export default function Priority({ auth, priority = "alta" }) {
                                     <div className="flex justify-between items-center">
                                         <button
                                             onClick={() => router.visit(route('processes'))}
-                                            className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                            className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
                                         >
                                             <FaArrowLeft className="w-4 h-4" />
                                             Voltar
@@ -593,15 +593,15 @@ export default function Priority({ auth, priority = "alta" }) {
                                             className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
                                             aria-label="Abrir menu"
                                         >
-                                            <FaBars className="w-6 h-6 text-lf-blue" />
+                                            <FaBars className="w-6 h-6 text-accent" />
                                         </button>
                                     </div>
                                     {/* Priority Title */}
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl text-neutral-800">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
                                             PRIORIDADE
                                         </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                        <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
                                             {priorityLabel}
                                         </span>
                                     </div>
@@ -614,10 +614,10 @@ export default function Priority({ auth, priority = "alta" }) {
                                 {/* Desktop Layout (>1023px): Priority + Search side by side */}
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
-                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
+                                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                             PRIORIDADE
                                         </span>
-                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-lf-orange mt-1">
+                                        <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
                                             {priorityLabel}
                                         </span>
                                     </div>
@@ -649,7 +649,7 @@ export default function Priority({ auth, priority = "alta" }) {
                                         <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">
                                             <button
                                                 onClick={() => setShowAllCards(true)}
-                                                className="text-lf-orange font-bold text-base sm:text-lg hover:underline transition-colors"
+                                                className="text-accent font-bold text-base sm:text-lg hover:underline transition-colors"
                                             >
                                                 Ver mais
                                             </button>
@@ -660,7 +660,7 @@ export default function Priority({ auth, priority = "alta" }) {
                                 <div className="flex flex-col items-center justify-center py-12 sm:py-16 md:py-20">
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
-                                        <h3 className="text-neutral-800 font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
+                                        <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
                                             Nenhum cliente encontrado
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">

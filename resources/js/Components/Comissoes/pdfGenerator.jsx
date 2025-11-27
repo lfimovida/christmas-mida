@@ -558,7 +558,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
       <Card className="p-6 bg-white border-0 ">
         <div className="flex flex-col space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-neutral-800">Recibo de Comissões</h3>
+            <h3 className="text-base font-semibold text-primary">Recibo de Comissões</h3>
             <span className="text-sm text-slate-500">
               Total: {formatarCurrency(groupData?.total_value || 0)}
             </span>
@@ -571,7 +571,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
 
             <div className="flex flex-col items-start justify-start ">
               <div className="text-sm">
-                <p className="font-medium text-lf-blue">Grupo: {groupData?.name}</p>
+                <p className="font-medium text-primary">Grupo: {groupData?.name}</p>
                 <p className="text-slate-500">Comissões: {commissions?.length || 0}</p>
                 <p className="text-slate-500">Data: {formatDatePt(groupData?.publication_date || new Date())}</p>
               </div>
@@ -580,7 +580,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
                 <Button
                   onClick={handlePreviewPdf}
                   disabled={isGenerating}
-                  className="bg-lf-blue hover:bg-blue-600 text-white"
+                  className="bg-primary hover:bg-blue-600 text-white"
                   size="sm"
                 >
                   {isGenerating ? (
@@ -614,7 +614,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
             <div className="flex items-start space-x-3">
 
               <div>
-                <h4 className="text-sm font-medium text-neutral-800">Informação</h4>
+                <h4 className="text-sm font-medium text-primary">Informação</h4>
                 <p className="text-xs text-slate-600 mt-1">
                   Este recibo contém todas as comissões agrupadas neste grupo. Após gerar o recibo,
                   você pode visualizá-lo, baixá-lo ou salvá-lo no sistema para referência futura.

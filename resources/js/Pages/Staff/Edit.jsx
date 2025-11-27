@@ -39,7 +39,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
-                <span className="text-lf-blue text-lg font-black">Informações Pessoais</span>
+                <span className="text-primary text-lg font-black">Informações Pessoais</span>
             </div>
 
             <TextInput
@@ -139,7 +139,7 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
-                <span className="text-lf-blue text-lg font-black">Informações Profissionais</span>
+                <span className="text-primary text-lg font-black">Informações Profissionais</span>
             </div>
 
             <DateInput

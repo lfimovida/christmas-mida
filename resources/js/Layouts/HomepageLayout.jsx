@@ -16,7 +16,7 @@ export default function Homepage({ auth, children }) {
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-neutral-800">
+                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                             Página inicial
                         </span>
                         <SearchInput />
@@ -25,10 +25,10 @@ export default function Homepage({ auth, children }) {
 
                 <section className="mt-10 py-10 flex flex-col md:flex-row bg-white rounded-lg gap-6">
                     <div className="px-6 md:px-10 flex flex-col space-y-6 w-full md:w-1/2">
-                        <span className="text-lf-orange text-xs font-normal">
+                        <span className="text-accent text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-neutral-800 text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
                         <span className="text-xs font-normal">
@@ -45,7 +45,7 @@ export default function Homepage({ auth, children }) {
                                 href="https://www.facebook.com/groups/570707111381801/"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2"
+                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2"
                             >
                                 Redes sociais
                             </a>
@@ -60,10 +60,10 @@ export default function Homepage({ auth, children }) {
 
                 <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
                     <div className="flex flex-col space-y-6 w-full md:w-1/3">
-                        <span className="text-lf-orange text-xs font-normal">
+                        <span className="text-accent text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-neutral-800 text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
                             As nossas novidades
                         </span>
                         <span className="text-xs font-normal">
@@ -106,7 +106,7 @@ export default function Homepage({ auth, children }) {
                                 href="https://www.facebook.com/groups/570707111381801/"
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2"
+                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2"
                             >
                                 Visitar
                             </a>

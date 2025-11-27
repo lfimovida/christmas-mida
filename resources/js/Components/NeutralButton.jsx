@@ -11,8 +11,8 @@ export default function NeutralButton({
     const hoverScaleClass = !disableHoverScale ? "hover:scale-105" : "";
 
     const variantClasses = variant === "dark"
-        ? `bg-neutral-800 hover:bg-neutral-900 ${hoverScaleClass} text-white focus:ring-neutral-800`
-        : `bg-white hover:bg-neutral-100 ${hoverScaleClass} text-neutral-900 focus:ring-neutral-800`;
+        ? `bg-primary hover:bg-primary ${hoverScaleClass} text-white focus:ring-primary`
+        : `bg-white hover:bg-secondary ${hoverScaleClass} text-primary focus:ring-white`;
 
     return (
         <button
