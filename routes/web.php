@@ -31,18 +31,20 @@ Route::get('/about', function () {
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
-Route::group(['prefix' => 'simulate'], function () {
-    Route::get('/', [SimulateController::class, 'index'])->name('simulate');
-    Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
-    Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
-    Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-    Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
-    Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-
-});
-
-
 Route::middleware('auth')->group(function () {
+    Route::group(['prefix' => 'simulate'], function () {
+        Route::get('/', [SimulateController::class, 'index'])->name('simulate');
+        Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
+        Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
+        Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+        Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+        Route::get('/acidentes-pessoais/professions', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
+        Route::get('/acidentes-pessoais/questions/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
+        Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
+        Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+        Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
+        Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+    });
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');

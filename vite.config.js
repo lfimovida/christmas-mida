@@ -11,4 +11,10 @@ export default defineConfig({
         react(),
     ],
     base: '/app/public/build/', // Set the base path for deployment
+    // Exclude docs folder from being watched during development
+    server: {
+        watch: {
+            ignored: ['**/docs/**'],
+        },
+    },
 });

@@ -40,5 +40,13 @@ return [
         ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => true],
         ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true],
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false]
+    ],
+    'personal_accidents_coverages' => [
+        ["name" => "Morte", "mandatory" => true, 'rv_code' => 0],
+        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true, 'rv_code' => 3],
+        ['name' => "Morte por Acidente", "mandatory" => false, 'rv_code' => 4],
+        ['name' => "Morte por Acidente de Circulação", "mandatory" => false, 'rv_code' => 5],
+        ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false, 'rv_code' => 27],
+        ['name' => "Invalidez Total e Permanente 65%", "mandatory" => false, 'rv_code' => 26],
     ]
 ];
