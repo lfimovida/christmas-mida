@@ -28,11 +28,13 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
         $roles_reference_map = config('lf.role_reference');
 
-        $role_reference = $roles_reference_map[$user_role];
-        if ($role_reference != 'people') {
+        $role_reference = $roles_reference_map[$user_role] ?? '';
+        // Only redirect if role_reference is not empty and not 'people'
+        if (!empty($role_reference) && $role_reference != 'people') {
             $target_route = "dashboard." . $role_reference;
             return redirect()->intended(route($target_route));
         }
+        // If role_reference is empty, continue to render the default dashboard
 
         // Get API values
         $currentValueAPI = $user->visiblePolicies()

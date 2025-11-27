@@ -6,7 +6,7 @@ export default function SimulateCard({ ...props }) {
         <ResponsibilityCard 
             Icon={SimulationIcon} 
             title="Simular" 
-            onClick={props.onClick || route("simulate")}
+            onClick={route("simulate")}
             {...props} 
         />
     );

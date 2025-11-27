@@ -1,0 +1,947 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AccountHolder;
+use App\Models\Document;
+use App\Models\FundingProposal;
+use App\Models\FundingSimulationMap;
+use App\Models\Proposal;
+use App\Models\Role;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class ProcessManagementController extends Controller
+{
+    /**
+     * Check if user has access to processos management
+     */
+    private function checkAccess(): void
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        if (!in_array($user_role, ['CreditManager', 'CEO'])) {
+            abort(404);
+        }
+    }
+
+    /**
+     * Main processos index page
+     * Returns counts for stages, priorities, issuers, and completed statuses
+     */
+    public function index(): Response
+    {
+        $this->checkAccess();
+        
+        // Only funding proposals (business_sector_id = 2)
+        $baseQuery = Proposal::where('business_sector_id', 2);
+
+        // Active stages
+        $activeStages = [
+            'Novo',
+            'RGPD Submetido',
+            'Documentos Submetidos',
+            'Simulação de Bancos Enviada',
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+        ];
+
+        $stages = collect($activeStages)->map(function ($stage) use ($baseQuery) {
+            return [
+                'label' => $stage,
+                'count' => (clone $baseQuery)->where('stage', $stage)->count(),
+            ];
+        });
+
+        // Priority counts
+        $priorities = [
+            'alta' => (clone $baseQuery)->where('priority', 'alta')->count(),
+            'media' => (clone $baseQuery)->where('priority', 'media')->count(),
+            'baixa' => (clone $baseQuery)->where('priority', 'baixa')->count(),
+        ];
+
+        // Issuers (creators) with pending processes (not completed)
+        $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+        $issuers = Proposal::where('business_sector_id', 2)
+            ->whereNotIn('stage', $completedStages)
+            ->with('creator')
+            ->get()
+            ->groupBy('creator_id')
+            ->map(function ($proposals, $creatorId) {
+                $creator = $proposals->first()->creator;
+                return [
+                    'id' => $creator->id,
+                    'name' => $creator->name,
+                    'count' => $proposals->count(),
+                ];
+            })
+            ->values()
+            ->sortByDesc('count')
+            ->take(10) // Top 10 issuers
+            ->values();
+
+        // Completed status counts
+        $completed = [
+            'escriturados' => (clone $baseQuery)->where('stage', 'Escriturado')->count(),
+            'descontinuados' => (clone $baseQuery)->where('stage', 'Descontinuado')->count(),
+            'cancelados' => (clone $baseQuery)->where('stage', 'Cancelado')->count(),
+        ];
+
+        return Inertia::render('ProcessManagement/Index', [
+            'stages' => $stages,
+            'priorities' => $priorities,
+            'issuers' => $issuers,
+            'completed' => $completed,
+        ]);
+    }
+
+    /**
+     * Transform proposal to frontend format
+     */
+    private function transformProposal($proposal): array
+    {
+        // Load proposal details if not already loaded
+        if (!$proposal->relationLoaded('proposalDetails')) {
+            $proposal->loadProposalDetails();
+        }
+
+        $firstHolder = null;
+        if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
+            $firstHolder = $proposal->proposalDetails->accountHolders
+                ->where('first_holder', true)
+                ->first();
+        }
+
+        return [
+            'id' => $proposal->id,
+            'processId' => $proposal->number ?? (string)$proposal->id,
+            'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
+            'gcNumber' => $proposal->number ?? 'N/A',
+            'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
+            'stage' => $proposal->stage ?? 'Novo',
+            'priority' => $proposal->priority ?? 'media',
+            'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
+        ];
+    }
+
+    /**
+     * Get stages and issuers data for side menu
+     */
+    private function getSideMenuData()
+    {
+        $baseQuery = Proposal::where('business_sector_id', 2);
+        
+        $activeStages = [
+            'Novo',
+            'RGPD Submetido',
+            'Documentos Submetidos',
+            'Simulação de Bancos Enviada',
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+        ];
+
+        $stages = collect($activeStages)->map(function ($stage) use ($baseQuery) {
+            return [
+                'label' => $stage,
+                'count' => (clone $baseQuery)->where('stage', $stage)->count(),
+            ];
+        });
+
+        $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+        $issuers = Proposal::where('business_sector_id', 2)
+            ->whereNotIn('stage', $completedStages)
+            ->with('creator')
+            ->get()
+            ->groupBy('creator_id')
+            ->map(function ($proposals, $creatorId) {
+                $creator = $proposals->first()->creator;
+                return $creator->name;
+            })
+            ->values()
+            ->sort()
+            ->values()
+            ->toArray();
+
+        return [
+            'stages' => $stages,
+            'issuers' => $issuers,
+        ];
+    }
+
+    /**
+     * Get proposals with search filter
+     */
+    private function getProposalsWithSearch($query, Request $request)
+    {
+        if ($request->has('search') && $request->search) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                // Search in account holders (only for funding proposals)
+                $q->whereHas('proposalDetails', function ($detailsQuery) use ($search) {
+                    $detailsQuery->whereHas('accountHolders', function ($holderQuery) use ($search) {
+                        $holderQuery->where('name', 'like', '%' . $search . '%');
+                    });
+                })
+                ->orWhere('number', 'like', '%' . $search . '%')
+                ->orWhere('id', 'like', '%' . $search . '%');
+            });
+        }
+
+        // Eager load relationships
+        $proposals = $query->with(['creator'])->get();
+        
+        // Load proposal details for each proposal
+        foreach ($proposals as $proposal) {
+            $proposal->loadProposalDetails();
+        }
+
+        return $proposals->map(function ($proposal) {
+            return $this->transformProposal($proposal);
+        });
+    }
+
+    /**
+     * Show proposals by priority
+     */
+    public function showByPriority($priority, Request $request): Response
+    {
+        $this->checkAccess();
+        
+        $validPriorities = ['alta', 'media', 'baixa'];
+        if (!in_array($priority, $validPriorities)) {
+            abort(404);
+        }
+
+        $proposals = $this->getProposalsWithSearch(
+            Proposal::where('business_sector_id', 2)->where('priority', $priority),
+            $request
+        );
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/Priority', [
+            'priority' => $priority,
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+        ]);
+    }
+
+    /**
+     * Show proposals by stage
+     */
+    public function showByStage($stage, Request $request): Response
+    {
+        $this->checkAccess();
+        
+        $decodedStage = urldecode($stage);
+
+        $proposals = $this->getProposalsWithSearch(
+            Proposal::where('business_sector_id', 2)
+                ->where('stage', $decodedStage),
+            $request
+        );
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/Stage', [
+            'stage' => $decodedStage,
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+        ]);
+    }
+
+    /**
+     * Show proposals by issuer (creator)
+     */
+    public function showByIssuer($issuer, Request $request): Response
+    {
+        $this->checkAccess();
+        
+        $decodedIssuer = urldecode($issuer);
+        
+        // Find user by name
+        $user = \App\Models\User::where('name', $decodedIssuer)->first();
+        
+        if (!$user) {
+            abort(404, 'Issuer not found');
+        }
+
+        $proposals = $this->getProposalsWithSearch(
+            Proposal::where('business_sector_id', 2)
+                ->where('creator_id', $user->id),
+            $request
+        );
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/Issuer', [
+            'issuer' => [
+                'id' => $user->id,
+                'name' => $user->name,
+            ],
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+        ]);
+    }
+
+    /**
+     * Show completed proposals
+     */
+    public function showCompleted($status, Request $request): Response
+    {
+        $this->checkAccess();
+        
+        $statusMap = [
+            'escriturados' => 'Escriturado',
+            'descontinuados' => 'Descontinuado',
+            'cancelados' => 'Cancelado',
+        ];
+
+        if (!isset($statusMap[$status])) {
+            abort(404);
+        }
+
+        $stageValue = $statusMap[$status];
+
+        $proposals = $this->getProposalsWithSearch(
+            Proposal::where('business_sector_id', 2)
+                ->where('stage', $stageValue),
+            $request
+        );
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/Completed', [
+            'status' => $status,
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+        ]);
+    }
+
+    /**
+     * Show proposal detail page
+     */
+    public function showDetail($processId, Request $request): Response
+    {
+        $this->checkAccess();
+        
+        // Find by number first, then by id
+        $proposal = Proposal::where('business_sector_id', 2)
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->with([
+                'creator',
+            ])
+            ->firstOrFail();
+
+        // Load documents for the proposal and account holders
+        $proposalDocuments = Document::where('proposal_id', $proposal->id)
+            ->whereNull('account_holder_id')
+            ->get();
+        
+        $holderDocuments = [];
+        if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
+            foreach ($proposal->proposalDetails->accountHolders as $holder) {
+                $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
+                    ->get()
+                    ->map(function ($doc) {
+                        return [
+                            'id' => $doc->id,
+                            'name' => $doc->name,
+                            'url' => $doc->url,
+                            'size' => $doc->size,
+                        ];
+                    })
+                    ->toArray();
+            }
+        }
+
+        $proposal->loadProposalDetails();
+
+        // Get supervisor info
+        $supervisor = $proposal->creator->supervisor;
+        $supervisorData = null;
+        if ($supervisor) {
+            $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
+            $supervisorData = [
+                'id' => $supervisor->id,
+                'name' => $supervisor->name,
+                'email' => $supervisor->email,
+                'phone' => $supervisor->phone_number,
+                'role' => $supervisorRole ? $supervisorRole->display_name : null,
+            ];
+        }
+
+        // Load process notes (comments)
+        $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
+            ->with('user')
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(function ($note) {
+                return [
+                    'id' => $note->id,
+                    'note' => $note->note,
+                    'user' => [
+                        'id' => $note->user->id,
+                        'name' => $note->user->name,
+                    ],
+                    'created_at' => $note->created_at->toISOString(),
+                    'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
+                ];
+            });
+
+        // Transform proposal data for frontend
+        $proposalData = [
+            'id' => $proposal->id,
+            'number' => $proposal->number,
+            'stage' => $proposal->stage,
+            'priority' => $proposal->priority,
+            'pending_side' => $proposal->pending_side ?? 'Cliente',
+            'process_notes' => $processNotes,
+            'creator' => [
+                'id' => $proposal->creator->id,
+                'name' => $proposal->creator->name,
+                'email' => $proposal->creator->email,
+                'phone' => $proposal->creator->phone_number,
+            ],
+            'supervisor' => $supervisorData,
+            'fundingProposal' => [
+                'id' => $proposal->proposalDetails->id ?? null,
+                'requested_capital' => $proposal->proposalDetails->requested_capital ?? null,
+                'financing_type' => $proposal->proposalDetails->financing_type ?? null,
+                'notes' => $proposal->proposalDetails->notes ?? null,
+                'down_payment' => $proposal->proposalDetails->down_payment ?? null,
+                'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
+                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments) {
+                    return [
+                        'id' => $holder->id,
+                        'name' => $holder->name,
+                        'email' => $holder->email,
+                        'phone' => $holder->phone_number,
+                        'first_holder' => $holder->first_holder,
+                        'documents' => $holderDocuments[$holder->id] ?? [],
+                    ];
+                })->toArray(),
+            ],
+            'documents' => $proposalDocuments->map(function ($doc) {
+                return [
+                    'id' => $doc->id,
+                    'name' => $doc->name,
+                    'url' => $doc->url,
+                    'size' => $doc->size,
+                ];
+            })->toArray(),
+            'simulationMaps' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->get()
+                ->map(function ($map) {
+                    return [
+                        'bank_name' => $map->bank_name,
+                        'mensalidade' => $map->mensalidade,
+                        'duracao' => $map->duracao,
+                        'seguro_vida' => $map->seguro_vida,
+                        'multirriscos' => $map->multirriscos,
+                        'outras_obrigacoes' => $map->outras_obrigacoes,
+                        'custos_operacao' => $map->custos_operacao,
+                        'despesas_totais' => $map->despesas_totais,
+                        'spread' => $map->spread,
+                        'euribor' => $map->euribor,
+                    ];
+                })->toArray(),
+        ];
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/Detail', [
+            'processId' => $processId,
+            'proposal' => $proposalData,
+            'from' => $request->query('from'),
+            'filter' => $request->query('filter'),
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+        ]);
+    }
+
+    /**
+     * Generate proposal number in format LFS.{month}.{number}
+     */
+    private function generateProposalNumber(): string
+    {
+        $month = Carbon::now()->format('m');
+        $prefix = "LFS." . $month . ".";
+        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
+            ->first();
+
+        $nextNumber = 1;
+        if ($lastProposal) {
+            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
+            $nextNumber = $lastNumber + 1;
+        }
+
+        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+        return $prefix . $nextNumberFormat;
+    }
+
+    /**
+     * Update proposal priority (drag-and-drop)
+     */
+    public function updatePriority(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'priority' => 'required|in:alta,media,baixa',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $proposal->priority = $validated['priority'];
+        $proposal->save();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Priority updated successfully',
+        ]);
+    }
+
+    /**
+     * Update proposal stage (drag-and-drop)
+     */
+    public function updateStage(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validStages = [
+            'Novo',
+            'RGPD Submetido',
+            'Documentos Submetidos',
+            'Simulação de Bancos Enviada',
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+            'Escriturado',
+            'Cancelado',
+            'Descontinuado',
+        ];
+
+        $validated = $request->validate([
+            'stage' => ['required', 'string', 'in:' . implode(',', $validStages)],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $oldStage = $proposal->stage;
+        $newStage = $validated['stage'];
+
+        // Auto-assign process number if leaving "Novo" stage and number is null
+        if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
+            $proposal->number = $this->generateProposalNumber();
+        }
+
+        $proposal->stage = $newStage;
+        $proposal->save();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Stage updated successfully',
+            'number' => $proposal->number,
+        ]);
+    }
+
+    /**
+     * Update proposal stage from detail page (with notes)
+     */
+    public function updateStageFromDetail(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validStages = [
+            'Novo',
+            'RGPD Submetido',
+            'Documentos Submetidos',
+            'Simulação de Bancos Enviada',
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+            'Escriturado',
+            'Cancelado',
+            'Descontinuado',
+        ];
+
+        $validated = $request->validate([
+            'stage' => ['required', 'string', 'in:' . implode(',', $validStages)],
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $oldStage = $proposal->stage;
+        $newStage = $validated['stage'];
+
+        // Auto-assign process number if leaving "Novo" stage and number is null
+        if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
+            $proposal->number = $this->generateProposalNumber();
+        }
+
+        $proposal->stage = $newStage;
+        $proposal->save();
+
+        // TODO: Track in history if needed
+        // Could add to proposal_status_histories or create new table
+
+        return redirect()->back()->with('success', 'Stage updated successfully');
+    }
+
+    /**
+     * Update account holder information
+     */
+    public function updateAccountHolder(Request $request, $proposalId, $holderId)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'email' => 'required|email|max:255',
+            'phone' => 'required|string|max:50',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        $proposal->loadProposalDetails();
+
+        $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
+        $holder->email = $validated['email'];
+        $holder->phone_number = $validated['phone'];
+        $holder->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Account holder updated successfully',
+            'holder' => [
+                'id' => $holder->id,
+                'email' => $holder->email,
+                'phone' => $holder->phone_number,
+            ],
+        ]);
+    }
+
+    /**
+     * Upload document for proposal or account holder
+     */
+    public function uploadDocument(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240', // 10MB max
+            'holder_id' => 'nullable|exists:account_holders,id',
+            'document_type' => 'nullable|string|max:255',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        $file = $request->file('file');
+        $path = $file->store('documents', 'public');
+        $url = asset('storage/' . $path);
+
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => $url,
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $validated['holder_id'] ?? null,
+            'document_type' => $validated['document_type'] ?? 'other',
+        ]);
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Document uploaded successfully',
+            'document' => [
+                'id' => $document->id,
+                'name' => $document->name,
+                'url' => $document->url,
+            ],
+        ]);
+    }
+
+    /**
+     * Delete document
+     */
+    public function deleteDocument(Request $request, $documentId)
+    {
+        $this->checkAccess();
+        
+        $document = Document::findOrFail($documentId);
+        
+        // Delete file from storage
+        if (Storage::disk('public')->exists($document->path)) {
+            Storage::disk('public')->delete($document->path);
+        }
+
+        $document->delete();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Document deleted successfully',
+        ]);
+    }
+
+    /**
+     * Add a new process note (comment)
+     */
+    public function addProcessNote(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'note' => 'required|string|max:5000',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        $processNote = \App\Models\ProcessNote::create([
+            'proposal_id' => $proposal->id,
+            'user_id' => Auth::id(),
+            'note' => $validated['note'],
+        ]);
+
+        // Load the user relationship
+        $processNote->load('user');
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Process note added successfully',
+            'note' => [
+                'id' => $processNote->id,
+                'note' => $processNote->note,
+                'user' => [
+                    'id' => $processNote->user->id,
+                    'name' => $processNote->user->name,
+                ],
+                'created_at' => $processNote->created_at,
+            ],
+        ]);
+    }
+
+    /**
+     * Update funding details
+     */
+    public function updateFundingDetails(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'financing_type' => 'nullable|string|max:255',
+            'notes' => 'nullable|string|max:5000',
+            'down_payment' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
+            'loan_capital' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $proposal->loadProposalDetails();
+
+        if (!$proposal->proposalDetails) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['message' => 'Funding proposal details not found']);
+            }
+            return response()->json([
+                'success' => false,
+                'message' => 'Funding proposal details not found',
+            ], 404);
+        }
+
+        $fundingProposal = $proposal->proposalDetails;
+        $fundingProposal->financing_type = $validated['financing_type'] ?? null;
+        $fundingProposal->notes = $validated['notes'] ?? null;
+        $fundingProposal->down_payment = $validated['down_payment'] ?? null;
+        $fundingProposal->loan_capital = $validated['loan_capital'] ?? null;
+        $fundingProposal->save();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Funding details updated successfully',
+        ]);
+    }
+
+    /**
+     * Update simulation map data
+     */
+    public function updateSimulationMap(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'banks' => 'required|array',
+            'banks.*.name' => 'required|string',
+            'banks.*.expenses' => 'required|array',
+            'banks.*.rates' => 'required|array',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Delete existing simulation maps
+        FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+        // Create new simulation maps
+        foreach ($validated['banks'] as $bankData) {
+            FundingSimulationMap::create([
+                'proposal_id' => $proposal->id,
+                'bank_name' => $bankData['name'],
+                'mensalidade' => $bankData['expenses']['mensalidade'] ?? null,
+                'duracao' => $bankData['expenses']['duracao'] ?? null,
+                'seguro_vida' => $bankData['expenses']['seguroVida'] ?? null,
+                'multirriscos' => $bankData['expenses']['multirriscos'] ?? null,
+                'outras_obrigacoes' => $bankData['expenses']['outrasObrigacoes'] ?? null,
+                'custos_operacao' => $bankData['expenses']['custosOperacao'] ?? null,
+                'despesas_totais' => $bankData['expenses']['despesasTotais'] ?? null,
+                'spread' => $bankData['rates']['spread'] ?? null,
+                'euribor' => $bankData['rates']['euribor'] ?? null,
+            ]);
+        }
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Simulation map updated successfully',
+        ]);
+    }
+
+    /**
+     * Update pending side
+     */
+    public function updatePendingSide(Request $request, $id)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'pending_side' => 'required|in:Cliente,GC,Banco,C',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $proposal->pending_side = $validated['pending_side'];
+        $proposal->save();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back();
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Pending side updated successfully',
+        ]);
+    }
+
+    /**
+     * Show create proposal form
+     */
+    public function create(): Response
+    {
+        $this->checkAccess();
+        
+        return Inertia::render('ProcessManagement/Create', []);
+    }
+
+    /**
+     * Store a new proposal manually
+     */
+    public function store(Request $request)
+    {
+        $this->checkAccess();
+        
+        $validated = $request->validate([
+            'requested_capital' => 'required|numeric|min:0',
+            'client_name' => 'required|string|max:255',
+            'client_email' => 'required|email|max:255',
+            'client_phone' => 'required|string|max:255',
+            'priority' => 'nullable|in:alta,media,baixa',
+        ]);
+
+        try {
+            DB::beginTransaction();
+
+            // Create proposal
+            $proposal = new Proposal();
+            $proposal->business_sector_id = 2; // Funding
+            $proposal->creator_id = Auth::id();
+            $proposal->stage = 'Novo';
+            $proposal->priority = $validated['priority'] ?? 'media';
+            $proposal->pending_side = 'Cliente';
+            $proposal->save();
+
+            // Create funding proposal
+            $fundingProposal = new FundingProposal();
+            $fundingProposal->requested_capital = $validated['requested_capital'];
+            $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
+            $proposal->proposalDetails()->save($fundingProposal);
+
+            // Create first account holder
+            $accountHolder = new AccountHolder();
+            $accountHolder->name = $validated['client_name'];
+            $accountHolder->email = $validated['client_email'];
+            $accountHolder->phone_number = $validated['client_phone'];
+            $accountHolder->first_holder = true;
+            $fundingProposal->accountHolders()->save($accountHolder);
+
+            DB::commit();
+
+            // Redirect to the detail page
+            return redirect()->route('process.detail', ['processId' => $proposal->id])
+                ->with('success', 'Processo criado com sucesso!');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return redirect()->back()->withErrors(['error' => 'Erro ao criar processo: ' . $e->getMessage()]);
+        }
+    }
+}

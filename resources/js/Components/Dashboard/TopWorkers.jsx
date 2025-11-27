@@ -11,7 +11,7 @@ export default function TopWorkers({ type, resultados }) {
                 <span className="text-lf-blue font-black text-lg sm:text-xl">
                     Top 3 {type}
                 </span>
-                <span className="text-xs">{`Ver mais rankings >>`}</span>
+                <a href={`${route("coming-soon")}?feature=${encodeURIComponent(`Rankings ${type}`)}`} className="text-xs cursor-pointer hover:text-lf-orange">{`Ver mais rankings >>`}</a>
             </div>
             <div className="mt-5 flex flex-wrap justify-start gap-2 sm:gap-3 md:gap-4">
                 {topWorkersData.length > 0 ? (

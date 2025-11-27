@@ -8,20 +8,9 @@ export default function LeadsDashboard({ resultados }) {
 
     const data = resultados || [];
 
-    const maps1 = {
-        regiao1: '10% de adesão',
-        regiao2: '30% de adesão',
-        regiao3: '40% de adesão',
-        regiao4: '50% de adesão',
-        regiao5: '70% de adesão'
-    }
-    const maps2 = {
-        regiao1: '30% de adesão',
-        regiao2: '20% de adesão',
-        regiao3: '10% de adesão',
-        regiao4: '40% de adesão',
-        regiao5: '60% de adesão'
-    }
+    // Use map data from resultados if available, otherwise use empty defaults
+    const maps1 = resultados?.maps?.recrutamento || {}
+    const maps2 = resultados?.maps?.produto || {}
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
@@ -44,7 +33,7 @@ export default function LeadsDashboard({ resultados }) {
                             />
                         ))}
                     </div>
-                    <p className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer">Ver mais &gt;&gt;</p>
+                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Recrutamento")}`} className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer hover:text-lf-blue">Ver mais &gt;&gt;</a>
                 </div>
 
                 {/* Leads - Produto */}
@@ -64,7 +53,7 @@ export default function LeadsDashboard({ resultados }) {
                             />
                         ))}
                     </div>
-                    <p className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer">Ver mais &gt;&gt;</p>
+                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Produto")}`} className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer hover:text-lf-blue">Ver mais &gt;&gt;</a>
                 </div>
             </div>
 
@@ -99,12 +88,12 @@ export default function LeadsDashboard({ resultados }) {
                     {/* Mobile: Grid layout */}
                     <div className="grid grid-cols-2 sm:hidden gap-2">
                         <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
-                        <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
-                        <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
-                        <CardObjective title="Criar User" route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`} />
-                        <CardObjective title="Homepage" route={`${route("coming-soon")}?feature=${encodeURIComponent("Homepage")}`} />
+                        <CardObjective title="Propostas" route={route("processes")} />
+                        <CardObjective title="Produção" route={route("dashboard.team")} />
+                        <CardObjective title="Criar User" route={route("staff.create")} />
+                        <CardObjective title="Homepage" route={route("homepage")} />
                         <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
-                        <CardObjective title="Emitir Proposta" route={`${route("coming-soon")}?feature=${encodeURIComponent("Emitir Proposta")}`} />
+                        <CardObjective title="Emitir Proposta" route={route("proposal.business-sector")} />
                         <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
                     </div>
 
@@ -113,12 +102,12 @@ export default function LeadsDashboard({ resultados }) {
                         <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
                         <div className="flex space-x-2 overflow-x-auto flex-1">
                             <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
-                            <CardObjective title="Propostas" route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`} />
-                            <CardObjective title="Produção" route={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`} />
-                            <CardObjective title="Criar User" route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`} />
-                            <CardObjective title="Homepage" route={`${route("coming-soon")}?feature=${encodeURIComponent("Homepage")}`} />
+                            <CardObjective title="Propostas" route={route("processes")} />
+                            <CardObjective title="Produção" route={route("dashboard.team")} />
+                            <CardObjective title="Criar User" route={route("staff.create")} />
+                            <CardObjective title="Homepage" route={route("homepage")} />
                             <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
-                            <CardObjective title="Emitir Proposta" route={`${route("coming-soon")}?feature=${encodeURIComponent("Emitir Proposta")}`} />
+                            <CardObjective title="Emitir Proposta" route={route("proposal.business-sector")} />
                             <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
                         </div>
                     </div>

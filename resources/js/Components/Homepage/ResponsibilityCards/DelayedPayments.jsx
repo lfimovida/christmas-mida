@@ -11,6 +11,7 @@ export default function DelayedPaymentsCard({ ...props }) {
         <ResponsibilityCard
             Icon={DelayedPaymentsIcon}
             title={getTitle()}
+            onClick={props.onClick || `${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`}
             {...props}
         />
     );

@@ -118,11 +118,11 @@ export default function PersonalDashboard({ resultados }) {
                     <TopWorkers type="Seguros" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart />
+                        <ProductionChart inputData={resultados?.production?.yearly || []} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart />
+                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
                     </div>
                 </div>
                 <div className="flex flex-col w-full lg:w-1/2 min-w-0">
@@ -178,11 +178,11 @@ export default function PersonalDashboard({ resultados }) {
                     <TopWorkers type="Financiamentos" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart />
+                        <ProductionChart inputData={resultados?.production?.yearly || []} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart />
+                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
                     </div>
                 </div>
             </div>
@@ -199,15 +199,15 @@ export default function PersonalDashboard({ resultados }) {
                         />
                         <CardObjective
                             title="Propostas"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`}
+                            route={route("processes")}
                         />
                         <CardObjective
                             title="Simular"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Simular")}`}
+                            route={route("simulate")}
                         />
                         <CardObjective
                             title="Criar User"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`}
+                            route={route("staff.create")}
                         />
                         <CardObjective
                             title="Cancelados"
@@ -233,15 +233,15 @@ export default function PersonalDashboard({ resultados }) {
                             />
                             <CardObjective
                                 title="Propostas"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Propostas")}`}
+                                route={route("processes")}
                             />
                             <CardObjective
                                 title="Simular"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Simular")}`}
+                                route={route("simulate")}
                             />
                             <CardObjective
                                 title="Criar User"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Criar User")}`}
+                                route={route("staff.create")}
                             />
                             <CardObjective
                                 title="Cancelados"

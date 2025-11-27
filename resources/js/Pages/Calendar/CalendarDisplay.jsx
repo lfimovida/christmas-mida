@@ -17,8 +17,12 @@ const HourCard = ({ hour, onClickCallback }) => {
     );
 };
 
-export default function CalendarDisplay({ auth }) {
+export default function CalendarDisplay({ auth, monthlyObjective = null }) {
     const [calendarEvents, setCalendarEvents] = useState([]);
+    
+    // Get monthly objective from props or use defaults
+    const fundingObjective = monthlyObjective?.funding || 210000;
+    const apiObjective = monthlyObjective?.api || 21000;
 
     return (
         <GenericResponsibilityLayout
@@ -34,10 +38,16 @@ export default function CalendarDisplay({ auth }) {
                     ></MonthlyCalendar>
                     <div className="p-5 flex flex-col gap-y-2 bg-lf-orange text-white text-lg rounded-xl">
                         <span className="font-black ">Objetivo Mensal</span>
-                        <span>Financiamentos: 210 000 €</span>
-                        <span>API: 21 000 €</span>
+                        <span>Financiamentos: {fundingObjective.toLocaleString("de-DE")} €</span>
+                        <span>API: {apiObjective.toLocaleString("de-DE")} €</span>
                     </div>
-                    <div className="p-5 flex flex-col gap-y-2 bg-lf-blue text-lg rounded-xl">
+                    <div 
+                        className="p-5 flex flex-col gap-y-2 bg-lf-blue text-lg rounded-xl cursor-pointer hover:bg-lf-orange transition-colors"
+                        onClick={() => {
+                            // Link to coming-soon page for now
+                            window.location.href = `${route("coming-soon")}?feature=${encodeURIComponent("Adicionar Nota no Calendário")}`;
+                        }}
+                    >
                         <div className="flex justify-between items-center">
                             <FaPlus className="text-lf-orange" />
                             <span className="text-white">Adicionar nota</span>
@@ -47,9 +57,12 @@ export default function CalendarDisplay({ auth }) {
                 </div>
                 <div className="bg-white w-full rounded-xl p-5">
                     <div className="flex justify-end">
-                        <span className="text-lf-blue text-xs">
+                        <a 
+                            href={`${route("coming-soon")}?feature=${encodeURIComponent("Adicionar Nota no Calendário")}`}
+                            className="text-lf-blue text-xs cursor-pointer hover:text-lf-orange"
+                        >
                             Adicionar Nota +
-                        </span>
+                        </a>
                     </div>
                     <div className="inline-flex gap-x-1 items-center">
                         <FaRegEye className="text-lf-blue" />

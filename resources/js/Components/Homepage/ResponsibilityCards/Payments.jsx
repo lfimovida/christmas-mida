@@ -9,7 +9,7 @@ export default function PaymentsCard({ ...props }) {
             onClick={
                 props.specificRoute
                     ? route(props.specificRoute)
-                    : route("dashboard")
+                    : route("dashboard.payments")
             }
             {...props}
         />

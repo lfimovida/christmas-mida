@@ -80,11 +80,11 @@ export default function TeamDashboard({ resultados }) {
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart />
+                        <ProductionChart inputData={resultados?.production?.yearly || []} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart />
+                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
                     </div>
                 </div>
 

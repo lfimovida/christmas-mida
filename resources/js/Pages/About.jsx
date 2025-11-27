@@ -151,9 +151,9 @@ export default function AboutUsPage() {
                         </div>
                     </div>
                     <div className="flex justify-center mt-5">
-                        <button className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                        <Link href={`${route("coming-soon")}?feature=${encodeURIComponent("Candidatura")}`} className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
                             Candidata-te
-                        </button>
+                        </Link>
                     </div>
                 </section>
 
