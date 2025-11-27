@@ -179,6 +179,8 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->save();
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $steps['proposal.first-holder']['requested_capital'];
+            // Set loan_capital to requested_capital initially
+            $fundingProposal->loan_capital = $steps['proposal.first-holder']['requested_capital'];
             $proposalDB->proposalDetails()->save($fundingProposal);
 
 

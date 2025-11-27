@@ -29,5 +29,5 @@ Additional testing DB data:
 
 ### Deploy
 - Build the frontend: `npm run build`
-- Move the zip file to the machine **/public_html/app/public** and decompress it (use File Manager on Cpanel)
-- Pull the code inside the machine using `git pull origin main` on the path **/public_html/app**
+- Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
+- Pull the code on the server using `git pull origin main` on the path **/public_html/app**
