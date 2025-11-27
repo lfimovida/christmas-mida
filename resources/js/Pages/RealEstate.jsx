@@ -1,174 +1,95 @@
 import { Head, Link, router } from "@inertiajs/react";
-import { useState } from "react";
-import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight } from "react-icons/fa";
+import { useState, useRef, useEffect } from "react";
+import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
+import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
+import { realEstateProperties } from "@/data/realEstateProperties";
 
 export default function RealEstate() {
     const [searchTab, setSearchTab] = useState("buy"); // "buy" or "rent"
-    const [location, setLocation] = useState("Vila Real");
-    const [propertyType, setPropertyType] = useState("Duplex T5");
-    const [priceRange, setPriceRange] = useState("150.000€ - 250.000€");
+    const [location, setLocation] = useState("");
+    const [propertyType, setPropertyType] = useState("");
+    const [priceRange, setPriceRange] = useState("");
     const [favorites, setFavorites] = useState(new Set()); // Track favorited properties
     const [displayCount, setDisplayCount] = useState(6); // Number of properties to display
     const [currentImageIndex, setCurrentImageIndex] = useState({}); // Track current image index for each property
+    const [searchActive, setSearchActive] = useState(false); // Track if search is active
+    const [searchResults, setSearchResults] = useState([]); // Search results
+    const [searchResultsCount, setSearchResultsCount] = useState(4); // Number of search results to display
+    const [sidebarFilters, setSidebarFilters] = useState({
+        location: "",
+        propertyType: "",
+        minPrice: "",
+        maxPrice: "",
+        minBedrooms: "",
+        maxBedrooms: "",
+        minBathrooms: "",
+        maxBathrooms: "",
+        minArea: "",
+        maxArea: "",
+        priceDrop: null, // null = all, true = only price drop, false = no price drop
+    });
+    const resultsSectionRef = useRef(null);
 
     // TODO: Replace with API call when backend is ready
     // Example: const { data: properties } = useQuery('properties', fetchProperties);
-    const getProperties = () => {
-        // This function will be replaced with API call
-        return [
-        {
-            id: 1,
-            images: ["img/house/house-2.png", "img/house/house-3.png", "img/house/house-4.png"],
-            price: "240.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T3",
-            area: "108 m²",
-            bedrooms: 3,
-            bathrooms: 2,
-            agent: "img/house/PAULO REIS.png",
-            priceDrop: false,
-        },
-        {
-            id: 2,
-            images: ["img/house/house-3.png", "img/house/house-2.png", "img/house/house-4.png"],
-            price: "280.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T3",
-            area: "120 m²",
-            bedrooms: 3,
-            bathrooms: 2,
-            agent: "img/house/Tiago todo.png",
-            priceDrop: true,
-        },
-        {
-            id: 3,
-            images: ["img/house/house-4.png", "img/house/house-2.png", "img/house/house-3.png"],
-            price: "195.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T2",
-            area: "95 m²",
-            bedrooms: 2,
-            bathrooms: 1,
-            agent: "img/house/BICHO.png",
-            priceDrop: false,
-        },
-        {
-            id: 4,
-            images: ["img/house/house-2.png", "img/house/house-3.png", "img/house/house-4.png"],
-            price: "320.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T4",
-            area: "150 m²",
-            bedrooms: 4,
-            bathrooms: 3,
-            agent: "img/house/PAULO REIS.png",
-            priceDrop: true,
-        },
-        {
-            id: 5,
-            images: ["img/house/house-3.png", "img/house/house-4.png", "img/house/house-2.png"],
-            price: "180.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T2",
-            area: "90 m²",
-            bedrooms: 2,
-            bathrooms: 1,
-            agent: "img/house/Tiago todo.png",
-            priceDrop: false,
-        },
-        {
-            id: 6,
-            images: ["img/house/house-4.png", "img/house/house-2.png", "img/house/house-3.png"],
-            price: "350.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T5",
-            area: "180 m²",
-            bedrooms: 5,
-            bathrooms: 4,
-            agent: "img/house/BICHO.png",
-            priceDrop: false,
-        },
-        {
-            id: 7,
-            images: ["img/house/house-2.png", "img/house/house-3.png", "img/house/house-4.png"],
-            price: "220.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T3",
-            area: "110 m²",
-            bedrooms: 3,
-            bathrooms: 2,
-            agent: "img/house/PAULO REIS.png",
-            priceDrop: true,
-        },
-        {
-            id: 8,
-            images: ["img/house/house-3.png", "img/house/house-4.png", "img/house/house-2.png"],
-            price: "290.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T3",
-            area: "125 m²",
-            bedrooms: 3,
-            bathrooms: 2,
-            agent: "img/house/Tiago todo.png",
-            priceDrop: false,
-        },
-        {
-            id: 9,
-            images: ["img/house/house-4.png", "img/house/house-2.png", "img/house/house-3.png"],
-            price: "200.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T2",
-            area: "98 m²",
-            bedrooms: 2,
-            bathrooms: 1,
-            agent: "img/house/BICHO.png",
-            priceDrop: true,
-        },
-        {
-            id: 10,
-            images: ["img/house/house-2.png", "img/house/house-3.png", "img/house/house-4.png"],
-            price: "380.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T4",
-            area: "160 m²",
-            bedrooms: 4,
-            bathrooms: 3,
-            agent: "img/house/PAULO REIS.png",
-            priceDrop: false,
-        },
-        {
-            id: 11,
-            images: ["img/house/house-3.png", "img/house/house-4.png", "img/house/house-2.png"],
-            price: "250.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T3",
-            area: "115 m²",
-            bedrooms: 3,
-            bathrooms: 2,
-            agent: "img/house/Tiago todo.png",
-            priceDrop: true,
-        },
-        {
-            id: 12,
-            images: ["img/house/house-4.png", "img/house/house-2.png", "img/house/house-3.png"],
-            price: "170.000€",
-            location: "Pt - Vila Real, Parada de Cunhos",
-            type: "Moradia T2",
-            area: "88 m²",
-            bedrooms: 2,
-            bathrooms: 1,
-            agent: "img/house/BICHO.png",
-            priceDrop: false,
-        },
-        ];
-    };
-
-    const properties = getProperties();
+    const properties = realEstateProperties;
     const displayedProperties = properties.slice(0, displayCount);
     const hasMoreProperties = properties.length > displayCount;
+
+    // Filter properties based on search criteria
+    const filterProperties = (allProperties, searchCriteria, filters = {}) => {
+        return allProperties.filter(property => {
+            // Listing type filter (buy/rent)
+            if (searchCriteria.searchTab && property.listingType !== searchCriteria.searchTab) {
+                return false;
+            }
+
+            // Location filter (from search criteria or sidebar filters)
+            // If value is empty string, don't filter by location
+            const locationFilter = filters.location !== "" ? filters.location : (searchCriteria.location || "");
+            if (locationFilter && locationFilter.trim() !== "" && !property.location.toLowerCase().includes(locationFilter.toLowerCase())) {
+                return false;
+            }
+
+            // Property type filter (from search criteria or sidebar filters)
+            // If value is empty string, don't filter by property type
+            const propertyTypeFilter = filters.propertyType !== "" ? filters.propertyType : (searchCriteria.propertyType || "");
+            if (propertyTypeFilter && propertyTypeFilter.trim() !== "" && property.type !== propertyTypeFilter) {
+                return false;
+            }
+
+            // Price range filter (from sidebar filters, which are synced with search criteria)
+            const minPriceFilter = filters.minPrice || "";
+            const maxPriceFilter = filters.maxPrice || "";
+
+            if (minPriceFilter || maxPriceFilter) {
+                const propertyPrice = parseInt(property.price.replace(/[^\d]/g, ""));
+
+                if (minPriceFilter && propertyPrice < parseInt(minPriceFilter)) return false;
+                if (maxPriceFilter && propertyPrice > parseInt(maxPriceFilter)) return false;
+            }
+
+            // Sidebar filters
+            if (filters.minBedrooms && property.bedrooms < parseInt(filters.minBedrooms)) return false;
+            if (filters.maxBedrooms && property.bedrooms > parseInt(filters.maxBedrooms)) return false;
+            if (filters.minBathrooms && property.bathrooms < parseInt(filters.minBathrooms)) return false;
+            if (filters.maxBathrooms && property.bathrooms > parseInt(filters.maxBathrooms)) return false;
+            if (filters.minArea) {
+                const propertyArea = parseInt(property.area.replace(/[^\d]/g, ""));
+                if (propertyArea < parseInt(filters.minArea)) return false;
+            }
+            if (filters.maxArea) {
+                const propertyArea = parseInt(property.area.replace(/[^\d]/g, ""));
+                if (propertyArea > parseInt(filters.maxArea)) return false;
+            }
+            if (filters.priceDrop !== null && property.priceDrop !== filters.priceDrop) return false;
+
+            return true;
+        });
+    };
 
     const loadMore = () => {
         setDisplayCount((prev) => prev + 6);
@@ -214,10 +135,154 @@ export default function RealEstate() {
         // Example: await api.post(`/properties/${propertyId}/favorite`);
     };
 
+    // Parse price range string to min and max values
+    const parsePriceRange = (priceRangeStr) => {
+        if (!priceRangeStr || priceRangeStr.trim() === "") return { min: "", max: "" };
+
+        // Handle "500.000€+" case
+        if (priceRangeStr.includes("+")) {
+            const minValue = priceRangeStr.replace(/[^\d]/g, "");
+            return { min: minValue, max: "" };
+        }
+
+        // Remove all non-digit and non-dash characters, then split by dash
+        const cleaned = priceRangeStr.replace(/[^\d-]/g, "");
+        const parts = cleaned.split("-").map(p => p.trim()).filter(p => p);
+
+        if (parts.length === 2) {
+            return { min: parts[0], max: parts[1] };
+        } else if (parts.length === 1) {
+            // If only one value, assume it's the minimum
+            return { min: parts[0], max: "" };
+        }
+        return { min: "", max: "" };
+    };
+
     const handleSearch = (e) => {
         e.preventDefault();
-        // Handle search logic here
-        console.log("Searching:", { searchTab, location, propertyType, priceRange });
+
+        // Parse price range and update sidebar filters
+        const { min, max } = parsePriceRange(priceRange);
+        const updatedFilters = {
+            ...sidebarFilters,
+            location: location || "",
+            propertyType: propertyType || "",
+            minPrice: min,
+            maxPrice: max,
+        };
+
+        setSidebarFilters(updatedFilters);
+
+        const searchCriteria = {
+            searchTab,
+            location,
+            propertyType,
+            priceRange,
+        };
+
+        const filtered = filterProperties(properties, searchCriteria, updatedFilters);
+        setSearchResults(filtered);
+        setSearchActive(true);
+        setSearchResultsCount(4);
+
+        // Scroll to results section
+        setTimeout(() => {
+            resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 100);
+    };
+
+    // Format number with thousand separators for display
+    const formatNumber = (value) => {
+        if (!value) return '';
+        // Remove all non-digits
+        const numbers = value.replace(/\D/g, '');
+        if (!numbers) return '';
+        // Add thousand separators
+        return numbers.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    };
+
+    // Parse formatted number back to plain number
+    const parseNumber = (formattedValue) => {
+        return formattedValue.replace(/\D/g, '');
+    };
+
+    const handleSidebarFilterChange = (filterName, value) => {
+        setSidebarFilters(prev => ({
+            ...prev,
+            [filterName]: value,
+        }));
+    };
+
+    const handlePriceInputChange = (filterName, value) => {
+        // Store the raw number (without formatting) for filtering
+        const rawValue = parseNumber(value);
+        handleSidebarFilterChange(filterName, rawValue);
+    };
+
+    // Get formatted display value for price inputs
+    const getFormattedPrice = (rawValue) => {
+        if (!rawValue) return '';
+        return formatNumber(rawValue);
+    };
+
+    // Re-filter results when sidebar filters change and search is active
+    // Note: Form fields (location, propertyType, priceRange) are NOT in dependencies
+    // Results only update when "Pesquisar" is clicked, not when form fields change
+    useEffect(() => {
+        if (searchActive) {
+            const searchCriteria = {
+                searchTab,
+                location,
+                propertyType,
+                priceRange,
+            };
+            const filtered = filterProperties(properties, searchCriteria, sidebarFilters);
+            setSearchResults(filtered);
+            setSearchResultsCount(4);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [sidebarFilters, searchActive]);
+
+    const clearFilters = () => {
+        const clearedFilters = {
+            location: "",
+            propertyType: "",
+            minPrice: "",
+            maxPrice: "",
+            minBedrooms: "",
+            maxBedrooms: "",
+            minBathrooms: "",
+            maxBathrooms: "",
+            minArea: "",
+            maxArea: "",
+            priceDrop: null,
+        };
+        setSidebarFilters(clearedFilters);
+
+        if (searchActive) {
+            const searchCriteria = {
+                searchTab,
+                location,
+                propertyType,
+                priceRange,
+            };
+            const filtered = filterProperties(properties, searchCriteria, clearedFilters);
+            setSearchResults(filtered);
+            setSearchResultsCount(4);
+        }
+    };
+
+    const displayedSearchResults = searchResults.slice(0, searchResultsCount);
+    const hasMoreSearchResults = searchResults.length > searchResultsCount;
+
+    const loadMoreSearchResults = () => {
+        setSearchResultsCount((prev) => prev + 4);
+    };
+
+    const closeSearchResults = () => {
+        setSearchActive(false);
+        setSearchResults([]);
+        setSearchResultsCount(4);
     };
 
     return (
@@ -341,6 +406,7 @@ export default function RealEstate() {
                                                     paddingRight: "2.5rem"
                                                 }}
                                             >
+                                                <option value="">Todas</option>
                                                 <option>Vila Real</option>
                                                 <option>Porto</option>
                                                 <option>Lisboa</option>
@@ -365,6 +431,7 @@ export default function RealEstate() {
                                                     paddingRight: "2.5rem"
                                                 }}
                                             >
+                                                <option value="">Todas</option>
                                                 <option>Duplex T5</option>
                                                 <option>Moradia T3</option>
                                                 <option>Moradia T4</option>
@@ -391,6 +458,7 @@ export default function RealEstate() {
                                                         paddingRight: "2.5rem"
                                                     }}
                                                 >
+                                                    <option value="">Qualquer preço</option>
                                                     <option>150.000€ - 250.000€</option>
                                                     <option>250.000€ - 350.000€</option>
                                                     <option>350.000€ - 500.000€</option>
@@ -409,7 +477,10 @@ export default function RealEstate() {
                             </div>
 
                             {/* Call to Action Card - Ao lado direito */}
-                            <div className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0">
+                            <a
+                                href="mailto:geral@lfimovida.pt?subject=Contacto sobre imobiliário&body=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                            >
                                 <div className="bg-primary rounded-full p-3 sm:p-4 flex-shrink-0">
                                     <FaPhone className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
                                 </div>
@@ -421,7 +492,7 @@ export default function RealEstate() {
                                         Fala connosco
                                     </p>
                                 </div>
-                            </div>
+                            </a>
                         </div>
                     </div>
                 </section>
@@ -475,8 +546,405 @@ export default function RealEstate() {
                     </div>
                 </section>
 
+                {/* Search Results Section */}
+                {searchActive && (
+                    <section ref={resultsSectionRef} className="py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 bg-white">
+                        <div className="max-w-7xl mx-auto">
+                            <div className="mb-6 sm:mb-8">
+                                <div className="flex items-start justify-between gap-4">
+                                    <div className="flex-1">
+                                        <div className="flex items-center gap-3 mb-2">
+                                            <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold text-neutral-900">
+                                                Resultados da Pesquisa
+                                            </h2>
+                                            <span className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
+                                                searchTab === "buy"
+                                                    ? "bg-primary/10 text-primary border border-primary/20"
+                                                    : "bg-neutral-100 text-neutral-700 border border-neutral-200"
+                                            }`}>
+                                                {searchTab === "buy" ? "Para comprar" : "Para arrendar"}
+                                            </span>
+                                        </div>
+                                        <p className="text-neutral-600 text-sm sm:text-base">
+                                            {searchResults.length} {searchResults.length === 1 ? 'propriedade encontrada' : 'propriedades encontradas'}
+                                        </p>
+                                    </div>
+                                    <button
+                                        onClick={closeSearchResults}
+                                        className="flex-shrink-0 p-2 hover:bg-neutral-100 rounded-full transition-colors group"
+                                        aria-label="Fechar resultados da pesquisa"
+                                        title="Fechar resultados e voltar às novidades"
+                                    >
+                                        <FaTimes className="w-5 h-5 text-neutral-600 group-hover:text-neutral-900 transition-colors" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-col lg:flex-row gap-6 lg:gap-8">
+                                {/* Left Sidebar - Filters */}
+                                <aside className="w-full lg:w-64 xl:w-80 flex-shrink-0">
+                                    <div className="bg-white rounded-2xl border border-neutral-200 p-4 sm:p-6 sticky top-4">
+                                        <div className="flex items-center justify-between mb-4">
+                                            <h3 className="text-lg font-bold text-neutral-900">Filtros</h3>
+                                            <button
+                                                onClick={clearFilters}
+                                                className="text-sm text-primary hover:text-primary-hover transition-colors"
+                                            >
+                                                Limpar
+                                            </button>
+                                        </div>
+
+                                        <div className="space-y-4">
+                                            {/* Location */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Localidade
+                                                </label>
+                                                <select
+                                                    value={sidebarFilters.location}
+                                                    onChange={(e) => handleSidebarFilterChange('location', e.target.value)}
+                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    style={{
+                                                        backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
+                                                        backgroundPosition: "right 0.5rem center",
+                                                        backgroundRepeat: "no-repeat",
+                                                        backgroundSize: "1.5em 1.5em",
+                                                        paddingRight: "2.5rem"
+                                                    }}
+                                                >
+                                                    <option value="">Todas</option>
+                                                    <option>Vila Real</option>
+                                                    <option>Porto</option>
+                                                    <option>Lisboa</option>
+                                                    <option>Braga</option>
+                                                </select>
+                                            </div>
+
+                                            {/* Property Type */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Tipologia do Imóvel
+                                                </label>
+                                                <select
+                                                    value={sidebarFilters.propertyType}
+                                                    onChange={(e) => handleSidebarFilterChange('propertyType', e.target.value)}
+                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    style={{
+                                                        backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
+                                                        backgroundPosition: "right 0.5rem center",
+                                                        backgroundRepeat: "no-repeat",
+                                                        backgroundSize: "1.5em 1.5em",
+                                                        paddingRight: "2.5rem"
+                                                    }}
+                                                >
+                                                    <option value="">Todas</option>
+                                                    <option>Duplex T5</option>
+                                                    <option>Moradia T3</option>
+                                                    <option>Moradia T4</option>
+                                                    <option>Apartamento T2</option>
+                                                    <option>Apartamento T3</option>
+                                                </select>
+                                            </div>
+
+                                            {/* Price Range */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Preço
+                                                </label>
+                                                <div className="flex gap-2">
+                                                    <div className="flex-1">
+                                                        <div className="relative">
+                                                            <input
+                                                                type="text"
+                                                                inputMode="numeric"
+                                                                placeholder="Ex: 150.000"
+                                                                value={getFormattedPrice(sidebarFilters.minPrice)}
+                                                                onChange={(e) => handlePriceInputChange('minPrice', e.target.value)}
+                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                            />
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex-1">
+                                                        <div className="relative">
+                                                            <input
+                                                                type="text"
+                                                                inputMode="numeric"
+                                                                placeholder="Ex: 500.000"
+                                                                value={getFormattedPrice(sidebarFilters.maxPrice)}
+                                                                onChange={(e) => handlePriceInputChange('maxPrice', e.target.value)}
+                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                            />
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <p className="text-xs text-neutral-500 mt-1">
+                                                    Introduza apenas números (ex: 150000 ou 150.000)
+                                                </p>
+                                            </div>
+
+                                            {/* Bedrooms */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Quartos
+                                                </label>
+                                                <div className="flex gap-2">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Min"
+                                                        value={sidebarFilters.minBedrooms}
+                                                        onChange={(e) => handleSidebarFilterChange('minBedrooms', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Max"
+                                                        value={sidebarFilters.maxBedrooms}
+                                                        onChange={(e) => handleSidebarFilterChange('maxBedrooms', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            {/* Bathrooms */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Casas de Banho
+                                                </label>
+                                                <div className="flex gap-2">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Min"
+                                                        value={sidebarFilters.minBathrooms}
+                                                        onChange={(e) => handleSidebarFilterChange('minBathrooms', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Max"
+                                                        value={sidebarFilters.maxBathrooms}
+                                                        onChange={(e) => handleSidebarFilterChange('maxBathrooms', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            {/* Area */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Área (m²)
+                                                </label>
+                                                <div className="flex gap-2">
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Min"
+                                                        value={sidebarFilters.minArea}
+                                                        onChange={(e) => handleSidebarFilterChange('minArea', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                    <input
+                                                        type="number"
+                                                        placeholder="Max"
+                                                        value={sidebarFilters.maxArea}
+                                                        onChange={(e) => handleSidebarFilterChange('maxArea', e.target.value)}
+                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            {/* Price Drop Filter */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Descida de Preço
+                                                </label>
+                                                <select
+                                                    value={sidebarFilters.priceDrop === null ? "all" : sidebarFilters.priceDrop ? "yes" : "no"}
+                                                    onChange={(e) => {
+                                                        const value = e.target.value === "all" ? null : e.target.value === "yes";
+                                                        handleSidebarFilterChange('priceDrop', value);
+                                                    }}
+                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                >
+                                                    <option value="all">Todos</option>
+                                                    <option value="yes">Apenas com descida</option>
+                                                    <option value="no">Sem descida</option>
+                                                </select>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </aside>
+
+                                {/* Search Results Grid */}
+                                <div className={`flex-1 ${displayedSearchResults.length === 0 ? 'flex items-center justify-center min-h-[400px]' : ''}`}>
+                                    {displayedSearchResults.length > 0 ? (
+                                        <>
+                                            <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-2 gap-6 sm:gap-8">
+                                                {displayedSearchResults.map((property) => (
+                                                    <div
+                                                        key={property.id}
+                                                        onClick={() => router.visit(route('property-details', property.id))}
+                                                        className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                                    >
+                                                        {/* Wrapper for Image and Details with relative positioning */}
+                                                        <div className="relative lg:overflow-visible">
+                                                            {/* Property Image */}
+                                                            <div className="h-48 sm:h-56 lg:h-64 relative">
+                                                                <img
+                                                                    src={getCurrentImage(property)}
+                                                                    alt={property.type}
+                                                                    className="w-full h-full object-cover transition-opacity duration-300"
+                                                                />
+                                                                {/* Heart Icon */}
+                                                                <button
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        toggleFavorite(property.id);
+                                                                    }}
+                                                                    className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-neutral-50 transition-colors z-10"
+                                                                >
+                                                                    <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
+                                                                        favorites.has(property.id) ? "text-primary fill-primary" : "text-neutral-600"
+                                                                    }`} />
+                                                                </button>
+                                                                {/* Navigation Arrows */}
+                                                                {property.images && property.images.length > 1 && (
+                                                                    <>
+                                                                        {/* Left Arrow */}
+                                                                        <button
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                navigateImage(property.id, 'prev');
+                                                                            }}
+                                                                            className="absolute left-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                                        >
+                                                                            <FaChevronLeft className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
+                                                                        </button>
+                                                                        {/* Right Arrow */}
+                                                                        <button
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                navigateImage(property.id, 'next');
+                                                                            }}
+                                                                            className="absolute right-3 top-1/2 -translate-y-1/2 bg-white hover:bg-neutral-50 rounded-full p-2 shadow-lg transition-all border border-neutral-200 flex items-center justify-center z-10"
+                                                                        >
+                                                                            <FaChevronRight className="w-4 h-4 sm:w-5 sm:h-5 text-neutral-900" />
+                                                                        </button>
+                                                                    </>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Property Details - White Section */}
+                                                            <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
+                                                                <div className="flex-1">
+                                                                    <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
+                                                                        {property.price}
+                                                                    </h3>
+                                                                    <p className="text-neutral-900 text-sm sm:text-base">
+                                                                        {property.location}
+                                                                    </p>
+                                                                </div>
+                                                                {/* Agent Photo - Mobile/Tablet only */}
+                                                                <div className="lg:hidden flex-shrink-0">
+                                                                    <img
+                                                                        src={property.agent}
+                                                                        alt="Agent"
+                                                                        className="w-16 h-16 rounded-full border-2 border-white shadow-lg object-contain"
+                                                                    />
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Agent Photo - Desktop only (>=lg) */}
+                                                            <div className="hidden lg:block absolute bottom-0 right-4 z-20">
+                                                                <img
+                                                                    src={property.agent}
+                                                                    alt="Agent"
+                                                                    className="w-32 h-auto object-cover drop-shadow-2xl"
+                                                                />
+                                                            </div>
+                                                        </div>
+
+                                                        {/* Colored Section - Type, Badge and Icons */}
+                                                        <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
+                                                            property.priceDrop ? "justify-between" : "justify-start gap-4"
+                                                        } ${property.priceDrop ? "bg-primary" : "bg-neutral-800"}`}>
+                                                            {/* Top section: Type and Icons (when badge exists) */}
+                                                            <div className="flex items-center justify-between">
+                                                                <p className="text-white font-bold text-base sm:text-lg">
+                                                                    {property.type}
+                                                                </p>
+
+                                                                {/* Property Features Icons - Top right when badge exists */}
+                                                                {property.priceDrop && (
+                                                                    <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{property.area}</span>
+                                                                        </div>
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{property.bedrooms}</span>
+                                                                        </div>
+                                                                        <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                            <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                            <span>{property.bathrooms}</span>
+                                                                        </div>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+
+                                                            {/* Bottom section: Icons (when no badge) or Badge (when badge exists) */}
+                                                            {property.priceDrop ? (
+                                                                /* Badge at the bottom when present */
+                                                                <div className="mt-3">
+                                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                                        Descida de Preço
+                                                                    </span>
+                                                                </div>
+                                                            ) : (
+                                                                /* Icons at the bottom when no badge */
+                                                                <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
+                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                        <span>{property.area}</span>
+                                                                    </div>
+                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                        <span>{property.bedrooms}</span>
+                                                                    </div>
+                                                                    <div className="flex items-center gap-1.5 sm:gap-2">
+                                                                        <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                        <span>{property.bathrooms}</span>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+
+                                            {/* Load More Button for Search Results */}
+                                            {hasMoreSearchResults && (
+                                                <div className="flex justify-center mt-8 sm:mt-10 lg:mt-12">
+                                                    <PrimaryButton onClick={loadMoreSearchResults}>
+                                                        Carregar mais
+                                                    </PrimaryButton>
+                                                </div>
+                                            )}
+                                        </>
+                                    ) : (
+                                        <div className="text-center">
+                                            <p className="text-neutral-600 text-lg">Nenhuma propriedade encontrada com os critérios selecionados.</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                )}
+
                 {/* Novidades Section */}
-                <section className="py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 bg-neutral-50">
+                <section className={`py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 ${searchActive ? 'bg-neutral-50' : 'bg-neutral-50'}`}>
                     <div className="max-w-7xl mx-auto">
                         <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-neutral-900 mb-8 sm:mb-10 lg:mb-12">
                             Novidades
@@ -487,6 +955,7 @@ export default function RealEstate() {
                             {displayedProperties.map((property) => (
                                 <div
                                     key={property.id}
+                                    onClick={() => router.visit(route('property-details', property.id))}
                                     className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
                                 >
                                     {/* Wrapper for Image and Details with relative positioning */}
@@ -570,7 +1039,7 @@ export default function RealEstate() {
                                     {/* Colored Section - Type, Badge and Icons */}
                                     <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                         property.priceDrop ? "justify-between" : "justify-start gap-4"
-                                    } ${favorites.has(property.id) ? "bg-primary" : "bg-neutral-800"}`}>
+                                    } ${property.priceDrop ? "bg-primary" : "bg-neutral-800"}`}>
                                         {/* Top section: Type and Icons (when badge exists) */}
                                         <div className="flex items-center justify-between">
                                             <p className="text-white font-bold text-base sm:text-lg">
@@ -581,15 +1050,15 @@ export default function RealEstate() {
                                             {property.priceDrop && (
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/house.svg" alt="Area" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.area}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/bed.svg" alt="Bedrooms" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bedrooms}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/shower.svg" alt="Bathrooms" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bathrooms}</span>
                                                 </div>
                                             </div>
@@ -600,11 +1069,7 @@ export default function RealEstate() {
                                         {property.priceDrop ? (
                                             /* Badge at the bottom when present */
                                             <div className="mt-3">
-                                                <span className={`text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded ${
-                                                    favorites.has(property.id)
-                                                        ? "bg-white text-primary"
-                                                        : "bg-white text-neutral-900"
-                                                }`}>
+                                                <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
                                                     Descida de Preço
                                                 </span>
                                             </div>
@@ -612,15 +1077,15 @@ export default function RealEstate() {
                                             /* Icons at the bottom when no badge */
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/house.svg" alt="Area" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.area}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/bed.svg" alt="Bedrooms" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bedrooms}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
-                                                    <img src="img/house/shower.svg" alt="Bathrooms" className="w-4 h-4 sm:w-5 sm:h-5" />
+                                                    <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
                                                     <span>{property.bathrooms}</span>
                                                 </div>
                                             </div>
