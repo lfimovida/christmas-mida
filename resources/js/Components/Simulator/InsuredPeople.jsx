@@ -10,8 +10,9 @@ export default function InsuredPeople({ formData, onChange }) {
     return (
         <>
             <div className="mb-4">
-                <span className="uppercase text-1xl font-bold text-lf-blue">
-                    SELECIONE O NÚMERO DE PESSOAS SEGURAS
+                <span className="uppercase text-base md:text-xl lg:text-1xl font-bold text-lf-blue flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4">
+                    <span>SELECIONE O NÚMERO DE PESSOAS SEGURAS</span>
+                    <div className="flex gap-2">
                     <ButtonStyle1
                         click={(ref) =>
                             handleFieldChange({ numberOfInsurances: ref })
@@ -36,12 +37,13 @@ export default function InsuredPeople({ formData, onChange }) {
                         value={2}
                         active={formData.numberOfInsurances == 2}
                     ></ButtonStyle1>
+                    </div>
                 </span>
             </div>
-            <div className="w-full flex p-8 mb-8 bg-white rounded-3xl">
-                <div className="w-1/2 p-4">
+            <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                <div className="w-full md:w-1/2 p-2 md:p-4">
                     <p className="text-center">
-                        <span className="font-bold bg-lf-blue ml-4 text-white p-3 pl-8 pr-8 rounded-3xl">
+                        <span className="font-bold bg-lf-blue text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
                             1 PESSOA SEGURA
                         </span>
                     </p>
@@ -73,14 +75,14 @@ export default function InsuredPeople({ formData, onChange }) {
                         ></TextInput>
                     </div>
                 </div>
-                <div className="w-1/2 p-4">
+                <div className="w-full md:w-1/2 p-2 md:p-4">
                     <p className="text-center">
                         <span
-                            className={`font-bold ml-4 ${
+                            className={`font-bold ${
                                 formData.numberOfInsurances == 2
                                     ? "bg-lf-blue text-white"
                                     : "bg-gray-100 text-gray-400"
-                            }  ml-4 p-3 pl-8 pr-8 rounded-3xl`}
+                            } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
                         >
                             2 PESSOA SEGURA
                         </span>

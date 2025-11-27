@@ -3,126 +3,259 @@ import { Button } from "@headlessui/react";
 import CustomTable from "./CustomTable";
 
 const PrintableVPResult = React.forwardRef((props, ref) => {
+    const { formData, resultData, paymentOptions } = props;
 
-    const { formData } = props;
+    // Format date from ISO to DD/MM/YYYY
+    const formatDate = (dateString) => {
+        if (!dateString) return "";
+        try {
+            const date = new Date(dateString);
+            return date.toLocaleDateString("pt-PT", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+            });
+        } catch (e) {
+            return dateString;
+        }
+    };
+
+    // Format currency
+    const formatCurrency = (value) => {
+        if (!value) return "0,00";
+        return new Intl.NumberFormat("pt-PT", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        }).format(value);
+    };
+
+    // Get payment option name
+    const getPaymentOptionName = () => {
+        if (!paymentOptions || !formData.paymentType) {
+            return "Não especificado";
+        }
+        const option = paymentOptions.find(
+            (opt) => opt.rv_code === formData.paymentType
+        );
+        return option ? option.name : "Não especificado";
+    };
+
+    // Build table rows from API data
+    const buildPremiumTableRows = () => {
+        if (!resultData) return [];
+        
+        const rows = [];
+        const numAno = resultData.numAno || 1;
+        const capital = resultData.capital || 0;
+        const premioTotalFrac = resultData.premioTotalFrac || 0;
+        
+        // Generate rows for each year up to numAno
+        for (let i = 1; i <= numAno; i++) {
+            rows.push([
+                i.toString(),
+                formatCurrency(capital),
+                formatCurrency(premioTotalFrac),
+            ]);
+        }
+        
+        return rows;
+    };
+
+    // Get coverages from API response
+    const getCoverages = () => {
+        if (!resultData || !resultData.listoCoberturasRVP) {
+            return [];
+        }
+        return resultData.listoCoberturasRVP.map((coverage) => coverage.nome);
+    };
 
     return (
         <div
             ref={ref}
-            className="pt-32 px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
+            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
         >
             <section className="flex justify-center">
                 <div className="w-full flex justify-between items-center">
-                    <span className="uppercase font-black text-5xl text-white">
+                    <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
                         RESULTADOS DA SIMULAÇÃO
                     </span>
                 </div>
             </section>
 
-            <section className="mb-18">
-                <span className="uppercase text-1xl text-white">
-                    SEGURO DE VIDA HABITAÇÃO
+            <section className="mb-8 md:mb-18">
+                <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
+                    SEGURO DE VIDA PLENO
                 </span>
             </section>
 
-            <section className="mt-8 w-full flex uppercase">
-                <div className="w-1/2 p-2 pl-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+            <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row uppercase">
+                <div className="w-full md:w-1/2 p-2 md:pl-0">
+                    <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>1º PESSOA</b>
                         </p>
                         <p>
                             <small>
-                                data de nascimento da 1º pessoa segura
+                                {formData.name1 || "Nome não fornecido"}
                             </small>
-                        </p>
-                        <br />
-                        <p>
-                            <b>2º PESSOA</b>
                         </p>
                         <p>
                             <small>
-                                data de nascimento da 2º pessoa segura
+                                {formData.birthDay1Insurance
+                                    ? formatDate(formData.birthDay1Insurance)
+                                    : "Data de nascimento não fornecida"}
                             </small>
                         </p>
+                        {formData.numberOfInsurances === 2 && (
+                            <>
+                                <br />
+                                <p>
+                                    <b>2º PESSOA</b>
+                                </p>
+                                <p>
+                                    <small>
+                                        {formData.name2 || "Nome não fornecido"}
+                                    </small>
+                                </p>
+                                <p>
+                                    <small>
+                                        {formData.birthDay2Insurance
+                                            ? formatDate(formData.birthDay2Insurance)
+                                            : "Data de nascimento não fornecida"}
+                                    </small>
+                                </p>
+                            </>
+                        )}
                     </div>
-                    <div className="p-8 mt-8 bg-white rounded-3xl text-lf-blue">
+                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>COBERTURAS</b>
                         </p>
-                        {[
-                            "Morte",
-                            "Morte por acidente",
-                            "Filhos menos a cargo",
-                            "Invalidez Absoluta Definitiva",
-                            "Invalidez Total e Permantente 60%",
-                        ].map((item) => {
-                            return (
-                                <p key={item}>
-                                    <small>{item}</small>
+                        {getCoverages().length > 0 ? (
+                            getCoverages().map((coverage, index) => (
+                                <p key={index}>
+                                    <small>{coverage}</small>
                                 </p>
-                            );
-                        })}
+                            ))
+                        ) : (
+                            <p>
+                                <small>Nenhuma cobertura selecionada</small>
+                            </p>
+                        )}
                     </div>
                 </div>
-                <div className="w-1/2 p-2 pr-0 ">
-                    <div className="p-8 bg-white rounded-3xl text-lf-blue">
+                <div className="w-full md:w-1/2 p-2 md:pr-0">
+                    <div className="p-4 md:p-8 bg-white rounded-3xl text-lf-blue">
                         <p>
                             <b>DATA DO INÍCIO DO CONTRATO</b>
                         </p>
                         <p>
-                            <small>10/12/2025</small>
+                            <small>
+                                {formData.date
+                                    ? formatDate(formData.date)
+                                    : "Não especificada"}
+                            </small>
                         </p>
                         <br />
                         <p>
                             <b>FORMA DE PAGAMENTO</b>
                         </p>
                         <p>
-                            <small>{formData.paymentOption}</small>
+                            <small>{getPaymentOptionName()}</small>
                         </p>
+                        {resultData && (
+                            <>
+                                <br />
+                                <p>
+                                    <b>CAPITAL SEGURO</b>
+                                </p>
+                                <p>
+                                    <small>
+                                        {formatCurrency(resultData.capital)} €
+                                    </small>
+                                </p>
+                                <br />
+                                <p>
+                                    <b>PRAZO</b>
+                                </p>
+                                <p>
+                                    <small>
+                                        {resultData.numAno || formData.deadLine}{" "}
+                                        {resultData.numAno === 1 ? "ano" : "anos"}
+                                    </small>
+                                </p>
+                            </>
+                        )}
                     </div>
-                    <div className="mt-44 text-end">
-                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full">
-                            PRÊMIO POR MÊS
+                    <div className="mt-8 md:mt-44 text-center md:text-end">
+                        <Button className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                            PRÊMIO POR MÊS: {resultData ? formatCurrency(resultData.premioTotalFrac) + " €" : "N/A"}
                         </Button>
                     </div>
                 </div>
             </section>
             <CustomTable
                 columns={["Anos", "Capital", "Prêmio total mensal"]}
-                rows={[
-                    [1, "200.000,00", "88,00"],
-                    [2, "200.000,00", "88,00"],
-                ]}
+                rows={buildPremiumTableRows()}
             />
 
-            <section className="flex mt-8 pl-4 justify-center">
-                <div className="w-full flex justify-between items-center">
-                    <span className="uppercase font-black text-5xl text-white">
-                        DESCONTOS
-                    </span>
-                </div>
-            </section>
+            {resultData && resultData.premioComercialAnual && (
+                <>
+                    <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
+                        <div className="w-full flex justify-between items-center">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                                DETALHES DO PRÉMIO
+                            </span>
+                        </div>
+                    </section>
 
-            <section className="mb-18 pl-4">
-                <span className="uppercase text-1xl text-white">REAL VIDA</span>
-            </section>
-
-            <CustomTable
-                columns={[
-                    "OPÇÕES DISPONÍVEIS",
-                    "PRÉMIO TOTAL FRACIONADO",
-                    "DESCONTO",
-                ]}
-                rows={[
-                    ["CASO SUBSCREVA 3 TIPOS DE PRODUTOS", "15,37 €", "7,50 €"],
-                    [
-                        "CASO SUBSCREVA 4 TIPOS DE PRODUTOS",
-                        "22,37 €",
-                        "12,50 €",
-                    ],
-                ]}
-            />
+                    <section className="mt-4 w-full uppercase">
+                        <div className="grid mb-4 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold">
+                            <div className="bg-lf-orange p-3">CONCEITO</div>
+                            <div className="bg-lf-orange p-3">VALOR</div>
+                        </div>
+                        <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                            <div className="bg-white p-3">Prémio Comercial Anual</div>
+                            <div className="bg-white p-3">
+                                {formatCurrency(resultData.premioComercialAnual)} €
+                            </div>
+                        </div>
+                        {resultData.premioTotal && (
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                                <div className="bg-white p-3">Prémio Total</div>
+                                <div className="bg-white p-3">
+                                    {formatCurrency(resultData.premioTotal)} €
+                                </div>
+                            </div>
+                        )}
+                        {resultData.custpApolice && (
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                                <div className="bg-white p-3">Custo Apólice</div>
+                                <div className="bg-white p-3">
+                                    {formatCurrency(resultData.custpApolice)} €
+                                </div>
+                            </div>
+                        )}
+                        {resultData.inem && (
+                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-lf-blue">
+                                <div className="bg-white p-3">INEM</div>
+                                <div className="bg-white p-3">
+                                    {formatCurrency(resultData.inem)} €
+                                </div>
+                            </div>
+                        )}
+                    </section>
+                </>
+            )}
+            <div className="mt-4 pb-8 md:pb-12 text-center px-4">
+                <Button
+                    type="button"
+                    onClick={props.onPrint}
+                    className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                >
+                    IMPRIMIR SIMULAÇÃO
+                </Button>
+            </div>
         </div>
     );
 });
