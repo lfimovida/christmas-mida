@@ -65,7 +65,7 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
                             >
                                 <EntityDisplay
                                     id={item.id}
-                                    statusColor="bg-yellow-500"
+                                    statusColor="bg-warning"
                                     defaultColor={Number(item.business_sector_id) === 1 ?"#00A4DF" : "#FE690A"}
                                 />
                             </Link>

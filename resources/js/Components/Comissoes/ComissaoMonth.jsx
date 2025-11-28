@@ -56,14 +56,14 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     // Filtrar dados localmente baseado no status selecionado
     const getFilteredCommissions = () => {
         let dataToFilter = pendingPaymentCurrentMonth; // Default to pending payment for not-pay tab
-        
+
         // Filtrar por número da apólice
         if (searchPolicy) {
-            dataToFilter = dataToFilter.filter(commission => 
+            dataToFilter = dataToFilter.filter(commission =>
                 commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
             );
         }
-        
+
         return dataToFilter;
     };
 
@@ -153,7 +153,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
                     <Button
                         onClick={() => setIsGroupDialogOpen(true)}
-                        className="bg-accent hover:bg-orange-600 text-white"
+                        className="bg-accent hover:bg-accent-hover text-white"
                     >
                         <FolderPlus size={16} className="mr-2" /> Agrupar Comissões
                     </Button>
@@ -298,7 +298,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         </Button>
                         <Button
                             type="button"
-                            className="bg-accent hover:bg-orange-600 text-white"
+                            className="bg-accent hover:bg-accent-hover text-white"
                             onClick={handleSaveGroup}
                             disabled={isLoadingComission || selectedCommissionIds.length === 0}
                         >

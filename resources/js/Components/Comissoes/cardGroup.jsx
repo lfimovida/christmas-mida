@@ -8,11 +8,11 @@ import { Group } from "lucide-react";
 import { ViewMoreGroup } from "./viewMoreGroup";
 import { formatDatePt } from "@/lib/formatPtDate";
 
-export function CardComissionGroup({ id, 
-  totalComission, 
+export function CardComissionGroup({ id,
+  totalComission,
   date,
-   name, 
-   value, 
+   name,
+   value,
    statusSelected,
    selectedCard
   }) {
@@ -47,7 +47,7 @@ export function CardComissionGroup({ id,
       <CardContent className='p-8 border-0 text-primary'>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-4">
-           
+
             <Group className="text-accent w-14 h-14" />
             <div className="flex flex-col">
               <span className="font-bold">{name}</span>
@@ -81,7 +81,7 @@ export function CardComissionGroup({ id,
           >
             <Button
               variant="outline"
-              className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+              className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-white transition"
             >
               <BsEye size={14} className="mr-1" /> Ver mais
             </Button>

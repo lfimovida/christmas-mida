@@ -13,7 +13,7 @@ export default function RankingTeam({ itens = [] }) {
                         </div>
                         <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 md:gap-3 overflow-hidden">
                             <div className="text-primary text-xs sm:text-sm font-bold truncate min-w-0">{item.name}</div>
-                            <div className="text-primary-light hover:text-primary text-xs sm:text-sm font-bold truncate min-w-0 break-all sm:break-normal">{item.email}</div>
+                            <div className="text-primary/50 hover:text-primary text-xs sm:text-sm font-bold truncate min-w-0 break-all sm:break-normal">{item.email}</div>
                         </div>
                         <div className="flex-shrink-0 text-primary text-xs sm:text-sm font-bold whitespace-nowrap">{item.percent}</div>
                     </div>

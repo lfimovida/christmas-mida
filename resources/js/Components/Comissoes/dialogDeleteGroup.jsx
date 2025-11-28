@@ -11,7 +11,7 @@ export function DialogDeleteGroup({ isVisibleDeleteGroup, onVisibleDeleteGroup, 
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
                         <DialogTitle className="text-xl font-semibold text-primary">
-                          Deletar Agrupamento 
+                          Deletar Agrupamento
                         </DialogTitle>
                     </DialogHeader>
 
@@ -32,7 +32,7 @@ export function DialogDeleteGroup({ isVisibleDeleteGroup, onVisibleDeleteGroup, 
                         </Button>
                         <Button
                             type="button"
-                            className="bg-accent hover:bg-orange-600 text-white"
+                            className="bg-accent hover:bg-accent-hover text-white"
                             onClick={onDeleteGroup}
                             disabled={loading}
                         >

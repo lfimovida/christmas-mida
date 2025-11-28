@@ -3,6 +3,7 @@ import { useForm, router } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import PrimaryButton from "../PrimaryButton";
+import SecondaryButton from "../SecondaryButton";
 import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
 import TextAreaInput from "../TextAreaInput";
@@ -406,7 +407,7 @@ export default function PersonalAnalysis({
                     {/* Botões */}
                     {canEditAnalysis() && (
                         <div className="flex justify-end gap-3">
-                            <button
+                            <SecondaryButton
                                 type="button"
                                 onClick={() => {
                                     setData({
@@ -419,10 +420,10 @@ export default function PersonalAnalysis({
                                         personal: true,
                                     });
                                 }}
-                                className="px-6 py-3 bg-accent text-white font-semibold text-xs uppercase tracking-widest rounded-lg hover:bg-orange-600 transition-colors"
+                                className="px-6 py-3 text-xs uppercase tracking-widest"
                             >
                                 LIMPAR
-                            </button>
+                            </SecondaryButton>
                             <PrimaryButton
                                 disabled={processing}
                                 className="px-6 py-3"

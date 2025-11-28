@@ -129,7 +129,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                     >
                                         <div className="inline-flex items-center space-x-2">
                                             <IoDocumentTextSharp
-                                                color="#FE690A"
+                                                className="text-accent"
                                                 size="40"
                                             />
                                             <div className="flex flex-col">
@@ -162,7 +162,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                     >
                                         <div className="inline-flex items-center space-x-2">
                                             <IoMdFolder
-                                                color="#FE690A"
+                                                className="text-accent"
                                                 size="40"
                                             />
                                             <div className="flex flex-col">

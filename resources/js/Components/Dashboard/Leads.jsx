@@ -39,7 +39,7 @@ export default function LeadsDashboard({ resultados }) {
                                 key={index}
                                 title={item.title}
                                 value={item.value}
-                                backgroundColor="bg-blue-50"
+                                backgroundColor="bg-primary-light"
                                 textColor="text-primary"
                             />
                         ))}
@@ -59,7 +59,7 @@ export default function LeadsDashboard({ resultados }) {
                                 key={index}
                                 title={item.title}
                                 value={item.value}
-                                backgroundColor="bg-orange-100"
+                                backgroundColor="bg-accent-light"
                                 textColor="text-accent"
                             />
                         ))}

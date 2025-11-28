@@ -199,7 +199,7 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                         <div className="pt-6 sm:pt-8">
                             <div className="bg-white p-3 sm:p-4 rounded-2xl relative">
                                 <div className="absolute right-0 text-xs top-3 sm:top-4 flex flex-col sm:flex-row gap-1 sm:gap-0">
-                                    <span className="text-orange-300 flex pr-2 whitespace-nowrap">
+                                    <span className="text-accent-light flex pr-2 whitespace-nowrap">
                                         <BiSolidBox className="text-xs" />{" "}
                                         Objetivo
                                     </span>

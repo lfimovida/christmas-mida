@@ -25,8 +25,7 @@ export default function PolicyStatusCounter({
                     >
                         <span className="text-xs sm:text-sm whitespace-nowrap">{`Mais >>`}</span>
                         <IoDocumentTextSharp
-                            color="#00A4DF"
-                            className="size-4 sm:size-5 flex-shrink-0"
+                            className="size-4 sm:size-5 flex-shrink-0 text-primary"
                         />
                     </div>
                 </Link>

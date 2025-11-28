@@ -91,7 +91,7 @@ export function CardComission({ id, onCheckBoxSelected, date, name, value, statu
             >
               <Button
                 variant="outline"
-                className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+                className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-white transition"
                 title="Ver apólice individual"
               >
                 <FileText size={14} className="mr-1" /> Apólice

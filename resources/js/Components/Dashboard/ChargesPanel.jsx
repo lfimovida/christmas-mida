@@ -64,7 +64,7 @@ export default function ChargesPanel({ resultados }) {
                                 key={index}
                                 title={item.label}
                                 value={item.value}
-                                backgroundColor={"bg-orange-100"}
+                                backgroundColor={"bg-accent-light"}
                                 textColor={"text-accent"}
                             />
                         ))}
@@ -84,7 +84,7 @@ export default function ChargesPanel({ resultados }) {
                                 key={index}
                                 title={item.label}
                                 value={item.value}
-                                backgroundColor={"bg-orange-100"}
+                                backgroundColor={"bg-accent-light"}
                                 textColor={"text-accent"}
                             />
                         ))}

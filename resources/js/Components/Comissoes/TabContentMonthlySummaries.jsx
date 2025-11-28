@@ -23,7 +23,7 @@ const translateStatus = (status) => {
 };
 
 export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) {
-  
+
   if (monthlySummaries.length === 0) {
     return (
       <TabsContent value={tabValue} className='bg-white h-full'>
@@ -73,7 +73,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                         <span className="font-bold text-xs text-slate-600">Total API</span>
                         <span className="font-bold text-sm">{formatarCurrency(summary.total_api)}</span>
                       </div>
-                      
+
                       <div className="flex flex-col bg-white rounded-lg p-3">
                         <span className="font-bold text-xs text-slate-600">Comissão Bruta</span>
                         <span className="font-bold text-sm">{formatarCurrency(summary.gross_commission)}</span>
@@ -106,7 +106,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="w-full border-none bg-accent text-white font-bold rounded-full p-3 hover:bg-orange-600 hover:text-white transition"
+                        className="w-full border-none bg-accent text-white font-bold rounded-full p-3 hover:bg-accent-hover hover:text-white transition"
                       >
                         <FileCheck size={16} className="mr-2" /> Ver Detalhes
                       </Button>
@@ -169,7 +169,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+                        className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-white transition"
                       >
                         <FileCheck size={14} className="mr-1" /> Ver Detalhes
                       </Button>

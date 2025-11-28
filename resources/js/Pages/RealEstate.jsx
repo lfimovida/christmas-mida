@@ -19,6 +19,7 @@ export default function RealEstate() {
     const [searchResults, setSearchResults] = useState([]); // Search results
     const [searchResultsCount, setSearchResultsCount] = useState(4); // Number of search results to display
     const [sidebarFilters, setSidebarFilters] = useState({
+        listingType: "buy", // "buy" = para comprar, "rent" = para arrendar (sincronizado com searchTab)
         location: "",
         propertyType: "",
         minPrice: "",
@@ -42,8 +43,9 @@ export default function RealEstate() {
     // Filter properties based on search criteria
     const filterProperties = (allProperties, searchCriteria, filters = {}) => {
         return allProperties.filter(property => {
-            // Listing type filter (buy/rent)
-            if (searchCriteria.searchTab && property.listingType !== searchCriteria.searchTab) {
+            // Listing type filter (buy/rent) - use sidebar filter (always set, no "all" option)
+            const listingTypeFilter = filters.listingType || searchCriteria.searchTab;
+            if (listingTypeFilter && property.listingType !== listingTypeFilter) {
                 return false;
             }
 
@@ -165,6 +167,7 @@ export default function RealEstate() {
         const { min, max } = parsePriceRange(priceRange);
         const updatedFilters = {
             ...sidebarFilters,
+            listingType: searchTab, // Sincronizar com o searchTab selecionado
             location: location || "",
             propertyType: propertyType || "",
             minPrice: min,
@@ -211,6 +214,11 @@ export default function RealEstate() {
             ...prev,
             [filterName]: value,
         }));
+
+        // Se o listingType mudar na sidebar, também atualizar o searchTab
+        if (filterName === 'listingType') {
+            setSearchTab(value);
+        }
     };
 
     const handlePriceInputChange = (filterName, value) => {
@@ -224,6 +232,14 @@ export default function RealEstate() {
         if (!rawValue) return '';
         return formatNumber(rawValue);
     };
+
+    // Sincronizar listingType com searchTab quando searchTab mudar
+    useEffect(() => {
+        setSidebarFilters(prev => ({
+            ...prev,
+            listingType: searchTab,
+        }));
+    }, [searchTab]);
 
     // Re-filter results when sidebar filters change and search is active
     // Note: Form fields (location, propertyType, priceRange) are NOT in dependencies
@@ -245,6 +261,7 @@ export default function RealEstate() {
 
     const clearFilters = () => {
         const clearedFilters = {
+            listingType: searchTab, // Manter o listingType atual (não limpar)
             location: "",
             propertyType: "",
             minPrice: "",
@@ -595,6 +612,28 @@ export default function RealEstate() {
                                         </div>
 
                                         <div className="space-y-4">
+                                            {/* Listing Type */}
+                                            <div>
+                                                <label className="text-sm font-medium text-neutral-700 mb-2 block">
+                                                    Tipo de Anúncio
+                                                </label>
+                                                <select
+                                                    value={sidebarFilters.listingType || searchTab}
+                                                    onChange={(e) => handleSidebarFilterChange('listingType', e.target.value)}
+                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    style={{
+                                                        backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
+                                                        backgroundPosition: "right 0.5rem center",
+                                                        backgroundRepeat: "no-repeat",
+                                                        backgroundSize: "1.5em 1.5em",
+                                                        paddingRight: "2.5rem"
+                                                    }}
+                                                >
+                                                    <option value="buy">Para comprar</option>
+                                                    <option value="rent">Para arrendar</option>
+                                                </select>
+                                            </div>
+
                                             {/* Location */}
                                             <div>
                                                 <label className="text-sm font-medium text-neutral-700 mb-2 block">

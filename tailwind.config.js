@@ -50,7 +50,7 @@ export default {
     			},
     			white: '#FFFFFF',
     			success: '#00FF00',
-    			warning: '#FFFF00',
+    			warning: '#FE690A',
     			error: '#FF0000',
     		},
     		boxShadow: {
