@@ -211,10 +211,12 @@ class ConsultantCommission implements CommissionInterface
         if ($paidPayments->isEmpty()) {
             Log::info("No paid payments found for month {$this->month}/{$this->year}");
             
-            // TEMPORARY FALLBACK: Use policies directly if no PolicyPayment records exist
-            // This is a temporary workaround until PolicyPayment records are properly imported
-            Log::info("Falling back to policy-based calculation for month {$this->month}/{$this->year}");
+            // FALLBACK: Use policies directly as if PolicyPayment didn't exist
+            // This calculates commissions based on policy start_date matching the target month
+            // Uses first-year commission rates from config, just like the original system would
+            Log::info("Using policy-based calculation (no PolicyPayment records) for month {$this->month}/{$this->year}");
             
+            // Get policies that started in this month and are still active
             $policies = $this->consultant->visiblePolicies($this->date)
                 ->whereYear('start_date', $this->date->year)
                 ->whereMonth('start_date', $this->date->month)
@@ -230,7 +232,7 @@ class ConsultantCommission implements CommissionInterface
                 return [0, 0, 0];
             }
             
-            Log::info("Found {$policies->count()} policies for month {$this->month}/{$this->year} (fallback mode)");
+            Log::info("Found {$policies->count()} policies for month {$this->month}/{$this->year} (using policy data directly)");
             
             $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
             $totalCommission = 0;
@@ -245,23 +247,33 @@ class ConsultantCommission implements CommissionInterface
                 }
                 
                 $insuranceSlug = $policy->insuranceType->slug;
+                
+                // Use first-year commission rates (same as original system for new policies)
                 $commissionRates = $this->getCommissionRatesForPolicy($policy);
                 
-                $policyAPI = $policy->totalAPI();
-                $policyCommission = $policy->getTotalCommission($commissionRates['base'], $commissionRates['complementary']);
+                // Calculate using policy API values directly
+                $policyAPI = $policy->totalAPI(); // base_api + complementary_api
+                $policyCommission = $policy->getTotalCommission(
+                    $commissionRates['base'], 
+                    $commissionRates['complementary']
+                );
+                
+                // For charged amount, use the monthly/period amount based on payment splitting
                 $policyCharged = $policy->getTotalChargedAmount();
                 
                 $totalCommission += $policyCommission;
                 $totalAPI += $policyAPI;
                 $totalActiveCharged += $policyCharged;
                 
+                // Check if eligible for rappel bonus
                 $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
                 if ($allowedForRappel) {
                     $totalAPIForRappel += $policyAPI;
                 }
                 
-                Log::info("Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Insurance: {$policy->insuranceType->name}");
+                Log::info("Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Charged: €{$policyCharged}, Insurance: {$policy->insuranceType->name}");
                 
+                // Create policy summary matching the structure used with PolicyPayment records
                 $policySummary = [
                     'policy' => $policy,
                     'total_api' => $policyAPI,
@@ -279,12 +291,16 @@ class ConsultantCommission implements CommissionInterface
                 $personalMonth->addActivePolicy($policySummary);
             }
             
+            // Calculate rappel bonus if applicable
             $rappelToReceive = $totalAPIForRappel > 0 ? $this->calculateRappel($totalAPIForRappel) : 0;
             
+            // Set summary totals
             $personalMonth->active_api = $totalAPI;
             $personalMonth->active_charged = $totalActiveCharged;
             $personalMonth->bonus_receivable = $rappelToReceive;
             $personalMonth->commission_receivable = $totalCommission + $rappelToReceive;
+            
+            Log::info("Policy-based calculation complete: API={$totalAPI}, Commission={$totalCommission}, Rappel={$rappelToReceive}, Charged={$totalActiveCharged}");
             
             return [$totalAPI, $totalCommission + $rappelToReceive, $totalActiveCharged];
         }
