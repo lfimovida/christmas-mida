@@ -210,7 +210,83 @@ class ConsultantCommission implements CommissionInterface
 
         if ($paidPayments->isEmpty()) {
             Log::info("No paid payments found for month {$this->month}/{$this->year}");
-            return [0, 0, 0];
+            
+            // TEMPORARY FALLBACK: Use policies directly if no PolicyPayment records exist
+            // This is a temporary workaround until PolicyPayment records are properly imported
+            Log::info("Falling back to policy-based calculation for month {$this->month}/{$this->year}");
+            
+            $policies = $this->consultant->visiblePolicies($this->date)
+                ->whereYear('start_date', $this->date->year)
+                ->whereMonth('start_date', $this->date->month)
+                ->where(function ($query) {
+                    $query->whereNull('cancel_date')
+                        ->orWhere('cancel_date', '>', $this->date);
+                })
+                ->with(['insuranceType', 'paymentSplitting'])
+                ->get();
+            
+            if ($policies->isEmpty()) {
+                Log::info("No policies found for month {$this->month}/{$this->year}");
+                return [0, 0, 0];
+            }
+            
+            Log::info("Found {$policies->count()} policies for month {$this->month}/{$this->year} (fallback mode)");
+            
+            $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
+            $totalCommission = 0;
+            $totalAPIForRappel = 0;
+            $totalAPI = 0;
+            $totalActiveCharged = 0;
+            
+            foreach ($policies as $policy) {
+                if (!$policy->insuranceType) {
+                    Log::error("Policy ID {$policy->id} está sem tipo de seguro definido. Ignorando.");
+                    continue;
+                }
+                
+                $insuranceSlug = $policy->insuranceType->slug;
+                $commissionRates = $this->getCommissionRatesForPolicy($policy);
+                
+                $policyAPI = $policy->totalAPI();
+                $policyCommission = $policy->getTotalCommission($commissionRates['base'], $commissionRates['complementary']);
+                $policyCharged = $policy->getTotalChargedAmount();
+                
+                $totalCommission += $policyCommission;
+                $totalAPI += $policyAPI;
+                $totalActiveCharged += $policyCharged;
+                
+                $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
+                if ($allowedForRappel) {
+                    $totalAPIForRappel += $policyAPI;
+                }
+                
+                Log::info("Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Insurance: {$policy->insuranceType->name}");
+                
+                $policySummary = [
+                    'policy' => $policy,
+                    'total_api' => $policyAPI,
+                    'total_commission' => $policyCommission,
+                    'charged_base_ammount' => $policy->getChargedBaseAmount(),
+                    'base_api' => floatval($policy->base_api),
+                    'base_rate' => $commissionRates['base'],
+                    'base_commission' => $policy->getBaseCommission($commissionRates['base']),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
+                    'complementary_api' => floatval($policy->complementary_api),
+                    'complementary_rate' => $commissionRates['complementary'],
+                    'complementary_commission' => $policy->getComplementaryCommission($commissionRates['complementary']),
+                ];
+                
+                $personalMonth->addActivePolicy($policySummary);
+            }
+            
+            $rappelToReceive = $totalAPIForRappel > 0 ? $this->calculateRappel($totalAPIForRappel) : 0;
+            
+            $personalMonth->active_api = $totalAPI;
+            $personalMonth->active_charged = $totalActiveCharged;
+            $personalMonth->bonus_receivable = $rappelToReceive;
+            $personalMonth->commission_receivable = $totalCommission + $rappelToReceive;
+            
+            return [$totalAPI, $totalCommission + $rappelToReceive, $totalActiveCharged];
         }
 
         Log::info("Found {$paidPayments->count()} paid payments in month {$this->month}/{$this->year}");
