@@ -158,8 +158,8 @@ class DashboardController extends Controller
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
         
-        // Yearly production (monthly totals for selected year)
-        $yearlyProduction = $user->policies()
+        // Insurance: Yearly production (monthly totals for selected year)
+        $yearlyProductionInsurance = $user->policies()
             ->where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear)
@@ -169,18 +169,18 @@ class DashboardController extends Controller
             ->toArray();
         
         // Fill array with 0 for missing months
-        $yearlyProductionArray = [];
+        $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
-            $yearlyProductionArray[] = round($yearlyProduction[$i] ?? 0, 2);
+            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
         
-        // Get production data for charts - monthly (by day for selected month)
+        // Insurance: Get production data for charts - monthly (by day for selected month)
         // Get number of days in selected month
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
-        $monthlyProduction = [];
+        $monthlyProductionInsurance = [];
         
         // Get policies by day for selected month
-        $dailyProduction = $user->policies()
+        $dailyProductionInsurance = $user->policies()
             ->where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
@@ -192,7 +192,38 @@ class DashboardController extends Controller
         
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
-            $monthlyProduction[] = round($dailyProduction[$i] ?? 0, 2);
+            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        // Funding: Yearly production (monthly totals for selected year)
+        $yearlyProductionFunding = $user->fundings()
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total_amount', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionFundingArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
+        }
+        
+        // Funding: Get production data for charts - monthly (by day for selected month)
+        $monthlyProductionFunding = [];
+        
+        // Get fundings by day for selected month
+        $dailyProductionFunding = $user->fundings()
+            ->whereYear('deed_date', $productionMonthlyYear)
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('DAY(deed_date)'))
+            ->pluck('total_amount', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
 
         $resultados = [
@@ -226,8 +257,17 @@ class DashboardController extends Controller
                 'financiamentos' => $topWorkersFinanciamentos
             ],
             'production' => [
-                'yearly' => $yearlyProductionArray,
-                'monthly' => $monthlyProduction
+                'insurance' => [
+                    'yearly' => $yearlyProductionInsuranceArray,
+                    'monthly' => $monthlyProductionInsurance
+                ],
+                'funding' => [
+                    'yearly' => $yearlyProductionFundingArray,
+                    'monthly' => $monthlyProductionFunding
+                ],
+                // Keep backward compatibility
+                'yearly' => $yearlyProductionInsuranceArray,
+                'monthly' => $monthlyProductionInsurance
             ]
         ];
 
@@ -625,6 +665,78 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // Get production data for charts
+        // Get date range filters from request for production charts
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        // Insurance: Yearly production (monthly totals for selected year) - for all team
+        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear)
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionInsuranceArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        // Insurance: Get production data for charts - monthly (by day for selected month)
+        // Get number of days in selected month
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProductionInsurance = [];
+        
+        // Get policies by day for selected month
+        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        // Funding: Yearly production (monthly totals for selected year) - for all team
+        $yearlyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total_amount', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionFundingArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
+        }
+        
+        // Funding: Get production data for charts - monthly (by day for selected month)
+        $monthlyProductionFunding = [];
+        
+        // Get fundings by day for selected month
+        $dailyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionMonthlyYear)
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('DAY(deed_date)'))
+            ->pluck('total_amount', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
+        }
+
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
@@ -644,6 +756,19 @@ class DashboardController extends Controller
             ],
             'team' => [
                 'ranking' => $teamRanking
+            ],
+            'production' => [
+                'insurance' => [
+                    'yearly' => $yearlyProductionInsuranceArray,
+                    'monthly' => $monthlyProductionInsurance
+                ],
+                'funding' => [
+                    'yearly' => $yearlyProductionFundingArray,
+                    'monthly' => $monthlyProductionFunding
+                ],
+                // Keep backward compatibility
+                'yearly' => $yearlyProductionInsuranceArray,
+                'monthly' => $monthlyProductionInsurance
             ]
         ];
 
@@ -712,6 +837,65 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // Get production data for charts (same as team())
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear)
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        $yearlyProductionInsuranceArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProductionInsurance = [];
+        
+        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        $yearlyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total_amount', 'month')
+            ->toArray();
+        
+        $yearlyProductionFundingArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
+        }
+        
+        $monthlyProductionFunding = [];
+        $dailyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionMonthlyYear)
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('DAY(deed_date)'))
+            ->pluck('total_amount', 'day')
+            ->toArray();
+        
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
+        }
+
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
@@ -731,6 +915,18 @@ class DashboardController extends Controller
             ],
             'team' => [
                 'ranking' => $teamRanking
+            ],
+            'production' => [
+                'insurance' => [
+                    'yearly' => $yearlyProductionInsuranceArray,
+                    'monthly' => $monthlyProductionInsurance
+                ],
+                'funding' => [
+                    'yearly' => $yearlyProductionFundingArray,
+                    'monthly' => $monthlyProductionFunding
+                ],
+                'yearly' => $yearlyProductionInsuranceArray,
+                'monthly' => $monthlyProductionInsurance
             ]
         ];
 
@@ -798,6 +994,65 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // Get production data for charts (same as team())
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear)
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        $yearlyProductionInsuranceArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProductionInsurance = [];
+        
+        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        $yearlyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionYearlyYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total_amount', 'month')
+            ->toArray();
+        
+        $yearlyProductionFundingArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
+        }
+        
+        $monthlyProductionFunding = [];
+        $dailyProductionFunding = DB::table('fundings')
+            ->whereYear('deed_date', $productionMonthlyYear)
+            ->whereMonth('deed_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('DAY(deed_date)'))
+            ->pluck('total_amount', 'day')
+            ->toArray();
+        
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
+        }
+
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
@@ -817,6 +1072,18 @@ class DashboardController extends Controller
             ],
             'team' => [
                 'ranking' => $teamRanking
+            ],
+            'production' => [
+                'insurance' => [
+                    'yearly' => $yearlyProductionInsuranceArray,
+                    'monthly' => $monthlyProductionInsurance
+                ],
+                'funding' => [
+                    'yearly' => $yearlyProductionFundingArray,
+                    'monthly' => $monthlyProductionFunding
+                ],
+                'yearly' => $yearlyProductionInsuranceArray,
+                'monthly' => $monthlyProductionInsurance
             ]
         ];
 

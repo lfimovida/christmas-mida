@@ -8,6 +8,7 @@ import {
     LinearScale,
     Tooltip,
 } from "chart.js";
+import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 
 // Register the required chart components
 ChartJS.register(

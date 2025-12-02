@@ -186,14 +186,14 @@ export default function PersonalDashboard({ resultados }) {
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <ProductionChart 
-                            inputData={resultados?.production?.yearly || []} 
+                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} 
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <MonthlyProductionChart 
-                            inputData={resultados?.production?.monthly || []} 
+                            inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []} 
                             selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
                             selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
                         />
@@ -261,14 +261,14 @@ export default function PersonalDashboard({ resultados }) {
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <ProductionChart 
-                            inputData={resultados?.production?.yearly || []} 
+                            inputData={resultados?.production?.funding?.yearly || []} 
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
                         <MonthlyProductionChart 
-                            inputData={resultados?.production?.monthly || []} 
+                            inputData={resultados?.production?.funding?.monthly || []} 
                             selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
                             selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
                         />

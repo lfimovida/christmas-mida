@@ -79,11 +79,11 @@ export default function AllDashboard({ resultados }) {
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart inputData={resultados?.production?.yearly || []} />
+                        <ProductionChart inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
+                        <MonthlyProductionChart inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []} />
                     </div>
                 </div>
 
