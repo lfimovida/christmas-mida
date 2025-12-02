@@ -45,6 +45,18 @@ export default function ExpensesDashboard({ resultados }) {
     const canceladosData = resultados?.dash?.cancelados || [];
     const recuperadosData = resultados?.dash?.recuperados || [];
     const labels = resultados?.dash?.labels || [];
+    
+    // Get expense items from resultados or use empty array (will need backend support)
+    const expenseItems = resultados?.expenses?.items || [];
+    
+    // Get financial totals
+    const totalGastos = resultados?.financial?.totalGastos ?? 0;
+    const totalEntradas = resultados?.financial?.totalEntradas ?? 0;
+    const variacaoGastos = resultados?.financial?.variacaoGastos ?? 0;
+    const variacaoEntradas = resultados?.financial?.variacaoEntradas ?? 0;
+    
+    // Get most expensive expenses
+    const despesasMaisCaras = resultados?.expenses?.maisCaras || [];
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
@@ -63,7 +75,7 @@ export default function ExpensesDashboard({ resultados }) {
                     </div>
                 </div>
                 <div className="w-full min-w-0 overflow-hidden">
-                    <ChartDuoLine></ChartDuoLine>
+                    <ChartDuoLine resultados={resultados}></ChartDuoLine>
                 </div>
             </section>
             <div className="flex flex-col xl:flex-row gap-4 sm:gap-6">
@@ -72,100 +84,7 @@ export default function ExpensesDashboard({ resultados }) {
                         "w-full xl:w-1/2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 content-start fill-lf-orange"
                     }
                 >
-                    {[
-                        { text: "Luz", icon: <IconLFLuz />, value: 40 },
-                        { text: "Água", icon: <IconLFAgua />, value: 80 },
-                        {
-                            text: "Internet",
-                            icon: <IconLFInternet />,
-                            value: 120,
-                        },
-                        { text: "Renda", icon: <IconLFRenda />, value: 12000 },
-                        { text: "Comida", icon: <IconLFComida />, value: 200 },
-                        {
-                            text: "Viagens",
-                            icon: <IconLFViagens />,
-                            value: 200,
-                        },
-                        {
-                            text: "Manutenção",
-                            icon: <IconLFManutencao />,
-                            value: 200,
-                        },
-                        {
-                            text: "Materiais",
-                            icon: <IconLFMateriais />,
-                            value: 200,
-                        },
-                        {
-                            text: "Limpeza",
-                            icon: <IconLFLimpeza />,
-                            value: 200,
-                        },
-                        {
-                            text: "Tarifarios",
-                            icon: <IconLFTarifarios />,
-                            value: 200,
-                        },
-                        {
-                            text: "Contabilidade",
-                            icon: <IconLFContabilidade />,
-                            value: 200,
-                        },
-                        {
-                            text: "Estadias",
-                            icon: <IconLFEstadias />,
-                            value: 200,
-                        },
-                        {
-                            text: "Salários",
-                            icon: <IconLFSalario />,
-                            value: 2300,
-                        },
-                        {
-                            text: "Segurança Social",
-                            icon: <IconLFSegurancaSocial />,
-                            value: 2300,
-                        },
-                        { text: "IRC", icon: <IconLFIRC />, value: 2300 },
-                        { text: "IVA", icon: <IconLFIVA />, value: 2300 },
-                        {
-                            text: "Autárquicas",
-                            icon: <IconLFAutarquicas />,
-                            value: 2300,
-                        },
-                        {
-                            text: "Crédito",
-                            icon: <IconLFCredito />,
-                            value: 2300,
-                        },
-                        { text: "Meta", icon: <IconLFMeta />, value: 20300 },
-                        {
-                            text: "Comissão Consultor",
-                            icon: <IconLFComissoesConsultores />,
-                            value: 20300,
-                        },
-                        {
-                            text: "Comissão Diretores",
-                            icon: <IconLFComissoesDiretores />,
-                            value: 3100,
-                        },
-                        {
-                            text: "Advogada",
-                            icon: <IconLFAdvogada />,
-                            value: 200,
-                        },
-                        {
-                            text: "Seguros",
-                            icon: <IconLFSeguros />,
-                            value: 200,
-                        },
-                        {
-                            text: "Diversos",
-                            icon: <IconLFDiversos />,
-                            value: 10,
-                        },
-                    ].map((item, index) => {
+                    {(expenseItems.length > 0 ? expenseItems : []).map((item, index) => {
                         return (
                             <div key={index + 1} className="pt-0 pl-0 p-2 sm:p-4">
                                 <div className="bg-white text-center shadow-md p-2 sm:p-3">
@@ -187,43 +106,35 @@ export default function ExpensesDashboard({ resultados }) {
                             Total de Gastos deste Mês
                         </p>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">
-                            11 568€
+                            {totalGastos.toLocaleString("de-DE")}€
                         </p>
-                        <p className="text-green-600 pb-2 text-xs pl-4 relative">
-                            <IoCaretUpOutline className="absolute left-0" /> 30%
-                            vs mês passado
-                        </p>
+                        {variacaoGastos !== 0 && (
+                            <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
+                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoGastos)}%
+                                vs mês passado
+                            </p>
+                        )}
                     </div>
                     <div className="p-2 sm:p-4">
                         <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">
                             Total de Entradas deste Mês
                         </p>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">
-                            11 568€
+                            {totalEntradas.toLocaleString("de-DE")}€
                         </p>
-                        <p className="text-green-600 pb-2 text-xs pl-4 relative">
-                            <IoCaretUpOutline className="absolute left-0" /> 30%
-                            vs mês passado
-                        </p>
+                        {variacaoEntradas !== 0 && (
+                            <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
+                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoEntradas)}%
+                                vs mês passado
+                            </p>
+                        )}
                     </div>
                     <div className="p-2 sm:p-4">
                         <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">
                             Despesas Mais Caras deste Mês
                         </p>
                         <div className={"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4"}>
-                            {[
-                                { text: "Luz", icon: <IconLFLuz />, value: 40 },
-                                {
-                                    text: "Água",
-                                    icon: <IconLFAgua />,
-                                    value: 80,
-                                },
-                                {
-                                    text: "Comida",
-                                    icon: <IconLFComida />,
-                                    value: 200,
-                                },
-                            ].map((item, index) => {
+                            {(despesasMaisCaras.length > 0 ? despesasMaisCaras : []).map((item, index) => {
                                 return (
                                     <div
                                         key={index + 1}
@@ -256,19 +167,19 @@ export default function ExpensesDashboard({ resultados }) {
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
                                 title="Calendário"
-                                route={route("homepage")}
+                                route={route("calendar")}
                             />
                             <CardObjective
                                 title="Documentos"
-                                route={route("homepage")}
+                                route={route("documents")}
                             />
                             <CardObjective
                                 title="Carteiras"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                             />
                             <CardObjective
                                 title="Efetuar Pagamentos"
-                                route={route("homepage")}
+                                route={route("payments.internal")}
                             />
                         </div>
 
@@ -278,19 +189,19 @@ export default function ExpensesDashboard({ resultados }) {
                             <div className="flex space-x-2 overflow-x-auto flex-1">
                                 <CardObjective
                                     title="Calendário"
-                                    route={route("homepage")}
+                                    route={route("calendar")}
                                 />
                                 <CardObjective
                                     title="Documentos"
-                                    route={route("homepage")}
+                                    route={route("documents")}
                                 />
                                 <CardObjective
                                     title="Carteiras"
-                                    route={route("homepage")}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                                 />
                                 <CardObjective
                                     title="Efetuar Pagamentos"
-                                    route={route("homepage")}
+                                    route={route("payments.internal")}
                                 />
                             </div>
                         </div>

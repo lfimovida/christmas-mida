@@ -62,6 +62,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/expenses', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
         Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
         Route::get('/charges', [DashboardController::class, 'charges'])->name('dashboard.charges');
+        Route::get('/credit', [DashboardController::class, 'credit'])->name('dashboard.credit');
     });
 
     Route::group(['prefix' => 'commissions'], function () {
@@ -152,6 +153,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/internal', [PaymentsController::class, 'internal'])->name('payments.internal');
         Route::get('/consultant', [PaymentsController::class, 'consultant'])->name('payments.consultant');
     });
+
+    Route::get('/coming-soon', function () {
+        return Inertia::render('ComingSoon', [
+            'feature' => request()->query('feature')
+        ]);
+    })->name('coming-soon');
 });
 
 require __DIR__ . '/auth.php';

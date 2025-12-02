@@ -16,21 +16,24 @@ ChartJS.register(
     LineElement,
 );
 
-export const ChartDuoLine = ({ name }) => {
+export const ChartDuoLine = ({ name, resultados }) => {
+    const labels = resultados?.dash?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+    const entradasData = resultados?.dash?.entradas || resultados?.dash?.recuperados || []
+    const despesasData = resultados?.dash?.despesas || resultados?.dash?.cancelados || []
 
     const chartData = {
-        labels: ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"],
+        labels: labels,
         datasets: [
             {
                 label: 'Entradas',
-                data: [1000, 1200, 1300, 1500, 2000, 2300, 1300, 1500, 2000, 1000, 3000, 2000],
+                data: entradasData,
                 fill: true,
                 borderColor: 'rgb(0 164 223)',
                 tension: .1,
             },
             {
                 label: 'Despesas',
-                data: [200, 800, 1000, 500, 1500, 400, 700, 500, 800, 500, 2000, 1000],
+                data: despesasData,
                 fill: true,
                 borderColor: 'rgb(254 105 10)',
                 tension: .1,

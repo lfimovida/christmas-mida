@@ -385,7 +385,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados" }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [] }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -395,47 +395,34 @@ export default function Completed({ auth, status = "escriturados" }) {
 
     const statusLabel = statusLabels[status] || status;
 
-    // Status counts (dummy data - in production this would come from the backend)
-    const statusCounts = {
-        "escriturados": 15,
-        "descontinuados": 8,
-        "cancelados": 5,
-    };
+    // Transform proposals from backend to consultant format
+    const initialConsultants = proposals.map(proposal => ({
+        id: proposal.id,
+        processId: proposal.processId,
+        clientName: proposal.clientName,
+        gcNumber: proposal.gcNumber,
+        submittedBy: proposal.submittedBy,
+        status: statusLabel,
+        priority: proposal.priority,
+    }));
 
-    // Generate dummy consultants based on status count
-    const getConsultantsByStatus = (statusValue) => {
-        const count = statusCounts[statusValue] || 0;
-        const priorities = ["alta", "media", "baixa"];
-        const clientNames = [
-            "Ana Rodrigues", "Carlos Mendes", "Sofia Almeida", "Miguel Costa",
-            "Rita Ferreira", "Pedro Santos", "Mariana Oliveira", "João Pereira",
-            "Catarina Silva", "Luís Martins", "Beatriz Sousa", "Francisco Gomes",
-            "Inês Carvalho", "Ricardo Lopes", "Patrícia Rocha", "Daniel Nunes",
-            "Teresa Matos", "André Dias", "Cláudia Ramos", "Hugo Correia"
-        ];
-
-        return Array.from({ length: count }, (_, index) => {
-            const id = index + 1;
-            // Generate a unique process ID
-            const processId = String(10000000 + id + (statusValue.length * 1000));
-            // Format as XXXX XXXX
-            const formattedProcessId = processId.slice(0, 4) + " " + processId.slice(4, 8);
-
-            return {
-                id: id,
-                processId: processId,
-                clientName: clientNames[index % clientNames.length],
-                gcNumber: formattedProcessId,
-                submittedBy: "Nome do Consultor",
-                status: statusLabels[statusValue] || statusValue,
-                priority: priorities[index % priorities.length] // Cycle through priorities
-            };
-        });
-    };
-
-    const initialConsultants = getConsultantsByStatus(status);
     const [consultants, setConsultants] = useState(initialConsultants);
     const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
+    
+    // Update consultants when proposals prop changes
+    useEffect(() => {
+        const updatedConsultants = proposals.map(proposal => ({
+            id: proposal.id,
+            processId: proposal.processId,
+            clientName: proposal.clientName,
+            gcNumber: proposal.gcNumber,
+            submittedBy: proposal.submittedBy,
+            status: statusLabel,
+            priority: proposal.priority,
+        }));
+        setConsultants(updatedConsultants);
+        setAllConsultants(updatedConsultants);
+    }, [proposals, statusLabel]);
     const [searchQuery, setSearchQuery] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);

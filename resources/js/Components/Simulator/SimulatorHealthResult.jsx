@@ -3,7 +3,7 @@ import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 
-const CardResult = ({ name, mandatory, optional, optional2, simple, monthlyPremium, planType, onOptionalToggle }) => {
+const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle }) => {
     // Format currency
     const formatCurrency = (value) => {
         if (!value) return "0,00";
@@ -286,129 +286,32 @@ export default function SimulatorHealthResult({ data }) {
 
     const processedPlans = processPlans();
 
-    // Fallback to hardcoded data if API data is not available
-    const simple = {
-        mandatory: [
-            { l: "Hospitalização", r: "20.000 €" },
-            { l: "Acesso à rede", r: "Sem limite" },
-            { l: "Médico Online", r: "Sem limite" },
-            { l: "Médico ao Domicílio", r: "Sem limite" },
-            { l: "MindCare", r: "Sem limite" },
-            { l: "Nutrição Online", r: "Sem limite" },
-            { l: "Criopreservação", r: "Sem limite" },
-        ],
-        optional: [
-            { l: "Capital Ambulatório", r: "1.000€" },
-            {
-                l: "Ambulatório Consultas",
-                r: "8 Consultas, 2 Exames e 2 Análises por Ano",
-            },
-            { l: "Morte por Acidente", r: "25.000€" },
-            { l: "Ambulatório em Caso de Acidente", r: "2.500 €" },
-            { l: "Segunda Opnião Médica Internacional", r: "Sem limite" },
-            { l: "Acesso à Rede Ibérica", r: "Sem limite" },
-            { l: "Acesso à Rede Bem-Estar", r: "Sem limite" },
-            { l: "Programa de Acompanhamento do Doentes", r: "Sem limite" },
-        ],
-        optional2: [
-            { l: "Acesso à Rede Dentinet", r: "Sem limite" },
-            { l: "Estomatologia Capital", r: "250€" },
-            { l: "Estomatologia Capital ", r: "500€" },
-        ],
-        benefit: [
-            { l: "Hospitalização", r: "0%" },
-            { l: "CO-pagamento (por sinistro)", r: "10% (min €200, máx €500)" },
-            { l: "Parto", r: "(incluído na hospitalização)" },
-            { l: "Médico ao Domíncilio", r: <FaCheck /> },
-            {
-                l: "Envio de Médico ao Domicilio em caso de urgencia",
-                r: "15.00 €",
-            },
-            { l: "Co-Pagamento (Por sinistro)", r: "0%" },
-            {
-                l: "Envio de um profissional de enfermagem ao Dominílio",
-                r: "15.00 €",
-            },
-            { l: "Co-Pagamento (por sinistro)", r: "10.00 € hora/serviço" },
-            { l: "Ambulatório", r: "0%" },
-            { l: "Consultas", r: "17.50%" },
-            { l: "Consultas Ao Domicílio", r: "37.50%" },
-            { l: "Tratamento e Exames de Diagnóstico", r: "15.00%" },
-        ],
-    };
+    // Check if we have valid API data
+    const hasValidData = data && data.opcoesPlano && data.opcoesPlano.length > 0;
+    const hasAnyPlan = processedPlans.simples || processedPlans.completo || processedPlans.total;
 
-    const complete = {
-        mandatory: [
-            { l: "Hospitalização", r: "50.000 €" },
-            { l: "Parto", r: "Incl. na Hospitalização" },
-            { l: "Acesso à rede", r: "Sem limite" },
-            { l: "Médico Online", r: "Sem limite" },
-            { l: "Médico ao Domicílio", r: "Sem limite" },
-            { l: "MindCare", r: "Sem limite" },
-            { l: "Nutrição Online", r: "Sem limite" },
-            { l: "Criopreservação", r: "Sem limite" },
-        ],
-        optional: [
-            { l: "Capital Ambulatório", r: "1.000€" },
-            { l: "Capital Ambulatório", r: "2.000€" },
-            {
-                l: "Ambulatório Consultas",
-                r: "8 Consultas, 2 Exames e 2 Análises por Ano",
-            },
-            { l: "Morte por Acidente", r: "25.000€" },
-            { l: "Ambulatório em Caso de Acidente", r: "2.500 €" },
-            {
-                l: "Reforço de capital de Ambulatório por Doenças Graves5",
-                r: "1.000€",
-            },
-            {
-                l: "Reforço de capital de Hospitalização por Doenças Graves",
-                r: "25.000€",
-            },
-            { l: "Segunda Opnião Médica Internacional", r: "Sem limite" },
-            { l: "Acesso à Rede Ibérica", r: "Sem limite" },
-            { l: "Acesso à Rede Bem-Estar", r: "Sem limite" },
-            { l: "Programa de Acompanhamento do Doentes", r: "Sem limite" },
-        ],
-        optional2: [
-            { l: "Acesso à Rede Dentinet", r: "Sem limite" },
-            { l: "Estomatologia Capital", r: "250€" },
-            { l: "Estomatologia Capital ", r: "500€" },
-        ],
-    };
-
-    const total = {
-        mandatory: [
-            { l: "Hospitalização", r: "100.000 €" },
-            { l: "Parto", r: "Incl. na Hospitalização" },
-            { l: "Acesso à rede", r: "Sem limite" },
-            { l: "Médico Online", r: "Sem limite" },
-            { l: "Médico ao Domicílio", r: "Sem limite" },
-            { l: "Ambulatório", r: "3.000€" },
-            { l: "Morte por Acidente", r: "25.000€" },
-            {
-                l: "Reforço de Capital de Ambulatório por Doenças Graves",
-                r: "1.500 €",
-            },
-            {
-                l: "Reforço de Capital de Hospitalização por Doenças Graves",
-                r: "50.000 €",
-            },
-            { l: "Segunda Opnião Médica Internacional", r: "Sem limite" },
-            { l: "Acesso à Rede Ibérica", r: "Sem limite" },
-            { l: "Acesso à Rede Bem-Estar", r: "Sem limite" },
-            { l: "Programa de Acompanhamento de Doentes", r: "Sem limite" },
-            { l: "MindCare", r: "Sem limite" },
-            { l: "Nutrição Online", r: "Sem limite" },
-            { l: "Criopreservação", r: "Sem limite" },
-        ],
-        optional: [],
-        optional2: [
-            { l: "Acesso à Rede Dentinet", r: "Sem limite" },
-            { l: "Estomatologia Capital", r: "250€" },
-            { l: "Estomatologia Capital", r: "500€" },
-        ],
-    };
+    // If no valid data from API, show error message instead of dummy data
+    if (!hasValidData || !hasAnyPlan) {
+        return (
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+                <section className="flex justify-center">
+                    <div className="w-full text-center">
+                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white mb-8">
+                            RESULTADOS DA SIMULAÇÃO
+                        </span>
+                    </div>
+                </section>
+                <div className="bg-white rounded-3xl p-8 md:p-12 text-center max-w-2xl mx-auto">
+                    <p className="text-lf-blue text-xl md:text-2xl font-bold mb-4">
+                        Dados não disponíveis
+                    </p>
+                    <p className="text-gray-600 text-base md:text-lg">
+                        Não foi possível obter os dados da simulação. Por favor, tente novamente.
+                    </p>
+                </div>
+            </section>
+        );
+    }
 
     return (
         <>
@@ -425,38 +328,41 @@ export default function SimulatorHealthResult({ data }) {
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
                     <div className="grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 font-bold">
-                        <CardResult
-                            name="Simples"
-                            mandatory={processedPlans.simples?.mandatory || simple.mandatory}
-                            optional={processedPlans.simples?.optional || simple.optional}
-                            optional2={processedPlans.simples?.optional2 || simple.optional2}
-                            simple={simple}
-                            monthlyPremium={processedPlans.simples?.monthlyPremium || 20.23}
-                            planType={processedPlans.simples?.planType || 40}
-                            onOptionalToggle={handleOptionalToggle}
-                        />
+                        {processedPlans.simples && (
+                            <CardResult
+                                name="Simples"
+                                mandatory={processedPlans.simples.mandatory}
+                                optional={processedPlans.simples.optional}
+                                optional2={processedPlans.simples.optional2}
+                                monthlyPremium={processedPlans.simples.monthlyPremium}
+                                planType={processedPlans.simples.planType}
+                                onOptionalToggle={handleOptionalToggle}
+                            />
+                        )}
 
-                        <CardResult
-                            name="Completo"
-                            mandatory={processedPlans.completo?.mandatory || complete.mandatory}
-                            optional={processedPlans.completo?.optional || complete.optional}
-                            optional2={processedPlans.completo?.optional2 || complete.optional2}
-                            simple={simple}
-                            monthlyPremium={processedPlans.completo?.monthlyPremium || 20.23}
-                            planType={processedPlans.completo?.planType || 41}
-                            onOptionalToggle={handleOptionalToggle}
-                        />
+                        {processedPlans.completo && (
+                            <CardResult
+                                name="Completo"
+                                mandatory={processedPlans.completo.mandatory}
+                                optional={processedPlans.completo.optional}
+                                optional2={processedPlans.completo.optional2}
+                                monthlyPremium={processedPlans.completo.monthlyPremium}
+                                planType={processedPlans.completo.planType}
+                                onOptionalToggle={handleOptionalToggle}
+                            />
+                        )}
 
-                        <CardResult
-                            name="TOTAL"
-                            mandatory={processedPlans.total?.mandatory || total.mandatory}
-                            optional={processedPlans.total?.optional || total.optional}
-                            optional2={processedPlans.total?.optional2 || total.optional2}
-                            simple={simple}
-                            monthlyPremium={processedPlans.total?.monthlyPremium || 76.23}
-                            planType={processedPlans.total?.planType || 42}
-                            onOptionalToggle={handleOptionalToggle}
-                        />
+                        {processedPlans.total && (
+                            <CardResult
+                                name="TOTAL"
+                                mandatory={processedPlans.total.mandatory}
+                                optional={processedPlans.total.optional}
+                                optional2={processedPlans.total.optional2}
+                                monthlyPremium={processedPlans.total.monthlyPremium}
+                                planType={processedPlans.total.planType}
+                                onOptionalToggle={handleOptionalToggle}
+                            />
+                        )}
                     </div>
                 </section>
                 <div className="w-full pb-8 text-center uppercase px-4">

@@ -11,8 +11,14 @@ export default function TotalDashboard({ resultados }) {
 
     const labelColors = { titleColor: "#FF6600", barColor: "#FF6600" }
 
-    const labels = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
-    const data = [20, 22, 21, 21, 22, 23, 24, 22, 10, 8, 8, 5]
+    const labels = resultados?.dash?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+    const data = resultados?.dash?.gastosInternos || resultados?.dash?.recuperados || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    // Get financial metrics from resultados
+    const entradasMes = resultados?.financial?.entradasMes ?? 0
+    const gastosMes = resultados?.financial?.gastosMes ?? 0
+    const variacaoEntradas = resultados?.financial?.variacaoEntradas ?? 0
+    const variacaoGastos = resultados?.financial?.variacaoGastos ?? 0
 
     return (
         <section className="space-y-6 sm:space-y-8 md:space-y-10">
@@ -76,13 +82,21 @@ export default function TotalDashboard({ resultados }) {
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            {variacaoEntradas !== 0 && (
+                                <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            {variacaoGastos !== 0 && (
+                                <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -147,13 +161,21 @@ export default function TotalDashboard({ resultados }) {
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            {variacaoEntradas !== 0 && (
+                                <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            {variacaoGastos !== 0 && (
+                                <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>
@@ -218,13 +240,21 @@ export default function TotalDashboard({ resultados }) {
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Entradas Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{entradasMes.toLocaleString("de-DE")}€</p>
+                            {variacaoEntradas !== 0 && (
+                                <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoEntradas)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">Gastos Neste Mês</p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">11 568€</p>
-                            <p className="text-green-600 pb-2 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">{gastosMes.toLocaleString("de-DE")}€</p>
+                            {variacaoGastos !== 0 && (
+                                <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs flex justify-center items-center gap-1`}>
+                                    <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês passado
+                                </p>
+                            )}
                         </div>
                     </div>
                 </div>

@@ -1,20 +1,54 @@
-import React from "react";
+import React, { useState } from "react";
+import { router } from "@inertiajs/react";
 import Chart from "../Chart";
+import MonthYearSelector from "./MonthYearSelector";
 
 export default function MonthlyProductionChart({
-    inputData = [
-        1000, 12000, 15000, 15000, 5000, 10000, 1200, 12000, 16000, 13000,
-        30000, 1000, 12000, 15000, 15000, 5000, 10000, 1200, 12000, 16000,
-        13000, 30000, 1000, 12000, 15000, 15000, 5000, 10000, 1200, 12000,
-        16000, 13000, 30000,
-    ],
+    inputData = [],
+    selectedMonth,
+    selectedYear,
 }) {
-    const labels = Array.from({ length: 31 }, (_, i) => i + 1);
+    const currentDate = new Date();
+    const [month, setMonth] = useState(selectedMonth || currentDate.getMonth() + 1);
+    const [year, setYear] = useState(selectedYear || currentDate.getFullYear());
+    
+    // Get number of days in selected month
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const labels = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+
+    const handleMonthYearChange = (newMonth, newYear) => {
+        setMonth(newMonth);
+        setYear(newYear);
+        const params = new URLSearchParams(window.location.search);
+        params.set('production_monthly_month', newMonth);
+        params.set('production_monthly_year', newYear);
+        // Don't affect yearly chart parameters
+        router.get(route('dashboard'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     return (
-        <Chart
-            title="Produção Pessoal Mensal"
-            dataLabels={labels}
-            inputData={inputData}
-        />
+        <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
+                <div className="text-base sm:text-lg md:text-xl font-black text-lf-orange">
+                    Produção Pessoal Mensal
+                </div>
+                <MonthYearSelector 
+                    onMonthYearSelect={handleMonthYearChange}
+                    initialMonth={month}
+                    initialYear={year}
+                />
+            </div>
+            <div className="h-64">
+                <Chart
+                    title=""
+                    dataLabels={labels}
+                    inputData={inputData}
+                />
+            </div>
+        </div>
     );
 }

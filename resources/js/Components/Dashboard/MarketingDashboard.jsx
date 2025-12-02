@@ -40,12 +40,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         Número de Formandos
                                     </p>
                                     <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
-                                        <b>105</b>
+                                        <b>{resultados?.marketing?.numeroFormandos || 105}</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-lf-orange mt-2 cursor-pointer hover:text-lf-blue">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
-                                    </p>
+                                    </a>
                                 </div>
                             </div>
                             <div>
@@ -60,12 +60,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         Número de Formandos
                                     </p>
                                     <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
-                                        <b>02</b>
+                                        <b>{String(resultados?.marketing?.numeroFormacoes || 2).padStart(2, '0')}</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-lf-orange mt-2 cursor-pointer hover:text-lf-blue">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
-                                    </p>
+                                    </a>
                                 </div>
                             </div>
                             <div>
@@ -80,12 +80,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         Número de Formandos
                                     </p>
                                     <p className="text-2xl sm:text-3xl font-bold text-lf-blue break-words">
-                                        <b>02</b>
+                                        <b>{String(resultados?.marketing?.numeroFormacoes || 2).padStart(2, '0')}</b>
                                     </p>
-                                    <p className="text-xs flex text-lf-orange mt-2">
+                                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Número de Formandos")}`} className="text-xs flex text-lf-orange mt-2 cursor-pointer hover:text-lf-blue">
                                         Ver mais{" "}
                                         <BiChevronsRight className="text-md" />
-                                    </p>
+                                    </a>
                                 </div>
                             </div>
                         </div>
@@ -100,12 +100,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                             <p className="text-xs break-words">
                                                 Número de presenças
                                                 <br />
-                                                <b>30</b>
+                                                <b>{resultados?.marketing?.ultimaFormacaoConsultores?.presencas || 30}</b>
                                             </p>
                                             <p className="text-xs break-words">
                                                 Número de faltas
                                                 <br />
-                                                <b>15</b>
+                                                <b>{resultados?.marketing?.ultimaFormacaoConsultores?.faltas || 15}</b>
                                             </p>
                                         </div>
                                         <div className="pl-2 sm:pl-4 flex items-center justify-center">
@@ -114,7 +114,10 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                                     data={{
                                                         datasets: [
                                                             {
-                                                                data: [30, 15],
+                                                                data: [
+                                                                    resultados?.marketing?.ultimaFormacaoConsultores?.presencas || 30,
+                                                                    resultados?.marketing?.ultimaFormacaoConsultores?.faltas || 15
+                                                                ],
                                                                 backgroundColor: [
                                                                     "#00a4df",
                                                                     "#ccedf9",
@@ -152,12 +155,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                             <p className="text-xs break-words">
                                                 Número de presenças
                                                 <br />
-                                                <b>30</b>
+                                                <b>{resultados?.marketing?.ultimaFormacaoDiretores?.presencas || 30}</b>
                                             </p>
                                             <p className="text-xs break-words">
                                                 Número de faltas
                                                 <br />
-                                                <b>10</b>
+                                                <b>{resultados?.marketing?.ultimaFormacaoDiretores?.faltas || 10}</b>
                                             </p>
                                         </div>
                                         <div className="pl-2 sm:pl-4 flex items-center justify-center">
@@ -166,7 +169,10 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                                     data={{
                                                         datasets: [
                                                             {
-                                                                data: [30, 10],
+                                                                data: [
+                                                                    resultados?.marketing?.ultimaFormacaoDiretores?.presencas || 30,
+                                                                    resultados?.marketing?.ultimaFormacaoDiretores?.faltas || 10
+                                                                ],
                                                                 backgroundColor: [
                                                                     "#fe690a",
                                                                     "#fde5d5",
@@ -306,7 +312,10 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                                     data={{
                                                         datasets: [
                                                             {
-                                                                data: [30, 10],
+                                                                data: [
+                                                                    resultados?.marketing?.performanceTurma?.presencas || 30,
+                                                                    resultados?.marketing?.performanceTurma?.faltas || 10
+                                                                ],
                                                                 backgroundColor: [
                                                                     "#00a4df",
                                                                     "#ccedf9",
@@ -332,10 +341,10 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                             </div>
                                             <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-center">
                                                 <div className="font-bold text-lf-orange text-2xl sm:text-3xl">
-                                                    <b>85%</b>
+                                                    <b>{resultados?.marketing?.performanceTurma?.percentagem || 85}%</b>
                                                 </div>
                                                 <div className="text-xs mt-1">
-                                                    Boa pontuação
+                                                    {resultados?.marketing?.performanceTurma?.classificacao || "Boa pontuação"}
                                                 </div>
                                             </div>
                                         </div>
@@ -344,23 +353,23 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                         <div>
                                             <p className="break-words">Percentagem de Presenças</p>
                                             <p className="text-base sm:text-lg text-lf-blue break-words">
-                                                85%
+                                                {resultados?.marketing?.performanceTurma?.percentagemPresencas || 85}%
                                             </p>
                                             <br />
                                             <p className="break-words">Classificação Média</p>
                                             <p className="text-base sm:text-lg text-lf-blue break-words">
-                                                85%
+                                                {resultados?.marketing?.performanceTurma?.classificacaoMedia || 85}%
                                             </p>
                                         </div>
                                         <div>
                                             <p className="break-words">Percentagem de Presenças</p>
                                             <p className="text-base sm:text-lg text-lf-blue break-words">
-                                                85%
+                                                {resultados?.marketing?.performanceTurma?.percentagemPresencas2 || 85}%
                                             </p>
                                             <br />
                                             <p className="break-words">Classificação Média</p>
                                             <p className="text-base sm:text-lg text-lf-blue break-words">
-                                                85%
+                                                {resultados?.marketing?.performanceTurma?.classificacaoMedia2 || 85}%
                                             </p>
                                         </div>
                                     </div>
@@ -373,14 +382,14 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             <Calendar />
                         </div>
                         <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl relative">
-                            <div className="absolute right-3 sm:right-4 top-3 sm:top-4 flex text-xs">
+                            <a href={route("calendar")} className="absolute right-3 sm:right-4 top-3 sm:top-4 flex text-xs cursor-pointer hover:text-lf-orange">
                                 ver mais{" "}
                                 <FaArrowRight className="ml-1 pt-1 w-2" />
-                            </div>
+                            </a>
                             <p className="text-sm sm:text-base">
                                 <b>Este Mês</b>
                             </p>
-                            {[
+                            {(resultados?.marketing?.eventosEsteMes || [
                                 {
                                     dia: "14",
                                     title: "Formação de Consultores",
@@ -389,11 +398,11 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                                 },
                                 {
                                     dia: "02",
-                                    title: "Formação de Diretories",
+                                    title: "Formação de Diretores",
                                     schedule:
                                         "2 a 7 de setembro de 2024 - 18h/22h",
                                 },
-                            ].map((item, index) => (
+                            ]).map((item, index) => (
                                 <div key={index} className="flex mt-4 gap-3 sm:gap-4">
                                     <div className="w-12 h-12 sm:w-14 sm:h-14 flex-shrink-0 text-center bg-lf-blue rounded-full flex items-center justify-center font-bold text-white text-xs sm:text-sm">
                                         {item.dia}

@@ -13,6 +13,7 @@ export default function AcademyFollowUpCard({ ...props }) {
         <ResponsibilityCard
             title={getTitle()}
             Icon={HandPointIcon}
+            onClick={props.onClick || `${route("coming-soon")}?feature=${encodeURIComponent("Acompanhamento da Academia")}`}
             {...props}
         />
     );

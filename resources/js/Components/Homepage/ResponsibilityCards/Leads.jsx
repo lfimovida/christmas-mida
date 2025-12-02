@@ -6,6 +6,7 @@ export default function LeadsCard({ ...props }) {
         <ResponsibilityCard
             Icon={PeopleIcon}
             title="Leads"
+            onClick={props.onClick || route("dashboard.leads")}
             {...props}
         />
     );

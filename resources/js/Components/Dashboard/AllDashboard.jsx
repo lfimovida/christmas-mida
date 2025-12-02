@@ -5,14 +5,14 @@ import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 
-export default function AllDashboard() {
-    const currentValueAPI = 20000;
-    const maxValueAPI = 20000;
-    const percentageAPI = (currentValueAPI / maxValueAPI) * 100;
+export default function AllDashboard({ resultados }) {
+    const currentValueAPI = resultados?.api?.current ?? 0;
+    const maxValueAPI = resultados?.api?.max ?? 20000;
+    const percentageAPI = maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0;
 
-    const currentValueFunding = 160671;
-    const maxValueFunding = 375000;
-    const percentageFunding = (currentValueFunding / maxValueFunding) * 100;
+    const currentValueFunding = resultados?.funding?.current ?? 0;
+    const maxValueFunding = resultados?.funding?.max ?? 375000;
+    const percentageFunding = maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0;
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -75,21 +75,21 @@ export default function AllDashboard() {
                         <DateRangePicker />
                     </div>
                     <div className="mt-5">
-                        <PoliciesStatusCounter />
+                        <PoliciesStatusCounter resultados={resultados} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart />
+                        <ProductionChart inputData={resultados?.production?.yearly || []} />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart />
+                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
                     </div>
                 </div>
 
                 <div className="flex flex-col gap-y-6 sm:gap-y-8 md:gap-y-10 w-full lg:w-2/5 min-w-0">
-                    <TopWorkers type="Seguros" />
-                    <TopWorkers type="Financiamentos" />
+                    <TopWorkers type="Seguros" resultados={resultados} />
+                    <TopWorkers type="Financiamentos" resultados={resultados} />
                     <NavigatePerObjective />
                 </div>
             </div>
