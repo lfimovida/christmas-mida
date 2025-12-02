@@ -1,8 +1,8 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { useState, useCallback } from "react";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft } from "react-icons/fa";
+import { useState, useEffect, useRef } from "react";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 
@@ -26,12 +26,34 @@ function ContactCard({ title, name, phone, email }) {
 }
 
 // Pending Side Card Component
-function PendingSideCard({ pendingSide, onSideChange }) {
-    const sides = [
-        { id: "client", label: "Cliente", icon: PersonIcon },
-        { id: "bank", label: "Banco", icon: PersonIcon },
-        { id: "c", label: "C", icon: PersonIcon },
+function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
+    const allSides = [
+        { id: "Cliente", label: "Cliente", icon: PersonIcon },
+        { id: "GC", label: "GC", icon: PersonIcon },
+        { id: "Banco", label: "Banco", icon: PersonIcon },
+        { id: "C", label: "C", icon: PersonIcon },
     ];
+
+    const activeSide = allSides.find(s => s.id === pendingSide) || allSides[0];
+    const otherSides = allSides.filter(s => s.id !== pendingSide);
+
+    const handleSideClick = async (newSide) => {
+        if (newSide === pendingSide || !proposalId) return;
+        
+        try {
+            await router.patch(route('process.update-pending-side', { id: proposalId }), {
+                pending_side: newSide
+            }, {
+                preserveScroll: true,
+                preserveState: false,
+                onSuccess: () => {
+                    onSideChange(newSide);
+                }
+            });
+        } catch (error) {
+            console.error('Error updating pending side:', error);
+        }
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
@@ -39,17 +61,24 @@ function PendingSideCard({ pendingSide, onSideChange }) {
                 De que lado estão as pendências?
             </h3>
             <div className="flex flex-col items-center flex-1">
+                {/* Active side on top */}
                 <div
-                    className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
-                    onClick={() => onSideChange(pendingSide)}
+                    className="bg-lf-orange rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
+                    onClick={() => handleSideClick(activeSide.id)}
                 >
                     <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-white" />
                 </div>
-                <p className="text-black font-medium text-base sm:text-lg mb-6">{pendingSide}</p>
+                <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.label}</p>
+                
+                {/* Other sides on bottom */}
                 <div className="flex gap-3 sm:gap-4">
-                    {sides.map((side) => (
-                        <div key={side.id} className="flex flex-col items-center">
-                            <div className="bg-primary rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center">
+                    {otherSides.map((side) => (
+                        <div 
+                            key={side.id} 
+                            className="flex flex-col items-center cursor-pointer"
+                            onClick={() => handleSideClick(side.id)}
+                        >
+                            <div className="bg-lf-blue rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-lf-blue/80 transition-colors">
                                 <side.icon className="w-6 h-6 text-white" />
                             </div>
                             <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
@@ -62,7 +91,7 @@ function PendingSideCard({ pendingSide, onSideChange }) {
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, onStageChange, onSave }) {
+function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSaving = false }) {
     const allStages = [
         "Novo",
         "RGPD Submetido",
@@ -107,61 +136,217 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave }) {
             </div>
             <button
                 onClick={onSave}
-                className="w-full lg:w-auto lg:self-start lg:px-8 bg-primary text-white text-sm py-3 rounded-lg font-medium hover:bg-primary/90 transition-colors mt-auto"
+                disabled={isSaving}
+                className="w-full lg:w-auto lg:self-start lg:px-8 bg-lf-blue text-white text-sm py-3 rounded-lg font-medium hover:bg-lf-blue/90 transition-colors mt-auto disabled:opacity-50"
             >
-                Guardar
+                {isSaving ? "A guardar..." : "Guardar"}
             </button>
         </div>
     );
 }
 
 // Document Item Component
-function DocumentItem({ name, isFirst = false, isAddNew = false }) {
+function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false }) {
+    const fileInputRef = useRef(null);
+    const [localIsUploading, setLocalIsUploading] = useState(false);
+
+    const handleFileSelect = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        // Validate file type
+        const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+        if (!allowedTypes.includes(file.type)) {
+            alert('Tipo de ficheiro inválido. Apenas PDF, JPG e PNG são permitidos.');
+            return;
+        }
+
+        // Validate file size (10MB max)
+        const maxSize = 10 * 1024 * 1024; // 10MB
+        if (file.size > maxSize) {
+            alert('O ficheiro é demasiado grande. O tamanho máximo é 10MB.');
+            return;
+        }
+
+        if (onUpload) {
+            setLocalIsUploading(true);
+            try {
+                await onUpload(file);
+            } catch (error) {
+                console.error('Error uploading file:', error);
+                alert('Erro ao fazer upload do ficheiro. Tente novamente.');
+            } finally {
+                setLocalIsUploading(false);
+                // Reset input
+                if (e.target) {
+                    e.target.value = '';
+                }
+            }
+        }
+    };
+
+    const handleDelete = async (e) => {
+        e.stopPropagation();
+        if (document && onDelete && confirm('Tem a certeza que deseja eliminar este documento?')) {
+            try {
+                await onDelete(document.id);
+            } catch (error) {
+                console.error('Error deleting document:', error);
+                alert('Erro ao eliminar o documento. Tente novamente.');
+            }
+        }
+    };
+
     if (isAddNew) {
         return (
             <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28">
-                <div className="bg-white border-2 border-primary rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-primary/5 transition-colors">
-                    <FaPlus className="w-6 h-6 sm:w-8 sm:h-8 text-accent" />
-                </div>
+                <label className="bg-white border-2 border-lf-blue rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-lf-blue/5 transition-colors relative">
+                    <input
+                        type="file"
+                        ref={fileInputRef}
+                        onChange={handleFileSelect}
+                        accept=".pdf,.jpg,.jpeg,.png"
+                        className="hidden"
+                        disabled={localIsUploading || isUploading}
+                    />
+                    {localIsUploading || isUploading ? (
+                        <FaSpinner className="w-6 h-6 sm:w-8 sm:h-8 text-primary animate-spin" />
+                    ) : (
+                        <FaPlus className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
+                    )}
+                </label>
                 <div className="text-center">
-                    <p className="text-xs sm:text-sm text-black font-medium leading-tight">{name}</p>
-                    <p className="text-xs text-gray-500">Pdf</p>
+                    <p className="text-xs sm:text-sm text-black font-medium leading-tight">Adicionar</p>
+                    <p className="text-xs text-gray-500">Documento</p>
                 </div>
             </div>
         );
     }
 
     return (
-        <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28">
-            <div className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-primary transition-colors cursor-pointer group">
+        <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28 relative group">
+            <a
+                href={document.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-lf-blue transition-colors cursor-pointer"
+            >
                 <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-white transition-colors" />
-            </div>
+            </a>
+            <button
+                onClick={handleDelete}
+                className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
+                title="Eliminar documento"
+            >
+                <FaTimes className="w-3 h-3" />
+            </button>
             <div className="text-center">
-                <p className="text-xs sm:text-sm text-black font-medium leading-tight">{name}</p>
-                <p className="text-xs text-gray-500">Pdf</p>
+                <p className="text-xs sm:text-sm text-black font-medium leading-tight truncate w-full" title={document.name}>
+                    {document.name.length > 15 ? document.name.substring(0, 15) + '...' : document.name}
+                </p>
+                <p className="text-xs text-gray-500">
+                    {document.name.split('.').pop().toUpperCase()}
+                </p>
             </div>
         </div>
     );
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, documents = [] }) {
+function HolderCard({ holderNumber, holderName, email, phone, holderId, proposalId, documents = [] }) {
     const [isEditing, setIsEditing] = useState(false);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
+    const [isSaving, setIsSaving] = useState(false);
+    const [holderDocuments, setHolderDocuments] = useState(documents);
+    const [isUploading, setIsUploading] = useState(false);
 
-    // Dummy documents data
-    const defaultDocuments = [
-        { name: "Última declaração...", isFirst: true },
-        { name: "Mapa de Responsabi...", isFirst: false },
-        { name: "Nota de Liquidação", isFirst: false },
-        { name: "Documento de Identif...", isFirst: false },
-        { name: "Recibos de Venciment...", isFirst: false },
-        { name: "Extratos Bancários...", isFirst: false },
-        { name: "Declaração de Efetivida...", isFirst: false },
-    ];
+    // Fetch documents on mount and when holderId changes
+    useEffect(() => {
+        if (proposalId && holderId) {
+            // Documents are passed as props, but we can also fetch them if needed
+            setHolderDocuments(documents);
+        }
+    }, [proposalId, holderId, documents]);
 
-    const documentsToShow = documents.length > 0 ? documents : defaultDocuments;
+    const handleDocumentUpload = async (file) => {
+        if (!proposalId) return;
+
+        setIsUploading(true);
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+            if (holderId) {
+                formData.append('holder_id', holderId);
+            }
+            formData.append('document_type', 'other');
+
+            await router.post(route('process.upload-document', { proposalId }), formData, {
+                forceFormData: true,
+                preserveScroll: true,
+                preserveState: false, // Reload the page data
+                onSuccess: () => {
+                    // The page will reload automatically with redirect()->back()
+                },
+                onError: (errors) => {
+                    console.error('Error uploading document:', errors);
+                    throw new Error('Failed to upload document');
+                },
+                onFinish: () => {
+                    setIsUploading(false);
+                }
+            });
+        } catch (error) {
+            setIsUploading(false);
+            throw error;
+        }
+    };
+
+    const handleDocumentDelete = async (documentId) => {
+        try {
+            await router.delete(route('process.delete-document', { documentId }), {
+                preserveScroll: true,
+                onSuccess: () => {
+                    // Remove from local state
+                    setHolderDocuments(prev => prev.filter(doc => doc.id !== documentId));
+                    // Reload to get updated list
+                    router.reload({ only: ['proposal'] });
+                },
+                onError: (errors) => {
+                    console.error('Error deleting document:', errors);
+                    throw new Error('Failed to delete document');
+                }
+            });
+        } catch (error) {
+            throw error;
+        }
+    };
+
+    const handleSave = async () => {
+        if (!holderId || !proposalId) return;
+        
+        setIsSaving(true);
+        try {
+            await router.patch(route('process.update-holder', { proposalId, holderId }), {
+                email: emailValue,
+                phone: phoneValue
+            }, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setIsEditing(false);
+                },
+                onError: (errors) => {
+                    console.error('Error updating holder:', errors);
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error updating holder:', error);
+            setIsSaving(false);
+        }
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -173,15 +358,15 @@ function HolderCard({ holderNumber, holderName, email, phone, documents = [] }) 
                 <button
                     onClick={() => {
                         if (isEditing) {
-                            // Handle save logic here
-                            setIsEditing(false);
+                            handleSave();
                         } else {
                             setIsEditing(true);
                         }
                     }}
-                    className="bg-accent text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors"
+                    disabled={isSaving}
+                    className="bg-lf-orange text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
                 >
-                    {isEditing ? "Guardar" : "Editar"}
+                    {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
             </div>
 
@@ -228,94 +413,139 @@ function HolderCard({ holderNumber, holderName, email, phone, documents = [] }) 
             <div>
                 <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
                 <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                    {documentsToShow.map((doc, index) => (
+                    {holderDocuments.map((doc) => (
                         <DocumentItem
-                            key={index}
-                            name={doc.name}
-                            isFirst={doc.isFirst}
+                            key={doc.id}
+                            document={doc}
+                            onDelete={handleDocumentDelete}
+                            isUploading={isUploading}
                         />
                     ))}
-                    <DocumentItem name="Outros Documentos" isAddNew={true} />
+                    <DocumentItem 
+                        isAddNew={true}
+                        onUpload={handleDocumentUpload}
+                        isUploading={isUploading}
+                    />
                 </div>
             </div>
         </div>
     );
 }
 
-// Process Notes Card Component
-function ProcessNotesCard() {
-    const [notes, setNotes] = useState("");
-    const [isEditing, setIsEditing] = useState(false);
-    const [lastUpdated, setLastUpdated] = useState("12-03-2024");
+// Process Notes Card Component (Comment List)
+function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
+    const [notes, setNotes] = useState(initialNotes || []);
+    const [newNote, setNewNote] = useState("");
+    const [isSaving, setIsSaving] = useState(false);
 
-    const handleSave = () => {
-        // Handle save logic here
-        setIsEditing(false);
-        const today = new Date();
-        const day = String(today.getDate()).padStart(2, '0');
-        const month = String(today.getMonth() + 1).padStart(2, '0');
-        const year = today.getFullYear();
-        setLastUpdated(`${day}-${month}-${year}`);
+    // Update notes when initialNotes changes (after reload)
+    useEffect(() => {
+        setNotes(initialNotes || []);
+    }, [initialNotes]);
+
+    const handleAddNote = async () => {
+        if (!proposalId || !newNote.trim()) return;
+        
+        setIsSaving(true);
+        try {
+            await router.post(route('process.add-note', { id: proposalId }), {
+                note: newNote
+            }, {
+                preserveScroll: true,
+                preserveState: false, // Reload the page data
+                onSuccess: () => {
+                    setNewNote("");
+                },
+                onError: (errors) => {
+                    console.error('Error adding note:', errors);
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error adding note:', error);
+            setIsSaving(false);
+        }
     };
 
-    const handleCancel = () => {
-        // Reset notes to original value
-        setIsEditing(false);
-    };
-
-    const handleHistory = () => {
-        // Handle history logic here
-        console.log("Show history");
+    const formatDate = (dateString) => {
+        const date = new Date(dateString);
+        const day = String(date.getDate()).padStart(2, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const year = date.getFullYear();
+        const hours = String(date.getHours()).padStart(2, '0');
+        const minutes = String(date.getMinutes()).padStart(2, '0');
+        return `${day}-${month}-${year} ${hours}:${minutes}`;
     };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            {/* Header: Title and Histórico Button */}
-            <div className="flex justify-between items-center mb-4">
+            {/* Header: Title */}
+            <div className="mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Notas sobre o processo
                 </h3>
-                <button
-                    onClick={handleHistory}
-                    className="bg-primary text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors"
-                >
-                    Histórico
-                </button>
             </div>
 
-            {/* Textarea */}
-            <div className="mb-4">
-                <textarea
-                    value={notes}
-                    onChange={(e) => {
-                        setNotes(e.target.value);
-                        setIsEditing(true);
-                    }}
-                    placeholder="Insere aqui as tuas observações..."
-                    className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[150px] sm:min-h-[200px] resize-none focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-                    rows={6}
-                />
+            {/* Comment List */}
+            <div className="space-y-4 mb-6 max-h-[400px] overflow-y-auto">
+                {notes.length === 0 ? (
+                    <p className="text-gray-500 text-sm text-center py-8">
+                        Ainda não há notas. Adiciona a primeira nota abaixo.
+                    </p>
+                ) : (
+                    notes.map((note) => (
+                        <div key={note.id} className="border-l-4 border-lf-blue pl-4 py-2">
+                            <div className="flex justify-between items-start mb-2">
+                                <div className="flex items-center gap-2">
+                                    <div className="bg-lf-blue text-white text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
+                                        {note.user.name.charAt(0).toUpperCase()}
+                                    </div>
+                                    <span className="text-sm font-semibold text-gray-800">
+                                        {note.user.name}
+                                    </span>
+                                </div>
+                                <span className="text-xs text-gray-500">
+                                    {formatDate(note.created_at)}
+                                </span>
+                            </div>
+                            <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                                {note.note}
+                            </p>
+                        </div>
+                    ))
+                )}
             </div>
 
-            {/* Footer: Updated Date and Action Buttons */}
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <p className="text-primary text-xs sm:text-sm">
-                    Atualizado no dia {lastUpdated}
-                </p>
-                <div className="flex gap-3 w-full sm:w-auto">
+            {/* Add New Note */}
+            <div className="border-t pt-4">
+                <div className="mb-3">
+                    <textarea
+                        value={newNote}
+                        onChange={(e) => setNewNote(e.target.value)}
+                        placeholder="Adiciona uma nova nota..."
+                        className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-lf-blue focus:border-transparent"
+                        rows={4}
+                    />
+                </div>
+                <div className="flex justify-end">
                     <button
-                        onClick={handleCancel}
-                        disabled={!isEditing}
-                        className="bg-accent text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors flex-1 sm:flex-none disabled:opacity-50 disabled:cursor-not-allowed"
+                        onClick={handleAddNote}
+                        disabled={!newNote.trim() || isSaving}
+                        className="bg-lf-blue text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
-                        Anular
-                    </button>
-                    <button
-                        onClick={handleSave}
-                        disabled={!isEditing}
-                        className="bg-primary text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors flex-1 sm:flex-none disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                        Guardar
+                        {isSaving ? (
+                            <>
+                                <FaSpinner className="animate-spin" />
+                                <span>A guardar...</span>
+                            </>
+                        ) : (
+                            <>
+                                <FaPlus />
+                                <span>Adicionar Nota</span>
+                            </>
+                        )}
                     </button>
                 </div>
             </div>
@@ -324,25 +554,114 @@ function ProcessNotesCard() {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId }) {
+function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }) {
     const banks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+    const [isSaving, setIsSaving] = useState(false);
 
-    // Dummy data for expenses - realistic values
-    const [expenses, setExpenses] = useState({
-        mensalidade: ["450,00 €", "465,00 €", "455,00 €", "470,00 €", "460,00 €", "475,00 €"],
-        duracao: ["360", "360", "360", "360", "360", "360"],
-        seguroVida: ["35,50 €", "38,00 €", "36,00 €", "39,50 €", "37,00 €", "40,00 €"],
-        multirriscos: ["28,00 €", "30,00 €", "29,00 €", "31,00 €", "29,50 €", "32,00 €"],
-        outrasObrigacoes: ["15,00 €", "18,00 €", "16,00 €", "20,00 €", "17,00 €", "22,00 €"],
-        custosOperacao: ["250,00 €", "280,00 €", "270,00 €", "300,00 €", "290,00 €", "320,00 €"],
-        despesasTotais: ["778,50€", "831,00€", "806,00€", "860,50€", "833,50€", "889,00€"]
-    });
+    // Initialize expenses and rates from backend data or use defaults
+    const initializeData = () => {
+        if (initialSimulationMaps && initialSimulationMaps.length > 0) {
+            const expensesData = {
+                mensalidade: [],
+                duracao: [],
+                seguroVida: [],
+                multirriscos: [],
+                outrasObrigacoes: [],
+                custosOperacao: [],
+                despesasTotais: []
+            };
+            const ratesData = {
+                spread: [],
+                euribor: []
+            };
 
-    // Dummy data for rates
-    const [rates, setRates] = useState({
-        spread: ["1,25", "1,30", "1,28", "1,35", "1,32", "1,40"],
-        euribor: ["3,50", "3,50", "3,50", "3,50", "3,50", "3,50"]
-    });
+            banks.forEach((bank, index) => {
+                const map = initialSimulationMaps.find(m => m.bank_name === bank);
+                expensesData.mensalidade[index] = map?.mensalidade || "";
+                expensesData.duracao[index] = map?.duracao || "";
+                expensesData.seguroVida[index] = map?.seguro_vida || "";
+                expensesData.multirriscos[index] = map?.multirriscos || "";
+                expensesData.outrasObrigacoes[index] = map?.outras_obrigacoes || "";
+                expensesData.custosOperacao[index] = map?.custos_operacao || "";
+                expensesData.despesasTotais[index] = map?.despesas_totais || "";
+                ratesData.spread[index] = map?.spread || "";
+                ratesData.euribor[index] = map?.euribor || "";
+            });
+
+            return { expenses: expensesData, rates: ratesData };
+        }
+
+        // Default empty data
+        return {
+            expenses: {
+                mensalidade: ["", "", "", "", "", ""],
+                duracao: ["", "", "", "", "", ""],
+                seguroVida: ["", "", "", "", "", ""],
+                multirriscos: ["", "", "", "", "", ""],
+                outrasObrigacoes: ["", "", "", "", "", ""],
+                custosOperacao: ["", "", "", "", "", ""],
+                despesasTotais: ["", "", "", "", "", ""]
+            },
+            rates: {
+                spread: ["", "", "", "", "", ""],
+                euribor: ["", "", "", "", "", ""]
+            }
+        };
+    };
+
+    const initialData = initializeData();
+    const [expenses, setExpenses] = useState(initialData.expenses);
+    const [rates, setRates] = useState(initialData.rates);
+
+    // Update when initialSimulationMaps changes
+    useEffect(() => {
+        const newData = initializeData();
+        setExpenses(newData.expenses);
+        setRates(newData.rates);
+    }, [initialSimulationMaps]);
+
+    const handleSave = async () => {
+        if (!proposalId) return;
+
+        setIsSaving(true);
+        try {
+            // Prepare banks data
+            const banksData = banks.map((bankName, index) => ({
+                name: bankName,
+                expenses: {
+                    mensalidade: expenses.mensalidade[index] || "",
+                    duracao: expenses.duracao[index] || "",
+                    seguroVida: expenses.seguroVida[index] || "",
+                    multirriscos: expenses.multirriscos[index] || "",
+                    outrasObrigacoes: expenses.outrasObrigacoes[index] || "",
+                    custosOperacao: expenses.custosOperacao[index] || "",
+                    despesasTotais: expenses.despesasTotais[index] || ""
+                },
+                rates: {
+                    spread: rates.spread[index] || "",
+                    euribor: rates.euribor[index] || ""
+                }
+            }));
+
+            await router.patch(route('process.update-simulation-map', { id: proposalId }), {
+                banks: banksData
+            }, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    // Show success message
+                },
+                onError: (errors) => {
+                    console.error('Error saving simulation map:', errors);
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error saving simulation map:', error);
+            setIsSaving(false);
+        }
+    };
 
     // Use the PDF generator hook
     const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
@@ -407,12 +726,18 @@ function SimulationMapCard({ processId }) {
                             Despesas Totais
                         </div>
                         {banks.map((bank, bankIndex) => (
-                            <div
+                            <input
                                 key={bankIndex}
-                                className="bg-primary rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-white text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px]"
-                            >
-                                {expenses.despesasTotais[bankIndex]}
-                            </div>
+                                type="text"
+                                value={expenses.despesasTotais[bankIndex]}
+                                onChange={(e) => {
+                                    const newExpenses = { ...expenses };
+                                    newExpenses.despesasTotais[bankIndex] = e.target.value;
+                                    setExpenses(newExpenses);
+                                }}
+                                className="bg-lf-blue rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-white text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-white/60"
+                                placeholder="0,00 €"
+                            />
                         ))}
                     </div>
                 </div>
@@ -447,37 +772,92 @@ function SimulationMapCard({ processId }) {
                 </div>
             </div>
 
-            {/* Download Button */}
-            <button
-                onClick={handleDownloadPdf}
-                disabled={isGenerating}
-                className="bg-primary text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-            >
-                {isGenerating ? (
-                    <>
-                        <FaSpinner className="animate-spin" />
-                        A gerar PDF...
-                    </>
-                ) : (
-                    "Faz Download do PDF"
+            {/* Action Buttons */}
+            <div className="flex gap-3">
+                {proposalId && (
+                    <button
+                        onClick={handleSave}
+                        disabled={isSaving}
+                        className="bg-lf-orange text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    >
+                        {isSaving ? (
+                            <>
+                                <FaSpinner className="animate-spin" />
+                                A guardar...
+                            </>
+                        ) : (
+                            "Guardar"
+                        )}
+                    </button>
                 )}
-            </button>
+                <button
+                    onClick={handleDownloadPdf}
+                    disabled={isGenerating}
+                    className="bg-lf-blue text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                >
+                    {isGenerating ? (
+                        <>
+                            <FaSpinner className="animate-spin" />
+                            A gerar PDF...
+                        </>
+                    ) : (
+                        "Faz Download do PDF"
+                    )}
+                </button>
+            </div>
         </div>
     );
 }
 
 // Details Card Component
-function DetailsCard({ details, onEdit }) {
+function DetailsCard({ details, onEdit, proposalId }) {
     const [isEditing, setIsEditing] = useState(false);
-    const [formData, setFormData] = useState(details);
+    const [isSaving, setIsSaving] = useState(false);
+    const [formData, setFormData] = useState({
+        financingType: details.financingType || "",
+        notes: details.notes || "",
+        downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
+        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : ""
+    });
 
     const handleEdit = () => {
         setIsEditing(true);
     };
 
-    const handleSave = () => {
-        setIsEditing(false);
-        // Here you would save the data
+    const handleSave = async () => {
+        if (!proposalId) return;
+        
+        setIsSaving(true);
+        try {
+            // Format numbers to max 2 decimal places
+            const formatToTwoDecimals = (value) => {
+                if (!value) return null;
+                const num = parseFloat(value.toString().replace(/\s/g, '').replace(',', '.'));
+                if (isNaN(num)) return null;
+                return Math.round(num * 100) / 100; // Round to 2 decimal places
+            };
+
+            await router.patch(route('process.update-funding-details', { id: proposalId }), {
+                financing_type: formData.financingType,
+                notes: formData.notes,
+                down_payment: formatToTwoDecimals(formData.downPayment),
+                loan_capital: formatToTwoDecimals(formData.loanCapital)
+            }, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    setIsEditing(false);
+                },
+                onError: (errors) => {
+                    console.error('Error saving funding details:', errors);
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error saving funding details:', error);
+            setIsSaving(false);
+        }
     };
 
     return (
@@ -486,9 +866,10 @@ function DetailsCard({ details, onEdit }) {
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
                 <button
                     onClick={isEditing ? handleSave : handleEdit}
-                    className="bg-accent text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors"
+                    disabled={isSaving}
+                    className="bg-lf-orange text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
                 >
-                    {isEditing ? "Guardar" : "Editar"}
+                    {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
             </div>
 
@@ -505,8 +886,8 @@ function DetailsCard({ details, onEdit }) {
                             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                         />
                     ) : (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
-                            {details.financingType}
+                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                            {details.financingType || '\u00A0'}
                         </div>
                     )}
                 </div>
@@ -523,8 +904,8 @@ function DetailsCard({ details, onEdit }) {
                             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                         />
                     ) : (
-                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[100px]">
-                            {details.notes || "A resposta"}
+                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[100px] flex items-start">
+                            {details.notes || '\u00A0'}
                         </div>
                     )}
                 </div>
@@ -536,15 +917,27 @@ function DetailsCard({ details, onEdit }) {
                         </label>
                         {isEditing ? (
                             <input
-                                type="text"
+                                type="number"
+                                step="0.01"
+                                min="0"
                                 value={formData.downPayment}
-                                onChange={(e) => setFormData({ ...formData, downPayment: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                onChange={(e) => {
+                                    let value = e.target.value;
+                                    // Limit to 2 decimal places
+                                    if (value.includes('.')) {
+                                        const parts = value.split('.');
+                                        if (parts[1] && parts[1].length > 2) {
+                                            value = parts[0] + '.' + parts[1].substring(0, 2);
+                                        }
+                                    }
+                                    setFormData({ ...formData, downPayment: value });
+                                }}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
                             />
                         ) : (
-                            <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
-                                {details.downPayment}
-                            </div>
+                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                            {details.downPayment || '\u00A0'}
+                        </div>
                         )}
                     </div>
 
@@ -554,14 +947,26 @@ function DetailsCard({ details, onEdit }) {
                         </label>
                         {isEditing ? (
                             <input
-                                type="text"
+                                type="number"
+                                step="0.01"
+                                min="0"
                                 value={formData.loanCapital}
-                                onChange={(e) => setFormData({ ...formData, loanCapital: e.target.value })}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                onChange={(e) => {
+                                    let value = e.target.value;
+                                    // Limit to 2 decimal places
+                                    if (value.includes('.')) {
+                                        const parts = value.split('.');
+                                        if (parts[1] && parts[1].length > 2) {
+                                            value = parts[0] + '.' + parts[1].substring(0, 2);
+                                        }
+                                    }
+                                    setFormData({ ...formData, loanCapital: value });
+                                }}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
                             />
                         ) : (
-                            <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700">
-                                {details.loanCapital}
+                            <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                                {details.loanCapital || '\u00A0'}
                             </div>
                         )}
                     </div>
@@ -571,75 +976,97 @@ function DetailsCard({ details, onEdit }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null }) {
-    const [pendingSide, setPendingSide] = useState("Cliente");
-    const [currentStage, setCurrentStage] = useState("Documentos Submetidos");
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [] }) {
+    // Use real data from backend
+    const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
+    const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
 
-    // Dummy data for side menu
-    const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
-    ];
-
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
-
-    // Dummy data
-    const consultantData = {
-        name: "Nome do Consultor",
-        phone: "911 111 001",
-        email: "emal@consultor.pt"
+    // Get real data from proposal prop
+    const consultantData = proposal?.creator || {
+        name: "N/A",
+        phone: "N/A",
+        email: "N/A"
     };
 
-    const superiorData = {
-        name: "Nome do Responsável",
-        phone: "911 111 001",
-        email: "emal@consultor.pt"
+    const superiorData = proposal?.supervisor || {
+        name: "N/A",
+        phone: "N/A",
+        email: "N/A",
+        role: null
     };
 
+    const fundingProposal = proposal?.fundingProposal || {};
     const detailsData = {
-        financingType: "Transferência ou Aquisição",
-        notes: "A resposta",
-        downPayment: "15.000€",
-        loanCapital: "150.000€"
+        financingType: fundingProposal.financing_type || "",
+        notes: fundingProposal.notes || "",
+        downPayment: fundingProposal.down_payment ? `${parseFloat(fundingProposal.down_payment).toFixed(2)}€` : "",
+        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : ""
     };
 
-    // Dummy data for holders
-    const holder1Data = {
-        holderName: "Nome do 1° Titular",
-        email: "cliente@email.pt",
-        phone: "+351 911 111 111"
+    // Get account holders
+    const accountHolders = fundingProposal.accountHolders || [];
+    const holder1Data = accountHolders.find(h => h.first_holder) || {
+        id: null,
+        holderName: "N/A",
+        name: "N/A",
+        email: "",
+        phone: "",
+        documents: []
     };
+    const holder2Data = accountHolders.find(h => !h.first_holder) || {
+        id: null,
+        holderName: "N/A",
+        name: "N/A",
+        email: "",
+        phone: "",
+        documents: []
+    };
+    
+    // Add documents to holders if they exist
+    if (holder1Data.id && holder1Data.documents) {
+        holder1Data.documents = holder1Data.documents;
+    }
+    if (holder2Data.id && holder2Data.documents) {
+        holder2Data.documents = holder2Data.documents;
+    }
 
-    const holder2Data = {
-        holderName: "Nome do 2° Titular",
-        email: "cliente@email.pt",
-        phone: "+351 911 111 111"
-    };
+    // Process notes
+    const [processNotes, setProcessNotes] = useState(proposal?.process_notes || "");
+
+    // Get stage counts and issuers from backend
+    const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
+    const issuersData = issuers;
 
     const handleStageChange = (stage) => {
         setCurrentStage(stage);
     };
 
-    const handleSave = () => {
-        // Here you would save the stage
-        console.log("Saving stage:", currentStage);
+    const handleSave = async () => {
+        if (!proposal?.id) return;
+        
+        setIsSaving(true);
+        try {
+            await router.patch(route('process.update-stage-detail', { id: proposal.id }), {
+                stage: currentStage,
+                notes: processNotes
+            }, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    // Show success message or update UI
+                },
+                onError: (errors) => {
+                    console.error('Error saving stage:', errors);
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error saving stage:', error);
+            setIsSaving(false);
+        }
     };
 
     // Handle back navigation based on where user came from
@@ -688,8 +1115,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
-                        stages={defaultStages}
-                        issuers={defaultIssuers}
+                        stages={stagesData}
+                        issuers={issuersData}
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
@@ -783,6 +1210,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <PendingSideCard
                                         pendingSide={pendingSide}
                                         onSideChange={setPendingSide}
+                                        proposalId={proposal?.id}
                                     />
                                 </div>
                                 <div className="w-full lg:w-[70%] flex">
@@ -791,6 +1219,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         currentStage={currentStage}
                                         onStageChange={handleStageChange}
                                         onSave={handleSave}
+                                        isSaving={isSaving}
                                     />
                                 </div>
                             </div>
@@ -801,6 +1230,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <DetailsCard
                                 details={detailsData}
                                 onEdit={() => {}}
+                                proposalId={proposal?.id}
                             />
                         </section>
 
@@ -809,27 +1239,43 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <div className="flex flex-col gap-4 sm:gap-6">
                                 <HolderCard
                                     holderNumber={1}
-                                    holderName={holder1Data.holderName}
+                                    holderName={holder1Data.holderName || holder1Data.name}
                                     email={holder1Data.email}
-                                    phone={holder1Data.phone}
+                                    phone={holder1Data.phone || holder1Data.phone_number}
+                                    holderId={holder1Data.id}
+                                    proposalId={proposal?.id}
+                                    documents={holder1Data.documents || []}
                                 />
-                                <HolderCard
-                                    holderNumber={2}
-                                    holderName={holder2Data.holderName}
-                                    email={holder2Data.email}
-                                    phone={holder2Data.phone}
-                                />
+                                {holder2Data.id && (
+                                    <HolderCard
+                                        holderNumber={2}
+                                        holderName={holder2Data.holderName || holder2Data.name}
+                                        email={holder2Data.email}
+                                        phone={holder2Data.phone || holder2Data.phone_number}
+                                        holderId={holder2Data.id}
+                                        proposalId={proposal?.id}
+                                        documents={holder2Data.documents || []}
+                                    />
+                                )}
                             </div>
                         </section>
 
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">
-                            <ProcessNotesCard />
+                            <ProcessNotesCard 
+                                proposalId={proposal?.id}
+                                initialNotes={proposal?.process_notes || []}
+                                auth={auth}
+                            />
                         </section>
 
                         {/* Simulation Map Section */}
                         <section>
-                            <SimulationMapCard processId={processId} />
+                            <SimulationMapCard 
+                                processId={processId}
+                                proposalId={proposal?.id}
+                                initialSimulationMaps={proposal?.simulationMaps || []}
+                            />
                         </section>
                     </div>
                 </div>

@@ -6,6 +6,7 @@ export default function RecruitmentCard({ ...props }) {
         <ResponsibilityCard
             Icon={RecruitmentIcon}
             title="Recrutamento"
+            onClick={props.onClick || `${route("coming-soon")}?feature=${encodeURIComponent("Recrutamento")}`}
             {...props}
         />
     );

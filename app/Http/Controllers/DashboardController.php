@@ -10,6 +10,8 @@ use App\Models\ProposalStatus;
 use App\Models\PolicyStatus;
 use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
+use App\Models\User;
+use App\Models\PolicyPayment;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -26,11 +28,13 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
         $roles_reference_map = config('lf.role_reference');
 
-        $role_reference = $roles_reference_map[$user_role];
-        if ($role_reference != 'people') {
+        $role_reference = $roles_reference_map[$user_role] ?? '';
+        // Only redirect if role_reference is not empty and not 'people'
+        if (!empty($role_reference) && $role_reference != 'people') {
             $target_route = "dashboard." . $role_reference;
             return redirect()->intended(route($target_route));
         }
+        // If role_reference is empty, continue to render the default dashboard
 
         // Get API values
         $currentValueAPI = $user->visiblePolicies()
@@ -108,13 +112,96 @@ class DashboardController extends Controller
             ->whereIn('proposal_status_id', $fundingPendingStatuses)
             ->count();
 
+        // Get top workers for Seguros (Insurance) - by API value
+        $topWorkersSeguros = User::whereHas('policies', function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            })
+            ->with(['policies' => function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            }])
+            ->get()
+            ->map(function($user) {
+                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
+                return [
+                    'name' => $user->name,
+                    'value' => round($apiValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(3)
+            ->values()
+            ->toArray();
+
+        // Get top workers for Financiamentos (Funding) - by deed_amount
+        $topWorkersFinanciamentos = User::whereHas('fundings')
+            ->with('fundings')
+            ->get()
+            ->map(function($user) {
+                $fundingValue = $user->fundings->sum('deed_amount');
+                return [
+                    'name' => $user->name,
+                    'value' => round($fundingValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(3)
+            ->values()
+            ->toArray();
+
+        // Get production data for charts
+        // Get date range filters from request for production charts
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        // Yearly production (monthly totals for selected year)
+        $yearlyProduction = $user->policies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear)
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionArray[] = round($yearlyProduction[$i] ?? 0, 2);
+        }
+        
+        // Get production data for charts - monthly (by day for selected month)
+        // Get number of days in selected month
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProduction = [];
+        
+        // Get policies by day for selected month
+        $dailyProduction = $user->policies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProduction[] = round($dailyProduction[$i] ?? 0, 2);
+        }
+
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
                 'max' => $maxValueAPI
             ],
             'funding' => [
-                'current' => $currentValueFunding,
+                'current' => round($currentValueFunding, 2),
                 'max' => $maxValueFunding
             ],
             'policies' => [
@@ -133,6 +220,14 @@ class DashboardController extends Controller
                 'escriturados' => $escrituradosCount,
                 'descontinuados' => $descontinuadosCount,
                 'pendentes' => $pendentesFundingCount
+            ],
+            'topWorkers' => [
+                'seguros' => $topWorkersSeguros,
+                'financiamentos' => $topWorkersFinanciamentos
+            ],
+            'production' => [
+                'yearly' => $yearlyProductionArray,
+                'monthly' => $monthlyProduction
             ]
         ];
 
@@ -157,7 +252,7 @@ class DashboardController extends Controller
         $cancelados = Policy::whereNotNull('cancel_date')
             ->whereYear('cancel_date', $currentYear)
             ->selectRaw('MONTH(cancel_date) as month, COUNT(*) as count')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(cancel_date)'))
             ->pluck('count', 'month')
             ->toArray();
 
@@ -165,7 +260,7 @@ class DashboardController extends Controller
         $recuperados = Policy::whereNull('cancel_date')
             ->whereYear('start_date', $currentYear)
             ->selectRaw('MONTH(start_date) as month, COUNT(*) as count')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('count', 'month')
             ->toArray();
 
@@ -350,6 +445,11 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        $currentYear = now()->year;
+        $currentMonth = now()->month;
+        $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
+        $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
+
         // Get policy statuses
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
@@ -372,6 +472,59 @@ class DashboardController extends Controller
                 ->where('proposal_status_id', $refusedStatus->id)
                 ->count();
 
+        // Get contracts signed this month
+        $contratosAssinados = Policy::where('policy_status_id', $activeStatus->id)
+            ->whereYear('start_date', $currentYear)
+            ->whereMonth('start_date', $currentMonth)
+            ->count();
+
+        // Get contracts signed previous month
+        $contratosAssinadosAnterior = Policy::where('policy_status_id', $activeStatus->id)
+            ->whereYear('start_date', $previousYear)
+            ->whereMonth('start_date', $previousMonth)
+            ->count();
+
+        // Calculate variation
+        $variacaoContratos = $contratosAssinadosAnterior > 0 
+            ? round((($contratosAssinados - $contratosAssinadosAnterior) / $contratosAssinadosAnterior) * 100, 1)
+            : ($contratosAssinados > 0 ? 100 : 0);
+
+        // Get chart data - gastosInternos by month
+        $gastosInternos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
+                $query->where('year', $currentYear);
+            })
+            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->pluck('total', 'month')
+            ->toArray();
+
+        // Fill array with 0 for missing months
+        $gastosInternosArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $gastosInternosArray[] = round($gastosInternos[$i] ?? 0, 2);
+        }
+
+        // Get ranking - top users by number of contracts signed this month
+        $ranking = Policy::where('policy_status_id', $activeStatus->id)
+            ->whereYear('start_date', $currentYear)
+            ->whereMonth('start_date', $currentMonth)
+            ->with('user')
+            ->get()
+            ->groupBy('user_id')
+            ->map(function($policies, $userId) {
+                $user = $policies->first()->user;
+                return [
+                    'name' => $user->name ?? 'N/A',
+                    'value' => $policies->count(),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
         $resultados = [
             'porcargo' => [
                 ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
@@ -387,6 +540,16 @@ class DashboardController extends Controller
                 ['label' => 'Contratos Finalizados', 'value' => (string)$contratosFinalizados],
                 ['label' => 'Contratos Pendentes', 'value' => str_pad($contratosPendentes, 2, '0', STR_PAD_LEFT)],
                 ['label' => 'Contratos Rejeitados/ Cancelados', 'value' => str_pad($contratosRejeitadosCancelados, 2, '0', STR_PAD_LEFT)]
+            ],
+            'dash' => [
+                'gastosInternos' => $gastosInternosArray,
+                'recuperados' => $gastosInternosArray, // Fallback
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'contracts' => [
+                'assinados' => $contratosAssinados,
+                'variacao' => $variacaoContratos,
+                'ranking' => $ranking
             ]
         ];
 
@@ -401,13 +564,93 @@ class DashboardController extends Controller
 
     public function team()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        // Get API values for team (all users)
+        $currentValueAPI = Policy::whereNull('cancel_date')
+            ->get()
+            ->sum(fn($policy) => $policy->totalApi());
+        
+        $maxValueAPI = 32000; // Team target
+
+        // Get Funding values for team
+        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
+        $maxValueFunding = 375000; // Fixed target value
+
+        // Get Policy Statuses for team counts
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+
+        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
+        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
+
+        // Get Proposal Statuses
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('slug', 'like', 'insurance-pending%')
+            ->pluck('id');
+
+        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        // Get team ranking - top users by API value
+        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            })
+            ->with(['policies' => function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            }])
+            ->get()
+            ->map(function($user) {
+                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
+                return [
+                    'name' => $user->name,
+                    'value' => round($apiValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'api' => [
+                'current' => $currentValueAPI,
+                'max' => $maxValueAPI
+            ],
+            'funding' => [
+                'current' => $currentValueFunding,
+                'max' => $maxValueFunding
+            ],
+            'policies' => [
+                'aprovadas' => $aprovadasCount,
+                'canceladas' => $canceladasCount
+            ],
+            'proposals_insurance' => [
+                'negadas' => $negadasCount,
+                'pendentes' => $pendentesInsuranceCount
+            ],
+            'team' => [
+                'ranking' => $teamRanking
+            ]
+        ];
+
         $props = [
             'role' => $user_role,
-            'reference' => 'team'
+            'reference' => 'team',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
@@ -415,39 +658,258 @@ class DashboardController extends Controller
 
     public function ddjs()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
+
+        // Get same data as team() but with ddjs reference
+        $currentValueAPI = Policy::whereNull('cancel_date')
+            ->get()
+            ->sum(fn($policy) => $policy->totalApi());
+        
+        $maxValueAPI = 32000;
+        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
+        $maxValueFunding = 375000;
+
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
+        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
+
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('slug', 'like', 'insurance-pending%')
+            ->pluck('id');
+
+        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            })
+            ->with(['policies' => function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            }])
+            ->get()
+            ->map(function($user) {
+                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
+                return [
+                    'name' => $user->name,
+                    'value' => round($apiValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'api' => [
+                'current' => $currentValueAPI,
+                'max' => $maxValueAPI
+            ],
+            'funding' => [
+                'current' => $currentValueFunding,
+                'max' => $maxValueFunding
+            ],
+            'policies' => [
+                'aprovadas' => $aprovadasCount,
+                'canceladas' => $canceladasCount
+            ],
+            'proposals_insurance' => [
+                'negadas' => $negadasCount,
+                'pendentes' => $pendentesInsuranceCount
+            ],
+            'team' => [
+                'ranking' => $teamRanking
+            ]
+        ];
 
         $props = [
             'role' => $user_role,
-            'reference' => 'ddjs'
+            'reference' => 'ddjs',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
     }
     public function des()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
+
+        // Get same data as team() but with des reference
+        $currentValueAPI = Policy::whereNull('cancel_date')
+            ->get()
+            ->sum(fn($policy) => $policy->totalApi());
+        
+        $maxValueAPI = 32000;
+        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
+        $maxValueFunding = 375000;
+
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
+        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
+
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('slug', 'like', 'insurance-pending%')
+            ->pluck('id');
+
+        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            })
+            ->with(['policies' => function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            }])
+            ->get()
+            ->map(function($user) {
+                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
+                return [
+                    'name' => $user->name,
+                    'value' => round($apiValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'api' => [
+                'current' => $currentValueAPI,
+                'max' => $maxValueAPI
+            ],
+            'funding' => [
+                'current' => $currentValueFunding,
+                'max' => $maxValueFunding
+            ],
+            'policies' => [
+                'aprovadas' => $aprovadasCount,
+                'canceladas' => $canceladasCount
+            ],
+            'proposals_insurance' => [
+                'negadas' => $negadasCount,
+                'pendentes' => $pendentesInsuranceCount
+            ],
+            'team' => [
+                'ranking' => $teamRanking
+            ]
+        ];
 
         $props = [
             'role' => $user_role,
-            'reference' => 'des'
+            'reference' => 'des',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
     }
     public function cs()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
+
+        // Get same data as team() but with cs reference
+        $currentValueAPI = Policy::whereNull('cancel_date')
+            ->get()
+            ->sum(fn($policy) => $policy->totalApi());
+        
+        $maxValueAPI = 32000;
+        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
+        $maxValueFunding = 375000;
+
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
+        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
+
+        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('slug', 'like', 'insurance-pending%')
+            ->pluck('id');
+
+        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
+
+        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            })
+            ->with(['policies' => function($query) use ($activeStatus) {
+                $query->where('policy_status_id', $activeStatus->id ?? 0)
+                      ->whereNull('cancel_date');
+            }])
+            ->get()
+            ->map(function($user) {
+                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
+                return [
+                    'name' => $user->name,
+                    'value' => round($apiValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'api' => [
+                'current' => $currentValueAPI,
+                'max' => $maxValueAPI
+            ],
+            'funding' => [
+                'current' => $currentValueFunding,
+                'max' => $maxValueFunding
+            ],
+            'policies' => [
+                'aprovadas' => $aprovadasCount,
+                'canceladas' => $canceladasCount
+            ],
+            'proposals_insurance' => [
+                'negadas' => $negadasCount,
+                'pendentes' => $pendentesInsuranceCount
+            ],
+            'team' => [
+                'ranking' => $teamRanking
+            ]
+        ];
 
         $props = [
             'role' => $user_role,
-            'reference' => 'cs'
+            'reference' => 'cs',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
@@ -459,9 +921,196 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        $currentYear = now()->year;
+        $currentMonth = now()->month;
+        $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
+        $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
+
+        // Get total expenses (commissions) for current month
+        $totalGastos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+                $query->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->sum('total_commission');
+
+        // Get last month expenses
+        $ultimoMes = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+                $query->where('year', $previousYear)
+                      ->where('month', $previousMonth);
+            })
+            ->sum('total_commission');
+
+        // Monthly objective (could be configurable, using last month * 1.1 as example)
+        $objetivoMensal = $ultimoMes * 1.1;
+
+        // Calculate variations
+        $variacaoGastos = $ultimoMes > 0 
+            ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
+            : ($totalGastos > 0 ? 100 : 0);
+
+        $variacaoUltimoMes = $ultimoMes > 0 
+            ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
+            : ($totalGastos > 0 ? 100 : 0);
+
+        $variacaoObjetivo = $objetivoMensal > 0 
+            ? round((($totalGastos - $objetivoMensal) / $objetivoMensal) * 100, 1)
+            : ($totalGastos > 0 ? 100 : 0);
+
+        // Get policy payment statuses
+        $paidStatus = 'paid';
+        $overdueStatus = 'overdue';
+        $pendingStatus = 'pending_cancellation';
+
+        // Pagamentos Grupo Interno - policies with payment_status
+        $grupoInternoAprovadas = PolicyPayment::where('payment_status', $paidStatus)
+            ->whereYear('payment_date', $currentYear)
+            ->whereMonth('payment_date', $currentMonth)
+            ->count();
+
+        $grupoInternoEmFalta = PolicyPayment::where('payment_status', $overdueStatus)
+            ->whereYear('due_date', $currentYear)
+            ->whereMonth('due_date', $currentMonth)
+            ->count();
+
+        $grupoInternoPendentes = PolicyPayment::where('payment_status', $pendingStatus)
+            ->whereYear('payment_date', $currentYear)
+            ->whereMonth('payment_date', $currentMonth)
+            ->count();
+
+        // Pagamentos de Comissões - commission policies
+        $paidCommissionStatus = CommissionStatus::where('slug', 'paid')->first();
+        $pendingCommissionStatus = CommissionStatus::where('slug', 'pending-payment')->first();
+        $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
+
+        $comissoesAprovadas = CommissionPolicy::whereHas('commission', function($query) use ($paidCommissionStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $paidCommissionStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        $comissoesEmFalta = CommissionPolicy::whereHas('commission', function($query) use ($pendingCommissionStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $pendingCommissionStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        $comissoesPendentes = CommissionPolicy::whereHas('commission', function($query) use ($pendingReceiptStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $pendingReceiptStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        // Pagamentos de Carteiras - wallet payments (type WP or WT)
+        $carteirasAprovadas = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->whereHas('commission', function($query) use ($paidCommissionStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $paidCommissionStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        $carteirasEmFalta = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->whereHas('commission', function($query) use ($pendingCommissionStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $pendingCommissionStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        $carteirasPendentes = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->whereHas('commission', function($query) use ($pendingReceiptStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $pendingReceiptStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->count();
+
+        // Get profit/loss data - calculate from payments vs commissions
+        $totalIncome = PolicyPayment::where('payment_status', $paidStatus)
+            ->whereYear('payment_date', $currentYear)
+            ->whereMonth('payment_date', $currentMonth)
+            ->sum('premium_total');
+
+        $totalExpenses = $totalGastos;
+        $netProfit = $totalIncome - $totalExpenses;
+
+        // Create profit/loss chart data
+        $lucrosLabels = ['Receitas', 'Despesas', 'Lucro Líquido'];
+        $lucrosValues = [
+            round($totalIncome, 2),
+            round($totalExpenses, 2),
+            round($netProfit, 2)
+        ];
+        $lucrosValueMax = max($lucrosValues);
+
+        // Get vouchers entregues (top users by commission received) - simplified
+        $vouchersEntregues = CommissionPolicy::whereHas('commission', function($query) use ($paidCommissionStatus, $currentYear, $currentMonth) {
+                $query->where('commission_status_id', $paidCommissionStatus->id ?? 0)
+                      ->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->with('user')
+            ->get()
+            ->groupBy('user_id')
+            ->map(function($policies, $userId) {
+                $user = $policies->first()->user;
+                $totalValue = $policies->sum('total_commission');
+                return [
+                    'name' => $user->name ?? 'N/A',
+                    'value' => round($totalValue, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'payments' => [
+                'totalGastos' => round($totalGastos, 2),
+                'ultimoMes' => round($ultimoMes, 2),
+                'objetivoMensal' => round($objetivoMensal, 2),
+                'variacaoGastos' => $variacaoGastos,
+                'variacaoUltimoMes' => $variacaoUltimoMes,
+                'variacaoObjetivo' => $variacaoObjetivo,
+                'grupoInterno' => [
+                    'aprovadas' => $grupoInternoAprovadas,
+                    'emFalta' => $grupoInternoEmFalta,
+                    'pendentes' => $grupoInternoPendentes
+                ],
+                'comissoes' => [
+                    'aprovadas' => $comissoesAprovadas,
+                    'emFalta' => $comissoesEmFalta,
+                    'pendentes' => $comissoesPendentes
+                ],
+                'carteiras' => [
+                    'aprovadas' => $carteirasAprovadas,
+                    'emFalta' => $carteirasEmFalta,
+                    'pendentes' => $carteirasPendentes
+                ],
+                'lucros' => [
+                    'labels' => $lucrosLabels,
+                    'values' => $lucrosValues,
+                    'valueMax' => $lucrosValueMax,
+                    'colors' => [
+                        'titleColor' => '#222',
+                        'primary' => '#00a4df',
+                        'secondary' => '#F9F9F9',
+                        'red' => '#FF0000'
+                    ]
+                ],
+                'vouchersEntregues' => $vouchersEntregues
+            ]
+        ];
+
         $props = [
             'role' => $user_role,
-            'reference' => 'payments'
+            'reference' => 'payments',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
@@ -473,14 +1122,25 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
         
         $currentYear = now()->year;
+        $currentMonth = now()->month;
+        $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
+        $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
         
-        // Get commission expenses by month for current year
-        $commissionExpenses = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
+        // Get commission expenses by month for current year (despesas)
+        $despesas = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->pluck('total', 'month')
+            ->toArray();
+
+        // Get income by month for current year (entradas)
+        $entradas = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $currentYear)
+            ->selectRaw('MONTH(payment_date) as month, SUM(premium_total) as total')
+            ->groupBy(DB::raw('MONTH(payment_date)'))
             ->pluck('total', 'month')
             ->toArray();
 
@@ -491,23 +1151,115 @@ class DashboardController extends Controller
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
-            ->groupBy('month')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
 
         // Fill arrays with 0 for missing months
         $expensesArray = [];
+        $entradasArray = [];
         $cancelledArray = [];
         for ($i = 1; $i <= 12; $i++) {
-            $expensesArray[] = round($commissionExpenses[$i] ?? 0, 2);
+            $expensesArray[] = round($despesas[$i] ?? 0, 2);
+            $entradasArray[] = round($entradas[$i] ?? 0, 2);
             $cancelledArray[] = round($cancelledExpenses[$i] ?? 0, 2);
         }
+
+        // Get financial totals for current month
+        $totalGastos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+                $query->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->sum('total_commission');
+
+        $totalEntradas = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $currentYear)
+            ->whereMonth('payment_date', $currentMonth)
+            ->sum('premium_total');
+
+        // Get previous month values for comparison
+        $totalGastosAnterior = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+                $query->where('year', $previousYear)
+                      ->where('month', $previousMonth);
+            })
+            ->sum('total_commission');
+
+        $totalEntradasAnterior = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $previousYear)
+            ->whereMonth('payment_date', $previousMonth)
+            ->sum('premium_total');
+
+        // Calculate variations
+        $variacaoGastos = $totalGastosAnterior > 0 
+            ? round((($totalGastos - $totalGastosAnterior) / $totalGastosAnterior) * 100, 1)
+            : ($totalGastos > 0 ? 100 : 0);
+
+        $variacaoEntradas = $totalEntradasAnterior > 0 
+            ? round((($totalEntradas - $totalEntradasAnterior) / $totalEntradasAnterior) * 100, 1)
+            : ($totalEntradas > 0 ? 100 : 0);
+
+        // Get expense items grouped by commission type (simplified - can be expanded)
+        // This is a placeholder structure - in a real scenario, you'd have expense categories
+        // For now, we'll create a simplified version based on commission types
+        $expenseItems = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+                $query->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->selectRaw('type, SUM(total_commission) as total')
+            ->groupBy('type')
+            ->get()
+            ->map(function($item) {
+                $typeNames = [
+                    'T' => 'Comissões Equipa',
+                    'P' => 'Comissões Pessoais',
+                    'WT' => 'Carteira Equipa',
+                    'WP' => 'Carteira Pessoal'
+                ];
+                return [
+                    'text' => $typeNames[$item->type] ?? 'Outros',
+                    'value' => round($item->total, 2),
+                    'icon' => null // Frontend will handle icons
+                ];
+            })
+            ->take(8)
+            ->toArray();
+
+        // Get most expensive expenses (top 4 by commission amount)
+        $maisCaras = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+                $query->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->with('user')
+            ->get()
+            ->map(function($item) {
+                return [
+                    'text' => $item->user->name ?? 'N/A',
+                    'value' => round($item->total_commission, 2),
+                    'icon' => null // Frontend will handle icons
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(4)
+            ->values()
+            ->toArray();
 
         $resultados = [
             'dash' => [
                 'cancelados' => $cancelledArray,
                 'recuperados' => $expensesArray,
+                'entradas' => $entradasArray,
+                'despesas' => $expensesArray,
                 'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'financial' => [
+                'totalGastos' => round($totalGastos, 2),
+                'totalEntradas' => round($totalEntradas, 2),
+                'variacaoGastos' => $variacaoGastos,
+                'variacaoEntradas' => $variacaoEntradas
+            ],
+            'expenses' => [
+                'items' => $expenseItems,
+                'maisCaras' => $maisCaras
             ]
         ];
 
@@ -525,9 +1277,87 @@ class DashboardController extends Controller
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
+        $currentYear = now()->year;
+        $currentMonth = now()->month;
+        $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
+        $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
+
+        // Get chart data - gastosInternos (internal expenses) and recuperados (recovered/income) by month
+        $gastosInternos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
+                $query->where('year', $currentYear);
+            })
+            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->pluck('total', 'month')
+            ->toArray();
+
+        $recuperados = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $currentYear)
+            ->selectRaw('MONTH(payment_date) as month, SUM(premium_total) as total')
+            ->groupBy(DB::raw('MONTH(payment_date)'))
+            ->pluck('total', 'month')
+            ->toArray();
+
+        // Fill arrays with 0 for missing months
+        $gastosInternosArray = [];
+        $recuperadosArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $gastosInternosArray[] = round($gastosInternos[$i] ?? 0, 2);
+            $recuperadosArray[] = round($recuperados[$i] ?? 0, 2);
+        }
+
+        // Get financial metrics for current month
+        $entradasMes = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $currentYear)
+            ->whereMonth('payment_date', $currentMonth)
+            ->sum('premium_total');
+
+        $gastosMes = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+                $query->where('year', $currentYear)
+                      ->where('month', $currentMonth);
+            })
+            ->sum('total_commission');
+
+        // Get previous month values for comparison
+        $entradasMesAnterior = PolicyPayment::where('payment_status', 'paid')
+            ->whereYear('payment_date', $previousYear)
+            ->whereMonth('payment_date', $previousMonth)
+            ->sum('premium_total');
+
+        $gastosMesAnterior = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+                $query->where('year', $previousYear)
+                      ->where('month', $previousMonth);
+            })
+            ->sum('total_commission');
+
+        // Calculate variations
+        $variacaoEntradas = $entradasMesAnterior > 0 
+            ? round((($entradasMes - $entradasMesAnterior) / $entradasMesAnterior) * 100, 1)
+            : ($entradasMes > 0 ? 100 : 0);
+
+        $variacaoGastos = $gastosMesAnterior > 0 
+            ? round((($gastosMes - $gastosMesAnterior) / $gastosMesAnterior) * 100, 1)
+            : ($gastosMes > 0 ? 100 : 0);
+
+        $resultados = [
+            'dash' => [
+                'gastosInternos' => $gastosInternosArray,
+                'recuperados' => $recuperadosArray,
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'financial' => [
+                'entradasMes' => round($entradasMes, 2),
+                'gastosMes' => round($gastosMes, 2),
+                'variacaoEntradas' => $variacaoEntradas,
+                'variacaoGastos' => $variacaoGastos
+            ]
+        ];
+
         $props = [
             'role' => $user_role,
-            'reference' => 'total'
+            'reference' => 'total',
+            'resultados' => $resultados
         ];
 
         return Inertia::render('Dashboard/Index', $props);
@@ -586,6 +1416,112 @@ class DashboardController extends Controller
         $props = [
             'role' => $user_role,
             'reference' => 'charges',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function credit()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = str_replace(' ', '', $user_role);
+
+        $fundingSector = BusinessSector::where('slug', 'fundings')->first();
+        
+        // Get funding proposal statuses
+        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+        $pendingDeedStatus = ProposalStatus::where('slug', 'funding-pending-deed')->first();
+        $pendingValidationStatus = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        $pendingAcceptanceStatus = ProposalStatus::where('slug', 'funding-pending-acceptance')->first();
+        $discontinuedStatus = ProposalStatus::where('slug', 'funding-discontinued')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'funding-refused')->first();
+        
+        // Get funding statistics
+        $totalFundings = \App\Models\Funding::count();
+        $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
+        
+        // Get funding proposals by status
+        $deededCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $deededStatus->id ?? 0)
+            ->count();
+        
+        $pendingDeedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
+            ->count();
+        
+        $pendingValidationCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingValidationStatus->id ?? 0)
+            ->count();
+        
+        $pendingAcceptanceCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingAcceptanceStatus->id ?? 0)
+            ->count();
+        
+        $discontinuedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $discontinuedStatus->id ?? 0)
+            ->count();
+        
+        $refusedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        // Get monthly funding amounts for current year
+        $currentYear = now()->year;
+        $monthlyFundings = \App\Models\Funding::whereYear('deed_date', $currentYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total', 'month')
+            ->toArray();
+        
+        $monthlyFundingsArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $monthlyFundingsArray[] = round($monthlyFundings[$i] ?? 0, 2);
+        }
+        
+        // Get top users by funding amount
+        $topUsersByFunding = User::whereHas('fundings')
+            ->with('fundings')
+            ->get()
+            ->map(function($user) {
+                $totalFunding = $user->fundings()->sum('deed_amount');
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'value' => round($totalFunding, 2),
+                    'avatar' => $user->photo ?? null,
+                    'count' => $user->fundings()->count()
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'fundings' => [
+                'total' => $totalFundings,
+                'total_amount' => $totalFundingAmount
+            ],
+            'proposals' => [
+                'deeded' => $deededCount,
+                'pending_deed' => $pendingDeedCount,
+                'pending_validation' => $pendingValidationCount,
+                'pending_acceptance' => $pendingAcceptanceCount,
+                'discontinued' => $discontinuedCount,
+                'refused' => $refusedCount
+            ],
+            'monthly_fundings' => [
+                'data' => $monthlyFundingsArray,
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'top_users' => $topUsersByFunding
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'credit',
             'resultados' => $resultados
         ];
 

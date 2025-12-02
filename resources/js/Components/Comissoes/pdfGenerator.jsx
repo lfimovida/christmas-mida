@@ -266,7 +266,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>Nome do Consultor:</Text>
-                <Text style={styles.infoValue}>Nome e Apelido</Text>
+                <Text style={styles.infoValue}>{groupData?.user?.name || groupData?.consultor_name || 'N/A'}</Text>
               </View>
 
               <View style={styles.infoSection}>

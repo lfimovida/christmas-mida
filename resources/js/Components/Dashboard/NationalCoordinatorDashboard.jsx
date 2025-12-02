@@ -33,7 +33,7 @@ export default function NationalCoordinatorDashboard({
                 </div>
             </div>
 
-            <TeamDashboard />
+            <TeamDashboard resultados={resultados} />
         </>
     );
 }

@@ -377,105 +377,44 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
     );
 }
 
-export default function Priority({ auth, priority = "alta" }) {
-    // Dummy data for consultants
-    const clientNames = [
-        "Ana Rodrigues",
-        "Carlos Mendes",
-        "Sofia Almeida",
-        "Miguel Costa",
-        "Rita Ferreira",
-        "Pedro Santos",
-        "Mariana Oliveira",
-        "João Pereira",
-        "Catarina Silva",
-        "Luís Martins",
-        "Beatriz Sousa",
-        "Francisco Gomes"
-    ];
-
-    const initialConsultants = [
-        {
-            id: 1,
-            processId: "12345678",
-            clientName: clientNames[0],
-            gcNumber: "1234 5678",
-            submittedBy: "Nome do Consultor",
-            stage: "Banco Selecionado"
-        },
-        {
-            id: 2,
-            processId: "25443246",
-            clientName: clientNames[1],
-            gcNumber: "2544 3246",
-            submittedBy: "Nome do Consultor",
-            stage: "Documentos Submetidos"
-        },
-        {
-            id: 3,
-            processId: "89475896",
-            clientName: clientNames[2],
-            gcNumber: "8947 5896",
-            submittedBy: "Nome do Consultor",
-            stage: "Banco Selecionado"
-        },
-        {
-            id: 4,
-            processId: "76849856",
-            clientName: clientNames[3],
-            gcNumber: "7684 9856",
-            submittedBy: "Nome do Consultor",
-            stage: "Simulação de Bancos Enviadas"
-        },
-        {
-            id: 5,
-            processId: "79452568",
-            clientName: clientNames[4],
-            gcNumber: "7945 2568",
-            submittedBy: "Nome do Consultor",
-            stage: "Documentos Submetidos"
-        },
-        {
-            id: 6,
-            processId: "25463589",
-            clientName: clientNames[5],
-            gcNumber: "2546 3589",
-            submittedBy: "Nome do Consultor",
-            stage: "Banco Selecionado"
-        }
-    ];
+export default function Priority({ auth, priority = "alta", proposals = [], stages = [], issuers = [] }) {
+    // Use real proposals from backend
+    const initialConsultants = proposals.map(proposal => ({
+        id: proposal.id,
+        processId: proposal.processId,
+        clientName: proposal.clientName,
+        gcNumber: proposal.gcNumber,
+        submittedBy: proposal.submittedBy,
+        stage: proposal.stage,
+        priority: proposal.priority,
+    }));
 
     const [consultants, setConsultants] = useState(initialConsultants);
     const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
     const [searchQuery, setSearchQuery] = useState("");
+    
+    // Update consultants when proposals prop changes (e.g., from backend search)
+    useEffect(() => {
+        const updatedConsultants = proposals.map(proposal => ({
+            id: proposal.id,
+            processId: proposal.processId,
+            clientName: proposal.clientName,
+            gcNumber: proposal.gcNumber,
+            submittedBy: proposal.submittedBy,
+            stage: proposal.stage,
+            priority: proposal.priority,
+        }));
+        setConsultants(updatedConsultants);
+        setAllConsultants(updatedConsultants);
+    }, [proposals]);
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [showAllCards, setShowAllCards] = useState(false);
 
-    // Dummy data for side menu
-    const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
-    ];
-
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
+    // Get stage counts and issuers from backend
+    const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
+    const issuersData = issuers;
 
     const priorityLabels = {
         alta: "ALTA",
@@ -498,7 +437,7 @@ export default function Priority({ auth, priority = "alta" }) {
         }, 100);
     };
 
-    // Filter consultants based on search query
+    // Filter consultants based on search query (client-side for instant feedback)
     const handleSearch = (query) => {
         setSearchQuery(query);
         const lowerQuery = query.toLowerCase().trim();
@@ -522,22 +461,44 @@ export default function Priority({ auth, priority = "alta" }) {
         setConsultants(filtered);
     };
 
-    const handleDrop = (consultant, targetType) => {
-        // Remove consultant from current list
-        setConsultants(prev => prev.filter(c => c.id !== consultant.id));
-        // Also update allConsultants to keep it in sync
-        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
-
-        // In a real app, you would make an API call here to update the priority/status
-        console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
-
-        // For demo purposes, we just remove it from the list
-        // In production, you'd navigate to the new priority page or update the status
+    const handleDrop = async (consultant, targetType) => {
+        try {
+            if (targetType === "alta" || targetType === "media" || targetType === "baixa") {
+                // Update priority
+                await router.patch(route('process.update-priority', { id: consultant.id }), {
+                    priority: targetType
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            } else if (targetType === "escriturados" || targetType === "descontinuados" || targetType === "cancelados") {
+                // Update stage to completed status
+                const stageMap = {
+                    "escriturados": "Escriturado",
+                    "descontinuados": "Descontinuado",
+                    "cancelados": "Cancelado"
+                };
+                await router.patch(route('process.update-stage', { id: consultant.id }), {
+                    stage: stageMap[targetType]
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            }
+        } catch (error) {
+            console.error('Error updating proposal:', error);
+        }
     };
 
     // Handle move from mobile menu (same as handleDrop)
-    const handleMove = (consultant, targetType) => {
-        handleDrop(consultant, targetType);
+    const handleMove = async (consultant, targetType) => {
+        await handleDrop(consultant, targetType);
     };
 
     // Available zones for mobile menu (exclude current priority)
@@ -566,8 +527,8 @@ export default function Priority({ auth, priority = "alta" }) {
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
                         currentPriority={priority}
-                        stages={defaultStages}
-                        issuers={defaultIssuers}
+                        stages={stagesData}
+                        issuers={issuersData}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                     />

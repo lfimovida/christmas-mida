@@ -1,15 +1,43 @@
 import React, { useState, useRef, useEffect } from "react";
 import { DateRange } from "react-date-range";
-import { format } from "date-fns";
+import { format, parse } from "date-fns";
 import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme css
 import { IoMdArrowDropdown } from "react-icons/io";
 
-const DateRangePicker = ({ onRangeSelect }) => {
+const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) => {
+    // Initialize with provided dates or last month
+    const getInitialDate = (dateString) => {
+        if (dateString) {
+            try {
+                return parse(dateString, 'yyyy-MM-dd', new Date());
+            } catch (e) {
+                return new Date();
+            }
+        }
+        return new Date();
+    };
+
+    // Default to last month if no initial dates provided
+    const getDefaultStartDate = () => {
+        if (initialStartDate) return getInitialDate(initialStartDate);
+        const now = new Date();
+        const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        return lastMonthStart;
+    };
+
+    const getDefaultEndDate = () => {
+        if (initialEndDate) return getInitialDate(initialEndDate);
+        const now = new Date();
+        // Get last day of last month
+        const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
+        return lastMonthEnd;
+    };
+
     const [state, setState] = useState([
         {
-            startDate: new Date(),
-            endDate: new Date(),
+            startDate: getDefaultStartDate(),
+            endDate: getDefaultEndDate(),
             key: "selection",
         },
     ]);

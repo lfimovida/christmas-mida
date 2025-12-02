@@ -14,7 +14,7 @@ export default function JuniorDistrictDirectorDashboard({ role, reference, resul
             </div>
 
             {reference === "people" && <AllDashboard resultados={resultados} />}
-            {reference === "team" && <TeamDashboard />}
+            {reference === "team" && <TeamDashboard resultados={resultados} />}
         </>
     );
 }

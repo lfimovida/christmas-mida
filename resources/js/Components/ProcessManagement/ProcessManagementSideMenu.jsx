@@ -89,33 +89,23 @@ function ProcessManagementSideMenu({
     const issuerRef = useRef(null);
     const scrollContainerRef = useRef(null);
 
-    // Dummy data
+    // Fallback data - should be provided from backend via props
+    // TODO: Ensure backend always provides stages and issuers data
     const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
+        { number: 0, label: "Novo" },
+        { number: 0, label: "RGPD Submetido" },
+        { number: 0, label: "Documentos Submetidos" },
+        { number: 0, label: "Simulação de Bancos Enviada" },
+        { number: 0, label: "Banco Selecionado" },
+        { number: 0, label: "Crédito Aprovado" },
+        { number: 0, label: "Escrituras Agendada" },
     ];
 
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
+    const defaultIssuers = [];
 
     // Memoize computed values to prevent recalculation on every render
-    const stagesData = useMemo(() => stages || defaultStages, [stages]);
-    const issuersData = useMemo(() => issuers || defaultIssuers, [issuers]);
+    const stagesData = useMemo(() => stages && stages.length > 0 ? stages : defaultStages, [stages]);
+    const issuersData = useMemo(() => issuers && issuers.length > 0 ? issuers : defaultIssuers, [issuers]);
 
     const priorities = useMemo(() => [
         { value: "alta", label: "Alta", Icon: PriorityHighIcon },

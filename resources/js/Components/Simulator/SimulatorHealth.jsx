@@ -15,6 +15,7 @@ import MonetaryInputWithEuro from "../MonetaryInputWithEuro";
 export default function SimulatorHealth({ familyRelationships }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
+    const [resultData, setResultData] = useState(null);
     const [householdSelected, setHouseholdSelected] = useState(false);
     const [hasPolicyholder, setHasPolicyholder] = useState(false);
     const [householdInputs, setHouseholdInputs] = useState([{ id: 0 }]);
@@ -117,21 +118,21 @@ export default function SimulatorHealth({ familyRelationships }) {
         <>
             {loading && <Loader></Loader>}
             <GuestLayout title="SIMULADOR">
-                <div className="pt-12 px-40">
+                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-primary">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
-                    <section className="mb-12">
-                        <span className="uppercase text-1xl text-accent">
+                    <section className="mb-6 md:mb-12">
+                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
                             SEGURO DE SAÚDE
                         </span>
                     </section>
 
-                    <div className="w-1/5">
+                    <div className="w-full md:w-1/5">
                         <NumberInput
                             name="policyHolderNIF"
                             title="NIF DO TOMADOR"
@@ -142,8 +143,8 @@ export default function SimulatorHealth({ familyRelationships }) {
                         ></NumberInput>
                     </div>
 
-                    <div className="w-full p-8 mb-8 bg-white rounded-3xl">
-                        <div className="p-4 pb-2 text-primary">
+                    <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+                        <div className="p-2 md:p-4 pb-2 text-primary">
                             {errors.generic && (
                                 <InputError
                                     className="mb-5"
@@ -169,7 +170,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                             </div>
 
                             {hasPolicyholder && (
-                                <div className="p-4 w-1/4 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/4 rounded-3xl">
                                     <NumberInput
                                         name="policyHolderAge"
                                         className={`text-center font-semibold bg-gray-100 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
@@ -182,11 +183,21 @@ export default function SimulatorHealth({ familyRelationships }) {
                                 </div>
                             )}
                         </div>
-                        <div className="p-4 mt-2 pb-2 uppercase text-primary">
-                            <div>
+                        <div className="p-2 md:p-4 mt-2 pb-2 uppercase text-primary">
+                            <div className="flex items-center cursor-pointer" onClick={() => {
+                                if (!householdSelected) {
+                                    setHouseholdInputs([{ id: 0 }]);
+                                    setNextId(1);
+                                }
+
+                                setHouseholdSelected(
+                                    !householdSelected
+                                );
+                            }}>
                                 <Checkbox
-                                    className="bg-gray-100 p-3 checked:bg-primary"
-                                    onClick={() => {
+                                    className="bg-gray-100 p-3 checked:bg-lf-blue flex-shrink-0"
+                                    checked={householdSelected}
+                                    onChange={() => {
                                         if (!householdSelected) {
                                             setHouseholdInputs([{ id: 0 }]);
                                             setNextId(1);
@@ -197,7 +208,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                         );
                                     }}
                                 ></Checkbox>
-                                <span className="p-4">
+                                <span className="p-2 md:p-4 flex-1">
                                     Adicione o seu agregado familiar e beneficie
                                     de descontos
                                 </span>
@@ -232,19 +243,19 @@ export default function SimulatorHealth({ familyRelationships }) {
                                     </span>
                                 </div>
 
-                                <div className="p-4 w-1/3 rounded-3xl">
+                                <div className="p-2 md:p-4 w-full md:w-1/3 rounded-3xl">
                                     <MonetaryInputWithEuro
                                         name="amount"
                                         value={formData.amount}
                                         onChange={handleInputChange}
-                                        className={` font-semibold bg-gray-100 text-primary p-2 uppercase placeholder:text-primary placeholder:font-light w-1/2`}
+                                        className={` font-semibold bg-gray-100 text-primary p-2 uppercase placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>
                             </div>
                         )}
                     </div>
 
-                    <div className="w-full pb-8 text-center">
+                    <div className="w-full pb-6 md:pb-8 text-center px-4">
                         <Button
                             onClick={async () => {
                                 const isValid = validateForm();
@@ -274,31 +285,44 @@ export default function SimulatorHealth({ familyRelationships }) {
                                             }
                                         );
 
-                                        if (!response.ok) {
+                                        const result = await response.json();
+
+                                        if (!response.ok || (result.success === false)) {
                                             setLoading(false);
-                                            throw new Error(
-                                                `Error: ${response.statusText}`
-                                            );
+                                            const errorMessage = result.error || `Error: ${response.statusText}`;
+                                            alert("Erro na simulação: " + errorMessage);
+                                            setIsResult(false);
+                                            return;
                                         }
 
-                                        const result = await response.json();
+                                        setResultData(result);
                                         setIsResult(true);
                                         console.log(
-                                            "Form submited successfuly"
+                                            "Form submitted successfully",
+                                            result
                                         );
-                                    } catch (error) {}
+                                        
+                                        // Scroll to results
+                                        setTimeout(() => {
+                                            window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+                                        }, 100);
+                                    } catch (error) {
+                                        setLoading(false);
+                                        console.error("Simulation error:", error);
+                                        alert("Erro ao enviar simulação: " + error.message);
+                                        setIsResult(false);
+                                    }
 
                                     setLoading(false);
-                                    setIsResult(true);
                                 }
                             }}
-                            className="bg-accent hover:bg-primary text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
+                            className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             SIMULAR
                         </Button>
                     </div>
                 </div>
-                {isResult && <SimulatorHealthResult />}
+                {isResult && resultData && <SimulatorHealthResult data={resultData} />}
             </GuestLayout>
         </>
     );

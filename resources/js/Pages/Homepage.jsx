@@ -43,10 +43,16 @@ export default function Homepage({ auth }) {
                             mundo que nos rodeia!
                         </span>
 
-                        <div>
-                            <button className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2">
-                                Redes sociais
-                            </button>
+                        <div className="flex gap-2">
+                            <a href="https://www.facebook.com/seguroslf/?locale=pt_PT" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
+                                Facebook
+                            </a>
+                            <a href="https://www.linkedin.com/company/lfsegurosefinanciamentos/posts/?feedView=all" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
+                                LinkedIn
+                            </a>
+                            <a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
+                                Instagram
+                            </a>
                         </div>
                     </div>
                     <div className="w-full md:w-1/2 mt-4 md:mt-0 flex justify-center md:justify-end">
@@ -76,44 +82,13 @@ export default function Homepage({ auth }) {
                             As nossas novidades
                         </span>
                         <span className="text-xs font-normal">
-                            Lorem ipsum dolor sit amet, consectetuer adipiscing
-                            elit, sed diam nonummy nibh euismod tincidunt ut
-                            laoreet dolore magna aliquam erat volutpat. Ut wisi
-                            enim ad minim veniam, quis nostrud exerci tation
-                            ullamcorper suscipit lobortis nisl ut aliquip ex ea
-                            commodo consequat. Duis autem vel eum iriure dolor
-                            in hendrerit in vulputate velit esse molestie
-                            consequat, vel illum dolore eu feugiat nulla
-                            facilisis at vero eros et accumsan et iusto odio
-                            dignissim qui blandit praesent luptatum zzril
-                            delenit augue duis dolore te feugait nulla facilisi.
-                            Lorem ipsum dolor sit amet, cons ectetuer adipiscing
-                            elit, sed diam nonummy nibh euismod tincidunt ut
-                            laoreet dolore magna aliquam erat volutpat. Ut wisi
-                            enim ad minim veniam, quis nostrud exerci tation
-                            ullamcorper suscipit lobortis nisl ut aliquip ex ea
-                            commodo consequat. Lorem ipsum dolor sit amet,
-                            consectetuer adipiscing elit, sed diam nonummy nibh
-                            euismod tincidunt ut laoreet dolore magna aliquam
-                            erat volutpat. Ut wisi enim ad minim veniam, quis
-                            nostrud exerci tation ullamcorper suscipit lobortis
-                            nisl ut aliquip ex ea commodo consequat. Duis autem
-                            vel eum iriure dolor in hendrerit in vulputate velit
-                            esse molestie consequat, vel illum dolore eu feugiat
-                            nulla facilisis at vero eros et accumsan et iusto
-                            odio dignissim qui blandit praesent luptatum zzril
-                            delenit augue duis dolore te feugait nulla facilisi.
-                            Lorem ipsum dolor sit amet, cons ectetuer adipiscing
-                            elit, sed diam nonummy nibh euismod tincidunt ut
-                            laoreet dolore magna aliquam erat volutpat. Ut wisi
-                            enim ad minim veniam, quis nostrud exerci tation
-                            ullamcorper suscipit
+                            Mantém-te atualizado com as últimas notícias, novidades e atualizações da L&F Seguros e Financiamentos. Descobre as nossas campanhas, eventos e informações importantes para a tua jornada profissional.
                         </span>
 
                         <div>
-                            <button className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2">
+                            <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Jornal")}`} className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
                                 Visitar
-                            </button>
+                            </a>
                         </div>
                     </div>
                     <div className="w-full md:w-2/3 flex justify-center md:justify-end">

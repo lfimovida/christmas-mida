@@ -11,10 +11,24 @@ import WeeklyDoughnutChart from "../WeeklyDoughnutChart";
 import { Doughnut } from "react-chartjs-2";
 
 export default function PaymentsDashboard({ resultados }) {
-    const lucros = {
-        labels: ["MAR", "ABR", "MAI"],
-        values: [12987, -1987, 12987],
-        valueMax: 14000,
+    // Get payment totals
+    const totalGastos = resultados?.payments?.totalGastos ?? 0;
+    const ultimoMes = resultados?.payments?.ultimoMes ?? 0;
+    const objetivoMensal = resultados?.payments?.objetivoMensal ?? 0;
+    const variacaoGastos = resultados?.payments?.variacaoGastos ?? 0;
+    const variacaoUltimoMes = resultados?.payments?.variacaoUltimoMes ?? 0;
+    const variacaoObjetivo = resultados?.payments?.variacaoObjetivo ?? 0;
+    
+    // Get policy counts
+    const pagamentosGrupoInterno = resultados?.payments?.grupoInterno || {};
+    const pagamentosComissoes = resultados?.payments?.comissoes || {};
+    const pagamentosCarteiras = resultados?.payments?.carteiras || {};
+    
+    // Get profit/loss data
+    const lucros = resultados?.payments?.lucros || {
+        labels: [],
+        values: [],
+        valueMax: 0,
         colors: {
             titleColor: "#222",
             primary: "#00a4df",
@@ -22,6 +36,9 @@ export default function PaymentsDashboard({ resultados }) {
             red: "#FF0000",
         },
     };
+    
+    // Get ranking data
+    const vouchersEntregues = resultados?.payments?.vouchersEntregues || [];
 
     return (
         <section className="flex flex-col xl:flex-row gap-4 sm:gap-6">
@@ -34,31 +51,37 @@ export default function PaymentsDashboard({ resultados }) {
                     <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Total de Gastos</b>
                     </p>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">146 321.79€</p>
-                    <p className="text-green-600 text-xs">
-                        <IoCaretUpOutline className="inline" /> 30% vs mês
-                        passado
-                    </p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{totalGastos.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    {variacaoGastos !== 0 && (
+                        <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
+                            <IoCaretUpOutline className="inline" /> {Math.abs(variacaoGastos)}% vs mês
+                            passado
+                        </p>
+                    )}
                 </div>
                 <div className={"bg-white p-4 sm:p-6"}>
                     <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Último mês</b>
                     </p>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
-                    <p className="text-red-600 text-xs">
-                        <IoCaretDownOutline className="inline" /> 30% vs mês
-                        passado
-                    </p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{ultimoMes.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    {variacaoUltimoMes !== 0 && (
+                        <p className={`${variacaoUltimoMes > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
+                            {variacaoUltimoMes > 0 ? <IoCaretUpOutline className="inline" /> : <IoCaretDownOutline className="inline" />} {Math.abs(variacaoUltimoMes)}% vs mês
+                            passado
+                        </p>
+                    )}
                 </div>
                 <div className={"bg-white p-4 sm:p-6"}>
                     <p className="text-primary text-base sm:text-lg font-bold">
                         <b>Objetivo Mensal</b>
                     </p>
-                    <p className="text-black text-base sm:text-lg m-2 break-words">196 321.79€</p>
-                    <p className="text-green-600 text-xs">
-                        <IoCaretUpOutline className="inline" /> 30% vs mês
-                        passado
-                    </p>
+                    <p className="text-black text-base sm:text-lg m-2 break-words">{objetivoMensal.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€</p>
+                    {variacaoObjetivo !== 0 && (
+                        <p className={`${variacaoObjetivo > 0 ? 'text-green-600' : 'text-red-600'} text-xs`}>
+                            <IoCaretUpOutline className="inline" /> {Math.abs(variacaoObjetivo)}% vs mês
+                            passado
+                        </p>
+                    )}
                 </div>
             </div>
             <div className={"w-full xl:w-3/4 bg-white p-4 sm:p-6"}>
@@ -70,7 +93,7 @@ export default function PaymentsDashboard({ resultados }) {
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
-                                numberOfPolicies={8}
+                                numberOfPolicies={pagamentosGrupoInterno.aprovadas ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <IoIosCheckmarkCircle
@@ -81,13 +104,13 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                             <PolicyStatusCounter
                                 status="Em falta"
-                                numberOfPolicies={0}
+                                numberOfPolicies={pagamentosGrupoInterno.emFalta ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={<MdCancel size="20" color="#FF0000" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
-                                numberOfPolicies={12}
+                                numberOfPolicies={pagamentosGrupoInterno.pendentes ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <TbClockHour9Filled
@@ -103,7 +126,7 @@ export default function PaymentsDashboard({ resultados }) {
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
-                                numberOfPolicies={32}
+                                numberOfPolicies={pagamentosComissoes.aprovadas ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <IoIosCheckmarkCircle
@@ -114,13 +137,13 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                             <PolicyStatusCounter
                                 status="Em falta"
-                                numberOfPolicies={0}
+                                numberOfPolicies={pagamentosComissoes.emFalta ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={<MdCancel size="20" color="#FF0000" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
-                                numberOfPolicies={12}
+                                numberOfPolicies={pagamentosComissoes.pendentes ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <TbClockHour9Filled
@@ -136,7 +159,7 @@ export default function PaymentsDashboard({ resultados }) {
                         <div className="mt-5 mb-6 sm:mb-8 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-x-5">
                             <PolicyStatusCounter
                                 status="Aprovadas"
-                                numberOfPolicies={32}
+                                numberOfPolicies={pagamentosCarteiras.aprovadas ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <IoIosCheckmarkCircle
@@ -147,13 +170,13 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                             <PolicyStatusCounter
                                 status="Em falta"
-                                numberOfPolicies={0}
+                                numberOfPolicies={pagamentosCarteiras.emFalta ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={<MdCancel size="20" color="#FF0000" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
-                                numberOfPolicies={12}
+                                numberOfPolicies={pagamentosCarteiras.pendentes ?? 0}
                                 plusHyperLinkRoute={route("policies")}
                                 Icon={
                                     <TbClockHour9Filled
@@ -179,38 +202,7 @@ export default function PaymentsDashboard({ resultados }) {
                             }}
                         >
                             <RankingTeam
-                                itens={[
-                                    {
-                                        name: "Person 1",
-                                        email: "mail1@mail.com",
-                                        percent: "46%",
-                                    },
-                                    {
-                                        name: "Person 2",
-                                        email: "mail2@mail.com",
-                                        percent: "26%",
-                                    },
-                                    {
-                                        name: "Person 3",
-                                        email: "mail3@mail.com",
-                                        percent: "36%",
-                                    },
-                                    {
-                                        name: "Person 4",
-                                        email: "mail4@mail.com",
-                                        percent: "16%",
-                                    },
-                                    {
-                                        name: "Person 5",
-                                        email: "mail5@mail.com",
-                                        percent: "6%",
-                                    },
-                                    {
-                                        name: "Person 6",
-                                        email: "mail5@mail.com",
-                                        percent: "26%",
-                                    },
-                                ]}
+                                itens={vouchersEntregues.length > 0 ? vouchersEntregues : []}
                             />
                         </div>
 
@@ -218,7 +210,7 @@ export default function PaymentsDashboard({ resultados }) {
                             Lucros e Prejuízos
                         </div>
                         <div className="flex flex-wrap sm:flex-nowrap justify-center sm:justify-around gap-4 sm:gap-2">
-                            {lucros.values.map((value, index) => (
+                            {lucros.values && lucros.values.length > 0 ? lucros.values.map((value, index) => (
                                 <div
                                     key={index}
                                     className="text-center flex-shrink-0 min-w-[70px] sm:min-w-[80px] max-w-[90px] sm:max-w-[100px]"
@@ -268,7 +260,7 @@ export default function PaymentsDashboard({ resultados }) {
                                         </div>
                                     </div>
                                 </div>
-                            ))}
+                            )) : null}
                         </div>
                     </div>
                 </div>
@@ -281,32 +273,32 @@ export default function PaymentsDashboard({ resultados }) {
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
-                                title="Canlendário"
-                                route={route("homepage")}
+                                title="Calendário"
+                                route={route("calendar")}
                             />
                             <CardObjective
                                 title="Documentos"
-                                route={route("homepage")}
+                                route={route("documents")}
                             />
                             <CardObjective
                                 title="Pagamentos"
-                                route={route("homepage")}
+                                route={route("dashboard.payments")}
                             />
                             <CardObjective
                                 title="Vouchers"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
                             />
                             <CardObjective
                                 title="Carteiras"
-                                route={route("homepage")}
+                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                             />
                             <CardObjective
                                 title="Avaliar"
-                                route={route("homepage")}
+                                route={route("performance.analysis.personal")}
                             />
                             <CardObjective
                                 title="Efetuar Pagamentos"
-                                route={route("homepage")}
+                                route={route("payments.internal")}
                             />
                         </div>
 
@@ -315,32 +307,32 @@ export default function PaymentsDashboard({ resultados }) {
                             <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
                                 <CardObjective
-                                    title="Canlendário"
-                                    route={route("homepage")}
+                                    title="Calendário"
+                                    route={route("calendar")}
                                 />
                                 <CardObjective
                                     title="Documentos"
-                                    route={route("homepage")}
+                                    route={route("documents")}
                                 />
                                 <CardObjective
                                     title="Pagamentos"
-                                    route={route("homepage")}
+                                    route={route("dashboard.payments")}
                                 />
                                 <CardObjective
                                     title="Vouchers"
-                                    route={route("homepage")}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
                                 />
                                 <CardObjective
                                     title="Carteiras"
-                                    route={route("homepage")}
+                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
                                 />
                                 <CardObjective
                                     title="Avaliar"
-                                    route={route("homepage")}
+                                    route={route("performance.analysis.personal")}
                                 />
                                 <CardObjective
                                     title="Efetuar Pagamentos"
-                                    route={route("homepage")}
+                                    route={route("payments.internal")}
                                 />
                             </div>
                         </div>

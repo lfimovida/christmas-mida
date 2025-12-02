@@ -642,9 +642,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPills>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <button className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link href={route("simulate.health")} className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                             Simular
-                                        </button>
+                                        </Link>
                                     </div>
                                 </div>
                             </div>

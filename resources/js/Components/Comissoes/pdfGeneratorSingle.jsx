@@ -290,7 +290,7 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>Nome do Consultor:</Text>
-                <Text style={styles.infoValue}>Consultor de Teste</Text>
+                <Text style={styles.infoValue}>{commission?.user?.name || commission?.consultor_name || 'N/A'}</Text>
               </View>
 
               <View style={styles.infoSection}>

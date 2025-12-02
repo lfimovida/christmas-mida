@@ -19,6 +19,7 @@ export default function SimulatorVP({
     paymentOptions,
 }) {
     const [isResult, setIsResult] = useState(false);
+    const [resultData, setResultData] = useState(null);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
         numberOfInsurances: 1,
@@ -99,15 +100,28 @@ export default function SimulatorVP({
                 body: JSON.stringify(updatedFormData)
             });
 
-            if (!response.ok) {
+            const result = await response.json();
+
+            if (!response.ok || !result.success) {
                 setLoading(false);
-                throw new Error(`Error: ${response.statusText}`);
+                const errorMessage = result.error || `Error: ${response.statusText}`;
+                alert("Erro na simulação: " + errorMessage);
+                return;
             }
 
-            const result = await response.json(); // Parse the response
+            setResultData(result.data);
             setIsResult(true);
-            console.log("Form submited successfuly");
-        } catch (error) {}
+            console.log("Form submitted successfully", result);
+            
+            // Scroll to results
+            setTimeout(() => {
+                window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+            }, 100);
+        } catch (error) {
+            setLoading(false);
+            console.error("Simulation error:", error);
+            alert("Erro ao enviar simulação: " + error.message);
+        }
 
         setLoading(false);
     };
@@ -197,16 +211,16 @@ export default function SimulatorVP({
         <>
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador">
-                <div className="pt-12 px-40">
+                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-5xl text-primary">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
-                    <section className="mb-8 ">
-                        <span className="uppercase text-1xl text-accent">
+                    <section className="mb-8">
+                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
                             SEGURO DE VIDA PLENO
                         </span>
                     </section>
@@ -228,14 +242,14 @@ export default function SimulatorVP({
                                 onChange={handleInsuredPeopleChange}
                             />
                         </section>
-                        <div className="w-full flex p-8 bg-white rounded-3xl">
-                            <div className="w-1/2 p-4">
-                                <div className="w-full pb-2 uppercase text-primary flex justify-between ">
-                                    <div className="pt-4 pb-4">
+                        <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
+                            <div className="w-full md:w-1/2 p-2 md:p-4">
+                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                         CAPITAL SEGURO
                                     </div>
-                                    <div className="w-2/4 relative">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
+                                    <div className="w-full md:w-2/4 relative">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                             €
                                         </span>
                                         <NumberInput
@@ -256,11 +270,11 @@ export default function SimulatorVP({
                                         }
                                     />
                                 </div>
-                                <div className="w-full pb-2 uppercase text-primary flex justify-between ">
-                                    <div className="pt-4 pb-4">
+                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                         PRAZO DO SEGURO
                                     </div>
-                                    <div className="w-2/4 relative">
+                                    <div className="w-full md:w-2/4 relative">
                                         <span className="absolute right-8 top-2/4 transform -translate-y-2/4 text-primary font-bold lowercase">
                                             anos
                                         </span>
@@ -276,12 +290,12 @@ export default function SimulatorVP({
                                     </div>
                                 </div>
                             </div>
-                            <div className="w-1/2 p-4">
-                                <div className="w-full pb-2 uppercase text-primary flex justify-between ">
-                                    <div className="pt-4 pb-4">
+                            <div className="w-full md:w-1/2 p-2 md:p-4">
+                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4">
                                         Data de ínicio do Contrato
                                     </div>
-                                    <div className="w-2/4 relative">
+                                    <div className="w-full md:w-2/4 relative">
                                         <DateInput
                                             name="date"
                                             className={`bg-gray-200 text-primary p-4 uppercase ${
@@ -293,9 +307,9 @@ export default function SimulatorVP({
                                         ></DateInput>
                                     </div>
                                 </div>
-                                <div className="w-full mt-4 pb-2 uppercase text-primary flex justify-between items-center ">
+                                <div className="w-full mt-4 pb-2 uppercase text-primary flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <div>PAGAMENTO</div>
-                                    <div className="space-x-2">
+                                    <div className="flex flex-wrap gap-2">
                                         {paymentOptions.map((option, index) => {
                                             const isActive =
                                                 formData.paymentType ===
@@ -327,8 +341,8 @@ export default function SimulatorVP({
                         <div className="w-full uppercase flex p-2 pt-8 font-bold text-primary rounded-3xl">
                             <p>Coberturas</p>
                         </div>
-                        <div className="w-full mb-12 flex bg-white rounded-3xl">
-                            <div className="p-6">
+                        <div className="w-full mb-12 flex flex-col md:flex-row bg-white rounded-3xl">
+                            <div className="p-4 md:p-6 w-full md:w-1/2">
                                 <div>
                                     {[
                                         "Morte",
@@ -399,10 +413,10 @@ export default function SimulatorVP({
                                     })}
                                 </div>
 
-                                <div className="text-primary pb-2 uppercase flex justify-between items-center">
+                                <div className="text-primary pb-2 uppercase flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Subsídio Diário por Hospitalização por Acidente" />
-                                    <div className="relative w-1/5 flex items-center">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 font-bold">
+                                    <div className="relative w-full md:w-1/5 flex items-center">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                             €
                                         </span>
                                         <NumberInput
@@ -415,7 +429,7 @@ export default function SimulatorVP({
                                     </div>
                                 </div>
                             </div>
-                            <div className="w-1/2 p-6">
+                            <div className="w-full md:w-1/2 p-4 md:p-6">
                                 {[
                                     "Filhos Menores a Cargo",
                                     "Lista de Espera",
@@ -430,28 +444,25 @@ export default function SimulatorVP({
                                 })}
                             </div>
                         </div>
-                        <div className="w-full pb-12 flex justify-center">
+                        <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"
-                                className="bg-accent hover:bg-primary text-white p-4 text-2xl font-bold pl-12 pr-12 rounded-full"
+                                className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 SIMULAR
                             </Button>
                         </div>
                     </form>
                 </div>
-                {isResult && (
+                {isResult && resultData && (
                     <div className="mt-8 pb-12">
-                        <PrintableVPResult formData={formData} ref={printRef} />
-                        <div className="mt-4 pb-12 text-center">
-                            <Button
-                                type="button"
-                                onClick={handlePrint}
-                                className="bg-accent hover:bg-white hover:text-primary text-white p-4 text-1xl font-bold pl-12 pr-12 rounded-full"
-                            >
-                                IMPRIMIR SIMULAÇÃO
-                            </Button>
-                        </div>
+                        <PrintableVPResult 
+                            formData={formData} 
+                            resultData={resultData}
+                            paymentOptions={paymentOptions}
+                            onPrint={handlePrint}
+                            ref={printRef} 
+                        />
                     </div>
                 )}
             </GuestLayout>

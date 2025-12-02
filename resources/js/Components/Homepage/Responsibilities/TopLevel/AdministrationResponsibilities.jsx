@@ -14,6 +14,7 @@ export default function AdministrationResponsibilities({ isOpen }) {
         <ResponsibilityContainer isOpen={isOpen}>
             <DashboardCard
                 title={getAdministrationDashboardTile()}
+                specificRoute="dashboard.analyse"
             />
             <CustomerSupportCard />
             <ReviewProposalsCard />

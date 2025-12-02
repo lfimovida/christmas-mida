@@ -279,7 +279,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
 
                   <div className="flex flex-col">
                     <span className="font-medium text-primary">Nome Completo</span>
-                    <span className="text-sm">Consultor de Teste</span>
+                    <span className="text-sm">{comissionGroupDetail?.user?.name || comissionGroupDetail?.consultor_name || comissionName || 'N/A'}</span>
                   </div>
                 </div>
 

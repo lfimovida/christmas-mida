@@ -60,7 +60,7 @@ function PriorityCard({ Icon, label, priority }) {
 }
 
 // Stage Component
-function Stage({ number, label }) {
+function Stage({ count, label }) {
     const handleClick = () => {
         // URL encode the stage label to handle spaces and special characters
         const encodedStage = encodeURIComponent(label);
@@ -73,7 +73,7 @@ function Stage({ number, label }) {
                 onClick={handleClick}
                 className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
             >
-                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{number}</span>
+                <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
             </div>
             <span className="mt-3 text-black font-normal text-center text-xs sm:text-sm max-w-[120px] sm:max-w-[140px] md:max-w-[160px] leading-tight">
                 {label}
@@ -149,34 +149,10 @@ function CompletedCard({ Icon, label }) {
     );
 }
 
-export default function ProcessManagement({ auth, stages = null, issuers = null }) {
-    // Dummy data for stages - will be replaced with dynamic data later
-    const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
-    ];
-
-    // Dummy data for issuers - will be replaced with dynamic data later
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
-
-    const stagesData = stages || defaultStages;
-    const issuersData = issuers || defaultIssuers;
+export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], completed = {} }) {
+    // Use real data from backend, with empty defaults as fallback
+    const stagesData = stages.length > 0 ? stages : [];
+    const issuersData = issuers.length > 0 ? issuers.map(issuer => issuer.name) : [];
 
     return (
         <AuthenticatedLayout
@@ -191,10 +167,17 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
             <Head title="Processos" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
                 {/* Header Section */}
-                <section className="flex justify-start">
+                <section className="flex justify-between items-center">
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         PROCESSOS
                     </span>
+                    <button
+                        onClick={() => router.visit(route('process.create'))}
+                        className="bg-lf-blue text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-medium hover:bg-lf-blue/90 transition-colors flex items-center gap-2"
+                    >
+                        <span>+</span>
+                        <span>Criar Novo Processo</span>
+                    </button>
                 </section>
 
                 {/* Priority Section */}
@@ -228,11 +211,28 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full">
                             {/* Stages */}
                             <div className="flex flex-wrap justify-between items-start gap-2 sm:gap-4 md:gap-6 w-full px-2 sm:px-4">
-                                {stagesData.map((stage, index) => (
-                                    <div key={index} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
-                                        <Stage number={stage.number} label={stage.label} />
-                                    </div>
-                                ))}
+                                {stagesData.length > 0 ? (
+                                    stagesData.map((stage, index) => (
+                                        <div key={index} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
+                                            <Stage count={stage.count} label={stage.label} />
+                                        </div>
+                                    ))
+                                ) : (
+                                    // Show all stages with 0 count if no data
+                                    [
+                                        { label: "Novo", count: 0 },
+                                        { label: "RGPD Submetido", count: 0 },
+                                        { label: "Documentos Submetidos", count: 0 },
+                                        { label: "Simulação de Bancos Enviada", count: 0 },
+                                        { label: "Banco Selecionado", count: 0 },
+                                        { label: "Crédito Aprovado", count: 0 },
+                                        { label: "Escrituras Agendada", count: 0 },
+                                    ].map((stage, index) => (
+                                        <div key={index} className="flex-1 min-w-[100px] sm:min-w-[120px] md:min-w-[140px] flex justify-center">
+                                            <Stage count={stage.count} label={stage.label} />
+                                        </div>
+                                    ))
+                                )}
                             </div>
                         </div>
                     </div>
@@ -250,11 +250,17 @@ export default function ProcessManagement({ auth, stages = null, issuers = null 
 
                         {/* Issuer Cards Grid */}
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
-                                {issuersData.map((issuer, index) => (
-                                    <IssuerCard key={index} name={issuer} />
-                                ))}
-                            </div>
+                            {issuersData.length > 0 ? (
+                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                    {issuersData.map((issuer, index) => (
+                                        <IssuerCard key={index} name={issuer} />
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="text-center text-gray-500 text-sm mt-4">
+                                    Nenhum emissor com pendências
+                                </div>
+                            )}
                         </div>
                     </div>
                 </section>

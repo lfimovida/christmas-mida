@@ -1,11 +1,44 @@
+import { useState } from "react";
 import SearchInput from "./SearchInput";
 import { FaCaretDown } from "react-icons/fa";
 
-export default function PaymentsInternal() {
+export default function PaymentsInternal({ resultados }) {
+    const [selectedGroup, setSelectedGroup] = useState('internos');
+    const [searchQuery, setSearchQuery] = useState('');
+
+    const groupLabels = {
+        'internos': 'INTERNOS',
+        'c': 'C',
+        'de': 'DE',
+        'ddj': 'DDJ',
+        'cn': 'CN',
+        'do': 'DO',
+        'da': 'DA',
+        'df': 'DF'
+    };
+
+    // Get users for selected group
+    const users = resultados?.groups?.[selectedGroup] || [];
+    
+    // Filter users by search query
+    const filteredUsers = users.filter(user => {
+        if (!searchQuery) return true;
+        const query = searchQuery.toLowerCase();
+        return (
+            user.name?.toLowerCase().includes(query) ||
+            user.email?.toLowerCase().includes(query) ||
+            user.role?.toLowerCase().includes(query)
+        );
+    });
+
     return (
         <> 
             <div className="w-4/12 relative">
-                <SearchInput placeholder={'Procure uma pessoa ou número interno'}></SearchInput>
+                <SearchInput 
+                    placeholder={'Procure uma pessoa ou número interno'}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                />
             </div>
             <br/>
             <p className="text-accent mb-4">SELECIONAR</p>
@@ -14,65 +47,51 @@ export default function PaymentsInternal() {
             </p>
             <br/>
             <p>
-                <b className="p-4 cursor-pointer text-white font-bold text-lg bg-accent rounded-lg mr-4">INTERNOS</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">C</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">DE</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">DDJ</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">CN</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">DO</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">DA</b>
-                <b className="p-4 cursor-pointer text-primary font-bold text-lg bg-white rounded-lg mr-4">DF</b>
+                {Object.entries(groupLabels).map(([key, label]) => (
+                    <b
+                        key={key}
+                        onClick={() => setSelectedGroup(key)}
+                        className={`p-4 cursor-pointer font-bold text-lg rounded-lg mr-4 ${
+                            selectedGroup === key
+                                ? 'text-white bg-lf-orange'
+                                : 'text-primary bg-white'
+                        }`}
+                    >
+                        {label}
+                    </b>
+                ))}
             </p>
             <br/>
             <br/>
             <p className="text-accent mb-4">SELECIONAR PESSOAS DE</p>
             <p className="text-primary font-bold text-6xl flex">
-                <b>INTERNOS</b>
+                <b>{groupLabels[selectedGroup]}</b>
             </p>
             <br/>
             <div className="grid grid-cols-3">
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
+                {filteredUsers.length > 0 ? (
+                    filteredUsers.map((user) => (
+                        <div key={user.id} className="pr-4 pb-4">
+                            <div className="bg-white p-4 rounded-lg pl-20 relative">
+                                {user.photo ? (
+                                    <img
+                                        src={user.photo}
+                                        alt={user.name}
+                                        className="bg-lf-orange rounded-full p-6 absolute left-4 w-14 h-14 object-cover"
+                                    />
+                                ) : (
+                                    <div className="bg-lf-orange rounded-full p-6 absolute left-4"></div>
+                                )}
+                                <b>{user.name || 'N/A'}</b><br/>
+                                {user.role || 'N/A'}
+                            </div>
+                        </div>
+                    ))
+                ) : (
+                    <div className="col-span-3 text-center text-gray-500 py-8">
+                        {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum usuário encontrado neste grupo'}
                     </div>
-                </div>
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
-                    </div>
-                </div>
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
-                    </div>
-                </div>
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
-                    </div>
-                </div>
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
-                    </div>
-                </div>
-                <div className="pr-4 pb-4">
-                    <div className="bg-white p-4 rounded-lg pl-20 relative">
-                        <div className="bg-accent rounded-full p-6 absolute left-4"></div>
-                        <b>Francisco Barbosa</b><br/>
-                        CEO
-                    </div>
-                </div>
+                )}
             </div>
         </>
     );

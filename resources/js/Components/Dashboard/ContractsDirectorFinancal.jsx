@@ -11,8 +11,13 @@ export default function ContractsDirectorFinancal({ resultados }) {
 
     const labelColors = { titleColor: "#FF6600", barColor: "#FF6600" }
 
-    const labels = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
-    const data = [20, 22, 21, 21, 22, 23, 24, 22, 10, 8, 8, 5]
+    const labels = resultados?.dash?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+    const data = resultados?.dash?.gastosInternos || resultados?.dash?.recuperados || [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    
+    // Get contract statistics
+    const contratosAssinados = resultados?.contracts?.assinados ?? 0
+    const variacaoContratos = resultados?.contracts?.variacao ?? 0
+    const rankingData = resultados?.contracts?.ranking || []
 
     const chartRef = useRef(null);
     const chartContainerRef = useRef(null);
@@ -82,8 +87,12 @@ export default function ContractsDirectorFinancal({ resultados }) {
                 <div className={'w-full xl:w-80 justify-between flex flex-col text-center xl:pr-4'}>
                     <div className={'bg-white p-4 sm:p-6 '}>
                         <p className="text-primary text-base sm:text-lg font-bold"><b>Contratos Assinados Neste Mês</b></p>
-                        <p className="text-accent pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>24</b></p>
-                        <p className="text-green-600 text-xs flex justify-center items-center gap-1"><IoCaretUpOutline className="inline" /> 30% vs mês passado</p>
+                        <p className="text-accent pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
+                        {variacaoContratos !== 0 && (
+                            <p className={`${variacaoContratos > 0 ? 'text-green-600' : 'text-red-600'} text-xs flex justify-center items-center gap-1`}>
+                                <IoCaretUpOutline className="inline" /> {Math.abs(variacaoContratos)}% vs mês passado
+                            </p>
+                        )}
                     </div>
                 </div>
                 <div className={'w-full xl:flex-1 bg-white p-4 sm:p-6 min-w-0 overflow-hidden'}>
@@ -158,14 +167,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                             <CampanhaSelect />
                         </div>
                         <div className="h-56 sm:h-64 mt-4 pr-2 overflow-y-scroll" style={{ scrollbarColor: 'rgb(0 164 223) #FFF', scrollbarWidth: 'thin' }}>
-                            <RankingTeam itens={[
-                                { name: 'Person 1', email: 'mail1@mail.com', percent: '46%' },
-                                { name: 'Person 2', email: 'mail2@mail.com', percent: '26%' },
-                                { name: 'Person 3', email: 'mail3@mail.com', percent: '36%' },
-                                { name: 'Person 4', email: 'mail4@mail.com', percent: '16%' },
-                                { name: 'Person 5', email: 'mail5@mail.com', percent: '6%' },
-                                { name: 'Person 6', email: 'mail5@mail.com', percent: '26%' },
-                            ]} />
+                            <RankingTeam itens={rankingData.length > 0 ? rankingData : []} />
                         </div>
                     </div>
                 </div>
@@ -177,20 +179,20 @@ export default function ContractsDirectorFinancal({ resultados }) {
                         <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
                             {/* Mobile: Grid layout */}
                             <div className="grid grid-cols-2 sm:hidden gap-2">
-                                <CardObjective title="Canlendário" route={route("homepage")} />
-                                <CardObjective title="Documentos" route={route("homepage")} />
-                                <CardObjective title="Carteiras" route={route("homepage")} />
-                                <CardObjective title="Efetuar Pagamentos" route={route("homepage")} />
+                                <CardObjective title="Calendário" route={route("calendar")} />
+                                <CardObjective title="Documentos" route={route("documents")} />
+                                <CardObjective title="Carteiras" route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`} />
+                                <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                             </div>
 
                             {/* Desktop: Horizontal scroll layout */}
                             <div className="hidden sm:flex items-center min-h-[7rem]">
                                 <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                                 <div className="flex space-x-2 overflow-x-auto flex-1">
-                                    <CardObjective title="Canlendário" route={route("homepage")} />
-                                    <CardObjective title="Documentos" route={route("homepage")} />
-                                    <CardObjective title="Carteiras" route={route("homepage")} />
-                                    <CardObjective title="Efetuar Pagamentos" route={route("homepage")} />
+                                    <CardObjective title="Calendário" route={route("calendar")} />
+                                    <CardObjective title="Documentos" route={route("documents")} />
+                                    <CardObjective title="Carteiras" route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`} />
+                                    <CardObjective title="Efetuar Pagamentos" route={route("payments.internal")} />
                                 </div>
                             </div>
                         </div>

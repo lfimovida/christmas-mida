@@ -3,9 +3,9 @@ import CardObjective from "./CardObjective";
 export default function NavigatePerObjective({ cards }) {
     // Default cards if none provided
     const defaultCards = [
-        { title: "Propostas", route: route("homepage") },
-        { title: "Simular", route: route("homepage") },
-        { title: "Submeter", route: route("homepage") },
+        { title: "Propostas", route: route("processes") },
+        { title: "Simular", route: route("simulate") },
+        { title: "Submeter", route: `${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}` },
     ];
     
     const cardsToRender = cards || defaultCards;

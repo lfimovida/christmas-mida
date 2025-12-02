@@ -385,7 +385,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados" }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [] }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -395,76 +395,43 @@ export default function Completed({ auth, status = "escriturados" }) {
 
     const statusLabel = statusLabels[status] || status;
 
-    // Status counts (dummy data - in production this would come from the backend)
-    const statusCounts = {
-        "escriturados": 15,
-        "descontinuados": 8,
-        "cancelados": 5,
-    };
+    // Transform proposals from backend to consultant format
+    const initialConsultants = proposals.map(proposal => ({
+        id: proposal.id,
+        processId: proposal.processId,
+        clientName: proposal.clientName,
+        gcNumber: proposal.gcNumber,
+        submittedBy: proposal.submittedBy,
+        status: statusLabel,
+        priority: proposal.priority,
+    }));
 
-    // Generate dummy consultants based on status count
-    const getConsultantsByStatus = (statusValue) => {
-        const count = statusCounts[statusValue] || 0;
-        const priorities = ["alta", "media", "baixa"];
-        const clientNames = [
-            "Ana Rodrigues", "Carlos Mendes", "Sofia Almeida", "Miguel Costa",
-            "Rita Ferreira", "Pedro Santos", "Mariana Oliveira", "João Pereira",
-            "Catarina Silva", "Luís Martins", "Beatriz Sousa", "Francisco Gomes",
-            "Inês Carvalho", "Ricardo Lopes", "Patrícia Rocha", "Daniel Nunes",
-            "Teresa Matos", "André Dias", "Cláudia Ramos", "Hugo Correia"
-        ];
-
-        return Array.from({ length: count }, (_, index) => {
-            const id = index + 1;
-            // Generate a unique process ID
-            const processId = String(10000000 + id + (statusValue.length * 1000));
-            // Format as XXXX XXXX
-            const formattedProcessId = processId.slice(0, 4) + " " + processId.slice(4, 8);
-
-            return {
-                id: id,
-                processId: processId,
-                clientName: clientNames[index % clientNames.length],
-                gcNumber: formattedProcessId,
-                submittedBy: "Nome do Consultor",
-                status: statusLabels[statusValue] || statusValue,
-                priority: priorities[index % priorities.length] // Cycle through priorities
-            };
-        });
-    };
-
-    const initialConsultants = getConsultantsByStatus(status);
     const [consultants, setConsultants] = useState(initialConsultants);
     const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
+    
+    // Update consultants when proposals prop changes
+    useEffect(() => {
+        const updatedConsultants = proposals.map(proposal => ({
+            id: proposal.id,
+            processId: proposal.processId,
+            clientName: proposal.clientName,
+            gcNumber: proposal.gcNumber,
+            submittedBy: proposal.submittedBy,
+            status: statusLabel,
+            priority: proposal.priority,
+        }));
+        setConsultants(updatedConsultants);
+        setAllConsultants(updatedConsultants);
+    }, [proposals, statusLabel]);
     const [searchQuery, setSearchQuery] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [showAllCards, setShowAllCards] = useState(false);
 
-    // Dummy data for side menu
-    const defaultStages = [
-        { number: 3, label: "Novo" },
-        { number: 12, label: "RGPD Submetido" },
-        { number: 8, label: "Documentos Submetidos" },
-        { number: 8, label: "Simulação de Bancos Enviada" },
-        { number: 3, label: "Banco Selecionado" },
-        { number: 3, label: "Crédito Aprovado" },
-        { number: 1, label: "Escrituras Agendada" },
-    ];
-
-    const defaultIssuers = [
-        "João Silva",
-        "Maria Santos",
-        "Pedro Costa",
-        "Ana Oliveira",
-        "Carlos Ferreira",
-        "Sofia Rodrigues",
-        "Miguel Alves",
-        "Rita Martins",
-        "Luís Pereira",
-        "Catarina Sousa",
-    ];
+    // Get stage counts and issuers from backend
+    const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
+    const issuersData = issuers;
 
     const handleDragStart = (e) => {
         setDraggedCard(e.target);
@@ -503,22 +470,46 @@ export default function Completed({ auth, status = "escriturados" }) {
         setConsultants(filtered);
     };
 
-    const handleDrop = (consultant, targetType) => {
-        // Remove consultant from current list
-        setConsultants(prev => prev.filter(c => c.id !== consultant.id));
-        // Also update allConsultants to keep it in sync
-        setAllConsultants(prev => prev.filter(c => c.id !== consultant.id));
-
-        // In a real app, you would make an API call here to update the priority/status
-        console.log(`Moving consultant ${consultant.clientName} to ${targetType}`);
-
-        // For demo purposes, we just remove it from the list
-        // In production, you'd navigate to the new priority page or update the status
+    const handleDrop = async (consultant, targetType) => {
+        try {
+            if (targetType === "alta" || targetType === "media" || targetType === "baixa") {
+                // Update priority
+                await router.patch(route('process.update-priority', { id: consultant.id }), {
+                    priority: targetType
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            } else {
+                // Update stage (shouldn't happen from completed, but handle it)
+                const stageMap = {
+                    "escriturados": "Escriturado",
+                    "descontinuados": "Descontinuado",
+                    "cancelados": "Cancelado"
+                };
+                const newStage = stageMap[targetType] || targetType;
+                
+                await router.patch(route('process.update-stage', { id: consultant.id }), {
+                    stage: newStage
+                }, {
+                    preserveScroll: true,
+                    preserveState: false, // Reload the page data
+                    onSuccess: () => {
+                        // The page will reload automatically with redirect()->back()
+                    }
+                });
+            }
+        } catch (error) {
+            console.error('Error updating proposal:', error);
+        }
     };
 
     // Handle move from mobile menu (same as handleDrop)
-    const handleMove = (consultant, targetType) => {
-        handleDrop(consultant, targetType);
+    const handleMove = async (consultant, targetType) => {
+        await handleDrop(consultant, targetType);
     };
 
     // Available zones for mobile menu (exclude current status)
@@ -546,8 +537,8 @@ export default function Completed({ auth, status = "escriturados" }) {
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
-                        stages={defaultStages}
-                        issuers={defaultIssuers}
+                        stages={stagesData}
+                        issuers={issuersData}
                         currentCompleted={status}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}

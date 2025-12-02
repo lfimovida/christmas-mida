@@ -241,7 +241,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
 
                 <div className="flex flex-col">
                   <span className="font-medium text-primary">Nome Completo</span>
-                  <span className="text-sm">Consultor de Teste</span>
+                  <span className="text-sm">{data?.user?.name || data?.consultor_name || comissionName || 'N/A'}</span>
                 </div>
               </div>
 
