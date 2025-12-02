@@ -10,13 +10,13 @@ return [
         'first_year_commissions' => [
             'Consultant' => [
                 [
-                    'base_commission' =>  0.05,
-                    'complementary_commission' => 0.05,
+                    'base_commission' =>  0.12,
+                    'complementary_commission' => 0.12,
                     'insurance_types_slugs' => ['home-life', 'full-life']
                 ],
                 [
-                    'base_commission' =>  0.10,
-                    'complementary_commission' => 0.10,
+                    'base_commission' =>  0.12,
+                    'complementary_commission' => 0.12,
                     'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
                 ]
             ],
@@ -47,25 +47,25 @@ return [
             ],
             'Coordinator' => [
                 [
-                    'base_commission' => 0.04,
-                    'complementary_commission' => 0.04,
+                    'base_commission' => 0.00,
+                    'complementary_commission' => 0.00,
                     'insurance_types_slugs' => ['home-life', 'full-life']
                 ],
                 [
-                    'base_commission' => 0.02,
-                    'complementary_commission' => 0.02,
+                    'base_commission' => 0.00,
+                    'complementary_commission' => 0.00,
                     'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
                 ]
             ],
             'OperationsDirector' => [
                 [
-                    'base_commission' => 0.02,
-                    'complementary_commission' => 0.02,
+                    'base_commission' => 0.00,
+                    'complementary_commission' => 0.00,
                     'insurance_types_slugs' => ['home-life', 'full-life']
                 ],
                 [
-                    'base_commission' => 0.01,
-                    'complementary_commission' => 0.01,
+                    'base_commission' => 0.00,
+                    'complementary_commission' => 0.00,
                     'insurance_types_slugs' => ['health-hospitalization', 'personal-accidents']
                 ]
             ]
