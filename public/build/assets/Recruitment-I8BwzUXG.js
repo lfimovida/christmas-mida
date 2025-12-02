@@ -1,0 +1,1 @@
+import{j as t}from"./app-CUS_rtwT.js";import{R as e}from"./Calendar-D2bG79oo.js";import{i as n}from"./Icons-C5YdibpY.js";function c({...o}){return t.jsx(e,{Icon:n,title:"Recrutamento",onClick:o.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Recrutamento")}`,...o})}export{c as R};

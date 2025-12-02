@@ -1,1 +1,0 @@
-import{j as t}from"./app-DCSfwUaO.js";import{a as r}from"./Icons-DgenGsK7.js";import{R as a}from"./Calendar-C5aIuNkk.js";function e({...o}){return t.jsx(a,{Icon:r,title:"Candidatos",...o})}export{e as C};
