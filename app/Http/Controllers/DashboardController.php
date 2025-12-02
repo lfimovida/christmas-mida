@@ -152,13 +152,56 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
+        // Get production data for charts
+        // Get date range filters from request for production charts
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        // Yearly production (monthly totals for selected year)
+        $yearlyProduction = $user->policies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear)
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionArray[] = round($yearlyProduction[$i] ?? 0, 2);
+        }
+        
+        // Get production data for charts - monthly (by day for selected month)
+        // Get number of days in selected month
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProduction = [];
+        
+        // Get policies by day for selected month
+        $dailyProduction = $user->policies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth)
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProduction[] = round($dailyProduction[$i] ?? 0, 2);
+        }
+
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
                 'max' => $maxValueAPI
             ],
             'funding' => [
-                'current' => $currentValueFunding,
+                'current' => round($currentValueFunding, 2),
                 'max' => $maxValueFunding
             ],
             'policies' => [
@@ -181,6 +224,10 @@ class DashboardController extends Controller
             'topWorkers' => [
                 'seguros' => $topWorkersSeguros,
                 'financiamentos' => $topWorkersFinanciamentos
+            ],
+            'production' => [
+                'yearly' => $yearlyProductionArray,
+                'monthly' => $monthlyProduction
             ]
         ];
 
@@ -1369,6 +1416,112 @@ class DashboardController extends Controller
         $props = [
             'role' => $user_role,
             'reference' => 'charges',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function credit()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = str_replace(' ', '', $user_role);
+
+        $fundingSector = BusinessSector::where('slug', 'fundings')->first();
+        
+        // Get funding proposal statuses
+        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+        $pendingDeedStatus = ProposalStatus::where('slug', 'funding-pending-deed')->first();
+        $pendingValidationStatus = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        $pendingAcceptanceStatus = ProposalStatus::where('slug', 'funding-pending-acceptance')->first();
+        $discontinuedStatus = ProposalStatus::where('slug', 'funding-discontinued')->first();
+        $refusedStatus = ProposalStatus::where('slug', 'funding-refused')->first();
+        
+        // Get funding statistics
+        $totalFundings = \App\Models\Funding::count();
+        $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
+        
+        // Get funding proposals by status
+        $deededCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $deededStatus->id ?? 0)
+            ->count();
+        
+        $pendingDeedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
+            ->count();
+        
+        $pendingValidationCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingValidationStatus->id ?? 0)
+            ->count();
+        
+        $pendingAcceptanceCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $pendingAcceptanceStatus->id ?? 0)
+            ->count();
+        
+        $discontinuedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $discontinuedStatus->id ?? 0)
+            ->count();
+        
+        $refusedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+            ->count();
+        
+        // Get monthly funding amounts for current year
+        $currentYear = now()->year;
+        $monthlyFundings = \App\Models\Funding::whereYear('deed_date', $currentYear)
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total', 'month')
+            ->toArray();
+        
+        $monthlyFundingsArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $monthlyFundingsArray[] = round($monthlyFundings[$i] ?? 0, 2);
+        }
+        
+        // Get top users by funding amount
+        $topUsersByFunding = User::whereHas('fundings')
+            ->with('fundings')
+            ->get()
+            ->map(function($user) {
+                $totalFunding = $user->fundings()->sum('deed_amount');
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'value' => round($totalFunding, 2),
+                    'avatar' => $user->photo ?? null,
+                    'count' => $user->fundings()->count()
+                ];
+            })
+            ->sortByDesc('value')
+            ->take(10)
+            ->values()
+            ->toArray();
+
+        $resultados = [
+            'fundings' => [
+                'total' => $totalFundings,
+                'total_amount' => $totalFundingAmount
+            ],
+            'proposals' => [
+                'deeded' => $deededCount,
+                'pending_deed' => $pendingDeedCount,
+                'pending_validation' => $pendingValidationCount,
+                'pending_acceptance' => $pendingAcceptanceCount,
+                'discontinued' => $discontinuedCount,
+                'refused' => $refusedCount
+            ],
+            'monthly_fundings' => [
+                'data' => $monthlyFundingsArray,
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'top_users' => $topUsersByFunding
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'credit',
             'resultados' => $resultados
         ];
 

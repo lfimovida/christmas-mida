@@ -62,6 +62,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/expenses', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
         Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
         Route::get('/charges', [DashboardController::class, 'charges'])->name('dashboard.charges');
+        Route::get('/credit', [DashboardController::class, 'credit'])->name('dashboard.credit');
     });
 
     Route::group(['prefix' => 'commissions'], function () {

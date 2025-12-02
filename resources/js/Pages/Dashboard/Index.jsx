@@ -8,6 +8,7 @@ import JuniorDistrictDirectorDashboard from "@/Components/Dashboard/JuniorDistri
 import NationalCoordinatorDashboard from "@/Components/Dashboard/NationalCoordinatorDashboard";
 import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 import CEODashboard from "@/Components/Dashboard/CEODashboard";
+import CreditManagerDashboard from "@/Components/Dashboard/CreditManagerDashboard";
 
 export default function Dashboard({ auth, role, reference, resultados }) {
     return (
@@ -79,8 +80,15 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                     resultados={resultados}
                 />
             )}
+            {role === "CreditManager" && (
+                <CreditManagerDashboard
+                    role={role}
+                    reference={reference}
+                    resultados={resultados}
+                />
+            )}
             {/* Default dashboard for roles without specific handling */}
-            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO"].includes(role) && (
+            {!["Consultant", "TeamDirector", "JuniorDistrictDirector", "Coordinator", "NationalCoordinator", "AdministrativeCoordinator", "FinancialDirector", "MarketingDirector", "CEO", "CreditManager"].includes(role) && (
                 <ConsultantDashboard
                     role={role}
                     reference={reference}

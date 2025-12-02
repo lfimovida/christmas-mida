@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
@@ -9,15 +11,72 @@ import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
 import CardObjective from "./CardObjective";
+import { format } from "date-fns";
 
 export default function PersonalDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    const handleDateRangeChange = (type, range) => {
+        const params = new URLSearchParams(window.location.search);
+        
+        if (range && range.startDate && range.endDate) {
+            const startDate = format(range.startDate, 'yyyy-MM-dd');
+            const endDate = format(range.endDate, 'yyyy-MM-dd');
+            
+            // Set the appropriate parameter based on the type
+            switch(type) {
+                case 'policies':
+                    params.set('policies_start_date', startDate);
+                    params.set('policies_end_date', endDate);
+                    break;
+                case 'insurance_proposals':
+                    params.set('insurance_proposals_start_date', startDate);
+                    params.set('insurance_proposals_end_date', endDate);
+                    break;
+                case 'fundings':
+                    params.set('fundings_start_date', startDate);
+                    params.set('fundings_end_date', endDate);
+                    break;
+                case 'funding_proposals':
+                    params.set('funding_proposals_start_date', startDate);
+                    params.set('funding_proposals_end_date', endDate);
+                    break;
+            }
+        } else {
+            // Remove parameters if range is cleared
+            switch(type) {
+                case 'policies':
+                    params.delete('policies_start_date');
+                    params.delete('policies_end_date');
+                    break;
+                case 'insurance_proposals':
+                    params.delete('insurance_proposals_start_date');
+                    params.delete('insurance_proposals_end_date');
+                    break;
+                case 'fundings':
+                    params.delete('fundings_start_date');
+                    params.delete('fundings_end_date');
+                    break;
+                case 'funding_proposals':
+                    params.delete('funding_proposals_start_date');
+                    params.delete('funding_proposals_end_date');
+                    break;
+            }
+        }
+        
+        // Reload the dashboard with new parameters
+        router.get(route('dashboard'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
     const currentValueAPI = resultados?.api?.current ?? 0;
     const maxValueAPI = resultados?.api?.max ?? 20000;
-    const percentageAPI = maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0;
+    const percentageAPI = Math.min(maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0, 100);
 
-    const currentValueFunding = resultados?.funding?.current ?? 0;
-    const maxValueFunding = resultados?.funding?.max ?? 375000;
-    const percentageFunding = maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0;
+    const currentValueFunding = Number(resultados?.funding?.current ?? 0);
+    const maxValueFunding = Number(resultados?.funding?.max ?? 375000);
+    const percentageFunding = Math.min(maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0, 100);
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -57,7 +116,7 @@ export default function PersonalDashboard({ resultados }) {
                         <div className="w-full h-full bg-lf-blue opacity-50 rounded-full" />
                         <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
                             <span className="truncate">
-                                {currentValueFunding.toLocaleString("de-DE")} API
+                                {currentValueFunding.toFixed(2).replace('.', ',')} API
                             </span>
                         </div>
                     </div>
@@ -79,7 +138,11 @@ export default function PersonalDashboard({ resultados }) {
                         <span className="text-lf-blue font-black text-lg sm:text-xl">
                             Apólices
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('policies', range)}
+                            initialStartDate={urlParams.get('policies_start_date')}
+                            initialEndDate={urlParams.get('policies_end_date')}
+                        />
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
@@ -99,7 +162,11 @@ export default function PersonalDashboard({ resultados }) {
                         <span className="text-lf-blue font-black text-lg sm:text-xl">
                             Propostas
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('insurance_proposals', range)}
+                            initialStartDate={urlParams.get('insurance_proposals_start_date')}
+                            initialEndDate={urlParams.get('insurance_proposals_end_date')}
+                        />
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
                         <PolicyStatusCounter
@@ -118,11 +185,18 @@ export default function PersonalDashboard({ resultados }) {
                     <TopWorkers type="Seguros" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart inputData={resultados?.production?.yearly || []} />
+                        <ProductionChart 
+                            inputData={resultados?.production?.yearly || []} 
+                            selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
+                        />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
+                        <MonthlyProductionChart 
+                            inputData={resultados?.production?.monthly || []} 
+                            selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
+                            selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
+                        />
                     </div>
                 </div>
                 <div className="flex flex-col w-full lg:w-1/2 min-w-0">
@@ -133,7 +207,11 @@ export default function PersonalDashboard({ resultados }) {
                         <span className="text-lf-blue font-black text-lg sm:text-xl">
                             Escrituras
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('fundings', range)}
+                            initialStartDate={urlParams.get('fundings_start_date')}
+                            initialEndDate={urlParams.get('fundings_end_date')}
+                        />
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
@@ -153,7 +231,11 @@ export default function PersonalDashboard({ resultados }) {
                         <span className="text-lf-blue font-black text-lg sm:text-xl">
                             Propostas
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('funding_proposals', range)}
+                            initialStartDate={urlParams.get('funding_proposals_start_date')}
+                            initialEndDate={urlParams.get('funding_proposals_end_date')}
+                        />
                     </div>
                     <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
                         <PolicyStatusCounter
@@ -178,11 +260,18 @@ export default function PersonalDashboard({ resultados }) {
                     <TopWorkers type="Financiamentos" resultados={resultados} />
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart inputData={resultados?.production?.yearly || []} />
+                        <ProductionChart 
+                            inputData={resultados?.production?.yearly || []} 
+                            selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
+                        />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart inputData={resultados?.production?.monthly || []} />
+                        <MonthlyProductionChart 
+                            inputData={resultados?.production?.monthly || []} 
+                            selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
+                            selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
+                        />
                     </div>
                 </div>
             </div>
