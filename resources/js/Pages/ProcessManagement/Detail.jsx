@@ -13,7 +13,7 @@ function ContactCard({ title, name, phone, email }) {
             <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
             <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                    <PersonIcon className="w-6 h-6 text-white" />
+                    <PersonIcon className="w-6 h-6 text-black" />
                 </div>
                 <div className="flex flex-col gap-1">
                     <p className="text-black font-medium text-sm sm:text-base">{name}</p>
@@ -66,7 +66,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
                     className="bg-lf-orange rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
                     onClick={() => handleSideClick(activeSide.id)}
                 >
-                    <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-white" />
+                    <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
                 </div>
                 <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.label}</p>
                 
@@ -79,7 +79,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
                             onClick={() => handleSideClick(side.id)}
                         >
                             <div className="bg-lf-blue rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-lf-blue/80 transition-colors">
-                                <side.icon className="w-6 h-6 text-white" />
+                                <side.icon className="w-6 h-6 text-black" />
                             </div>
                             <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
                         </div>
@@ -126,7 +126,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
                                     : 'border-gray-300'
                             } flex items-center justify-center`}>
                                 {currentStage === stage && (
-                                    <FaCheck className="w-3 h-3 text-white" />
+                                    <FaCheck className="w-3 h-3 text-black" />
                                 )}
                             </div>
                         </div>
@@ -137,7 +137,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
             <button
                 onClick={onSave}
                 disabled={isSaving}
-                className="w-full lg:w-auto lg:self-start lg:px-8 bg-lf-blue text-white text-sm py-3 rounded-lg font-medium hover:bg-lf-blue/90 transition-colors mt-auto disabled:opacity-50"
+                className="w-full lg:w-auto lg:self-start lg:px-8 bg-lf-blue text-black text-sm py-3 rounded-lg font-medium hover:bg-lf-blue/90 transition-colors mt-auto disabled:opacity-50"
             >
                 {isSaving ? "A guardar..." : "Guardar"}
             </button>
@@ -231,11 +231,11 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 rel="noopener noreferrer"
                 className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-lf-blue transition-colors cursor-pointer"
             >
-                <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-white transition-colors" />
+                <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-black transition-colors" />
             </a>
             <button
                 onClick={handleDelete}
-                className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
+                className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
                 title="Eliminar documento"
             >
                 <FaTimes className="w-3 h-3" />
@@ -364,7 +364,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                         }
                     }}
                     disabled={isSaving}
-                    className="bg-lf-orange text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
+                    className="bg-lf-orange text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
                 >
                     {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
@@ -499,7 +499,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                         <div key={note.id} className="border-l-4 border-lf-blue pl-4 py-2">
                             <div className="flex justify-between items-start mb-2">
                                 <div className="flex items-center gap-2">
-                                    <div className="bg-lf-blue text-white text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
+                                    <div className="bg-lf-blue text-black text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
                                         {note.user.name.charAt(0).toUpperCase()}
                                     </div>
                                     <span className="text-sm font-semibold text-gray-800">
@@ -533,7 +533,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                     <button
                         onClick={handleAddNote}
                         disabled={!newNote.trim() || isSaving}
-                        className="bg-lf-blue text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="bg-lf-blue text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                         {isSaving ? (
                             <>
@@ -735,7 +735,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                     newExpenses.despesasTotais[bankIndex] = e.target.value;
                                     setExpenses(newExpenses);
                                 }}
-                                className="bg-lf-blue rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-white text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-white/60"
+                                className="bg-lf-blue rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-black text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60"
                                 placeholder="0,00 €"
                             />
                         ))}
@@ -778,7 +778,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                     <button
                         onClick={handleSave}
                         disabled={isSaving}
-                        className="bg-lf-orange text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="bg-lf-orange text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                         {isSaving ? (
                             <>
@@ -793,7 +793,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                 <button
                     onClick={handleDownloadPdf}
                     disabled={isGenerating}
-                    className="bg-lf-blue text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    className="bg-lf-blue text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                     {isGenerating ? (
                         <>
@@ -867,7 +867,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                 <button
                     onClick={isEditing ? handleSave : handleEdit}
                     disabled={isSaving}
-                    className="bg-lf-orange text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
+                    className="bg-lf-orange text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
                 >
                     {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
