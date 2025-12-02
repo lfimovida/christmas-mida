@@ -1,0 +1,1 @@
+import{j as o}from"./app-BJaPR3cf.js";import{H as e}from"./Icons-BDT5mRB4.js";import{R as n}from"./Calendar-Bf7VKqo9.js";function c({...t}){const i=()=>o.jsxs(o.Fragment,{children:["Avaliação",o.jsx("br",{}),"dos Internos"]});return o.jsx(n,{Icon:e,onClick:t.specificRoute?route(t.specificRoute):route("performance.analysis.personal"),title:i(),...t})}export{c as S};
