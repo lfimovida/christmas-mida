@@ -1,1 +1,0 @@
-import{j as t}from"./app-BJaPR3cf.js";import{b as r}from"./Icons-BDT5mRB4.js";import{R as s}from"./Calendar-Bf7VKqo9.js";function a({...o}){return t.jsx(s,{Icon:r,title:"Registos Internos",onClick:route("staff"),...o})}export{a as S};

@@ -1,0 +1,1 @@
+import{j as o}from"./app-CPHrBN_f.js";import{S as t}from"./Icons-C5Ub9uVZ.js";import{R as r}from"./Calendar-tGzNuYJv.js";function n({...i}){return o.jsx(r,{Icon:t,title:"Simular",onClick:route("simulate"),...i})}export{n as S};
