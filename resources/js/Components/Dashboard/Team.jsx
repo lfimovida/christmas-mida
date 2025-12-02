@@ -35,7 +35,7 @@ export default function TeamDashboard({ resultados }) {
                     </div>
 
                     {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-lf-blue text-xs sm:text-sm font-bold">
+                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-primary text-xs sm:text-sm font-bold">
                         <span className="truncate">
                             {maxValueAPI.toLocaleString("de-DE")} API
                         </span>
@@ -59,7 +59,7 @@ export default function TeamDashboard({ resultados }) {
                     </div>
 
                     {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-lf-blue text-xs sm:text-sm font-bold">
+                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-primary text-xs sm:text-sm font-bold">
                         <span className="truncate">
                             {maxValueFunding.toLocaleString("de-DE")} API
                         </span>
@@ -70,7 +70,7 @@ export default function TeamDashboard({ resultados }) {
             <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col lg:flex-row gap-6 sm:gap-8 lg:gap-x-20">
                 <div className="flex flex-col w-full lg:w-3/5 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                        <span className="text-lf-blue font-black text-lg sm:text-xl">
+                        <span className="text-primary font-black text-lg sm:text-xl">
                             Apólices
                         </span>
                         <DateRangePicker />
@@ -90,7 +90,7 @@ export default function TeamDashboard({ resultados }) {
 
                 <div className="flex flex-col gap-y-6 sm:gap-y-8 md:gap-y-10 w-full lg:w-2/5 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                        <span className="text-lf-blue font-black text-lg sm:text-xl">
+                        <span className="text-primary font-black text-lg sm:text-xl">
                             Ranking das equipes
                         </span>
                         <DateRangePicker />

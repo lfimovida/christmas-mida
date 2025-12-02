@@ -86,8 +86,8 @@ export default function ContractsDirectorFinancal({ resultados }) {
             <section className="flex flex-col xl:flex-row gap-4 sm:gap-6">
                 <div className={'w-full xl:w-80 justify-between flex flex-col text-center xl:pr-4'}>
                     <div className={'bg-white p-4 sm:p-6 '}>
-                        <p className="text-lf-blue text-base sm:text-lg font-bold"><b>Contratos Assinados Neste Mês</b></p>
-                        <p className="text-lf-orange pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
+                        <p className="text-primary text-base sm:text-lg font-bold"><b>Contratos Assinados Neste Mês</b></p>
+                        <p className="text-accent pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
                         {variacaoContratos !== 0 && (
                             <p className={`${variacaoContratos > 0 ? 'text-green-600' : 'text-red-600'} text-xs flex justify-center items-center gap-1`}>
                                 <IoCaretUpOutline className="inline" /> {Math.abs(variacaoContratos)}% vs mês passado
@@ -97,7 +97,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                 </div>
                 <div className={'w-full xl:flex-1 bg-white p-4 sm:p-6 min-w-0 overflow-hidden'}>
                     <div className="p-2 sm:p-4 w-full min-w-0">
-                        <p className="font-black text-lg sm:text-xl pb-4 sm:pb-8 text-lf-blue">Total de Gastos em Internos</p>
+                        <p className="font-black text-lg sm:text-xl pb-4 sm:pb-8 text-primary">Total de Gastos em Internos</p>
                         <div ref={chartContainerRef} className="w-full min-w-0 overflow-hidden">
                             <Bar
                                 ref={chartRef}
@@ -161,7 +161,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                 <div className={'w-full xl:w-1/2'}>
                     <div className="bg-white p-4 sm:p-6 rounded-2xl">
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                            <span className="text-lf-blue font-black text-lg sm:text-xl">
+                            <span className="text-primary font-black text-lg sm:text-xl">
                                 Novos Consultores com Contrato
                             </span>
                             <CampanhaSelect />
@@ -173,10 +173,10 @@ export default function ContractsDirectorFinancal({ resultados }) {
                 </div>
                 <div className={'w-full xl:w-1/2 xl:pl-2'}>
                     <div className="bg-white p-4 sm:p-6 rounded-2xl">
-                        <div className="text-lf-blue mb-4 sm:mb-6 font-black text-lg sm:text-xl">
+                        <div className="text-primary mb-4 sm:mb-6 font-black text-lg sm:text-xl">
                             Navegar por objetivo
                         </div>
-                        <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                        <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
                             {/* Mobile: Grid layout */}
                             <div className="grid grid-cols-2 sm:hidden gap-2">
                                 <CardObjective title="Calendário" route={route("calendar")} />
@@ -187,7 +187,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
 
                             {/* Desktop: Horizontal scroll layout */}
                             <div className="hidden sm:flex items-center min-h-[7rem]">
-                                <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
+                                <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                                 <div className="flex space-x-2 overflow-x-auto flex-1">
                                     <CardObjective title="Calendário" route={route("calendar")} />
                                     <CardObjective title="Documentos" route={route("documents")} />

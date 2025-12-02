@@ -40,12 +40,12 @@ export default function Create({ auth }) {
                 <section className="mb-6">
                     <button
                         onClick={() => router.visit(route('processes'))}
-                        className="flex items-center gap-2 text-lf-blue hover:text-lf-blue/80 transition-colors mb-4"
+                        className="flex items-center gap-2 text-primary hover:text-primary/80 transition-colors mb-4"
                     >
                         <FaArrowLeft />
                         <span>Voltar</span>
                     </button>
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         CRIAR NOVO PROCESSO
                     </span>
                 </section>
@@ -55,7 +55,7 @@ export default function Create({ auth }) {
                     <form onSubmit={submit} className="space-y-6">
                         {/* Client Information */}
                         <div>
-                            <h3 className="text-lf-blue font-bold text-lg mb-4">Informações do Cliente</h3>
+                            <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>
                             <div className="space-y-4">
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">
@@ -103,7 +103,7 @@ export default function Create({ auth }) {
 
                         {/* Funding Information */}
                         <div>
-                            <h3 className="text-lf-blue font-bold text-lg mb-4">Informações do Financiamento</h3>
+                            <h3 className="text-primary font-bold text-lg mb-4">Informações do Financiamento</h3>
                             <div className="space-y-4">
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">

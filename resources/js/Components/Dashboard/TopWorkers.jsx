@@ -8,10 +8,10 @@ export default function TopWorkers({ type, resultados }) {
     return (
         <div>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                <span className="text-lf-blue font-black text-lg sm:text-xl">
+                <span className="text-primary font-black text-lg sm:text-xl">
                     Top 3 {type}
                 </span>
-                <a href={`${route("coming-soon")}?feature=${encodeURIComponent(`Rankings ${type}`)}`} className="text-xs cursor-pointer hover:text-lf-orange">{`Ver mais rankings >>`}</a>
+                <a href={`${route("coming-soon")}?feature=${encodeURIComponent(`Rankings ${type}`)}`} className="text-xs cursor-pointer hover:text-accent">{`Ver mais rankings >>`}</a>
             </div>
             <div className="mt-5 flex flex-wrap justify-start gap-2 sm:gap-3 md:gap-4">
                 {topWorkersData.length > 0 ? (

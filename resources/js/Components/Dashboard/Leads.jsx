@@ -19,7 +19,7 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     {/* Leads - Recrutamento */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
+                        <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
@@ -28,18 +28,18 @@ export default function LeadsDashboard({ resultados }) {
                                 key={index}
                                 title={item.title}
                                 value={item.value}
-                                backgroundColor="bg-blue-50"
-                                textColor="text-lf-blue"
+                                backgroundColor="bg-primary-light"
+                                textColor="text-primary"
                             />
                         ))}
                     </div>
-                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Recrutamento")}`} className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer hover:text-lf-blue">Ver mais &gt;&gt;</a>
+                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Recrutamento")}`} className="text-accent text-right text-xs sm:text-sm cursor-pointer hover:text-primary">Ver mais &gt;&gt;</a>
                 </div>
 
                 {/* Leads - Produto */}
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-orange font-bold text-lg sm:text-xl md:text-2xl">Leads - Produto</h2>
+                        <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Leads - Produto</h2>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
@@ -48,12 +48,12 @@ export default function LeadsDashboard({ resultados }) {
                                 key={index}
                                 title={item.title}
                                 value={item.value}
-                                backgroundColor="bg-orange-100"
-                                textColor="text-lf-orange"
+                                backgroundColor="bg-accent-light"
+                                textColor="text-accent"
                             />
                         ))}
                     </div>
-                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Produto")}`} className="text-lf-orange text-right text-xs sm:text-sm cursor-pointer hover:text-lf-blue">Ver mais &gt;&gt;</a>
+                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Produto")}`} className="text-accent text-right text-xs sm:text-sm cursor-pointer hover:text-primary">Ver mais &gt;&gt;</a>
                 </div>
             </div>
 
@@ -61,7 +61,7 @@ export default function LeadsDashboard({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-blue font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
+                        <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
                         <MonthSelect />
                     </div>
                     <div className="w-full overflow-x-auto">
@@ -70,7 +70,7 @@ export default function LeadsDashboard({ resultados }) {
                 </div>
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-lf-orange font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Produto</h2>
+                        <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Produto</h2>
                         <MonthSelect />
                     </div>
                     <div className="w-full overflow-x-auto">
@@ -82,9 +82,9 @@ export default function LeadsDashboard({ resultados }) {
                 {/* Navegar por Objetivo */}
                 <div className="w-full">
                 <div className="flex flex-col sm:flex-row justify-center items-center gap-2 sm:gap-0 mb-4">
-                    <span className="font-black text-lg sm:text-xl text-lf-blue">Navegar por objetivo</span>
+                    <span className="font-black text-lg sm:text-xl text-primary">Navegar por objetivo</span>
                 </div>
-                <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
                     {/* Mobile: Grid layout */}
                     <div className="grid grid-cols-2 sm:hidden gap-2">
                         <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
@@ -99,7 +99,7 @@ export default function LeadsDashboard({ resultados }) {
 
                     {/* Desktop: Horizontal scroll layout */}
                     <div className="hidden sm:flex items-center min-h-[7rem]">
-                        <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
+                        <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                         <div className="flex space-x-2 overflow-x-auto flex-1">
                             <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
                             <CardObjective title="Propostas" route={route("processes")} />

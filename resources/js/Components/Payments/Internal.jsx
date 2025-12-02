@@ -41,8 +41,8 @@ export default function PaymentsInternal({ resultados }) {
                 />
             </div>
             <br/>
-            <p className="text-lf-orange mb-4">SELECIONAR</p>
-            <p className="text-lf-blue font-bold text-6xl flex">
+            <p className="text-accent mb-4">SELECIONAR</p>
+            <p className="text-primary font-bold text-6xl flex">
                 <b>GRUPO</b>
             </p>
             <br/>
@@ -54,7 +54,7 @@ export default function PaymentsInternal({ resultados }) {
                         className={`p-4 cursor-pointer font-bold text-lg rounded-lg mr-4 ${
                             selectedGroup === key
                                 ? 'text-white bg-lf-orange'
-                                : 'text-lf-blue bg-white'
+                                : 'text-primary bg-white'
                         }`}
                     >
                         {label}
@@ -63,8 +63,8 @@ export default function PaymentsInternal({ resultados }) {
             </p>
             <br/>
             <br/>
-            <p className="text-lf-orange mb-4">SELECIONAR PESSOAS DE</p>
-            <p className="text-lf-blue font-bold text-6xl flex">
+            <p className="text-accent mb-4">SELECIONAR PESSOAS DE</p>
+            <p className="text-primary font-bold text-6xl flex">
                 <b>{groupLabels[selectedGroup]}</b>
             </p>
             <br/>

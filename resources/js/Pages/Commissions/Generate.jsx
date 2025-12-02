@@ -70,18 +70,18 @@ export default function GenerateCommissions({ auth }) {
     const handleSubmit = async (event) => {
         event.preventDefault();
         console.log("Form submit triggered!");
-        
+
         setIsProcessing(true);
-        
+
         // Convert dates to integers immediately
         const monthValue = data.month ? data.month.getMonth() + 1 : new Date().getMonth() + 1;
         const yearValue = data.year ? data.year.getFullYear() : new Date().getFullYear();
-        
+
         // Prepare the form data manually
         const formData = new FormData();
         formData.append('month', parseInt(monthValue));
         formData.append('year', parseInt(yearValue));
-        
+
         // Real Vida Seguros files (all optional)
         if (data.paid_receipts_file) {
             formData.append('paid_receipts_file', data.paid_receipts_file);
@@ -98,25 +98,25 @@ export default function GenerateCommissions({ auth }) {
         if (data.cancelled_receipts_file) {
             formData.append('cancelled_receipts_file', data.cancelled_receipts_file);
         }
-        
+
         console.log("Form data prepared:", {
             month: parseInt(monthValue),
             year: parseInt(yearValue)
         });
-        
+
         try {
             console.log("Sending request to:", route("commissions.generate-post"));
-            
+
             // Get fresh CSRF token
             const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-            
+
             if (!csrfToken) {
                 console.error("CSRF token not found - refreshing page");
                 setIsProcessing(false);
                 window.location.reload();
                 return;
             }
-            
+
             const response = await fetch(route("commissions.generate-post"), {
                 method: 'POST',
                 headers: {
@@ -126,7 +126,7 @@ export default function GenerateCommissions({ auth }) {
                 },
                 body: formData
             });
-            
+
             if (response.status === 419) {
                 // CSRF token expired - reload page to get fresh token
                 console.log("CSRF token expired - reloading page");
@@ -138,16 +138,16 @@ export default function GenerateCommissions({ auth }) {
                 setTimeout(() => window.location.reload(), 1500);
                 return;
             }
-            
+
             if (response.ok) {
                 console.log("Request successful");
-                
+
                 // Try to get response data with statistics
                 const responseData = await response.json().catch(() => ({}));
                 console.log("Response data:", responseData);
-                
+
                 setIsProcessing(false);
-                
+
                 // Show statistics modal if available
                 if (responseData.importStats && Object.keys(responseData.importStats).length > 0) {
                     setImportStats(responseData);
@@ -162,9 +162,9 @@ export default function GenerateCommissions({ auth }) {
             } else {
                 const errorData = await response.json().catch(() => ({}));
                 console.log("Request failed", errorData);
-                
+
                 const errorMessage = errorData.message || 'Ocorreu um erro durante o processamento.';
-                
+
                 handleToast({
                     message: 'Erro ao gerar comissões',
                     type: 'error',
@@ -194,10 +194,10 @@ export default function GenerateCommissions({ auth }) {
                 <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100]" onClick={() => setShowStatsModal(false)}>
                     <div className="bg-white rounded-2xl p-8 max-w-3xl w-full mx-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-between items-center mb-6">
-                            <h2 className="text-2xl font-bold text-lf-blue">📊 Resumo da Importação</h2>
+                            <h2 className="text-2xl font-bold text-primary">📊 Resumo da Importação</h2>
                             <button onClick={() => setShowStatsModal(false)} className="text-gray-500 hover:text-gray-700 text-3xl">×</button>
                         </div>
-                        
+
                         <div className="space-y-6">
                             {/* Overall Success */}
                             <div className="bg-green-50 border border-green-200 rounded-lg p-4">
@@ -220,7 +220,7 @@ export default function GenerateCommissions({ auth }) {
                                         {Object.entries(importStats.importStats).map(([fileName, stats]) => {
                                             const totalNew = stats.policies_created + stats.payments_created;
                                             const totalUpdated = stats.policies_updated + stats.payments_updated;
-                                            
+
                                             return (
                                                 <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                                     <div className="flex justify-between items-start mb-3">
@@ -282,15 +282,15 @@ export default function GenerateCommissions({ auth }) {
                         </div>
 
                         <div className="mt-6 flex justify-end space-x-3">
-                            <button 
+                            <button
                                 onClick={() => setShowStatsModal(false)}
                                 className="px-6 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg font-medium transition"
                             >
                                 Fechar
                             </button>
-                            <button 
+                            <button
                                 onClick={() => window.location.reload()}
-                                className="px-6 py-2 bg-lf-blue hover:bg-blue-700 text-white rounded-lg font-medium transition"
+                                className="px-6 py-2 bg-primary hover:bg-blue-700 text-white rounded-lg font-medium transition"
                             >
                                 Recarregar Página
                             </button>
@@ -307,23 +307,23 @@ export default function GenerateCommissions({ auth }) {
                 {isProcessing && (
                     <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-3xl z-50">
                         <div className="flex flex-col items-center space-y-4">
-                            <svg className="animate-spin h-16 w-16 text-lf-blue" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <svg className="animate-spin h-16 w-16 text-primary" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                             </svg>
                             <div className="text-center">
-                                <p className="text-xl font-bold text-lf-blue">A processar ficheiros...</p>
+                                <p className="text-xl font-bold text-primary">A processar ficheiros...</p>
                                 <p className="text-sm text-gray-600 mt-2">Por favor aguarde, isto pode demorar alguns segundos.</p>
                             </div>
                         </div>
                     </div>
                 )}
-                
+
                 <div className="flex flex-col space-y-8">
                     {/* Real Vida Seguros Files Section */}
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
-                            <h2 className="text-xl font-bold text-lf-blue">Ficheiros Real Vida Seguros</h2>
+                            <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
                             <p className="text-sm text-gray-600 mt-1">Todos os ficheiros são opcionais. Carregue apenas os que tem disponíveis.</p>
                         </div>
 
@@ -471,27 +471,27 @@ export default function GenerateCommissions({ auth }) {
                         <div className="flex items-end gap-6">
                             {/* Month Selector */}
                             <div className="flex flex-col">
-                                <label className="font-medium text-lf-blue text-sm">Mês</label>
+                                <label className="font-medium text-primary text-sm">Mês</label>
                                 <StyledDatePicker
                                     selected={data.month}
                                     onChange={(date) => setData("month", date)}
                                     dateFormat="MMMM" // Show full month name
                                     showMonthYearPicker
                                     locale="pt" // Portuguese language
-                                    className="border p-2 rounded-md text-black text-sm w-28 focus:border-lf-blue"
+                                    className="border p-2 rounded-md text-black text-sm w-28 focus:border-primary"
                                 />
                             </div>
 
                             {/* Year Selector */}
                             <div className="flex flex-col">
-                                <label className="font-medium text-lf-blue text-sm">Ano</label>
+                                <label className="font-medium text-primary text-sm">Ano</label>
                                 <DatePicker
                                     selected={data.year}
                                     onChange={(date) => setData("year", date)}
                                     dateFormat="yyyy" // Year format
                                     showYearPicker
                                     locale="pt"
-                                    className="border p-2 rounded-md text-sm w-20 focus:border-lf-blue"
+                                    className="border p-2 rounded-md text-sm w-20 focus:border-primary"
                                 />
                             </div>
                         </div>

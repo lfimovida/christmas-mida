@@ -37,7 +37,7 @@ export default function ProductionChart({ inputData = [], selectedYear }) {
     return (
         <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
-                <div className="text-base sm:text-lg md:text-xl font-black text-lf-orange">
+                <div className="text-base sm:text-lg md:text-xl font-black text-accent">
                     Produção Pessoal
                 </div>
                 <YearSelector 

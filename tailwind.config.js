@@ -20,20 +20,38 @@ export default {
                 ]
     		},
     		colors: {
-    			'lf-blue': '#00A4DF',
-    			'lf-orange': '#FE690A',
-    			'lf-orange-light': '#FF8335',
-    			'lf-gray': '#ECECEC',
-    			'lf-light-gray': '#F2F2F2',
-    			'lf-light-blue': '#B8E6F5',
-                'lf-blue-soft': '#A5E7FF',
-				'lf-blue-hover': '#2EC8FF',
-    			'lf-green': '#00FF00',
-    			'lf-red': '#FF0000',
-    			'lf-yellow': '#FCEE21',
-    			'lf-background-blue': '#E1F9FF',
-                'lf-black': '#000000',
-                'lf-white': '#ffffff'
+    			// Design Tokens - Cores Semânticas (use estas para novo código)
+                primary: {
+                    DEFAULT: '#333333',
+                    hover: '#404040',
+                    light: '#F5F5F5',
+                },
+                secondary: {
+                    DEFAULT: '#E6E6E6',
+                    hover: '#D4D4D4',
+                    light: '#F0F0F0',
+                },
+    			accent: {
+    				DEFAULT: '#EAB849',
+    				hover: '#D4A43F',
+    				light: '#F8E9B8',
+    			},
+    			neutral: {
+    				900: '#212121',
+    				800: '#333333',
+    				700: '#4A4A4A',
+    				600: '#616161',
+    				500: '#787878',
+    				400: '#9E9E9E',
+    				300: '#BDBDBD',
+    				200: '#D4D4D4',
+    				100: '#E6E6E6',
+    				50: '#F5F5F5',
+    			},
+    			white: '#FFFFFF',
+    			success: '#00FF00',
+    			warning: '#FE690A',
+    			error: '#FF0000',
     		},
     		boxShadow: {
     			right: '10px 0 15px -3px rgba(0, 0, 0, 0.1)',

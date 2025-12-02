@@ -38,7 +38,7 @@ export default function PersonForm({
                     subtitle="Aqui estás a emitir uma proposta para seguros"
                 />
 
-                <section className="mt-10 pt-5 flex flex-col bg-lf-blue rounded-3xl">
+                <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
                     <span className="ml-10 text-white uppercase font-bold text-xl">
                         {getFormTitle()}
                     </span>

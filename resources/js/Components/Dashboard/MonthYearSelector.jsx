@@ -78,7 +78,7 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
                 <div className="absolute z-50 top-full mt-2 left-0 bg-white rounded-lg shadow-xl overflow-hidden min-w-full max-h-96 overflow-y-auto">
                     {years.map((year) => (
                         <div key={year} className="border-b border-gray-200 last:border-b-0">
-                            <div className="px-4 py-2 text-xs font-bold text-lf-blue bg-lf-light-blue">
+                            <div className="px-4 py-2 text-xs font-bold text-primary bg-lf-light-blue">
                                 {year}
                             </div>
                             {months.map((month) => (

@@ -8,8 +8,8 @@ export default function NavButton({ label, path, reference, params = {}, active 
             cursor-pointer py-2 sm:py-3 text-xs sm:text-xs px-4 sm:px-10 flex justify-center
             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none
             sm:ml-4 flex-shrink-0
-            ${active ? "bg-white font-black" : "bg-gray-200"}
-            text-lf-blue whitespace-nowrap
+            ${active ? "bg-white font-black" : "bg-primary-light"}
+            text-primary whitespace-nowrap
         `}
             >
                 {label}

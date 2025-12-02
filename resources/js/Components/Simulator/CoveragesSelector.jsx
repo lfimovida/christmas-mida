@@ -48,7 +48,7 @@ export default function CoveragesSelector({ coverages, onChange }) {
             {coverages.map((item, i) => (
                 <div
                     key={i}
-                    className="w-full mt-2 pb-2 uppercase text-lf-blue flex justify-between "
+                    className="w-full mt-2 pb-2 uppercase text-primary flex justify-between "
                 >
                     <CheckboxInput
                         key={i}
@@ -58,7 +58,7 @@ export default function CoveragesSelector({ coverages, onChange }) {
                         onChange={(e) => handleOptionsChange(e, item.mandatory)}
                         name={item.name}
                         disabled={item.mandatory}
-                        labelTextColor="text-lf-blue"
+                        labelTextColor="text-primary"
                     ></CheckboxInput>
                 </div>
             ))}

@@ -3,5 +3,5 @@ import{j as e,a as o}from"./app-7mFjxbnN.js";function l({label:r,path:t,referenc
             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none
             sm:ml-4 flex-shrink-0
             ${n?"bg-white font-black":"bg-gray-200"}
-            text-lf-blue whitespace-nowrap
+            text-primary whitespace-nowrap
         `,children:r})})}export{l as N};

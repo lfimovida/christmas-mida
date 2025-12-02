@@ -56,14 +56,14 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     // Filtrar dados localmente baseado no status selecionado
     const getFilteredCommissions = () => {
         let dataToFilter = pendingPaymentCurrentMonth; // Default to pending payment for not-pay tab
-        
+
         // Filtrar por número da apólice
         if (searchPolicy) {
-            dataToFilter = dataToFilter.filter(commission => 
+            dataToFilter = dataToFilter.filter(commission =>
                 commission.policy_number.toLowerCase().includes(searchPolicy.toLowerCase())
             );
         }
-        
+
         return dataToFilter;
     };
 
@@ -153,7 +153,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
                     <Button
                         onClick={() => setIsGroupDialogOpen(true)}
-                        className="bg-lf-orange hover:bg-orange-600 text-white"
+                        className="bg-accent hover:bg-accent-hover text-white"
                     >
                         <FolderPlus size={16} className="mr-2" /> Agrupar Comissões
                     </Button>
@@ -204,19 +204,19 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         onChange={(e) => setSearchPolicy(e.target.value)}
                     />
                     <div className="px-8 bg-white rounded-full overflow-hidden  absolute h-full z-10 right-0 top-0 flex items-center">
-                        <FaSearch className=" text-lf-blue" size={24} />
+                        <FaSearch className=" text-accent" size={24} />
                     </div>
                 </div>
                 <div className="mt-7 flex flex-col gap-2">
                     <div className="flex items-end gap-2 ">
                         <div className="flex flex-col">
-                            <span className="text-xs uppercase text-lf-orange">Comissões</span>
+                            <span className="text-xs uppercase text-accent">Comissões</span>
                         </div>
                     </div>
 
                     {false && (
                         <div className="mt-2 flex items-center gap-2 text-slate-500 text-sm">
-                            <AlertCircle size={16} className="text-lf-orange" />
+                            <AlertCircle size={16} className="text-accent" />
                             <span>Estão a ser mostradas apenas comissões do mês atual.</span>
                         </div>
                     )}
@@ -236,7 +236,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             <Dialog open={isGroupDialogOpen} onOpenChange={setIsGroupDialogOpen}>
                 <DialogContent className="sm:max-w-[500px]">
                     <DialogHeader>
-                        <DialogTitle className="text-xl font-semibold text-lf-blue">
+                        <DialogTitle className="text-xl font-semibold text-primary">
                             Agrupar Comissões
                         </DialogTitle>
                     </DialogHeader>
@@ -270,7 +270,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                                 {formatDatePt(new Date(commission.created_at))}
                                             </p>
                                         </div>
-                                        <p className="font-medium text-lf-blue">
+                                        <p className="font-medium text-primary">
                                             {formatarCurrency(commission.total_commission)}
                                         </p>
                                     </div>
@@ -278,10 +278,10 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                             </div>
                         </div>
 
-                        <div className="bg-lf-light-blue p-4 rounded-lg">
+                        <div className="bg-primary-light p-4 rounded-lg">
                             <div className="flex justify-between items-center">
                                 <span className="font-bold">Valor Total</span>
-                                <span className="font-bold text-lf-blue text-xl">
+                                <span className="font-bold text-primary text-xl">
                                     {formatarCurrency(calculateTotal())}
                                 </span>
                             </div>
@@ -298,7 +298,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         </Button>
                         <Button
                             type="button"
-                            className="bg-lf-orange hover:bg-orange-600 text-white"
+                            className="bg-accent hover:bg-accent-hover text-white"
                             onClick={handleSaveGroup}
                             disabled={isLoadingComission || selectedCommissionIds.length === 0}
                         >

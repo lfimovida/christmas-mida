@@ -3,6 +3,7 @@ import { useForm, router } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import PrimaryButton from "../PrimaryButton";
+import SecondaryButton from "../SecondaryButton";
 import MonetaryInput from "../MonetaryInput";
 import NumberInput from "../NumberInput";
 import TextAreaInput from "../TextAreaInput";
@@ -228,7 +229,7 @@ export default function PersonalAnalysis({
                         <button
                             type="button"
                             onClick={() => router.get(route('performance.analysis.personal'))}
-                            className="flex items-center justify-center w-10 h-10 bg-lf-gray rounded-full text-lf-blue hover:bg-lf-light-gray transition-colors"
+                            className="flex items-center justify-center w-10 h-10 bg-secondary rounded-full text-primary hover:bg-primary-light transition-colors"
                         >
                             <ArrowLeft className="w-5 h-5" />
                         </button>
@@ -249,7 +250,7 @@ export default function PersonalAnalysis({
                     <button
                         type="button"
                         onClick={() => window.location.href = route('performance.analysis-historical', { year: currentYear, month: currentMonth })}
-                        className="px-4 py-2 text-sm text-lf-blue border border-lf-blue rounded-md transition-colors"
+                        className="px-4 py-2 text-sm text-primary border border-primary rounded-md transition-colors"
                     >
                         Ver histórico
                     </button>
@@ -257,9 +258,9 @@ export default function PersonalAnalysis({
             )}
 
             {/* Personal Analysis Status Alert */}
-            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue/10 border-lf-blue/30' : 'bg-lf-green/10 border-lf-green/30') : 'bg-lf-orange/10 border-lf-orange/30'}`}>
+            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-primary/10 border-primary/30' : 'bg-success/10 border-success/30') : 'bg-warning/10 border-warning/30'}`}>
                 <div className="flex items-center gap-3">
-                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-lf-blue' : 'bg-lf-green') : 'bg-lf-orange'}`}></div>
+                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-primary' : 'bg-success') : 'bg-warning'}`}></div>
                     <div className="flex-1">
                         <p className={`text-sm font-semibold text-gray-900`}>
                             {currentAnalysis
@@ -406,7 +407,7 @@ export default function PersonalAnalysis({
                     {/* Botões */}
                     {canEditAnalysis() && (
                         <div className="flex justify-end gap-3">
-                            <button
+                            <SecondaryButton
                                 type="button"
                                 onClick={() => {
                                     setData({
@@ -419,15 +420,15 @@ export default function PersonalAnalysis({
                                         personal: true,
                                     });
                                 }}
-                                className="px-6 py-3 bg-lf-orange text-white font-semibold text-xs uppercase tracking-widest rounded-lg hover:bg-orange-600 transition-colors"
+                                className="px-6 py-3 text-xs uppercase tracking-widest"
                             >
                                 LIMPAR
-                            </button>
+                            </SecondaryButton>
                             <PrimaryButton
                                 disabled={processing}
                                 className="px-6 py-3"
                             >
-                                {currentAnalysis ? 'ATUALIZAR' : 'SUBMETER'}
+                                {currentAnalysis ? 'Atualizar' : 'Submeter'}
                             </PrimaryButton>
                         </div>
                     )}
@@ -437,7 +438,7 @@ export default function PersonalAnalysis({
             {/* Confirmation Modal */}
             <Modal show={showConfirmModal} onClose={() => setShowConfirmModal(false)} maxWidth="2xl">
                 <div className="p-6">
-                    <h2 className="text-xl font-bold text-lf-blue mb-4">
+                    <h2 className="text-xl font-bold text-primary mb-4">
                         Confirmar Submissão da Análise de Performance
                     </h2>
                     <p className="text-sm text-gray-600 mb-6">
@@ -478,8 +479,8 @@ export default function PersonalAnalysis({
                     </div>
 
                     {currentAnalysis && isWithinEditingPeriod() && (
-                        <div className="mb-4 p-3 bg-lf-blue/10 border border-lf-blue/30 rounded">
-                            <p className="text-xs text-lf-blue">
+                        <div className="mb-4 p-3 bg-primary/10 border border-primary/30 rounded">
+                            <p className="text-xs text-primary">
                                 <strong>Nota:</strong> Esta análise já foi submetida anteriormente. Ao confirmar, irá atualizar os dados existentes.
                             </p>
                         </div>

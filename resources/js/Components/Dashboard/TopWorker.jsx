@@ -9,7 +9,7 @@ export default function TopWorker({
             <div className="flex flex-col items-center">
                 {Avatar}
                 <span className="text-xs font-black">{name}</span>
-                <span className="text-lf-blue text-xs text-center">{outputValue} API</span>
+                <span className="text-primary text-xs text-center">{outputValue} API</span>
             </div>
         </div>
     );

@@ -2,6 +2,7 @@ export default function SecondaryButton({
     type = "button",
     className = "",
     disabled,
+    disableHoverScale = false,
     children,
     ...props
 }) {
@@ -10,7 +11,9 @@ export default function SecondaryButton({
             {...props}
             type={type}
             className={
-                `inline-flex items-center px-4 py-2 bg-lf-orange border border-gray-300 rounded-md font-semibold text-xs text-white uppercase tracking-widest shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-25 transition ease-in-out duration-150 ${
+                `inline-flex items-center px-4 py-2 bg-secondary hover:bg-secondary-hover ${
+                    !disableHoverScale && "hover:scale-105"
+                } border border-transparent rounded-3xl font-semibold text-primary focus:outline-none focus:ring-2 focus:ring-secondary focus:ring-offset-2 transition-all duration-500 ease-in-out ${
                     disabled && "opacity-25"
                 } ` + className
             }

@@ -38,12 +38,12 @@ export default function DocumentsUploaderInput({
         <div className="flex flex-col">
             {title && (
                 <div className="inline-flex">
-                    <span className="text-lf-blue uppercase font-bold">
+                    <span className="text-primary uppercase font-bold">
                         {title}
                     </span>
 
                     {required && (
-                        <span className="text-lf-orange uppercase font-bold">
+                        <span className="text-accent uppercase font-bold">
                             *
                         </span>
                     )}
@@ -59,7 +59,7 @@ export default function DocumentsUploaderInput({
 
                 <label
                     htmlFor="file-upload"
-                    className="cursor-pointer inline-flex items-center mt-1 bg-lf-light-gray focus:ring-0 rounded-3xl shadow-sm p-3 text-xs text-lf-blue uppercase"
+                    className="cursor-pointer inline-flex items-center mt-1 bg-primary-light focus:ring-0 rounded-3xl shadow-sm p-3 text-xs text-primary uppercase"
                 >
                     <MdOutlineFileUpload size={20} />
                 </label>

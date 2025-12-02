@@ -75,10 +75,10 @@ export default function PhotoUpload({
     return (
         <div className={`flex flex-col ${className}`}>
             <div className="inline-flex">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     {title}
                 </span>
-                <span className="text-lf-orange uppercase font-bold ml-1">
+                <span className="text-accent uppercase font-bold ml-1">
                     *
                 </span>
             </div>
@@ -90,7 +90,7 @@ export default function PhotoUpload({
                         <img
                             src={preview}
                             alt="Preview"
-                            className="w-32 h-32 rounded-full object-cover border-4 border-lf-blue"
+                            className="w-32 h-32 rounded-full object-cover border-4 border-primary"
                         />
                         <button
                             type="button"
@@ -107,7 +107,7 @@ export default function PhotoUpload({
                     {...getRootProps()}
                     className={`
                         flex flex-col items-center justify-center rounded-full w-32 h-32 p-2 cursor-pointer transition-colors
-                        ${isDragActive ? 'bg-lf-orange' : 'bg-gray-200 hover:bg-gray-300'}
+                        ${isDragActive ? 'bg-accent' : 'bg-gray-200 hover:bg-gray-300'}
                         ${isUploading ? 'opacity-50' : ''}
                     `}
                 >

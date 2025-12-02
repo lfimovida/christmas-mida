@@ -40,7 +40,7 @@ export default function HouseholdInput({
                 <NumberInput
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
-                    className={`text-center font-semibold bg-gray-100 text-lf-blue p-4 uppercase placeholder:text-lf-blue placeholder:font-light`}
+                    className={`text-center font-semibold bg-gray-100 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
                     placeholder={"IDADE"}
                     errorPositionBottom
                 ></NumberInput>
@@ -59,7 +59,7 @@ export default function HouseholdInput({
             {showAddButton && (
                 <IoIosAddCircleOutline
                     onClick={isAddEnabled ? onAddClicked : undefined}
-                    className={`inline-block ml-5 size-6 mt-4 text-lf-blue transition-opacity duration-200 ${
+                    className={`inline-block ml-5 size-6 mt-4 text-primary transition-opacity duration-200 ${
                         isAddEnabled
                             ? "cursor-pointer opacity-100"
                             : "cursor-not-allowed opacity-40"
@@ -71,7 +71,7 @@ export default function HouseholdInput({
                     onClick={onSubClicked}
                     className={`inline-block cursor-pointer mt-4 size-6 ${
                         !showAddButton && "ml-5"
-                    } text-lf-blue`}
+                    } text-primary`}
                 />
             )}
         </div>

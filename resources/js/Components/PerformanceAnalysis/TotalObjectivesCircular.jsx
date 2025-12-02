@@ -28,7 +28,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
         return (
             <div className="flex flex-col items-center">
                 {/* Label */}
-                <span className="text-sm font-medium text-lf-blue mt-3 uppercase tracking-wide">
+                <span className="text-sm font-medium text-primary mt-3 uppercase tracking-wide">
                     {label}
                 </span>
                 <div className="relative">
@@ -79,7 +79,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 {context === "consultants" && consultantDirector && (
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valores representam a soma das performances individuais dos consultores da equipa que é supervisionada pelo{' '}
-                        <span className="font-bold text-lf-blue">diretor de equipa {consultantDirector.name}</span>
+                        <span className="font-bold text-primary">diretor de equipa {consultantDirector.name}</span>
                     </p>
                 )}
                 {context === "consultants" && !consultantDirector && (
@@ -90,7 +90,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 {context === "directors" && (
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valores representam a soma das performances da equipa do diretor{' '}
-                        <span className="font-bold text-lf-blue">
+                        <span className="font-bold text-primary">
                             (incluindo o próprio { reference === 'district-directors' ? "diretor de distrito" : "diretor"})
                         </span>
                     </p>
@@ -98,7 +98,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 {context === "coordinators" && (
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valores representam a soma das performances da equipa do coordenador{' '}
-                        <span className="font-bold text-lf-blue">
+                        <span className="font-bold text-primary">
                             (incluindo o próprio coordenador)
                         </span>
                     </p>
@@ -106,7 +106,7 @@ export default function TotalObjectivesCircular({ teamObjectives = {}, context =
                 {context === "operations-director" && (
                     <p className="text-xs text-gray-600 mt-1 italic">
                         * Valores representam a soma das performances da equipa do diretor de operações{' '}
-                        <span className="font-bold text-lf-blue">
+                        <span className="font-bold text-primary">
                             (incluindo o próprio diretor de operações)
                         </span>
                     </p>

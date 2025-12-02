@@ -196,6 +196,18 @@ textarea::placeholder {
 @layer base {
   :root {
         --radius: 0.5rem;
+        color: rgb(33, 33, 33);
     }
+}
+
+/* Leaflet Map Styles - Ensure map container displays correctly */
+.leaflet-container {
+    height: 100%;
+    width: 100%;
+    z-index: 0;
+}
+
+.leaflet-popup-content-wrapper {
+    border-radius: 8px;
 }
 

@@ -17,7 +17,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
     return (
         <div className="p-2">
-            <div className="bg-lf-orange rounded-3xl">
+            <div className="bg-accent rounded-3xl">
                 <div className="p-4 pl-6 relative">
                     <div className="flex justify-between">
                         <div className="flex flex-col space-y-2">
@@ -25,14 +25,14 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                 <b>{name}</b>
                             </p>
                             <p>
-                                <small className="cursor-pointer text-xs  bg-white p-2 rounded-full text-lf-blue">
+                                <small className="cursor-pointer text-xs  bg-white p-2 rounded-full text-primary">
                                     Saiba mais
                                 </small>
                             </p>
                         </div>
 
                         <div className="flex flex-col space-y-2">
-                            <span className="font-bold text-lf-blue bg-white p-1 px-2 text-lg rounded-lg">
+                            <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                 <b>{formatCurrency(monthlyPremium)} €</b>
                             </span>
                             <div className=" cursor-pointer text-white flex justify-end text-xs rounded-full">
@@ -41,12 +41,12 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                         </div>
                     </div>
                 </div>
-                <div className="bg-white p-6 text-lf-blue rounded-3xl">
+                <div className="bg-white p-6 text-primary rounded-3xl">
                     {mandatory.map((item, i) => {
                         return (
                             <div
                                 key={i}
-                                className="flex justify-between space-x-10 border-b-2 p-2 border-lf-blue"
+                                className="flex justify-between space-x-10 border-b-2 p-2 border-primary"
                             >
                                 <span className="font-light abs">
                                     {item.l}
@@ -60,8 +60,8 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             Opcionais
                         </div>
                     </div>
-                    <div className="bg-lf-blue p-4 text-lf-blue rounded-3xl">
-                        <div className="uppercase text-lf-orange">
+                    <div className="bg-primary p-4 text-primary rounded-3xl">
+                        <div className="uppercase text-accent">
                             <span>Ambulatório</span>
                         </div>
                         <div className="w-full uppercase text-white ">
@@ -74,7 +74,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                         <Checkbox 
                                             checked={item.isSelected}
                                             onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"
+                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
                                         ></Checkbox>
                                         <p
                                             className={`font-light pt-1 ${
@@ -95,7 +95,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             })}
                         </div>
 
-                        <div className="uppercase text-lf-orange">
+                        <div className="uppercase text-accent">
                             <span>Estomatologia / Rede Dentária</span>
                         </div>
                         <div className="w-full uppercase text-white ">
@@ -108,7 +108,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                         <Checkbox 
                                             checked={item.isSelected}
                                             onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
-                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-lf-orange focus:ring-lf-orange"
+                                            className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
                                         ></Checkbox>
                                         <p
                                             className={`font-light pt-1 ${
@@ -302,7 +302,7 @@ export default function SimulatorHealthResult({ data }) {
                     </div>
                 </section>
                 <div className="bg-white rounded-3xl p-8 md:p-12 text-center max-w-2xl mx-auto">
-                    <p className="text-lf-blue text-xl md:text-2xl font-bold mb-4">
+                    <p className="text-primary text-xl md:text-2xl font-bold mb-4">
                         Dados não disponíveis
                     </p>
                     <p className="text-gray-600 text-base md:text-lg">
@@ -323,7 +323,7 @@ export default function SimulatorHealthResult({ data }) {
                         </span>
                     </div>
                 </section>
-                <section className="mb-8 md:mb-18 mt-2 uppercase text-center text-lf-orange text-lg md:text-xl lg:text-1xl">
+                <section className="mb-8 md:mb-18 mt-2 uppercase text-center text-accent text-lg md:text-xl lg:text-1xl">
                     SEGURO DE saúde para <b>1 pessoa</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">

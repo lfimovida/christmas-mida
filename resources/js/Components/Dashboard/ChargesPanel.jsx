@@ -15,7 +15,7 @@ export default function ChargesPanel({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">
+                        <span className="font-black text-lg sm:text-xl text-primary">
                             Apólices com recibos em cobranças
                         </span>
                         <MonthSelect />
@@ -32,7 +32,7 @@ export default function ChargesPanel({ resultados }) {
                 </div>
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">
+                        <span className="font-black text-lg sm:text-xl text-primary">
                             Apólices em processo de anulação
                         </span>
                         <MonthSelect />
@@ -53,7 +53,7 @@ export default function ChargesPanel({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-orange">
+                        <span className="font-black text-lg sm:text-xl text-accent">
                             Recibos cobrados
                         </span>
                         <MonthSelect />
@@ -64,8 +64,8 @@ export default function ChargesPanel({ resultados }) {
                                 key={index}
                                 title={item.label}
                                 value={item.value}
-                                backgroundColor={"bg-orange-100"}
-                                textColor={"text-lf-orange"}
+                                backgroundColor={"bg-accent-light"}
+                                textColor={"text-accent"}
                             />
                         ))}
                     </div>
@@ -73,7 +73,7 @@ export default function ChargesPanel({ resultados }) {
 
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-orange">
+                        <span className="font-black text-lg sm:text-xl text-accent">
                             Recibos Anulados
                         </span>
                         <MonthSelect />
@@ -84,8 +84,8 @@ export default function ChargesPanel({ resultados }) {
                                 key={index}
                                 title={item.label}
                                 value={item.value}
-                                backgroundColor={"bg-orange-100"}
-                                textColor={"text-lf-orange"}
+                                backgroundColor={"bg-accent-light"}
+                                textColor={"text-accent"}
                             />
                         ))}
                     </div>

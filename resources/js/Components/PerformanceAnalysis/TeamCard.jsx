@@ -21,7 +21,7 @@ export default function TeamCard({
 
         // Fallback to icon avatar
         return (
-            <div className="w-40 h-40 rounded-full bg-lf-blue flex items-center justify-center mx-auto">
+            <div className="w-40 h-40 rounded-full bg-primary flex items-center justify-center mx-auto">
                 <FaUser className="w-20 h-20 text-white" />
             </div>
         );
@@ -73,13 +73,13 @@ export default function TeamCard({
         if (hasZeroIndividualApi || hasNotSubmitted) {
             return {
                 show: true,
-                color: 'bg-lf-orange'
+                color: 'bg-warning'
             };
         }
         if (member.has_submitted && !hasZeroIndividualApi) {
             return {
                 show: true,
-                color: 'bg-lf-green'
+                color: 'bg-success'
             };
         }
         return { show: false };
@@ -88,7 +88,7 @@ export default function TeamCard({
     const submissionStatus = getSubmissionStatus();
 
     return (
-        <div className="bg-lf-gray rounded-2xl p-6 relative w-full h-full flex flex-col">
+        <div className="bg-secondary rounded-2xl p-6 relative w-full h-full flex flex-col">
             {/* Status Circle */}
             {submissionStatus.show && (
                 <div className="absolute top-4 right-4">
@@ -103,7 +103,7 @@ export default function TeamCard({
                     <h3 className="text-lg font-extrabold text-lg-black mb-1 leading-tight">
                         {member.name}
                     </h3>
-                    <p className="text-sm text-lf-blue font-bold">
+                    <p className="text-sm text-primary font-bold">
                         {getRoleDisplayText()}
                     </p>
                 </div>
@@ -118,14 +118,14 @@ export default function TeamCard({
                     <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção Pessoal:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
-                            <FaPlus className="w-3 h-3 text-lf-blue" />
-                            <span className="text-sm text-lf-blue">
+                            <FaPlus className="w-3 h-3 text-accent" />
+                            <span className="text-sm text-primary">
                                 {individualApiValue.toLocaleString('pt-PT')} API
                             </span>
                         </div>
                         <div className="flex items-center justify-center gap-2">
-                            <FaHome className="w-3 h-3 text-lf-blue" />
-                            <span className="text-sm text-lf-blue">
+                            <FaHome className="w-3 h-3 text-accent" />
+                            <span className="text-sm text-primary">
                                 {individualCreditsValue.toLocaleString('pt-PT')} €
                             </span>
                         </div>
@@ -137,14 +137,14 @@ export default function TeamCard({
                     <h4 className="text-sm sm:text-base font-bold text-lg-black mb-2">Produção de Equipa:</h4>
                     <div className="space-y-1">
                         <div className="flex items-center justify-center gap-2">
-                            <FaPlus className="w-3 h-3 text-lf-blue" />
-                            <span className="text-sm text-lf-blue">
+                            <FaPlus className="w-3 h-3 text-accent" />
+                            <span className="text-sm text-primary">
                                 {teamApiValue.toLocaleString('pt-PT')} API
                             </span>
                         </div>
                         <div className="flex items-center justify-center gap-2">
-                            <FaHome className="w-3 h-3 text-lf-blue" />
-                            <span className="text-sm text-lf-blue">
+                            <FaHome className="w-3 h-3 text-accent" />
+                            <span className="text-sm text-primary">
                                 {teamCreditsValue.toLocaleString('pt-PT')} €
                             </span>
                         </div>
@@ -156,7 +156,7 @@ export default function TeamCard({
             <div className="flex gap-2 mt-auto">
                 <button
                     onClick={() => onViewPersonalAnalysis(member.id)}
-                    className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                    className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                 >
                     <FaFileAlt className="w-3 h-3" />
                     <span className="text-xs text-white">Ver análise</span>
@@ -165,7 +165,7 @@ export default function TeamCard({
                 {member.role_name !== 'Consultant' && (
                     <button
                         onClick={() => onViewTeam(member.id)}
-                        className="flex-1 bg-lf-blue text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-lf-blue-hover transition-colors duration-200 flex items-center justify-center gap-1"
+                        className="flex-1 bg-primary text-white py-2 px-3 rounded-lg text-sm font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-1"
                     >
                         <FaUsers className="w-3 h-3" />
                         <span className="text-xs text-white">Ver equipa</span>

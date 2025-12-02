@@ -30,15 +30,15 @@ export default function RankingTeam({ itens = [] }) {
                                 )}
                             </div>
                             <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 md:gap-3 overflow-hidden">
-                                <div className="text-lf-blue text-xs sm:text-sm font-bold truncate min-w-0">{item.name}</div>
+                                <div className="text-primary text-xs sm:text-sm font-bold truncate min-w-0">{item.name}</div>
                                 {item.email && (
                                     <div className="text-lf-light-blue text-xs sm:text-sm truncate min-w-0 break-all sm:break-normal">{item.email}</div>
                                 )}
                             </div>
-                            <div className="flex-shrink-0 text-lf-blue text-xs sm:text-sm font-bold whitespace-nowrap">
+                            <div className="flex-shrink-0 text-primary text-xs sm:text-sm font-bold whitespace-nowrap">
                                 {item.value?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
                             </div>
-                            <div className="flex-shrink-0 text-lf-blue">
+                            <div className="flex-shrink-0 text-primary">
                                 {isExpanded ? '▼' : '▶'}
                             </div>
                         </div>
@@ -47,23 +47,23 @@ export default function RankingTeam({ itens = [] }) {
                             <div className="mt-3 pt-3 border-t border-gray-200 grid grid-cols-2 gap-3 sm:gap-4">
                                 <div className="bg-lf-light-blue rounded-lg p-2 sm:p-3">
                                     <div className="text-xs text-gray-600 mb-1">Apólices Aprovadas</div>
-                                    <div className="text-lg sm:text-xl font-bold text-lf-blue">{item.policies_approved ?? 0}</div>
+                                    <div className="text-lg sm:text-xl font-bold text-primary">{item.policies_approved ?? 0}</div>
                                 </div>
                                 <div className="bg-lf-light-blue rounded-lg p-2 sm:p-3">
                                     <div className="text-xs text-gray-600 mb-1">Apólices Canceladas</div>
-                                    <div className="text-lg sm:text-xl font-bold text-lf-blue">{item.policies_cancelled ?? 0}</div>
+                                    <div className="text-lg sm:text-xl font-bold text-primary">{item.policies_cancelled ?? 0}</div>
                                 </div>
                                 <div className="bg-lf-light-blue rounded-lg p-2 sm:p-3">
                                     <div className="text-xs text-gray-600 mb-1">Propostas Negadas</div>
-                                    <div className="text-lg sm:text-xl font-bold text-lf-blue">{item.proposals_denied ?? 0}</div>
+                                    <div className="text-lg sm:text-xl font-bold text-primary">{item.proposals_denied ?? 0}</div>
                                 </div>
                                 <div className="bg-lf-light-blue rounded-lg p-2 sm:p-3">
                                     <div className="text-xs text-gray-600 mb-1">Propostas Pendentes</div>
-                                    <div className="text-lg sm:text-xl font-bold text-lf-blue">{item.proposals_pending ?? 0}</div>
+                                    <div className="text-lg sm:text-xl font-bold text-primary">{item.proposals_pending ?? 0}</div>
                                 </div>
                                 <div className="bg-lf-light-blue rounded-lg p-2 sm:p-3 col-span-2">
                                     <div className="text-xs text-gray-600 mb-1">Total Financiamentos</div>
-                                    <div className="text-lg sm:text-xl font-bold text-lf-blue">
+                                    <div className="text-lg sm:text-xl font-bold text-primary">
                                         {item.fundings_total?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '0,00'}€
                                     </div>
                                 </div>

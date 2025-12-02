@@ -62,14 +62,14 @@ export default function ExpensesDashboard({ resultados }) {
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="py-4 sm:py-6 md:py-8 px-4 sm:px-6 md:px-10 pt-6 sm:pt-8 md:pt-10 mb-4 sm:mb-6 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                    <span className="font-black text-lg sm:text-xl text-lf-blue">
+                    <span className="font-black text-lg sm:text-xl text-primary">
                         Total de Despesas e Entradas deste Mês
                     </span>
                     <div className="w-full sm:w-40 flex justify-start sm:justify-end gap-2 sm:gap-0">
-                        <span className="flex text-xs mr-1 text-lf-blue whitespace-nowrap">
+                        <span className="flex text-xs mr-1 text-primary whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Entradas
                         </span>
-                        <span className="flex text-xs mr-1 text-lf-orange whitespace-nowrap">
+                        <span className="flex text-xs mr-1 text-accent whitespace-nowrap">
                             <IoAtCircle className="mr-1 p-0.5" /> Despesas
                         </span>
                     </div>
@@ -81,7 +81,7 @@ export default function ExpensesDashboard({ resultados }) {
             <div className="flex flex-col xl:flex-row gap-4 sm:gap-6">
                 <div
                     className={
-                        "w-full xl:w-1/2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 content-start fill-lf-orange"
+                        "w-full xl:w-1/2 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 content-start fill-accent"
                     }
                 >
                     {(expenseItems.length > 0 ? expenseItems : []).map((item, index) => {
@@ -92,7 +92,7 @@ export default function ExpensesDashboard({ resultados }) {
                                         {item.icon}
                                     </p>
                                     <p className="text-xs pt-2 break-words">{item.text}</p>
-                                    <p className="font-black text-lg sm:text-xl md:text-2xl pb-2 text-lf-blue break-words">
+                                    <p className="font-black text-lg sm:text-xl md:text-2xl pb-2 text-primary break-words">
                                         {item.value}€
                                     </p>
                                 </div>
@@ -102,10 +102,10 @@ export default function ExpensesDashboard({ resultados }) {
                 </div>
                 <div className={"w-full xl:w-1/2 p-4 sm:p-6 bg-white rounded-2xl"}>
                     <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">
+                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                             Total de Gastos deste Mês
                         </p>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
                             {totalGastos.toLocaleString("de-DE")}€
                         </p>
                         {variacaoGastos !== 0 && (
@@ -116,10 +116,10 @@ export default function ExpensesDashboard({ resultados }) {
                         )}
                     </div>
                     <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">
+                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                             Total de Entradas deste Mês
                         </p>
-                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-lf-orange break-words">
+                        <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
                             {totalEntradas.toLocaleString("de-DE")}€
                         </p>
                         {variacaoEntradas !== 0 && (
@@ -130,7 +130,7 @@ export default function ExpensesDashboard({ resultados }) {
                         )}
                     </div>
                     <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 text-lf-blue">
+                        <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                             Despesas Mais Caras deste Mês
                         </p>
                         <div className={"grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-4"}>
@@ -140,7 +140,7 @@ export default function ExpensesDashboard({ resultados }) {
                                         key={index + 1}
                                         className="pt-0 pl-0 p-2 sm:p-4 fill-white"
                                     >
-                                        <div className="bg-lf-orange text-center text-white shadow-md p-2 sm:p-3">
+                                        <div className="bg-accent text-center text-white shadow-md p-2 sm:p-3">
                                             <p className="flex justify-center">
                                                 {item.icon}
                                             </p>
@@ -158,11 +158,11 @@ export default function ExpensesDashboard({ resultados }) {
                     </div>
 
                     <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 sm:pb-4 text-lf-blue">
+                        <p className="font-black text-lg sm:text-xl pb-2 sm:pb-4 text-primary">
                             Navegar por objetivo
                         </p>
                     </div>
-                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5">
+                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
@@ -185,7 +185,7 @@ export default function ExpensesDashboard({ resultados }) {
 
                         {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-center min-h-[7rem]">
-                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange">{`<< Mais`}</span>
+                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
                                 <CardObjective
                                     title="Calendário"

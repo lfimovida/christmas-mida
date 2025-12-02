@@ -73,7 +73,7 @@ export default function ReviewInsuranceProposal({
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-lf-orange font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -110,7 +110,7 @@ export default function ReviewInsuranceProposal({
                                     />
                                 </div>
 
-                                <span className="mt-10 underline font-bold text-lf-blue mb-5 uppercase">
+                                <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
                                     Preencher em caso de aprovação
                                 </span>
 
@@ -165,7 +165,7 @@ export default function ReviewInsuranceProposal({
                                                         .insurance_type.rv_code
                                                 }
                                                 disabled={!statusIsApproved()}
-                                                className={`mt-2 rounded-lg bg-lf-light-gray text-center w-1/3 ${
+                                                className={`mt-2 rounded-lg bg-primary-light text-center w-1/3 ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -174,7 +174,7 @@ export default function ReviewInsuranceProposal({
                                             />
                                             <input
                                                 type="text"
-                                                className={`mt-2 rounded-lg bg-lf-light-gray w-full ${
+                                                className={`mt-2 rounded-lg bg-primary-light w-full ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                         : "border-none focus:border-none focus:ring-0"
@@ -192,22 +192,22 @@ export default function ReviewInsuranceProposal({
 
                                     <div className="flex justify-end p-4">
                                         <Link href={route("proposal.review")}>
-                                            <button className="px-6 py-2 bg-lf-orange text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                            <button className="px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
                                                 Voltar
                                             </button>
                                         </Link>
 
-                                        <button className="ml-2 px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition">
+                                        <button className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition">
                                             CONFIRMAR
                                         </button>
                                     </div>
                                     {false && (
                                         <>
                                             <div>
-                                                <label className="uppercase text-xs font-bold text-lf-blue">
+                                                <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-lf-blue">
+                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -218,7 +218,7 @@ export default function ReviewInsuranceProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-lf-orange cursor-pointer">
+                                                    <b className="text-accent cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
@@ -237,7 +237,7 @@ export default function ReviewInsuranceProposal({
                                             </div>
                                             <div className="flex justify-end p-4">
                                                 <button
-                                                    className="px-6 py-2 bg-lf-blue text-white font-bold rounded-full hover:bg-lf-orange transition"
+                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL

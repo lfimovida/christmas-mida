@@ -70,8 +70,8 @@ export default function PerformanceAnalysisPage({
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
-                            ${activeTab === 'team' ? "bg-white font-black" : "bg-gray-200"}
-                            text-lf-blue
+                            ${activeTab === 'team' ? "bg-white font-black" : "bg-primary-light"}
+                            text-primary
                         `}
                     >
                         Equipa
@@ -83,8 +83,8 @@ export default function PerformanceAnalysisPage({
                         className={`
                             cursor-pointer py-3 text-xs px-10 flex justify-center
                             text-center uppercase rounded-2xl rounded-br-none rounded-bl-none ml-4
-                            ${activeTab === 'personal' ? "bg-white font-black" : "bg-gray-200"}
-                            text-lf-blue
+                            ${activeTab === 'personal' ? "bg-white font-black" : "bg-primary-light"}
+                            text-primary
                         `}
                     >
                         Pessoal
@@ -98,8 +98,8 @@ export default function PerformanceAnalysisPage({
                 <div className="bg-white rounded-3xl rounded-tr-none">
                     {isLoading ? (
                         <div className="flex flex-col items-center justify-center py-20 min-h-[600px]">
-                            <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-lf-blue border-solid mb-4"></div>
-                            <span className="text-lf-blue text-lg font-medium">Carregando dados...</span>
+                            <div className="animate-spin rounded-full h-16 w-16 border-t-4 border-primary border-solid mb-4"></div>
+                            <span className="text-primary text-lg font-medium">Carregando dados...</span>
                         </div>
                     ) : (
                         <TeamAnalysis

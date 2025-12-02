@@ -8,7 +8,7 @@ import { FaLinkedinIn } from "react-icons/fa";
 
 export default function GuestFooter() {
     return (
-        <footer className="bg-lf-blue py-6 sm:py-8 md:py-10 text-white px-4 sm:px-6 md:px-8 lg:px-12">
+        <footer className="bg-neutral-900 py-6 sm:py-8 md:py-10 text-white px-4 sm:px-6 md:px-8 lg:px-12">
             <div className="flex flex-col space-y-6 sm:space-y-8">
                 {/* Contact Information */}
                 <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4 sm:gap-6 md:gap-8">
@@ -17,7 +17,7 @@ export default function GuestFooter() {
                         <IoIosMail className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0" />
                         <span className="font-medium text-sm sm:text-base">geral@lfimovida.pt</span>
                     </div>
-                    
+
                     {/* Address */}
                     <div className="flex space-x-2 items-start">
                         <FaLocationDot className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0 mt-0.5" />

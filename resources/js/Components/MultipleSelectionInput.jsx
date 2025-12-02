@@ -56,11 +56,11 @@ export default function MultipleSelectionInput({
     return (
         <div className="flex flex-col">
             <div className="inline-flex">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     {title}
                 </span>
                 {!optional && (
-                    <span className="text-lf-orange uppercase font-bold">
+                    <span className="text-accent uppercase font-bold">
                         *
                     </span>
                 )}

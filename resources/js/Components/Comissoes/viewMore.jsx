@@ -168,10 +168,10 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
         {children}
       </SheetTrigger>
       <SheetContent className='rounded-xl shadow-xl mr-2 h-[98%] mt-2 p-0 overflow-hidden border-0'>
-        <SheetHeader className='bg-lf-blue overflow-hidden'>
+        <SheetHeader className='bg-primary overflow-hidden'>
           <div className="flex items-start px-4 py-8 flex-col">
             <h2 className="text-2xl font-medium text-white">Detalhes da comissão</h2>
-            <span className="mt-4 uppercase bg-white p-2 text-xs text-lf-orange font-bold rounded-md w-full max-w-[200px]">
+            <span className="mt-4 uppercase bg-white p-2 text-xs text-accent font-bold rounded-md w-full max-w-[200px]">
               {status}
             </span>
           </div>
@@ -185,8 +185,8 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
             data-[state=active]:shadow-none 
             data-[state=active]:border-b-2 
             data-[state=active]:rounded-none 
-            data-[state=active]:border-b-lf-blue
-             data-[state=active]:text-lf-blue
+            data-[state=active]:border-b-primary
+             data-[state=active]:text-primary
             '>
               Detalhes
             </TabsTrigger>
@@ -195,8 +195,8 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
             data-[state=active]:shadow-none 
             data-[state=active]:border-b-2 
             data-[state=active]:rounded-none 
-            data-[state=active]:border-b-lf-blue
-             data-[state=active]:text-lf-blue'
+            data-[state=active]:border-b-primary
+             data-[state=active]:text-primary'
             >
               Gerar Recibo
             </TabsTrigger>
@@ -205,8 +205,8 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                data-[state=active]:shadow-none 
               data-[state=active]:border-b-2 
                data-[state=active]:rounded-none 
-               data-[state=active]:border-b-lf-blue
-                data-[state=active]:text-lf-blue'
+               data-[state=active]:border-b-primary
+                data-[state=active]:text-primary'
             >
               Upload de Recibo
             </TabsTrigger>
@@ -215,54 +215,54 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
             <div className="flex  border-b-slate-100 flex-col ">
               <div className="px-4 flex items-center gap-2 mt-4">
                 <div className="p-3 bg-sky-100 rounded-lg">
-                  <ReceiptEuroIcon className="text-lf-blue" />
+                  <ReceiptEuroIcon className="text-accent" />
                 </div>
                 <div className="flex flex-col">
-                  <span className="font-medium text-lf-blue">ID Comissão:</span>
+                  <span className="font-medium text-primary">ID Comissão:</span>
                   <span className="text-sm">{comissionName}</span>
-                  <span className="text-sm font-bold text-lf-blue">Valor: {formatarCurrency(value)}</span>
+                  <span className="text-sm font-bold text-primary">Valor: {formatarCurrency(value)}</span>
                 </div>
               </div>
 
               <div className="px-4 flex items-center gap-2 mt-4">
                 <div className="p-3 bg-sky-100 rounded-lg">
-                  <Calendar className="text-lf-blue" />
+                  <Calendar className="text-primary" />
                 </div>
                 <div className="flex flex-col">
-                  <span className="font-medium text-lf-blue">Data da emissão</span>
+                  <span className="font-medium text-primary">Data da emissão</span>
                   <span className="text-sm">{format(new Date(date), "d 'de' MMMM 'de' yyyy", { locale: pt })}</span>
                 </div>
               </div>
 
               <div className="px-4 flex items-center gap-2 mt-4">
                 <div className="p-3 bg-sky-100 rounded-lg">
-                  <User className="text-lf-blue" />
+                  <User className="text-primary" />
                 </div>
 
                 <div className="flex flex-col">
-                  <span className="font-medium text-lf-blue">Nome Completo</span>
+                  <span className="font-medium text-primary">Nome Completo</span>
                   <span className="text-sm">{data?.user?.name || data?.consultor_name || comissionName || 'N/A'}</span>
                 </div>
               </div>
 
               <div className="px-4 flex items-center gap-2 mt-4">
                 <div className="p-3 bg-sky-100 rounded-lg">
-                  <Wallet className="text-lf-blue" />
+                  <Wallet className="text-primary" />
                 </div>
 
                 <div className="flex flex-col">
-                  <span className="font-medium text-lf-blue">IBAN</span>
-                  <span className="text-sm"><span className="font-bold text-lf-orange">PT 50 </span>0023 1234 1234543 67</span>
+                  <span className="font-medium text-primary">IBAN</span>
+                  <span className="text-sm"><span className="font-bold text-accent">PT 50 </span>0023 1234 1234543 67</span>
                 </div>
               </div>
 
               <div className="px-4 flex items-center gap-2 mt-4">
                 <div className="p-3 bg-sky-100 rounded-lg">
-                  <LucideBookUser className="text-lf-blue" />
+                  <LucideBookUser className="text-primary" />
                 </div>
 
                 <div className="flex flex-col">
-                  <span className="font-medium text-lf-blue">Cargo</span>
+                  <span className="font-medium text-primary">Cargo</span>
                   <span className="text-sm">Consultor</span>
                 </div>
               </div>
@@ -271,7 +271,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
           <TabsContent value="generate-receipt">
             {isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
-                <FaSpinner size={32} className="text-lf-blue animate-spin" />
+                <FaSpinner size={32} className="text-accent animate-spin" />
                 <span className="text-sm text-center">Carregando dados para o recibo...</span>
               </div>
             ) : (
@@ -293,7 +293,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
               <div className="bg-slate-50 rounded-lg p-6 border border-dashed border-slate-300">
                 {isUploading ? (
                   <div className="flex flex-col items-center justify-center py-6">
-                    <FaSpinner size={32} className="text-lf-blue animate-spin mb-4" />
+                    <FaSpinner size={32} className="text-accent animate-spin mb-4" />
                     <p className="text-sm text-slate-500">Enviando recibo...</p>
                   </div>
                 ) : uploadedFile ? (
@@ -316,7 +316,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                       </Button>
                       <Button
                         size="sm"
-                        className="bg-lf-blue hover:bg-blue-600"
+                        className="bg-primary hover:bg-blue-600"
                         onClick={handleUploadFile}
                       >
                         Enviar Recibo
@@ -330,11 +330,11 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                   >
                     <input {...getInputProps()} />
                     <div className="p-3 bg-sky-100 rounded-full mb-3">
-                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
                       </svg>
                     </div>
-                    <p className="text-base font-medium text-lf-blue mb-1">Clique para selecionar</p>
+                    <p className="text-base font-medium text-primary mb-1">Clique para selecionar</p>
                     <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
                     <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 5MB)</p>
                   </div>
@@ -343,13 +343,13 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
 
               {receipts && receipts.length > 0 && (
                 <div className="mt-6 px-2">
-                  <h4 className="text-sm font-medium text-lf-blue mb-3">Recibos enviados</h4>
+                  <h4 className="text-sm font-medium text-primary mb-3">Recibos enviados</h4>
                   <div className="space-y-2">
                     {receipts.map((receipt) => (
                       <div key={receipt.id} className="flex items-center justify-between p-3 bg-white border rounded-lg">
                         <div className="flex items-center space-x-3">
                           <div className="p-2 bg-slate-100 rounded-md">
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-lf-blue" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                             </svg>
                           </div>
@@ -365,7 +365,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                             size="sm"
                             variant="ghost"
                             onClick={() => window.open(`${receipt.path}`, '_blank')}
-                            className="h-8 px-2 text-lf-blue"
+                            className="h-8 px-2 text-primary"
                           >
                             <Eye />
                           </Button>

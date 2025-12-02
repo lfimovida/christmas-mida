@@ -5,9 +5,9 @@ import { FaRegEye } from "react-icons/fa";
 function NewsCard({ news }) {
     const getCardColorForCategory = () => {
         if (news.category_id == 1) {
-            return "bg-lf-blue";
+            return "bg-primary";
         } else if (news.category_id == 2) {
-            return "bg-lf-orange";
+            return "bg-accent";
         } else {
             return "bg-white";
         }
@@ -15,7 +15,7 @@ function NewsCard({ news }) {
 
     const getTextColorForCategory = () => {
         if (news.category_id == 3) {
-            return "lf-blue";
+            return "primary";
         } else {
             return "white";
         }
@@ -23,7 +23,7 @@ function NewsCard({ news }) {
 
     const getButtonColorForCategory = () => {
         if (news.category_id == 3) {
-            return "lf-blue";
+            return "primary";
         } else {
             return "white";
         }
@@ -31,9 +31,9 @@ function NewsCard({ news }) {
 
     const getButtonTextColorForCategory = () => {
         if (news.category_id == 1) {
-            return "lf-blue";
+            return "primary";
         } else if (news.category_id == 2) {
-            return "lf-orange";
+            return "accent";
         } else {
             return "white";
         }

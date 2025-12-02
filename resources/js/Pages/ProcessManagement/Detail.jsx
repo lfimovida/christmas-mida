@@ -10,9 +10,9 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 function ContactCard({ title, name, phone, email }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-lf-blue font-extrabold text-sm sm:text-base mb-4">{title}</h3>
+            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
             <div className="flex items-start gap-3">
-                <div className="bg-lf-orange rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
                     <PersonIcon className="w-6 h-6 text-white" />
                 </div>
                 <div className="flex flex-col gap-1">
@@ -57,7 +57,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
                 De que lado estão as pendências?
             </h3>
             <div className="flex flex-col items-center flex-1">
@@ -107,7 +107,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
                 Em que etapa se encontra o processo?
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
@@ -122,7 +122,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
                             />
                             <div className={`w-5 h-5 border-2 rounded ${
                                 currentStage === stage
-                                    ? 'bg-lf-blue border-lf-blue'
+                                    ? 'bg-primary border-primary'
                                     : 'border-gray-300'
                             } flex items-center justify-center`}>
                                 {currentStage === stage && (
@@ -210,9 +210,9 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                         disabled={localIsUploading || isUploading}
                     />
                     {localIsUploading || isUploading ? (
-                        <FaSpinner className="w-6 h-6 sm:w-8 sm:h-8 text-lf-blue animate-spin" />
+                        <FaSpinner className="w-6 h-6 sm:w-8 sm:h-8 text-primary animate-spin" />
                     ) : (
-                        <FaPlus className="w-6 h-6 sm:w-8 sm:h-8 text-lf-blue" />
+                        <FaPlus className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
                     )}
                 </label>
                 <div className="text-center">
@@ -231,7 +231,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 rel="noopener noreferrer"
                 className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-lf-blue transition-colors cursor-pointer"
             >
-                <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-lf-orange group-hover:text-white transition-colors" />
+                <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-white transition-colors" />
             </a>
             <button
                 onClick={handleDelete}
@@ -352,7 +352,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header: Title and Edit Button */}
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
                 <button
@@ -411,7 +411,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
 
             {/* Documents Section */}
             <div>
-                <h4 className="text-lf-blue font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
+                <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
                 <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                     {holderDocuments.map((doc) => (
                         <DocumentItem
@@ -483,7 +483,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header: Title */}
             <div className="mb-6">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Notas sobre o processo
                 </h3>
             </div>
@@ -674,7 +674,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Title */}
-            <h3 className="text-lf-blue font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
                 Mapa de simulações
             </h3>
 
@@ -714,7 +714,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                         newExpenses[expense.key][bankIndex] = e.target.value;
                                         setExpenses(newExpenses);
                                     }}
-                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-lf-blue w-full"
+                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full"
                                 />
                             ))}
                         </div>
@@ -764,7 +764,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                         newRates[rate.key][bankIndex] = e.target.value;
                                         setRates(newRates);
                                     }}
-                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-lf-blue w-full"
+                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full"
                                 />
                             ))}
                         </div>
@@ -863,7 +863,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
-                <h3 className="text-lf-blue font-extrabold text-base sm:text-lg">Detalhes</h3>
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
                 <button
                     onClick={isEditing ? handleSave : handleEdit}
                     disabled={isSaving}
@@ -883,7 +883,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                             type="text"
                             value={formData.financingType}
                             onChange={(e) => setFormData({ ...formData, financingType: e.target.value })}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                         />
                     ) : (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
@@ -901,7 +901,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                             value={formData.notes}
                             onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
                             rows={4}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                         />
                     ) : (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[100px] flex items-start">
@@ -1070,7 +1070,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     // Handle back navigation based on where user came from
-    const handleBack = () => {
+    // Memoized with useCallback to prevent re-renders of ProcessManagementSideMenu
+    const handleBack = useCallback(() => {
         if (!from || !filter) {
             // Default: go to processes index
             router.visit(route('processes'));
@@ -1097,11 +1098,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             default:
                 router.visit(route('processes'));
         }
-    };
+    }, [from, filter]);
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-secondary"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -1110,7 +1111,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             }
         >
             <Head title={`Processo N° GC ${processId}`} />
-            <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -1135,7 +1136,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <div className="flex justify-between items-center mb-4">
                                     <button
                                         onClick={handleBack}
-                                        className="flex items-center gap-2 text-lf-blue font-bold text-base hover:underline transition-colors"
+                                        className="flex items-center gap-2 text-primary font-bold text-base hover:underline transition-colors"
                                     >
                                         <FaArrowLeft className="w-4 h-4" />
                                         Voltar
@@ -1145,15 +1146,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         className="bg-white rounded-lg p-3 shadow-below hover:shadow-lg transition-shadow flex-shrink-0"
                                         aria-label="Abrir menu"
                                     >
-                                        <FaBars className="w-6 h-6 text-lf-blue" />
+                                        <FaBars className="w-6 h-6 text-accent" />
                                     </button>
                                 </div>
                                 {/* Process Title */}
                                 <div className="flex flex-col mb-4">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl text-lf-blue">
+                                    <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
                                         PROCESSO
                                     </span>
-                                    <span className="font-black text-xl sm:text-2xl text-lf-orange mt-1">
+                                    <span className="font-black text-xl sm:text-2xl text-accent mt-1">
                                         N° GC {processId}
                                     </span>
                                 </div>
@@ -1177,10 +1178,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
                             <div className="hidden lg:flex flex-row flex-wrap justify-between items-start gap-6">
                                 <div className="flex flex-col flex-shrink-0">
-                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                                         PROCESSO
                                     </span>
-                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-lf-orange mt-1">
+                                    <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
                                         N° GC {processId}
                                     </span>
                                 </div>

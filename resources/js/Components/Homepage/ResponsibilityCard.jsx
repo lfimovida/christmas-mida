@@ -1,9 +1,9 @@
 import { Link } from "@inertiajs/react";
 
 export default function ResponsibilityCard({ title, Icon, onClick, invertColors }) {
-    const cardColor = invertColors ? 'bg-white' : "bg-lf-blue";
-    const iconColor = invertColors ? 'text-lf-blue' : "text-white";
-    const textColor = invertColors ? 'text-black' : "text-lf-blue";
+    const cardColor = invertColors ? 'bg-white' : "bg-primary";
+    const iconColor = invertColors ? 'text-accent' : "text-white";
+    const textColor = invertColors ? 'text-black' : "text-primary";
 
     return (
         <Link href={onClick}>

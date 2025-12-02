@@ -7,7 +7,7 @@ export default forwardRef(function DateInput(
         isFocused = false,
         errorMessage = null,
         title = null,
-        titleColor = "text-lf-blue",
+        titleColor = "text-primary",
         optional = false,
         disabled = null,
         ...props
@@ -35,7 +35,7 @@ export default forwardRef(function DateInput(
                 {...props}
                 type="date"
                 className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-lf-light-gray text-black " +
+                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +

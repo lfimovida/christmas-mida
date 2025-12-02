@@ -25,7 +25,7 @@ export default function Simulate({ title, type, ...props }) {
                         <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                                 <div className="p-6 text-gray-900">
-                                    <h1 className="text-3xl font-bold text-lf-blue mb-8 text-center">
+                                    <h1 className="text-3xl font-bold text-primary mb-8 text-center">
                                         Selecione o Simulador
                                     </h1>
                                     

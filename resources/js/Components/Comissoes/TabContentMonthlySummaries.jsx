@@ -23,7 +23,7 @@ const translateStatus = (status) => {
 };
 
 export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) {
-  
+
   if (monthlySummaries.length === 0) {
     return (
       <TabsContent value={tabValue} className='bg-white h-full'>
@@ -47,13 +47,13 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
         <CardContent className='py-5 px-4 md:px-10'>
           <div className="space-y-4 w-full">
             {monthlySummaries.map((summary) => (
-              <Card key={summary.id} className="w-full bg-lf-light-blue border-none shadow-xl rounded-3xl">
-                <CardContent className='p-4 md:p-8 border-0 text-lf-blue'>
+              <Card key={summary.id} className="w-full bg-primary-light border-none shadow-xl rounded-3xl">
+                <CardContent className='p-4 md:p-8 border-0 text-primary'>
                   {/* Mobile Layout */}
                   <div className="flex flex-col gap-4 lg:hidden">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <Calendar className="text-lf-orange w-10 h-10" />
+                        <Calendar className="text-accent w-10 h-10" />
                         <div className="flex flex-col">
                           <span className="font-bold text-base">
                             {getMonthName(summary.month)} / {summary.year}
@@ -73,7 +73,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                         <span className="font-bold text-xs text-slate-600">Total API</span>
                         <span className="font-bold text-sm">{formatarCurrency(summary.total_api)}</span>
                       </div>
-                      
+
                       <div className="flex flex-col bg-white rounded-lg p-3">
                         <span className="font-bold text-xs text-slate-600">Comissão Bruta</span>
                         <span className="font-bold text-sm">{formatarCurrency(summary.gross_commission)}</span>
@@ -106,7 +106,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="w-full border-none bg-lf-orange text-white font-bold rounded-full p-3 hover:bg-orange-600 hover:text-white transition"
+                        className="w-full border-none bg-accent text-white font-bold rounded-full p-3 hover:bg-accent-hover hover:text-white transition"
                       >
                         <FileCheck size={16} className="mr-2" /> Ver Detalhes
                       </Button>
@@ -116,7 +116,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                   {/* Desktop Layout */}
                   <div className="hidden lg:flex items-center justify-between">
                     <div className="flex items-center gap-4">
-                      <Calendar className="text-lf-orange w-14 h-14" />
+                      <Calendar className="text-accent w-14 h-14" />
                       <div className="flex flex-col">
                         <span className="font-bold text-lg">
                           {getMonthName(summary.month)} / {summary.year}
@@ -128,7 +128,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     </div>
 
                     <div className="flex flex-col items-center">
-                      <TrendingUp className="text-lf-blue w-6 h-6 mb-1" />
+                      <TrendingUp className="text-primary w-6 h-6 mb-1" />
                       <span className="font-bold text-xs">Total API</span>
                       <span className="font-medium">{formatarCurrency(summary.total_api)}</span>
                     </div>
@@ -169,7 +169,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     >
                       <Button
                         variant="outline"
-                        className="border-none bg-lf-orange text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-orange-600 hover:text-white transition"
+                        className="border-none bg-accent text-white font-bold rounded-full p-2 px-4 h-auto hover:bg-accent-hover hover:text-white transition"
                       >
                         <FileCheck size={14} className="mr-1" /> Ver Detalhes
                       </Button>

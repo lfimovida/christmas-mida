@@ -9,7 +9,7 @@ const SuccessPopup = ({ isOpen }) => {
             <div className="bg-white w-1/2 rounded-lg shadow-lg overflow-hidden">
                 <div className="flex flex-col md:flex-row">
                     <div className="flex-[1.5] py-12 pl-12 flex flex-col justify-center">
-                        <p className="uppercase font-black text-5xl text-lf-blue">
+                        <p className="uppercase font-black text-5xl text-primary">
                             Proposta emitida
                         </p>
                         <p className="text-black text-xl font-medium mt-2">

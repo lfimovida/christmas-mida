@@ -14,7 +14,7 @@ export default function ContractsDashboard({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">Contratos - Por cargo</span>
+                        <span className="font-black text-lg sm:text-xl text-primary">Contratos - Por cargo</span>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
@@ -25,7 +25,7 @@ export default function ContractsDashboard({ resultados }) {
                 </div>
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">Contratos - Mediadores</span>
+                        <span className="font-black text-lg sm:text-xl text-primary">Contratos - Mediadores</span>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
@@ -40,7 +40,7 @@ export default function ContractsDashboard({ resultados }) {
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8 items-stretch">
                 <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">Emissões na Real Vida Seguros</span>
+                        <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
                         <MonthSelect />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
@@ -53,9 +53,9 @@ export default function ContractsDashboard({ resultados }) {
                 {/* Navegar por Objetivo */}
                 <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-lf-blue">Navegar por objetivo</span>
+                        <span className="font-black text-lg sm:text-xl text-primary">Navegar por objetivo</span>
                     </div>
-                    <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-5 flex-1 flex flex-col min-h-[7rem] sm:min-h-[8rem]">
+                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5 flex-1 flex flex-col min-h-[7rem] sm:min-h-[8rem]">
                         {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective title="Propostas" route={route("processes")} />
@@ -66,7 +66,7 @@ export default function ContractsDashboard({ resultados }) {
 
                         {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-stretch h-full">
-                            <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-lf-orange self-center">{`<< Mais`}</span>
+                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent self-center">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1 items-stretch">
                                 <CardObjective title="Propostas" route={route("processes")} fullHeight={true} />
                                 <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} fullHeight={true} />

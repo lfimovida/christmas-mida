@@ -42,7 +42,7 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
                     <div className="w-full flex justify-between items-center">
                         <span
                             dangerouslySetInnerHTML={{ __html: title }}
-                            className="uppercase font-black text-5xl text-lf-blue"
+                            className="uppercase font-black text-5xl text-primary"
                         ></span>
                         <SearchInput />
                     </div>
@@ -65,7 +65,7 @@ export default function ReviewProposals({ auth, proposals, businessSector }) {
                             >
                                 <EntityDisplay
                                     id={item.id}
-                                    statusColor="bg-yellow-500"
+                                    statusColor="bg-warning"
                                     defaultColor={Number(item.business_sector_id) === 1 ?"#00A4DF" : "#FE690A"}
                                 />
                             </Link>

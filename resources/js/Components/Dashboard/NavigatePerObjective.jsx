@@ -12,11 +12,11 @@ export default function NavigatePerObjective({ cards }) {
 
     return (
         <div className="flex flex-col gap-y-3 sm:gap-y-5">
-            <span className="text-lf-blue font-black text-lg sm:text-xl">
+            <span className="text-primary font-black text-lg sm:text-xl">
                 Navegar por objectivo
             </span>
 
-            <div className="bg-lf-light-blue rounded-3xl w-full p-3 sm:p-5">
+            <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
                 {/* Mobile: Grid layout (columns) */}
                 <div className="grid grid-cols-2 sm:hidden gap-2">
                     {cardsToRender.map((card, index) => (
@@ -31,7 +31,7 @@ export default function NavigatePerObjective({ cards }) {
                 {/* Desktop: Horizontal scroll layout */}
                 <div className="hidden sm:flex items-center h-28">
                     {/* Mais Button */}
-                    <span className="text-xs sm:text-sm text-lf-blue whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
+                    <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
 
                     {/* Cards Container */}
                     <div className="flex space-x-2 overflow-x-auto flex-1">

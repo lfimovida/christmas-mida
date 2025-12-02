@@ -27,10 +27,10 @@ export default function BusinessSector({ auth, sectors }) {
     return (
         <ProposalsLayout auth={auth}>
             <div className="inline-flex">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     Sector de Negócio
                 </span>
-                <span className="text-lf-orange uppercase font-bold">*</span>
+                <span className="text-accent uppercase font-bold">*</span>
             </div>
 
             <form onSubmit={submit}>

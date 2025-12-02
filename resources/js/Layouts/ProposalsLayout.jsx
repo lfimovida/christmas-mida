@@ -36,7 +36,7 @@ export default function ProposalsLayout({
                 />
 
                 {formTitle ? (
-                    <section className="mt-10 pt-5 flex flex-col bg-lf-blue rounded-3xl">
+                    <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
                         <div className="ml-10 flex flex-col gap-1 ">
                             <span className="text-white uppercase font-bold text-xl">
                                 {formTitle}

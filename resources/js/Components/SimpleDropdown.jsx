@@ -40,7 +40,7 @@ const SimpleDropdown = ({ text, options, optionSelectCallback }) => {
                 className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase  text-black"
             >
                 {text}
-                <IoMdArrowDropdown className="ml-2 text-lf-blue" />
+                <IoMdArrowDropdown className="ml-2 text-primary" />
             </button>
 
             {/* Dropdown Menu */}
@@ -63,7 +63,7 @@ const SimpleDropdown = ({ text, options, optionSelectCallback }) => {
                                     className={
                                         "block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-gray-100 focus:outline-none focus:bg-gray-100 " +
                                         (selectedOption == option.id
-                                            ? "text-lf-blue"
+                                            ? "text-primary"
                                             : "text-black")
                                     }
                                 >

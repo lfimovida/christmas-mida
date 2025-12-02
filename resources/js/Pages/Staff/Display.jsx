@@ -65,7 +65,7 @@ export default function Display({
 
                     {hasStaffManagementAccess(auth.user) && (
                         <Link href={route("staff.create")}>
-                            <button className="inline-flex items-center bg-lf-blue rounded-lg px-4 py-2 uppercase font-semibold text-white">
+                            <button className="inline-flex items-center bg-primary rounded-lg px-4 py-2 uppercase font-semibold text-white">
                                 Criar user
                             </button>
                         </Link>
@@ -164,7 +164,7 @@ export default function Display({
                         (person) =>
                             person.name.toLowerCase().includes(searchQuery)
                     ).length === 0 && (
-                        <div className="text-center text-lf-blue font-bold">
+                        <div className="text-center text-primary font-bold">
                             Nenhum utilizador encontrado.
                         </div>
                     )}
@@ -180,7 +180,7 @@ export default function Display({
                     ].some((person) =>
                         person.name.toLowerCase().includes(searchQuery)
                     ) && (
-                        <div className="text-center text-lf-blue font-bold">
+                        <div className="text-center text-primary font-bold">
                             Nenhum utilizador encontrado.
                         </div>
                     )}

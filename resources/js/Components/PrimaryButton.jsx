@@ -1,6 +1,7 @@
 export default function PrimaryButton({
     className = "",
     disabled,
+    disableHoverScale = false,
     children,
     ...props
 }) {
@@ -8,8 +9,10 @@ export default function PrimaryButton({
         <button
             {...props}
             className={
-                `inline-flex items-center px-4 py-2 bg-lf-blue border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest  focus:bg-gray-700 active:bg-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 transition ease-in-out duration-150 ${
-                    disabled && "opacity-25 "
+                `inline-flex items-center justify-center px-4 py-2 bg-accent hover:bg-accent-hover ${
+                    !disableHoverScale && "hover:scale-105"
+                } border border-transparent rounded-3xl font-semibold text-white  focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out ${
+                    disabled && "opacity-25 cursor-not-allowed"
                 } ` + className
             }
             disabled={disabled}

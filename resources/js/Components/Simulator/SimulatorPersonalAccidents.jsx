@@ -179,13 +179,13 @@ export default function SimulatorPersonalAccidents() {
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-lf-blue">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 SIMULADOR
                             </span>
                         </div>
                     </section>
                     <section className="mb-6 md:mb-8">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-lf-orange">
+                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
                             SEGURO DE ACIDENTES PESSOAIS
                         </span>
                     </section>
@@ -194,7 +194,7 @@ export default function SimulatorPersonalAccidents() {
                         {/* Profession Selection */}
                         <section className="mb-6 md:mb-8">
                             <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                <div className="w-full pb-4 uppercase text-lf-blue">
+                                <div className="w-full pb-4 uppercase text-primary">
                                     <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">PROFISSÃO</div>
                                     {loadingProfessions ? (
                                         <div className="text-center py-4">A carregar profissões...</div>
@@ -222,7 +222,7 @@ export default function SimulatorPersonalAccidents() {
                                                                     : "border-gray-200 hover:border-lf-blue"
                                                             }`}
                                                         >
-                                                            <div className="font-semibold text-lf-blue">
+                                                            <div className="font-semibold text-primary">
                                                                 {professionName}
                                                             </div>
                                                             <div className="text-sm text-gray-600 mt-1">
@@ -242,7 +242,7 @@ export default function SimulatorPersonalAccidents() {
                         {selectedProfession && (
                             <section className="mb-6 md:mb-8">
                                 <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                    <div className="w-full pb-4 uppercase text-lf-blue">
+                                    <div className="w-full pb-4 uppercase text-primary">
                                         <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
                                         {loadingQuestions ? (
                                             <div className="text-center py-4">A carregar questões...</div>
@@ -268,7 +268,7 @@ export default function SimulatorPersonalAccidents() {
                                                             key={questionNumber}
                                                             className="p-3 md:p-4 border border-gray-200 rounded-lg"
                                                         >
-                                                            <div className="font-semibold text-lf-blue mb-2 md:mb-3 text-sm md:text-base">
+                                                            <div className="font-semibold text-primary mb-2 md:mb-3 text-sm md:text-base">
                                                                 {questionNumber}: {questionText}
                                                             </div>
                                                             <div className="flex flex-col sm:flex-row gap-2 md:gap-4">
@@ -283,7 +283,7 @@ export default function SimulatorPersonalAccidents() {
                                                                     className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
                                                                         currentAnswer === true
                                                                             ? "bg-lf-orange text-white"
-                                                                            : "bg-gray-200 text-lf-blue hover:bg-gray-300"
+                                                                            : "bg-gray-200 text-primary hover:bg-gray-300"
                                                                     }`}
                                                                 >
                                                                     {questionYes || "Sim"}
@@ -299,7 +299,7 @@ export default function SimulatorPersonalAccidents() {
                                                                     className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
                                                                         currentAnswer === false
                                                                             ? "bg-lf-orange text-white"
-                                                                            : "bg-gray-200 text-lf-blue hover:bg-gray-300"
+                                                                            : "bg-gray-200 text-primary hover:bg-gray-300"
                                                                     }`}
                                                                 >
                                                                     {questionNo || "Não"}
@@ -329,10 +329,10 @@ export default function SimulatorPersonalAccidents() {
                 {isResult && resultData && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
-                            <h2 className="text-xl md:text-2xl font-bold text-lf-blue mb-4">
+                            <h2 className="text-xl md:text-2xl font-bold text-primary mb-4">
                                 Resultado da Simulação - Acidentes Pessoais
                             </h2>
-                            <div className="text-lf-blue text-sm md:text-base">
+                            <div className="text-primary text-sm md:text-base">
                                 <pre className="whitespace-pre-wrap overflow-x-auto">
                                     {JSON.stringify(resultData, null, 2)}
                                 </pre>
@@ -342,7 +342,7 @@ export default function SimulatorPersonalAccidents() {
                             <Button
                                 type="button"
                                 onClick={handlePrint}
-                                className="bg-lf-orange hover:bg-white hover:text-lf-blue text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 IMPRIMIR SIMULAÇÃO
                             </Button>

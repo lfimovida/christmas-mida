@@ -15,7 +15,7 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
             <div className="flex flex-col items-center">
                 {user.photo ? (
                     <img
-                        className="w-24 h-24 rounded-full object-cover border-2 border-lf-blue"
+                        className="w-24 h-24 rounded-full object-cover border-2 border-primary"
                         src={`/storage/${user.photo}`}
                         alt={user.name}
                     />
@@ -30,7 +30,7 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
                 {hasStaffManagementAccess(currentUser) && user?.id && (
                     <button
                         onClick={handleEditClick}
-                        className="mt-2 text-xs bg-lf-blue text-white px-3 py-2 rounded hover:bg-blue-600 transition-colors cursor-pointer"
+                        className="mt-2 text-xs bg-primary text-white px-3 py-2 rounded hover:bg-blue-600 transition-colors cursor-pointer"
                         type="button"
                     >
                         Editar

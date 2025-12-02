@@ -30,7 +30,7 @@ export default function FundingDetailModal({ proposal, isOpen, onClose }) {
         <>
             {/* Modal */}
             {isOpen && (
-                <div className="fixed inset-0 flex justify-center text-white bg-lf-blue overflow-auto z-50">
+                <div className="fixed inset-0 flex justify-center text-white bg-primary overflow-auto z-50">
                     <div className="pt-12 px-10 scroll-m-4">
                         <div className="flex justify-end">
                             <div
@@ -100,7 +100,7 @@ export default function FundingDetailModal({ proposal, isOpen, onClose }) {
                         <div className="flex justify-center p-4 pb-14">
                             <button
                                 onClick={onClose}
-                                className="px-6 uppercase py-2 bg-lf-orange text-white font-bold rounded-full hover:bg-lf-orange-light transition"
+                                className="px-6 uppercase py-2 bg-accent text-white font-bold rounded-full hover:bg-accent-hover transition"
                             >
                                 Voltar
                             </button>

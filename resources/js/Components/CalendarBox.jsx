@@ -35,7 +35,7 @@ const Calendar = () => {
             <div className="flex justify-between items-center mb-4">
                 <button
                     onClick={() => changeMonth(-1)}
-                    className="text-lf-blue hover:underline"
+                    className="text-primary hover:underline"
                 >
                     &lt;
                 </button>
@@ -44,7 +44,7 @@ const Calendar = () => {
                 </span>
                 <button
                     onClick={() => changeMonth(1)}
-                    className="text-lf-blue hover:underline"
+                    className="text-primary hover:underline"
                 >
                     &gt;
                 </button>
@@ -58,7 +58,7 @@ const Calendar = () => {
                 {renderDays()}
             </div>
             <div className="mt-4 flex justify-center">
-                <button className="bg-lf-blue text-white px-4 py-2 rounded-lg hover:bg-lf-ligth-blue">
+                <button className="bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary-hover">
                     + Adicionar Nota ⭐
                 </button>
             </div>

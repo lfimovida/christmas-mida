@@ -7,7 +7,7 @@ export default function FundingInformation({ auth, previousRoute }) {
     return (
         <FundingProposalsLayout auth={auth}>
             <div className="flex flex-col gap-5">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     DOCUMENTOS - FINANCIAMENTO
                 </span>
                 <span className="text-normal text-black">

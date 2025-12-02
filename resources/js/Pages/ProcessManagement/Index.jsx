@@ -7,9 +7,9 @@ import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary rounded"></div>
+            <div className="w-14 h-3 bg-primary rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
@@ -17,9 +17,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded"></div>
+            <div className="w-14 h-3 bg-primary rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
@@ -27,9 +27,9 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded"></div>
+            <div className="w-14 h-3 bg-primary-light rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
@@ -71,7 +71,7 @@ function Stage({ count, label }) {
         <div className="flex flex-col items-center">
             <div
                 onClick={handleClick}
-                className="bg-lf-orange rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
+                className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
             >
                 <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{count}</span>
             </div>
@@ -96,7 +96,7 @@ function IssuerCard({ name }) {
                 onClick={handleClick}
                 className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
             >
-                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue" />
+                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
             </div>
             <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{name}</span>
         </div>
@@ -105,17 +105,17 @@ function IssuerCard({ name }) {
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange ${className}`} />;
+    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-warning ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange" />
+            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-warning" />
             <span className="absolute text-white font-bold text-lg sm:text-xl leading-none">
                 !
             </span>
@@ -156,7 +156,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-secondary"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -165,10 +165,10 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
             }
         >
             <Head title="Processos" />
-            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-lf-blue">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         PROCESSOS
                     </span>
                     <button
@@ -183,7 +183,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Priority Section */}
                 <section className="mt-6 sm:mt-8 md:mt-10">
                     <div className="flex flex-col items-center">
-                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
                             POR PRIORIDADE
                         </span>
 
@@ -203,7 +203,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Stage Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
                             POR ETAPA
                         </span>
 
@@ -241,7 +241,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Issuer Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
                             POR EMISSOR
                         </span>
                         <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
@@ -268,7 +268,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {/* Completed Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
-                        <span className="text-lf-orange text-base lg:text-2xl font-bold uppercase">
+                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
                             CONCLUÍDOS
                         </span>
 

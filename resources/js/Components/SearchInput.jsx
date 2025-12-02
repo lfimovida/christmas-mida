@@ -2,7 +2,7 @@ import { useState } from "react";
 import TextInput from "@/Components/TextInput";
 import { FaSearch } from "react-icons/fa";
 
-export default function SearchInput({ placeholder, onSearch, bgColor = "bg-lf-white" }) {
+export default function SearchInput({ placeholder, onSearch, bgColor = "bg-white" }) {
     const [query, setQuery] = useState("");
 
     const handleSearch = (e) => {
@@ -22,7 +22,7 @@ export default function SearchInput({ placeholder, onSearch, bgColor = "bg-lf-wh
                 value={query}
                 onChange={handleSearch}
             />
-            <FaSearch className="w-4 h-4 text-lf-blue" />
+            <FaSearch className="w-4 h-4 text-accent" />
         </div>
     );
 }

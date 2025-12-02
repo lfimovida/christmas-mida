@@ -5,9 +5,9 @@ import { usePage } from "@inertiajs/react";
 function PriorityHighIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary rounded"></div>
+            <div className="w-14 h-3 bg-primary rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
@@ -15,9 +15,9 @@ function PriorityHighIcon({ className = "" }) {
 function PriorityMediumIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded"></div>
+            <div className="w-14 h-3 bg-primary rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
@@ -25,26 +25,26 @@ function PriorityMediumIcon({ className = "" }) {
 function PriorityLowIcon({ className = "" }) {
     return (
         <div className={`flex flex-col items-center justify-center space-y-1.5 ${className}`}>
-            <div className="w-16 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-14 h-3 bg-lf-light-blue rounded"></div>
-            <div className="w-12 h-3 bg-lf-blue rounded"></div>
+            <div className="w-16 h-3 bg-primary-light rounded"></div>
+            <div className="w-14 h-3 bg-primary-light rounded"></div>
+            <div className="w-12 h-3 bg-primary rounded"></div>
         </div>
     );
 }
 
 // Completed Status Icon Components
 function EscrituradosIcon({ className = "" }) {
-    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-blue ${className}`} />;
+    return <FaStar className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
 }
 
 function DescontinuadosIcon({ className = "" }) {
-    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange ${className}`} />;
+    return <FaTimes className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent ${className}`} />;
 }
 
 function CanceladosIcon({ className = "" }) {
     return (
         <div className={`relative flex items-center justify-center ${className}`}>
-            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-lf-orange" />
+            <FaExclamationTriangle className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
             <span className="absolute text-white font-bold text-lg sm:text-xl leading-none">
                 !
             </span>
@@ -87,7 +87,7 @@ function DropZoneIcon({ Icon, type, onDrop, onDragOver, isDraggingOver }) {
             onDragLeave={handleDragLeave}
             className={`bg-white rounded-lg p-4 sm:p-6 md:p-8 flex items-center justify-center transition-all ${
                 isDraggingOver
-                    ? 'ring-2 ring-lf-blue ring-offset-2 scale-105'
+                    ? 'ring-2 ring-primary ring-offset-2 scale-105'
                     : ''
             }`}
         >

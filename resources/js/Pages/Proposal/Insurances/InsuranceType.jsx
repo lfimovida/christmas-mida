@@ -36,10 +36,10 @@ export default function InsuranceType({
     nosso cliente."
         >
             <div className="inline-flex">
-                <span className="text-lf-blue uppercase font-bold">
+                <span className="text-primary uppercase font-bold">
                     Tipo de Seguro
                 </span>
-                <span className="text-lf-orange uppercase font-bold">*</span>
+                <span className="text-accent uppercase font-bold">*</span>
             </div>
 
             <form onSubmit={submit}>

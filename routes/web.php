@@ -28,6 +28,14 @@ Route::get('/about', function () {
     return Inertia::render('About');
 })->name('about');
 
+Route::get('/imobiliario', function () {
+    return Inertia::render('RealEstate');
+})->name('real-estate');
+
+Route::get('/imobiliario/{propertyId}', function ($propertyId) {
+    return Inertia::render('PropertyDetails', ['propertyId' => $propertyId]);
+})->name('property-details');
+
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 

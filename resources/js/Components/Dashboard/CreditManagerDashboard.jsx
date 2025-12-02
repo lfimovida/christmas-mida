@@ -22,17 +22,17 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 mb-6 sm:mb-8">
                         <div className="bg-lf-light-blue rounded-lg p-4 sm:p-6">
                             <div className="text-xs sm:text-sm text-gray-600 mb-2">Total Financiamentos</div>
-                            <div className="text-2xl sm:text-3xl font-bold text-lf-blue">{fundings.total || 0}</div>
+                            <div className="text-2xl sm:text-3xl font-bold text-primary">{fundings.total || 0}</div>
                         </div>
                         <div className="bg-lf-light-blue rounded-lg p-4 sm:p-6">
                             <div className="text-xs sm:text-sm text-gray-600 mb-2">Valor Total</div>
-                            <div className="text-2xl sm:text-3xl font-bold text-lf-blue">
+                            <div className="text-2xl sm:text-3xl font-bold text-primary">
                                 {fundings.total_amount?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0,00'}€
                             </div>
                         </div>
                         <div className="bg-lf-light-blue rounded-lg p-4 sm:p-6">
                             <div className="text-xs sm:text-sm text-gray-600 mb-2">Propostas Escrituradas</div>
-                            <div className="text-2xl sm:text-3xl font-bold text-lf-blue">{proposals.deeded || 0}</div>
+                            <div className="text-2xl sm:text-3xl font-bold text-primary">{proposals.deeded || 0}</div>
                         </div>
                     </div>
 
@@ -40,27 +40,27 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4 mb-6 sm:mb-8">
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Pendentes Escritura</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.pending_deed || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_deed || 0}</div>
                         </div>
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Pendentes Validação</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.pending_validation || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_validation || 0}</div>
                         </div>
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Pendentes Aceitação</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.pending_acceptance || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.pending_acceptance || 0}</div>
                         </div>
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Descontinuadas</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.discontinued || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.discontinued || 0}</div>
                         </div>
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Recusadas</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.refused || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.refused || 0}</div>
                         </div>
                         <div className="bg-white border border-gray-200 rounded-lg p-3 sm:p-4">
                             <div className="text-xs text-gray-600 mb-1">Escrituradas</div>
-                            <div className="text-lg sm:text-xl font-bold text-lf-blue">{proposals.deeded || 0}</div>
+                            <div className="text-lg sm:text-xl font-bold text-primary">{proposals.deeded || 0}</div>
                         </div>
                     </div>
 
@@ -68,7 +68,7 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
                         {/* Monthly Fundings Chart */}
                         <div className="flex flex-col w-full lg:w-2/3 min-w-0">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                                <span className="text-lf-blue font-black text-lg sm:text-xl">
+                                <span className="text-primary font-black text-lg sm:text-xl">
                                     Financiamentos Mensais
                                 </span>
                             </div>
@@ -99,7 +99,7 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
                         {/* Top Users */}
                         <div className="flex flex-col w-full lg:w-1/3 min-w-0">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                                <span className="text-lf-blue font-black text-lg sm:text-xl">
+                                <span className="text-primary font-black text-lg sm:text-xl">
                                     Top Utilizadores
                                 </span>
                             </div>

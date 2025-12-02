@@ -27,9 +27,9 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
         datasets: [
             {
                 data: processedData, // Sample data points
-                borderColor: "#ff6600", // Line color
+                borderColor: "#EAB849", // Line color (accent)
                 backgroundColor: "transparent",
-                pointBackgroundColor: "#ff6600",
+                pointBackgroundColor: "#EAB849",
                 pointBorderColor: "#fff",
                 pointRadius: 6, // Size of the point dots
                 fill: false, // No fill under the line
@@ -99,8 +99,16 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
     };
 
     return (
-        <div className="h-full">
-            <Line data={data} options={options} />
+        <div className="bg-primary-light rounded-3xl p-3 sm:p-4 h-64">
+            <div className="flex flex-col gap-3 sm:gap-5 h-40">
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                    <div className="text-base sm:text-lg md:text-xl font-black text-accent">
+                        {title}
+                    </div>
+                    <DateRangePicker />
+                </div>
+                <Line data={data} options={options} />
+            </div>
         </div>
     );
 }

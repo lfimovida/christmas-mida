@@ -162,7 +162,7 @@ export default function Register({ roles }) {
 
                 <div className="flex items-center justify-end mt-4">
                     <PrimaryButton
-                        className="bg-lf-orange ms-4"
+                        className="bg-accent ms-4"
                         disabled={processing}
                     >
                         Register

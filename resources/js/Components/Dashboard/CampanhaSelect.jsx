@@ -44,7 +44,7 @@ const CampanhaSelect = ({ onRangeSelect }) => {
             {show && (
                 <div className="absolute z-50 bg-white p-4">
                     {months.map((item) => (
-                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-lf-blue">
+                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent">
                             {item.label}
                         </p>
                     ))}
