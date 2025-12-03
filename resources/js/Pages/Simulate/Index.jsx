@@ -189,6 +189,23 @@ export default function Simulate({ title, type, ...props }) {
     }
 
     // If type is provided, show the specific simulator
+    const isPublic = props.isPublic === true;
+    
+    if (isPublic) {
+        return (
+            <>
+                <Head title={title ?? 'Simular'} />
+                <div className="relative min-h-screen flex flex-col">
+                    {(type === 'vh') && <SimulatorVH {...props} />}
+                    {(type === 'vp') && <SimulatorVP {...props} />}
+                    {(type === 'health') && <SimulatorHealth {...props} />}
+                    {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
+                    <GuestFooter />
+                </div>
+            </>
+        );
+    }
+    
     return (
         <>
             <Head title={title ?? 'Simular'} />

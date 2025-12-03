@@ -1,4 +1,4 @@
-import { FaMousePointer, FaEuroSign, FaSearchPlus } from "react-icons/fa";
+import { FaMousePointer, FaEuroSign, FaSearchPlus, FaClipboardList } from "react-icons/fa";
 import { GiPieChart } from "react-icons/gi";
 import { BsCreditCard2FrontFill, BsSuitcaseLgFill } from "react-icons/bs";
 import { RiOrganizationChart } from "react-icons/ri";
@@ -27,6 +27,10 @@ import { SiTodoist } from "react-icons/si";
 
 export function SimulationIcon({ ...props }) {
     return <FaMousePointer {...props} />;
+}
+
+export function ViewSimulationsIcon({ ...props }) {
+    return <FaClipboardList {...props} />;
 }
 
 export function DashboardIcon({ ...props }) {

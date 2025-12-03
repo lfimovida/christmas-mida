@@ -2,10 +2,13 @@ import { useRef, useState, useEffect } from "react";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import NumberInput from "../NumberInput";
+import TextInput from "../TextInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
+import { handleToast } from "@/Components/toast";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
-export default function SimulatorPersonalAccidents() {
+export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
@@ -16,6 +19,8 @@ export default function SimulatorPersonalAccidents() {
     const [selectedProfession, setSelectedProfession] = useState(null);
     const [questions, setQuestions] = useState([]);
     const [questionAnswers, setQuestionAnswers] = useState({});
+    const [email, setEmail] = useState("");
+    const [phone, setPhone] = useState("");
     
     const printRef = useRef(null);
 
@@ -23,10 +28,13 @@ export default function SimulatorPersonalAccidents() {
         contentRef: printRef,
     });
 
-    // Fetch professions on component mount
+    // Fetch professions on component mount (only for authenticated users)
     useEffect(() => {
-        fetchProfessions();
-    }, []);
+        // Only fetch if not in public mode (public mode doesn't need professions)
+        if (!isPublic) {
+            fetchProfessions();
+        }
+    }, [isPublic]);
 
     const fetchProfessions = async () => {
         setLoadingProfessions(true);
@@ -43,17 +51,38 @@ export default function SimulatorPersonalAccidents() {
                 },
             });
 
+            // Handle 401 errors silently (user might not be fully authenticated yet)
+            if (response.status === 401) {
+                console.warn("Not authenticated yet, skipping professions fetch");
+                setLoadingProfessions(false);
+                return;
+            }
+
             const result = await response.json();
 
             if (response.ok && result.success) {
                 setProfessions(result.data || []);
             } else {
                 console.error("Failed to fetch professions:", result.error);
-                alert("Erro ao carregar profissões: " + (result.error || "Erro desconhecido"));
+                // Only show error if it's not a 401 (authentication issue)
+                if (response.status !== 401) {
+                    handleToast({
+                        type: 'error',
+                        message: 'Erro ao carregar profissões',
+                        description: result.error || "Erro desconhecido"
+                    });
+                }
             }
         } catch (error) {
             console.error("Error fetching professions:", error);
-            alert("Erro ao carregar profissões: " + error.message);
+            // Don't show error toast for network/auth errors during login
+            if (!error.message.includes('401') && !error.message.includes('Unauthorized')) {
+                handleToast({
+                    type: 'error',
+                    message: 'Erro ao carregar profissões',
+                    description: error.message
+                });
+            }
         } finally {
             setLoadingProfessions(false);
         }
@@ -93,11 +122,19 @@ export default function SimulatorPersonalAccidents() {
                 setQuestions(result.data || []);
             } else {
                 console.error("Failed to fetch questions:", result.error);
-                alert("Erro ao carregar questões: " + (result.error || "Erro desconhecido"));
+                handleToast({
+                    type: 'error',
+                    message: 'Erro ao carregar questões',
+                    description: result.error || "Erro desconhecido"
+                });
             }
         } catch (error) {
             console.error("Error fetching questions:", error);
-            alert("Erro ao carregar questões: " + error.message);
+            handleToast({
+                type: 'error',
+                message: 'Erro ao carregar questões',
+                description: error.message
+            });
         } finally {
             setLoadingQuestions(false);
         }
@@ -113,8 +150,32 @@ export default function SimulatorPersonalAccidents() {
     const handleSubmit = async (e) => {
         e.preventDefault();
         
+        // Validate email and phone for public simulators
+        if (isPublic) {
+            if (!email || !phone) {
+                handleToast({
+                    type: 'warning',
+                    message: 'Campos obrigatórios',
+                    description: 'Por favor, preencha o email e telefone.'
+                });
+                return;
+            }
+            if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                handleToast({
+                    type: 'warning',
+                    message: 'NIF inválido',
+                    description: 'O NIF deve ter exatamente 9 caracteres.'
+                });
+                return;
+            }
+        }
+        
         if (!selectedProfession) {
-            alert("Por favor, selecione uma profissão.");
+            handleToast({
+                type: 'warning',
+                message: 'Selecione uma profissão',
+                description: 'Por favor, selecione uma profissão antes de continuar.'
+            });
             return;
         }
 
@@ -128,6 +189,9 @@ export default function SimulatorPersonalAccidents() {
             professionCode: selectedProfession.code,
             professionRisk: selectedProfession.risk,
             quoteQuestions: quoteQuestions,
+            policyHolderNIF: isPublic ? formData.policyHolderNIF : formData.policyHolderNIF,
+            email: isPublic ? email : undefined,
+            phone: isPublic ? phone : undefined,
         };
 
         setLoading(true);
@@ -137,7 +201,8 @@ export default function SimulatorPersonalAccidents() {
             .getAttribute("content");
 
         try {
-            const response = await fetch(route("simulate-personal-accidents"), {
+            const routeName = isPublic ? "simulate-personal-accidents-public" : "simulate-personal-accidents";
+            const response = await fetch(route(routeName), {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -151,11 +216,20 @@ export default function SimulatorPersonalAccidents() {
             if (!response.ok || !result.success) {
                 setLoading(false);
                 const errorMessage = result.error || `Error: ${response.statusText}`;
-                alert("Erro na simulação: " + errorMessage);
+                handleToast({
+                    type: 'error',
+                    message: 'Erro na simulação',
+                    description: errorMessage
+                });
                 return;
             }
 
-            setResultData(result.data);
+            // Store result data with simulation_id
+            const resultDataWithId = {
+                ...result.data,
+                simulation_id: result.simulation_id || null
+            };
+            setResultData(resultDataWithId);
             setIsResult(true);
             console.log("Form submitted successfully", result);
 
@@ -166,7 +240,11 @@ export default function SimulatorPersonalAccidents() {
         } catch (error) {
             setLoading(false);
             console.error("Simulation error:", error);
-            alert("Erro ao enviar simulação: " + error.message);
+            handleToast({
+                type: 'error',
+                message: 'Erro ao enviar simulação',
+                description: error.message
+            });
         }
 
         setLoading(false);
@@ -175,22 +253,55 @@ export default function SimulatorPersonalAccidents() {
     return (
         <>
             {loading && <Loader></Loader>}
-            <GuestLayout title="Simulador">
-                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
+            <GuestLayout title="Simulador Acidentes Pessoais">
+                <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR ACIDENTES PESSOAIS
                             </span>
                         </div>
                     </section>
-                    <section className="mb-6 md:mb-8">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE ACIDENTES PESSOAIS
-                        </span>
-                    </section>
 
                     <form onSubmit={handleSubmit}>
+                        {isPublic && (
+                            <section className="mb-8 space-y-4">
+                                <div className="flex flex-col md:flex-row gap-4">
+                                    <div className="flex-1">
+                                        <NumberInput
+                                            name="policyHolderNIF"
+                                            title="NIF DO TOMADOR"
+                                            className={`bg-white text-primary p-4`}
+                                            value={formData.policyHolderNIF}
+                                            onChange={(e) => setFormData(prev => ({ ...prev, policyHolderNIF: e.target.value }))}
+                                            maxLength={9}
+                                        />
+                                    </div>
+                                    <div className="flex-1">
+                                        <TextInput
+                                            name="email"
+                                            title="EMAIL"
+                                            className={`bg-white text-primary p-4`}
+                                            value={email}
+                                            onChange={(e) => setEmail(e.target.value)}
+                                            type="email"
+                                            required
+                                        />
+                                    </div>
+                                    <div className="flex-1">
+                                        <TextInput
+                                            name="phone"
+                                            title="TELEFONE"
+                                            className={`bg-white text-primary p-4`}
+                                            value={phone}
+                                            onChange={(e) => setPhone(e.target.value)}
+                                            type="tel"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                            </section>
+                        )}
                         {/* Profession Selection */}
                         <section className="mb-6 md:mb-8">
                             <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
@@ -319,7 +430,7 @@ export default function SimulatorPersonalAccidents() {
                             <Button
                                 type="submit"
                                 disabled={!selectedProfession || loadingQuestions}
-                                className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
+                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 SIMULAR
                             </Button>
@@ -342,14 +453,28 @@ export default function SimulatorPersonalAccidents() {
                             <Button
                                 type="button"
                                 onClick={handlePrint}
-                                className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 IMPRIMIR SIMULAÇÃO
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setIsResult(false);
+                                    setResultData(null);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
+                                Nova Simulação
                             </Button>
                         </div>
                     </div>
                 )}
             </GuestLayout>
+            {isResult && resultData && resultData.simulation_id && isPublic && (
+                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            )}
         </>
     );
 }

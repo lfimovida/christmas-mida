@@ -1,0 +1,170 @@
+import { Head } from "@inertiajs/react";
+import GuestLayout from "@/Layouts/GuestLayout";
+import { Link } from "@inertiajs/react";
+import TextInput from "@/Components/TextInput";
+import { useState } from "react";
+import { Button } from "@headlessui/react";
+
+export default function PublicSimulationsIndex() {
+    const [email, setEmail] = useState("");
+    const [phone, setPhone] = useState("");
+    const [simulations, setSimulations] = useState(null);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
+
+    const handleSearch = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        setError("");
+
+        try {
+            const response = await fetch(route("simulations.public"), {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]').getAttribute("content"),
+                },
+                body: JSON.stringify({ email, phone }),
+            });
+
+            const result = await response.json();
+
+            if (result.success) {
+                setSimulations(result.simulations || []);
+            } else {
+                setError(result.error || "Erro ao buscar simulações");
+            }
+        } catch (err) {
+            setError("Erro ao buscar simulações. Tente novamente.");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const formatDate = (dateString) => {
+        if (!dateString) return "";
+        try {
+            return new Date(dateString).toLocaleDateString("pt-PT", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+            });
+        } catch {
+            return dateString;
+        }
+    };
+
+    const getSimulationTypeName = (type) => {
+        const types = {
+            vp: "Vida Pleno",
+            vh: "Vida Habitação",
+            health: "Saúde",
+            "personal-accidents": "Acidentes Pessoais",
+        };
+        return types[type] || type;
+    };
+
+    return (
+        <>
+            <Head title="Consultar Simulações" />
+            <GuestLayout title="Consultar Simulações">
+                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
+                    <section className="flex justify-center mb-8">
+                        <div className="w-full flex justify-between items-center">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
+                                CONSULTAR SIMULAÇÕES
+                            </span>
+                        </div>
+                    </section>
+
+                    <form onSubmit={handleSearch} className="mb-8">
+                        <div className="bg-white rounded-3xl p-6 md:p-8">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                                <TextInput
+                                    name="email"
+                                    title="EMAIL"
+                                    className="bg-gray-200 text-primary p-4"
+                                    value={email}
+                                    onChange={(e) => setEmail(e.target.value)}
+                                    type="email"
+                                />
+                                <TextInput
+                                    name="phone"
+                                    title="TELEFONE"
+                                    className="bg-gray-200 text-primary p-4"
+                                    value={phone}
+                                    onChange={(e) => setPhone(e.target.value)}
+                                    type="tel"
+                                />
+                            </div>
+                            {error && (
+                                <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">
+                                    {error}
+                                </div>
+                            )}
+                            <div className="flex justify-center">
+                                <Button
+                                    type="submit"
+                                    disabled={loading}
+                                    className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
+                                >
+                                    {loading ? "A PROCURAR..." : "PROCURAR"}
+                                </Button>
+                            </div>
+                        </div>
+                    </form>
+
+                    {simulations && (
+                        <div className="bg-white rounded-3xl p-6 md:p-8">
+                            <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
+                                Simulações Encontradas ({simulations.length})
+                            </h2>
+                            {simulations.length === 0 ? (
+                                <p className="text-gray-600">Nenhuma simulação encontrada com os dados fornecidos.</p>
+                            ) : (
+                                <div className="space-y-4">
+                                    {simulations.map((simulation) => (
+                                        <div
+                                            key={simulation.id}
+                                            className="border-2 border-gray-200 rounded-lg p-4 hover:border-lf-blue transition-colors"
+                                        >
+                                            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                                                <div>
+                                                    <h3 className="font-bold text-lg text-primary">
+                                                        {getSimulationTypeName(simulation.simulation_type)}
+                                                    </h3>
+                                                    <p className="text-sm text-gray-600">
+                                                        Criada em: {formatDate(simulation.created_at)}
+                                                    </p>
+                                                    {simulation.premium_fractioned && (
+                                                        <p className="text-sm text-gray-600">
+                                                            Prémio: {new Intl.NumberFormat("pt-PT", {
+                                                                style: "currency",
+                                                                currency: "EUR",
+                                                            }).format(simulation.premium_fractioned)}
+                                                        </p>
+                                                    )}
+                                                </div>
+                                                <Link
+                                                    href={route("simulation.view.public", simulation.public_token)}
+                                                    className="bg-lf-blue hover:bg-lf-orange text-white px-6 py-2 rounded-full font-bold transition-colors"
+                                                >
+                                                    VER DETALHES
+                                                </Link>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+            </GuestLayout>
+        </>
+    );
+}
+
+
+

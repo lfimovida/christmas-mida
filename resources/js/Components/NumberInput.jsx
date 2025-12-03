@@ -29,6 +29,18 @@ export default forwardRef(function NumberInput(
         const newValue = e.target.value;
         // Allow only digits
         if (/^\d*$/.test(newValue)) {
+            // If min and max are specified, validate the value
+            if (props.min !== undefined && props.max !== undefined && newValue !== '') {
+                const numValue = parseFloat(newValue);
+                if (!isNaN(numValue)) {
+                    // Clamp value to min/max range
+                    if (numValue < props.min) {
+                        e.target.value = props.min.toString();
+                    } else if (numValue > props.max) {
+                        e.target.value = props.max.toString();
+                    }
+                }
+            }
             props.onChange && props.onChange(e);
         }
     };

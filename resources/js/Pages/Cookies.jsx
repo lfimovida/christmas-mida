@@ -37,38 +37,188 @@ export default function CookiesPage() {
                 <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
                     <div className="max-w-4xl mx-auto">
                         <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-primary mb-8 sm:mb-10 md:mb-12 text-center">
-                            Cookies
+                            Política de Cookies
                         </h1>
 
-                        <div className="flex flex-col items-center justify-center py-12">
-                            <div className="bg-white rounded-2xl p-8 sm:p-12 max-w-2xl w-full text-center shadow-lg">
+                        <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
+                            <p className="text-sm text-gray-600 mb-6">
+                                <strong>Última actualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                            </p>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">1. O que são Cookies?</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Os cookies são pequenos ficheiros de texto que são colocados no seu dispositivo (computador, tablet ou telemóvel) quando visita um website. Os cookies são amplamente utilizados para fazer com que os websites funcionem de forma mais eficiente, bem como para fornecer informações aos proprietários do site.
+                                </p>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Esta Política de Cookies explica como a LF Seguros e Financiamentos utiliza cookies e tecnologias similares no nosso website, em conformidade com a Diretiva Europeia e-Privacy e a legislação portuguesa aplicável, nomeadamente a Lei n.º 41/2004, de 18 de agosto, que transpõe a Diretiva 2002/58/CE.
+                                </p>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">2. Como Utilizamos os Cookies</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Utilizamos cookies para vários fins:
+                                </p>
+                                <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
+                                    <li><strong>Funcionalidade essencial:</strong> para permitir funcionalidades básicas do site</li>
+                                    <li><strong>Análise:</strong> para compreender como os visitantes interagem com o nosso site</li>
+                                    <li><strong>Preferências:</strong> para lembrar as suas preferências e configurações</li>
+                                    <li><strong>Segurança:</strong> para garantir a segurança do site</li>
+                                </ul>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">3. Tipos de Cookies que Utilizamos</h2>
+                                
                                 <div className="mb-6">
-                                    <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-lf-orange/10 mb-6">
-                                        <svg 
-                                            className="w-12 h-12 text-accent" 
-                                            fill="none" 
-                                            stroke="currentColor" 
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <path 
-                                                strokeLinecap="round" 
-                                                strokeLinejoin="round" 
-                                                strokeWidth={2} 
-                                                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" 
-                                            />
-                                        </svg>
+                                    <h3 className="text-xl font-semibold text-primary mb-3">3.1. Cookies Estritamente Necessários</h3>
+                                    <p className="text-gray-700 leading-relaxed mb-2">
+                                        Estes cookies são essenciais para o funcionamento do website e não podem ser desactivados nos nossos sistemas. Geralmente, só são definidos em resposta a acções realizadas por si, como definir preferências de privacidade, iniciar sessão ou preencher formulários.
+                                    </p>
+                                    <div className="bg-gray-50 p-4 rounded-lg">
+                                        <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
+                                        <ul className="list-disc pl-5 text-sm text-gray-700">
+                                            <li>Cookies de sessão para manter a sua sessão activa</li>
+                                            <li>Cookies de segurança (CSRF) para protecção contra fraudes</li>
+                                            <li>Cookies de autenticação para utilizadores registados</li>
+                                        </ul>
                                     </div>
                                 </div>
-                                <h2 className="text-3xl sm:text-4xl font-black text-primary mb-4">
-                                    Em Breve
-                                </h2>
-                                <p className="text-lg sm:text-xl text-gray-700 mb-2">
-                                    Esta página estará disponível em breve.
+
+                                <div className="mb-6">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">3.2. Cookies de Performance e Análise</h3>
+                                    <p className="text-gray-700 leading-relaxed mb-2">
+                                        Estes cookies permitem-nos contar visitas e fontes de tráfego para que possamos medir e melhorar o desempenho do nosso site. Ajudam-nos a saber quais as páginas mais e menos populares e a ver como os visitantes se movem pelo site.
+                                    </p>
+                                    <div className="bg-gray-50 p-4 rounded-lg">
+                                        <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
+                                        <ul className="list-disc pl-5 text-sm text-gray-700">
+                                            <li>Google Analytics (se aplicável) - para análise de tráfego</li>
+                                            <li>Cookies de análise interna - para medir o desempenho do site</li>
+                                        </ul>
+                                    </div>
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        <strong>Nota:</strong> Estes cookies só são colocados com o seu consentimento.
+                                    </p>
+                                </div>
+
+                                <div className="mb-6">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">3.3. Cookies de Funcionalidade</h3>
+                                    <p className="text-gray-700 leading-relaxed mb-2">
+                                        Estes cookies permitem que o website forneça funcionalidades e personalização melhoradas. Podem ser definidos por nós ou por fornecedores externos cujos serviços adicionámos às nossas páginas.
+                                    </p>
+                                    <div className="bg-gray-50 p-4 rounded-lg">
+                                        <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
+                                        <ul className="list-disc pl-5 text-sm text-gray-700">
+                                            <li>Cookies para lembrar as suas preferências de idioma</li>
+                                            <li>Cookies para lembrar informações de formulários</li>
+                                            <li>Cookies para melhorar a experiência do utilizador</li>
+                                        </ul>
+                                    </div>
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        <strong>Nota:</strong> Estes cookies só são colocados com o seu consentimento.
+                                    </p>
+                                </div>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">4. Cookies de Terceiros</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Alguns cookies são colocados por serviços de terceiros que aparecem nas nossas páginas. Não controlamos os cookies de terceiros e recomendamos que consulte as políticas de cookies dos respectivos sites de terceiros para obter mais informações.
                                 </p>
-                                <p className="text-sm sm:text-base text-gray-500">
-                                    Estamos a trabalhar para trazer este conteúdo o mais rápido possível.
+                                <p className="text-gray-700 leading-relaxed">
+                                    Podemos utilizar serviços de terceiros para:
                                 </p>
-                            </div>
+                                <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
+                                    <li>Análise e estatísticas do website</li>
+                                    <li>Funcionalidades de redes sociais (quando aplicável)</li>
+                                    <li>Publicidade direccionada (se aplicável)</li>
+                                </ul>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">5. Duração dos Cookies</h2>
+                                <div className="mb-4">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">5.1. Cookies de Sessão</h3>
+                                    <p className="text-gray-700 leading-relaxed">
+                                        Estes cookies são temporários e são eliminados quando fecha o seu navegador. Permitem-nos ligar as suas acções durante uma sessão de navegação.
+                                    </p>
+                                </div>
+                                <div className="mb-4">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">5.2. Cookies Persistentes</h3>
+                                    <p className="text-gray-700 leading-relaxed">
+                                        Estes cookies permanecem no seu dispositivo durante um período definido ou até os eliminar manualmente. Permitem-nos reconhecê-lo como visitante recorrente e adaptar o nosso conteúdo em conformidade.
+                                    </p>
+                                </div>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">6. Gestão de Cookies</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Pode controlar e/ou eliminar cookies conforme desejar. Pode eliminar todos os cookies que já estão no seu computador e pode configurar a maioria dos navegadores para impedir que sejam colocados. No entanto, se o fizer, poderá ter de ajustar manualmente algumas preferências sempre que visitar um site e alguns serviços e funcionalidades podem não funcionar.
+                                </p>
+                                
+                                <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mb-4">
+                                    <p className="text-sm text-blue-800">
+                                        <strong>Importante:</strong> A desactivação de cookies estritamente necessários pode afectar o funcionamento do website.
+                                    </p>
+                                </div>
+
+                                <div className="mb-4">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">Como gerir cookies nos principais navegadores:</h3>
+                                    <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
+                                        <li><strong>Google Chrome:</strong> Configurações → Privacidade e segurança → Cookies e outros dados de sites</li>
+                                        <li><strong>Mozilla Firefox:</strong> Opções → Privacidade e segurança → Cookies e dados de sites</li>
+                                        <li><strong>Microsoft Edge:</strong> Configurações → Cookies e permissões de site → Cookies e dados de sites</li>
+                                        <li><strong>Safari:</strong> Preferências → Privacidade → Cookies e dados de websites</li>
+                                        <li><strong>Opera:</strong> Configurações → Privacidade e segurança → Cookies</li>
+                                    </ul>
+                                </div>
+
+                                <p className="text-gray-700 leading-relaxed">
+                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores.
+                                </p>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">7. Consentimento</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Ao continuar a utilizar o nosso website após ter sido informado sobre os cookies, está a consentir o uso de cookies de acordo com esta política, excepto quando tiver ajustado as configurações do seu navegador para recusar cookies.
+                                </p>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Para cookies não essenciais, solicitamos o seu consentimento explícito através do nosso banner de cookies. Pode retirar o seu consentimento a qualquer momento alterando as configurações do seu navegador ou contactando-nos.
+                                </p>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">8. Actualizações desta Política</h2>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Podemos actualizar esta Política de Cookies periodicamente para reflectir alterações nos cookies que utilizamos ou por outras razões operacionais, legais ou regulamentares. A data da última actualização está indicada no topo desta página.
+                                </p>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">9. Mais Informações</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Para mais informações sobre cookies e como são utilizados, pode visitar:
+                                </p>
+                                <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
+                                    <li><a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a></li>
+                                    <li><a href="https://www.youronlinechoices.eu" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.youronlinechoices.eu</a></li>
+                                </ul>
+                            </section>
+
+                            <section className="mb-8">
+                                <h2 className="text-2xl font-bold text-primary mb-4">10. Contacto</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Se tiver questões sobre a nossa utilização de cookies ou esta política, contacte-nos:
+                                </p>
+                                <div className="bg-gray-50 p-4 rounded-lg">
+                                    <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
+                                    <p className="text-gray-700"><strong>Morada:</strong> Regia Douro Park - Parque de Ciência e Tecnologia, Edifício Incubadora, Sala Cowork, 5000-033 Andrães, Vila Real, Portugal</p>
+                                </div>
+                            </section>
                         </div>
                     </div>
                 </section>

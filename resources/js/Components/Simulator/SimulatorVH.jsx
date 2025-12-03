@@ -1,17 +1,19 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import DateInput from "@/Components/DateInput";
+import CheckboxInput from "@/Components/CheckboxInput";
 import { BiChevronDown } from "react-icons/bi";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
-import CoveragesSelector from "./CoveragesSelector";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
+import { handleToast } from "@/Components/toast";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
 
-export default function SimulatorVH({ paymentSplittings, coverages }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
@@ -33,6 +35,8 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
         nome2: "",
         dataNascimento2: "",
         risks: [],
+        email: "",
+        phone: "",
     });
 
     const handleInputChange = (e) => {
@@ -43,30 +47,82 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
         }));
     };
 
+    // Set all coverages as mandatory except the last one
+    useEffect(() => {
+        if (coverages && coverages.length > 0) {
+            const mandatoryCoverages = coverages
+                .slice(0, -1) // All except the last one
+                .map((item) => item.name);
+            
+            setFormData((prev) => ({
+                ...prev,
+                risks: mandatoryCoverages,
+            }));
+        }
+    }, []);
+
     return (
         <>
-            <GuestLayout title="Simulador">
-                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
+            <GuestLayout title="Simulador Vida Habitação">
+                <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR VIDA HABITAÇÃO
                             </span>
                         </div>
                     </section>
-                    <section className="mb-6 md:mb-10">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE VIDA HABITAÇÃO
-                        </span>
-                    </section>
-                    <section className="inline-flex mb-8">
-                        <TextInput
-                            title="NIF DO TOMADOR"
-                            className={`bg-white text-primary p-4`}
-                            optional
-                            onChange={(e) => console.log(e)}
-                        ></TextInput>
-                    </section>
+                    {isPublic && (
+                        <section className="mb-8 space-y-4">
+                            <div className="flex flex-col md:flex-row gap-4">
+                                <div className="flex-1">
+                                    <NumberInput
+                                        name="policyHolderNIF"
+                                        title="NIF DO TOMADOR"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.policyHolderNIF}
+                                        onChange={handleInputChange}
+                                        maxLength={9}
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="email"
+                                        title="EMAIL"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.email}
+                                        onChange={handleInputChange}
+                                        type="email"
+                                        required
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="phone"
+                                        title="TELEFONE"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.phone}
+                                        onChange={handleInputChange}
+                                        type="tel"
+                                        required
+                                    />
+                                </div>
+                            </div>
+                        </section>
+                    )}
+                    {!isPublic && (
+                        <section className="inline-flex mb-8">
+                            <TextInput
+                                name="policyHolderNIF"
+                                title="NIF DO TOMADOR"
+                                className={`bg-white text-primary p-4`}
+                                value={formData.policyHolderNIF}
+                                onChange={handleInputChange}
+                                maxLength={9}
+                                optional
+                            ></TextInput>
+                        </section>
+                    )}
                     <section className="mb-6 md:mb-8">
                         <span className="uppercase text-base md:text-xl lg:text-1xl font-bold text-primary flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4">
                             <span>SELECIONE O NÚMERO DE PESSOAS SEGURAS</span>
@@ -93,16 +149,16 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                     <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
                         <div className="w-full md:w-1/2 p-2 md:p-4">
                             <p className="text-center">
-                                <span className="cursor-pointer font-bold bg-lf-blue text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
+                                <span className="cursor-pointer font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
                                     1 PESSOA SEGURA
                                 </span>
                             </p>
-                            <div className="flex flex-col space-y-4 bg-lf-blue p-4 mt-8 rounded-3xl">
+                            <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl">
                                 <DateInput
                                     name="dataNascimento1"
                                     title="Data de nascimento da 1º Pessoa Segura"
                                     titleColor="text-white"
-                                    className={`bg-white text-primary p-4 uppercase`}
+                                    className={`!bg-white !text-primary p-4 uppercase border-2 border-white`}
                                     value={formData.dataNascimento1}
                                     onChange={handleInputChange}
                                     optional
@@ -111,7 +167,7 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     name="nome1"
                                     title="Nome da 1º Pessoa Segura"
                                     titleColor="text-white"
-                                    className={`bg-white text-primary p-4 uppercase`}
+                                    className={`!bg-white !text-primary p-4 uppercase border-2 border-white`}
                                     value={formData.nome1}
                                     onChange={handleInputChange}
                                     optional
@@ -135,33 +191,29 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     numPessoas == 2
                                         ? "bg-primary  text-white"
                                         : "bg-gray-100 text-gray-400"
-                                } p-4 mt-8 rounded-3xl`}
+                                } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
                             >
                                 <DateInput
                                     name="dataNascimento2"
-                                    className={`bg-white text-primary p-4 font-semibold uppercase placeholder:font-light ${
-                                        numPessoas == 2
-                                            ? "placeholder:text-primary"
-                                            : "placeholder:font-light placeholder:text-gray-300"
+                                    title="Data de nascimento da 2º Pessoa Segura"
+                                    titleColor={numPessoas == 2 ? "text-white" : "text-gray-300"}
+                                    className={`!bg-white !text-primary p-4 uppercase border-2 border-white ${
+                                        formData.dataNascimento2 !== "" && "font-semibold"
                                     }`}
-                                    placeholder={
-                                        "Data de nascimento da 2º Pessoa Segura"
-                                    }
                                     value={formData.dataNascimento2}
                                     onChange={handleInputChange}
                                     disabled={numPessoas == 2 ? false : true}
+                                    optional
                                 ></DateInput>
                                 <TextInput
                                     name="nome2"
-                                    className={`bg-white text-primary p-4 mt-4 font-semibold uppercase placeholder:font-light ${
-                                        numPessoas == 2
-                                            ? "placeholder:text-primary"
-                                            : "placeholder:font-light placeholder:text-gray-300"
-                                    }`}
-                                    placeholder={"Nome da 2º Pessoa Segura"}
+                                    title="Nome da 2º Pessoa Segura"
+                                    titleColor={numPessoas == 2 ? "text-white" : "text-gray-300"}
+                                    className={`!bg-white !text-primary p-4 uppercase border-2 border-white font-semibold`}
                                     value={formData.nome2}
                                     onChange={handleInputChange}
                                     disabled={numPessoas == 2 ? false : true}
+                                    optional
                                 ></TextInput>
                             </div>
                         </div>
@@ -173,20 +225,26 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 <div className="flex gap-2">
                                     {["SIM", "NÃO"].map((label, index) => {
                                         const isActive =
-                                            label === "SIM" &&
-                                            capitalAtualizado;
+                                            (label === "SIM" && capitalAtualizado) ||
+                                            (label === "NÃO" && !capitalAtualizado);
                                         return (
                                             <ButtonStyle1
                                                 key={label}
                                                 styleDefault={`bg-gray-200 ${
                                                     isActive
-                                                        ? "text-white"
+                                                        ? "bg-lf-blue text-white"
                                                         : "text-gray-400"
                                                 }`}
                                                 label={label}
                                                 value={label === "SIM"}
                                                 active={isActive}
-                                                disabled={label === "NÃO"}
+                                                click={() => {
+                                                    setCapitalAtualizado(label === "SIM");
+                                                    setFormData((prev) => ({
+                                                        ...prev,
+                                                        capitalAtualizado: label === "SIM"
+                                                    }));
+                                                }}
                                             />
                                         );
                                     })}
@@ -204,7 +262,11 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                         placeholder="0"
                                         value={formData.spread}
                                         onChange={handleInputChange}
+                                        min="0"
+                                        max="2.5"
+                                        step="0.01"
                                     ></NumberInput>
+                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 2.5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -219,7 +281,11 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                         placeholder="0"
                                         value={formData.euribor}
                                         onChange={handleInputChange}
+                                        min="0"
+                                        max="5"
+                                        step="0.01"
                                     ></NumberInput>
+                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -239,27 +305,34 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     ></NumberInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between ">
-                                <PaymentSplittingSelector
-                                    paymentSplittings={paymentSplittings}
-                                    onChange={(option) =>
-                                        setPaymentSplitting(option)
-                                    }
-                                />
-                            </div>
                         </div>
                         <div className="w-full md:w-1/2 p-2 md:p-4 pt-0">
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between"></div>
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between">
-                                <div className="w-full relative">
+                            <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">
+                                    DATA DE INÍCIO DO CONTRATO
+                                </div>
+                                <div className="w-full md:w-3/4">
                                     <DateInput
                                         name="dataInicio"
                                         className={`text-center bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="Data de ínicio do Contrato"
                                         value={formData.dataInicio}
                                         onChange={handleInputChange}
+                                        min={(() => {
+                                            const tomorrow = new Date();
+                                            tomorrow.setDate(tomorrow.getDate() + 1);
+                                            return tomorrow.toISOString().split('T')[0];
+                                        })()}
                                     ></DateInput>
                                 </div>
+                            </div>
+                            <div className="w-full pb-2 uppercase text-primary flex justify-between mt-4">
+                                <PaymentSplittingSelector
+                                    paymentSplittings={paymentSplittings}
+                                    onChange={(option) =>
+                                        setPaymentSplitting(option)
+                                    }
+                                />
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4">
@@ -287,16 +360,44 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                         <p>Coberturas</p>
                     </div>
                     <div className="w-full flex p-8 bg-white rounded-3xl">
-                        <div>
-                                <CoveragesSelector
-                                coverages={coverages}
-                                onChange={(data) => {
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        risks: data || [],
-                                    }));
-                                }}
-                            />
+                        <div className="w-full">
+                            {coverages.map((item, index) => {
+                                // All coverages are mandatory except the last one
+                                const isLast = index === coverages.length - 1;
+                                const isMandatory = !isLast;
+                                const isChecked = formData.risks.includes(item.name);
+                                
+                                return (
+                                    <div 
+                                        key={index}
+                                        className={`w-full mt-2 pb-2 uppercase flex justify-between ${isMandatory ? 'opacity-75' : ''}`}
+                                    >
+                                        <CheckboxInput
+                                            name={isMandatory ? `${item.name} (Obrigatório)` : item.name}
+                                            labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
+                                            onChange={() => {
+                                                if (isMandatory) return; // Prevent unchecking mandatory
+                                                
+                                                setFormData((prev) => {
+                                                    let updatedRisks = [...prev.risks];
+                                                    if (isChecked) {
+                                                        updatedRisks = updatedRisks.filter(r => r !== item.name);
+                                                    } else {
+                                                        updatedRisks.push(item.name);
+                                                    }
+                                                    return {
+                                                        ...prev,
+                                                        risks: updatedRisks,
+                                                    };
+                                                });
+                                            }}
+                                            disabled={isMandatory}
+                                            checked={isMandatory || isChecked}
+                                            className={isMandatory ? 'opacity-60 cursor-not-allowed' : ''}
+                                        />
+                                    </div>
+                                );
+                            })}
                             <div className="w-full mt-4 pb-2 uppercase text-accent flex justify-between ">
                                 <div>
                                     <span>
@@ -312,6 +413,78 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                         {loading && <Loader></Loader>}
                         <Button
                             onClick={async () => {
+                                // Validate email and phone for public simulators
+                                if (isPublic) {
+                                    if (!formData.email || !formData.phone) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'Campos obrigatórios',
+                                            description: 'Por favor, preencha o email e telefone.'
+                                        });
+                                        setIsResult(false);
+                                        return;
+                                    }
+                                    if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'NIF inválido',
+                                            description: 'O NIF deve ter exatamente 9 caracteres.'
+                                        });
+                                        setIsResult(false);
+                                        return;
+                                    }
+                                }
+                                
+                                // Validate NIF if provided (must be exactly 9 characters) for authenticated users
+                                if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'NIF inválido',
+                                        description: 'O NIF deve ter exatamente 9 caracteres.'
+                                    });
+                                    return;
+                                }
+                                
+                                // Validate contract start date must be tomorrow or later
+                                if (formData.dataInicio) {
+                                    const selectedDate = new Date(formData.dataInicio);
+                                    const tomorrow = new Date();
+                                    tomorrow.setDate(tomorrow.getDate() + 1);
+                                    tomorrow.setHours(0, 0, 0, 0);
+                                    selectedDate.setHours(0, 0, 0, 0);
+                                    
+                                    if (selectedDate < tomorrow) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'Data inválida',
+                                            description: 'A data de início do contrato deve ser amanhã ou uma data futura.'
+                                        });
+                                        return;
+                                    }
+                                }
+                                
+                                // Validate spread (0 to 2.5%)
+                                const spreadValue = parseFloat(formData.spread);
+                                if (formData.spread && (isNaN(spreadValue) || spreadValue < 0 || spreadValue > 2.5)) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Spread inválido',
+                                        description: 'O valor de Spread deve estar entre 0 e 2.5%.'
+                                    });
+                                    return;
+                                }
+                                
+                                // Validate euribor (0 to 5%)
+                                const euriborValue = parseFloat(formData.euribor);
+                                if (formData.euribor && (isNaN(euriborValue) || euriborValue < 0 || euriborValue > 5)) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Euribor inválido',
+                                        description: 'O valor da taxa Euribor deve estar entre 0 e 5%.'
+                                    });
+                                    return;
+                                }
+                                
                                 setLoading(true);
                                 const csrfToken = document
                                     .querySelector('meta[name="csrf-token"]')
@@ -325,7 +498,8 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 };
 
                                 try {
-                                    const response = await fetch(route("simulate-vh"), {
+                                    const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
+                                    const response = await fetch(route(routeName), {
                                         method: "POST",
                                         headers: {
                                             "Content-Type": "application/json",
@@ -339,12 +513,21 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
                                         const errorMessage = result.error || `Error: ${response.statusText}`;
-                                        alert("Erro na simulação: " + errorMessage);
+                                        handleToast({
+                                            type: 'error',
+                                            message: 'Erro na simulação',
+                                            description: errorMessage
+                                        });
                                         setIsResult(false);
                                         return;
                                     }
 
-                                    setResultData(result.data);
+                                    // Store result data with simulation_id
+                                    const resultDataWithId = {
+                                        ...result.data,
+                                        simulation_id: result.simulation_id || null
+                                    };
+                                    setResultData(resultDataWithId);
                                     setIsResult(true);
                                     console.log("Form submitted successfully", result);
                                     
@@ -355,12 +538,16 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                 } catch (error) {
                                     setLoading(false);
                                     console.error("Simulation error:", error);
-                                    alert("Erro ao enviar simulação: " + error.message);
+                                    handleToast({
+                                        type: 'error',
+                                        message: 'Erro ao enviar simulação',
+                                        description: error.message
+                                    });
                                 }
 
                                 setLoading(false);
                             }}
-                            className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             SIMULAR
                         </Button>
@@ -368,9 +555,9 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                 </div>
                 {isResult && resultData && (
                     <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
+                        <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">
                             <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                     RESULTADOS DA SIMULAÇÃO
                                 </span>
                             </div>
@@ -383,16 +570,16 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                         </section>
                         <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row uppercase">
                             <div className="w-full md:w-1/2 p-2 md:pl-0">
-                                <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
-                                    <p>
+                                <div className="p-4 md:p-8 bg-white rounded-3xl text-gray-900">
+                                    <p className="text-gray-900">
                                         <b>NOME DA 1º PESSOA</b>
                                     </p>
-                                    <p>
+                                    <p className="text-gray-700">
                                         <small>
                                             {formData.nome1 || "Não fornecido"}
                                         </small>
                                     </p>
-                                    <p>
+                                    <p className="text-gray-700">
                                         <small>
                                             {formData.dataNascimento1
                                                 ? new Date(formData.dataNascimento1).toLocaleDateString("pt-PT")
@@ -402,15 +589,15 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                                     {formData.numPessoas === 2 && (
                                         <>
                                             <br />
-                                            <p>
+                                            <p className="text-gray-900">
                                                 <b>NOME DA 2º PESSOA</b>
                                             </p>
-                                            <p>
+                                            <p className="text-gray-700">
                                                 <small>
                                                     {formData.nome2 || "Não fornecido"}
                                                 </small>
                                             </p>
-                                            <p>
+                                            <p className="text-gray-700">
                                                 <small>
                                                     {formData.dataNascimento2
                                                         ? new Date(formData.dataNascimento2).toLocaleDateString("pt-PT")
@@ -549,13 +736,31 @@ export default function SimulatorVH({ paymentSplittings, coverages }) {
                             </div>
                         </section>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <Button className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                            <Button
+                                onClick={() => {
+                                    window.print();
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
                                 IMPRIMIR SIMULAÇÃO
+                            </Button>
+                            <Button
+                                onClick={() => {
+                                    setIsResult(false);
+                                    setResultData(null);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
+                                Nova Simulação
                             </Button>
                         </div>
                     </div>
                 )}
             </GuestLayout>
+            {isResult && resultData && resultData.simulation_id && isPublic && (
+                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            )}
         </>
     );
 }

@@ -74,9 +74,9 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
             ref={ref}
             className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
         >
-            <section className="flex justify-center">
+            <section className="flex justify-center mb-8">
                 <div className="w-full flex justify-between items-center">
-                    <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                    <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                         RESULTADOS DA SIMULAÇÃO
                     </span>
                 </div>
@@ -251,9 +251,21 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <Button
                     type="button"
                     onClick={props.onPrint}
-                    className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     IMPRIMIR SIMULAÇÃO
+                </Button>
+                <Button
+                    type="button"
+                    onClick={() => {
+                        if (props.onNewSimulation) {
+                            props.onNewSimulation();
+                        }
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                >
+                    Nova Simulação
                 </Button>
             </div>
         </div>

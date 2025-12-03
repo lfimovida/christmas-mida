@@ -73,6 +73,23 @@ Route::group(['prefix' => 'simulate'], function () {
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
+// Public simulator routes (no auth required)
+Route::group(['prefix' => 'public'], function () {
+    Route::get('/simulate/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
+    Route::get('/simulate/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
+    Route::get('/simulate/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
+    Route::get('/simulate/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
+    Route::post('/simulate/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
+    Route::post('/simulate/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
+    Route::post('/simulate/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
+    Route::post('/simulate/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+    
+    // Public view to check simulations
+    Route::match(['get', 'post'], '/simulations', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    Route::get('/simulations/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
+    Route::post('/simulations/{id}/update-contact', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
+});
+
 Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

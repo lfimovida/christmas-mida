@@ -11,8 +11,9 @@ import SimulatorHealthResult from "./SimulatorHealthResult";
 import Loader from "../Loader";
 import MonetaryInput from "../MonetaryInput";
 import MonetaryInputWithEuro from "../MonetaryInputWithEuro";
+import { handleToast } from "@/Components/toast";
 
-export default function SimulatorHealth({ familyRelationships }) {
+export default function SimulatorHealth({ familyRelationships, isPublic = false }) {
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -43,6 +44,8 @@ export default function SimulatorHealth({ familyRelationships }) {
         policyHolderAge: "",
         amount: "",
         houseHolders: [],
+        email: "",
+        phone: "",
     });
 
     const handleInputChange = (e) => {
@@ -117,31 +120,66 @@ export default function SimulatorHealth({ familyRelationships }) {
     return (
         <>
             {loading && <Loader></Loader>}
-            <GuestLayout title="SIMULADOR">
-                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
+            <GuestLayout title="Simulador Saúde">
+                <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR SAÚDE
                             </span>
                         </div>
                     </section>
-                    <section className="mb-6 md:mb-12">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE SAÚDE
-                        </span>
-                    </section>
 
-                    <div className="w-full md:w-1/5">
-                        <NumberInput
-                            name="policyHolderNIF"
-                            title="NIF DO TOMADOR"
-                            className={`bg-white text-primary p-4 mb-10`}
-                            value={formData.policyHolderNIF}
-                            onChange={handleInputChange}
-                            optional
-                        ></NumberInput>
-                    </div>
+                    {isPublic ? (
+                        <div className="mb-8 space-y-4">
+                            <div className="flex flex-col md:flex-row gap-4">
+                                <div className="flex-1">
+                                    <NumberInput
+                                        name="policyHolderNIF"
+                                        title="NIF DO TOMADOR"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.policyHolderNIF}
+                                        onChange={handleInputChange}
+                                        maxLength={9}
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="email"
+                                        title="EMAIL"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.email}
+                                        onChange={handleInputChange}
+                                        type="email"
+                                        required
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="phone"
+                                        title="TELEFONE"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.phone}
+                                        onChange={handleInputChange}
+                                        type="tel"
+                                        required
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className="w-full md:w-1/5">
+                            <NumberInput
+                                name="policyHolderNIF"
+                                title="NIF DO TOMADOR"
+                                className={`bg-white text-primary p-4 mb-10`}
+                                value={formData.policyHolderNIF}
+                                onChange={handleInputChange}
+                                maxLength={9}
+                                optional
+                            ></NumberInput>
+                        </div>
+                    )}
 
                     <div className="w-full p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
                         <div className="p-2 md:p-4 pb-2 text-primary">
@@ -235,7 +273,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                 />
                             ))}
 
-                        {(householdSelected || hasPolicyholder) && (
+                        {(householdSelected || hasPolicyholder) && !isPublic && (
                             <div className="mt-6 pb-2 uppercase text-primary">
                                 <div>
                                     <span className="p-4">
@@ -258,6 +296,39 @@ export default function SimulatorHealth({ familyRelationships }) {
                     <div className="w-full pb-6 md:pb-8 text-center px-4">
                         <Button
                             onClick={async () => {
+                                // Validate email, phone, and NIF for public simulators
+                                if (isPublic) {
+                                    if (!formData.email || !formData.phone) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'Campos obrigatórios',
+                                            description: 'Por favor, preencha o email e telefone.'
+                                        });
+                                        setIsResult(false);
+                                        return;
+                                    }
+                                    if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'NIF inválido',
+                                            description: 'O NIF deve ter exatamente 9 caracteres.'
+                                        });
+                                        setIsResult(false);
+                                        return;
+                                    }
+                                }
+                                
+                                // Validate NIF if provided (must be exactly 9 characters) for authenticated users
+                                if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'NIF inválido',
+                                        description: 'O NIF deve ter exatamente 9 caracteres.'
+                                    });
+                                    setIsResult(false);
+                                    return;
+                                }
+                                
                                 const isValid = validateForm();
                                 if (!isValid) {
                                     setIsResult(false);
@@ -272,8 +343,14 @@ export default function SimulatorHealth({ familyRelationships }) {
                                         .getAttribute("content");
 
                                     try {
+                                        const routeName = isPublic ? "simulate-health-public" : "simulate-health";
+                                        // For public version, set amount to 0 if not provided
+                                        const submitData = isPublic 
+                                            ? { ...formData, amount: formData.amount || "0" }
+                                            : formData;
+                                        
                                         const response = await fetch(
-                                            route("simulate-health"),
+                                            route(routeName),
                                             {
                                                 method: "POST",
                                                 headers: {
@@ -281,7 +358,7 @@ export default function SimulatorHealth({ familyRelationships }) {
                                                         "application/json",
                                                     "X-CSRF-TOKEN": csrfToken,
                                                 },
-                                                body: JSON.stringify(formData),
+                                                body: JSON.stringify(submitData),
                                             }
                                         );
 
@@ -290,12 +367,30 @@ export default function SimulatorHealth({ familyRelationships }) {
                                         if (!response.ok || (result.success === false)) {
                                             setLoading(false);
                                             const errorMessage = result.error || `Error: ${response.statusText}`;
-                                            alert("Erro na simulação: " + errorMessage);
+                                            handleToast({
+                                                type: 'error',
+                                                message: 'Erro na simulação',
+                                                description: errorMessage
+                                            });
                                             setIsResult(false);
                                             return;
                                         }
 
-                                        setResultData(result);
+                                        // Handle response structure - check if data is nested
+                                        const resultData = result.data || result;
+                                        
+                                        // Calculate number of people
+                                        let numberOfPeople = 0;
+                                        if (hasPolicyholder && formData.policyHolderAge) {
+                                            numberOfPeople = 1;
+                                        }
+                                        numberOfPeople += formData.houseHolders.filter(h => h.age && h.relationship).length;
+                                        
+                                        // Store number of people and simulation_id in result data
+                                        resultData.numberOfPeople = numberOfPeople;
+                                        resultData.simulation_id = result.simulation_id || null;
+                                        
+                                        setResultData(resultData);
                                         setIsResult(true);
                                         console.log(
                                             "Form submitted successfully",
@@ -309,20 +404,24 @@ export default function SimulatorHealth({ familyRelationships }) {
                                     } catch (error) {
                                         setLoading(false);
                                         console.error("Simulation error:", error);
-                                        alert("Erro ao enviar simulação: " + error.message);
+                                        handleToast({
+                                            type: 'error',
+                                            message: 'Erro ao enviar simulação',
+                                            description: error.message
+                                        });
                                         setIsResult(false);
                                     }
 
                                     setLoading(false);
                                 }
                             }}
-                            className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
                             SIMULAR
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResult data={resultData} />}
+                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationId={resultData.simulation_id} isPublic={isPublic} />}
             </GuestLayout>
         </>
     );

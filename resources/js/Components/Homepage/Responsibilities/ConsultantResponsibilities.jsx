@@ -1,5 +1,6 @@
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import SimulationsCard from "../ResponsibilityCards/Simulations";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
@@ -11,6 +12,7 @@ export default function ConsultantResponsibilities() {
     return (
         <ResponsibilityContainer isOpen>
             <SimulateCard invertColors />
+            <SimulationsCard invertColors />
             <DashboardCard invertColors />
             <EmitProposalsCard invertColors />
             <PerformanceEvaluationCard invertColors />

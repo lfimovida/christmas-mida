@@ -11,10 +11,10 @@ export default forwardRef(function CheckboxInput(
             <input
                 {...props}
                 type="checkbox"
-                className={`rounded border-gray-300 text-primary shadow-sm focus:ring-primary bg-gray-100 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${className}`}
+                className={`rounded border-gray-300 text-primary shadow-sm focus:ring-primary bg-gray-100 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${props.disabled ? 'opacity-60 cursor-not-allowed' : ''} ${className}`}
                 ref={input}
             />
-            <span className={labelTextColor + " text-normal text-black "}>
+            <span className={`${labelTextColor || "text-black"} text-normal ${props.disabled ? 'opacity-60' : ''}`}>
                 {labelName ?? name}
             </span>
         </div>
