@@ -66,6 +66,17 @@ export default function WelcomePage() {
                             className="w-auto h-12 sm:h-16 md:h-20"
                         /> */}
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
+                            {/* TEMPORARY: Search box hidden - uncomment when ready to show */}
+                            {/* <Dropdown>
+                                <Dropdown.Trigger>
+                                    <VscSearch className="w-[30px] h-[30px] text-white" />
+                                </Dropdown.Trigger>
+
+                                <Dropdown.Content>
+                                    <SearchInput />
+                                </Dropdown.Content>
+                            </Dropdown> */}
+                            
                             <Link href={route("login")}>
                                 <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                             </Link>

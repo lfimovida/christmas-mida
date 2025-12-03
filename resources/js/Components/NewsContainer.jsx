@@ -112,7 +112,7 @@ function NewsContainer() {
                         return (
                             <div
                                 key={index}
-                                className="absolute transition-transform duration-[1500ms] ease-in-out"
+                                className="absolute transition-transform duration-[1500ms] ease-in-out pointer-events-auto"
                                 style={{
                                     transform: `translateX(${translateX}px) scale(${scale})`,
                                     zIndex: zIndex,

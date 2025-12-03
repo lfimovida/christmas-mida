@@ -113,4 +113,19 @@ return [
         'name' => env('MAIL_FROM_NAME', 'Example'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Contact Email Addresses
+    |--------------------------------------------------------------------------
+    |
+    | These email addresses are used for contact forms and recruitment
+    | submissions. Configure them in your .env file.
+    |
+    */
+
+    'contact' => [
+        'recruitment' => env('RECRUTAMENTO_EMAIL'),
+        'contact' => env('CONTACTO_EMAIL'),
+    ],
+
 ];

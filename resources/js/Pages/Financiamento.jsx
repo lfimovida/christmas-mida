@@ -1,9 +1,27 @@
-import { Link, Head } from "@inertiajs/react";
+import { Link, Head, useForm } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
-import { FaUser } from "react-icons/fa";
+import PrimaryButton from "@/Components/PrimaryButton";
+import InputError from "@/Components/InputError";
+import { FaUser, FaSpinner } from "react-icons/fa";
 
-export default function FinanciamentoPage() {
+export default function FinanciamentoPage({ flash }) {
+    const { data, setData, post, processing, errors, reset } = useForm({
+        requested_capital: "",
+        client_name: "",
+        client_email: "",
+        client_phone: "",
+    });
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        post(route('financiamento.store'), {
+            onSuccess: () => {
+                reset();
+            },
+        });
+    };
+
     return (
         <>
             <Head title="Financiamento" />
@@ -41,36 +59,123 @@ export default function FinanciamentoPage() {
                 {/* Content */}
                 <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
                     <div className="max-w-4xl mx-auto">
-                        <div className="flex flex-col items-center justify-center py-12">
-                            <div className="bg-white rounded-2xl p-8 sm:p-12 max-w-2xl w-full text-center shadow-lg">
-                                <div className="mb-6">
-                                    <div className="inline-flex items-center justify-center w-24 h-24 rounded-full bg-lf-orange/10 mb-6">
-                                        <svg
-                                            className="w-12 h-12 text-accent"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            viewBox="0 0 24 24"
-                                        >
-                                            <path
-                                                strokeLinecap="round"
-                                                strokeLinejoin="round"
-                                                strokeWidth={2}
-                                                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"
+                        {/* Form Title */}
+                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-8 sm:mb-10 md:mb-12 text-center">
+                            Solicite o seu Financiamento
+                        </h2>
+
+                        {/* Success Message */}
+                        {flash?.success && (
+                            <div className="mb-6 p-4 bg-green-100 border border-green-400 text-green-700 rounded-lg">
+                                {flash.success}
+                            </div>
+                        )}
+
+                        {/* Error Message */}
+                        {errors?.error && (
+                            <div className="mb-6 p-4 bg-red-100 border border-red-400 text-red-700 rounded-lg">
+                                {errors.error}
+                            </div>
+                        )}
+
+                        {/* Form */}
+                        <form onSubmit={handleSubmit} className="space-y-6 sm:space-y-8">
+                            {/* Client Information */}
+                            <div className="bg-secondary rounded-2xl p-6 sm:p-8">
+                                <h3 className="text-primary font-bold text-xl mb-6">Informações do Cliente</h3>
+                                <div className="space-y-4 sm:space-y-6">
+                                    <div>
+                                        <label htmlFor="client_name" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                            Nome Completo *
+                                        </label>
+                                        <input
+                                            type="text"
+                                            id="client_name"
+                                            name="client_name"
+                                            value={data.client_name}
+                                            onChange={(e) => setData('client_name', e.target.value)}
+                                            required
+                                            className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                            placeholder="O seu nome completo"
+                                        />
+                                        <InputError message={errors.client_name} />
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+                                        <div>
+                                            <label htmlFor="client_email" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                                Email *
+                                            </label>
+                                            <input
+                                                type="email"
+                                                id="client_email"
+                                                name="client_email"
+                                                value={data.client_email}
+                                                onChange={(e) => setData('client_email', e.target.value)}
+                                                required
+                                                className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                                placeholder="O seu email"
                                             />
-                                        </svg>
+                                            <InputError message={errors.client_email} />
+                                        </div>
+
+                                        <div>
+                                            <label htmlFor="client_phone" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                                Telefone *
+                                            </label>
+                                            <input
+                                                type="tel"
+                                                id="client_phone"
+                                                name="client_phone"
+                                                value={data.client_phone}
+                                                onChange={(e) => setData('client_phone', e.target.value)}
+                                                required
+                                                className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                                placeholder="O seu telefone"
+                                            />
+                                            <InputError message={errors.client_phone} />
+                                        </div>
                                     </div>
                                 </div>
-                                <h1 className="text-3xl sm:text-4xl font-black text-primary mb-4">
-                                    Em Breve
-                                </h1>
-                                <p className="text-lg sm:text-xl text-gray-700 mb-2">
-                                    Financiamento estará disponível em breve.
-                                </p>
-                                <p className="text-sm sm:text-base text-gray-500">
-                                    Estamos a trabalhar para trazer esta funcionalidade o mais rápido possível.
-                                </p>
                             </div>
-                        </div>
+
+                            {/* Funding Information */}
+                            <div className="bg-secondary rounded-2xl p-6 sm:p-8">
+                                <h3 className="text-primary font-bold text-xl mb-6">Informações do Financiamento</h3>
+                                <div>
+                                    <label htmlFor="requested_capital" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                        Capital Requisitado (€) *
+                                    </label>
+                                    <input
+                                        type="number"
+                                        id="requested_capital"
+                                        name="requested_capital"
+                                        step="0.01"
+                                        min="0"
+                                        value={data.requested_capital}
+                                        onChange={(e) => setData('requested_capital', e.target.value)}
+                                        required
+                                        className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                        placeholder="Ex: 50000"
+                                    />
+                                    <InputError message={errors.requested_capital} />
+                                </div>
+                            </div>
+
+                            {/* Submit Button */}
+                            <div className="flex justify-center pt-4">
+                                <PrimaryButton type="submit" disabled={processing}>
+                                    {processing ? (
+                                        <>
+                                            <FaSpinner className="animate-spin inline mr-2" />
+                                            A enviar...
+                                        </>
+                                    ) : (
+                                        "Enviar Pedido"
+                                    )}
+                                </PrimaryButton>
+                            </div>
+                        </form>
                     </div>
                 </section>
             </div>

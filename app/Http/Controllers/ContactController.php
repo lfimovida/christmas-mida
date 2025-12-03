@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Mail\ContactMail;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+
+class ContactController extends Controller
+{
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'phone' => 'required|string|max:255',
+            'email' => 'required|email|max:255',
+            'message' => 'required|string|max:5000',
+        ]);
+
+        $contactEmail = config('mail.contact.contact');
+        $mailDriver = config('mail.default');
+        
+        if (!$contactEmail) {
+            return back()->withErrors([
+                'email' => 'O email de contacto não está configurado. Por favor, contacte o administrador.'
+            ])->withInput();
+        }
+
+        // Check if mail is configured to actually send (not just log)
+        if ($mailDriver === 'log') {
+            Log::warning('Mail driver is set to "log" - emails will not be sent, only logged');
+            return back()->withErrors([
+                'email' => 'O sistema de email não está configurado. As mensagens estão a ser registadas nos logs mas não estão a ser enviadas. Por favor, configure SMTP no ficheiro .env.'
+            ])->withInput();
+        }
+
+        try {
+            Mail::to($contactEmail)->send(new ContactMail($validated));
+            
+            return redirect()->route('about')->with('success', 'A sua mensagem foi enviada com sucesso! Entraremos em contacto em breve.');
+        } catch (\Exception $e) {
+            Log::error('Error sending contact email: ' . $e->getMessage());
+            return back()->withErrors([
+                'email' => 'Ocorreu um erro ao enviar a mensagem. Por favor, tente novamente mais tarde.'
+            ])->withInput();
+        }
+    }
+}
+

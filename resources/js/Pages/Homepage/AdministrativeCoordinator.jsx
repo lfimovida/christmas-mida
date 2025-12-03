@@ -13,7 +13,7 @@ export default function AdministrativeCoordinatorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <AdministrativeCoordinatorResponsibilities />
+                    <AdministrativeCoordinatorResponsibilities user={auth.user} />
                 </div>
             </section>
         </HomepageLayout>

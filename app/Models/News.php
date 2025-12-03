@@ -5,6 +5,7 @@ namespace App\Models;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class News extends Model
 {
@@ -12,11 +13,50 @@ class News extends Model
     protected $table = 'news';
     protected $guarded = [];
 
+    protected $fillable = [
+        'title',
+        'content',
+        'excerpt',
+        'image_url',
+        'published',
+        'is_public',
+        'published_at',
+        'author_id',
+        'category_id',
+        'slug',
+        'comments',
+        'likes',
+        'views',
+    ];
+
+    protected $casts = [
+        'published' => 'boolean',
+        'is_public' => 'boolean',
+        'published_at' => 'datetime',
+    ];
+
     protected $appends = ['time_elapsed'];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::creating(function ($news) {
+            if (empty($news->slug)) {
+                $news->slug = Str::slug($news->title);
+            }
+        });
+
+        static::updating(function ($news) {
+            if ($news->isDirty('title') && empty($news->slug)) {
+                $news->slug = Str::slug($news->title);
+            }
+        });
+    }
 
     public function getTimeElapsedAttribute()
     {
-        $date = $this->created_at; // Use the column storing the date
+        $date = $this->published_at ?? $this->created_at;
         $givenDate = Carbon::parse($date);
         $currentDate = Carbon::now();
 
@@ -34,7 +74,17 @@ class News extends Model
         } elseif ($diffInMinutes > 0) {
             return $diffInMinutes . ' minuto' . ($diffInMinutes > 1 ? 's' : '') . ' atrás';
         } else {
-            return 'just now';
+            return 'agora';
         }
+    }
+
+    public function author()
+    {
+        return $this->belongsTo(User::class, 'author_id');
+    }
+
+    public function category()
+    {
+        return $this->belongsTo(NewsCategory::class);
     }
 }

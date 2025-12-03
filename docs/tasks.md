@@ -4,6 +4,7 @@ GERAL
 - Email/Morada/Redes sociais do footer clicável
 - Botoes das redes a cor dourada
 - Páginas estáticas ainda nao existem (termos/politicas/cookies)
+- Configurar emails
 
 HOMEPAGE
 - "Contacte-nos" envia para o formulário de contacto no sobre nós
@@ -16,9 +17,11 @@ SOBRE NÓS
 - Muda fotografia
 - Responsividade
 - Adicionar formulário de contacto
+- Formulario de contacto -> falta backend integration 
 
 RECRUTAMENTO
 - Usar página de rebranding bom
+- Integração backend (gerar email)
 
 SIMULADORES
 - Rever cores
@@ -28,6 +31,27 @@ SIMULADORES
 - Validar feedback de errors
 - Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
 - Opção ver simulacoes no backoffice
+
+NOTÍCIAS
+- Backoffice para gerir notícias    
+- Página de detalhe da notícia
+
+FINANCIAMENTOS
+- Criar página com formulário que cria um novo nos processos
+
+WELCOME
+- Esconder temporariamente a caixa de pesquisa
+- Esconder temporariamente a imagem de newsletter
+
+CALENDÁRIO
+- Meter coming soon para já
+
+DOCUMENTOS
+- Permitir download
+- Backoffice para gerir
+
+VOUCHERS
+- Documentos privados
 
 # IN PROGRESS
 
@@ -39,38 +63,13 @@ GERAR COMISSOES
 - Teste rapel
 - Visão de todas as comissões geradas
 
-RECRUTAMENTO
-- Integração backend (gerar email)
-
 GERAL
-----
-- Pesquisar deve pesquisar por todas as opçöes e conteúdos (incluindo apolices) (nao priortario)
-- Secçao "ja estavamos com saudades tuas" deve ter conteudo revisto (e no futuro ter backoffice)
-- Botao de dar feedback/pedir ajuda
+- Migrar links para PT
 
-HOMEPAGE
-- Trocar vídeo
-
-SOBRE NÓS
-- Texto de 3 Faqs em falta
-- Formulario de contacto -> falta backend integration 
-
-RECRUTAMENTO
-- Usar página de rebranding bom (gera email) -> Acabar o layout de acordo com o adobexd
-
-IMOBILIÁRIO (menos prioritário)
+IMOBILIÁRIO
 - Criar backend e backoffice
 - "Fala connosco" leva para o whatsapp
 - Rever textos para substituir no número de clientes/imoveis
-- Página de favoritos a ser criada no futuro
-
-FINANCIAMENTOS
-- Criar página com formulário que cria um novo nos processos
-- Mapa de simuladores automáticos
-
-NOTÍCIAS
-- Backoffice para gerir notícias    
-- Página de detalhe da notícia
 
 DASHBOARD
 - Rever opcoes de acesso rapido
@@ -80,12 +79,7 @@ DASHBOARD
 - Falta atualizar valores do dasbhoard de crédito
 - Dashboard de crédito
 
-CALENDÁRIO
-- Meter coming soon para já
-- Depois é no fundo ser o calendário pessoal
-
 PROPOSTAS
-- Contactar suporte (abrir telefone/email)
 - Faltam validaçoes
 - Clique nas checkboxes por vezes só funciona ä segunda
 - Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
@@ -111,9 +105,6 @@ RECIBOS
 CARTEIRAS
 - Importante (rever depois com os excels)
 
-VOUCHERS
-- Documentos privados
-
 COMISSOES
 - Atualizar valores da comissao
 - Rever coordenador (deixa de ter comissoes)
@@ -132,13 +123,10 @@ STAFF
 - Permissões especiais DO
 - CEO deve ver tudo
 
-DOCUMENTOS
-- Permitir download
-- Backoffice para gerir
-
 # TO DO (low)
 HOMEPAGE
 - Rever o conteudo Acidentes Pessoais Global em "Produtos e Serviços" (neste momento o conteudo foi gerado pela AI)
+- Trocar vídeo
 
 SIMULADORES
 - Rever diferença de campos entre a versao publica e privada
@@ -146,3 +134,27 @@ SIMULADORES
 GERAL
 - Migrar linha de design para a nova
 - Rever conteúdo das páginas estáticas
+- Pesquisar deve pesquisar por todas as opçöes e conteúdos (incluindo apolices) 
+- Secçao "ja estavamos com saudades tuas" deve ter conteudo revisto (e no futuro ter backoffice)
+- Botao de dar feedback/pedir ajuda/contactar suporte
+
+WELCOME
+- Ativar newsletter
+
+RECRUTAMENTO
+- Usar página de rebranding bom (gera email) -> Acabar o layout de acordo com o adobexd
+
+FINANCIMENTOS
+- Mapa de simuladores automáticos
+
+SOBRE NÓS
+- Texto para as FAQs
+
+IMOBILIÁRIO
+- Página de favoritos a ser criada no futuro
+
+CALENDÁRIO
+- Depois é no fundo ser o calendário pessoal
+
+AI
+- Demo

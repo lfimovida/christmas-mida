@@ -2,6 +2,8 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useState, useEffect } from "react";
 import { IoDocumentTextSharp } from "react-icons/io5";
 import { IoMdFolder } from "react-icons/io";
+import { IoDownloadOutline } from "react-icons/io5";
+import { router } from "@inertiajs/react";
 
 const capitalizeFirstLetter = (str) => {
     if (!str) return ""; // Handle empty strings
@@ -42,10 +44,12 @@ const buildFileTree = (files) => {
                 // If it's the last part, it's a file with size and URL
                 current[part] = {
                     type: "file",
+                    id: file.id,
                     size: file.size,
                     url: file.url,
                     updated_date: formatDate(file.updated_at),
                     extension: getFileExtension(file.path),
+                    name: file.name,
                 };
             } else {
                 current[part] = current[part] || {};
@@ -66,6 +70,22 @@ const DocumentDisplay = ({ auth, documents }) => {
     useEffect(() => {
         const tree = buildFileTree(documents); // Build file tree from file paths
         setFileTree(tree);
+        
+        // If there's only one folder at the root level and no files at root, automatically enter it
+        const rootKeys = Object.keys(tree);
+        const rootFolders = rootKeys.filter(key => {
+            const item = tree[key];
+            return item && !item.type; // Folders don't have a type property
+        });
+        const rootFiles = rootKeys.filter(key => {
+            const item = tree[key];
+            return item && item.type === "file"; // Files have type "file"
+        });
+        
+        // If there's exactly one folder and no files at root, auto-enter it to show files directly
+        if (rootFolders.length === 1 && rootFiles.length === 0) {
+            setCurrentPath([rootFolders[0]]);
+        }
     }, [documents]); // Rebuild tree when `documents` changes
 
     // Helper to navigate into a folder
@@ -89,6 +109,22 @@ const DocumentDisplay = ({ auth, documents }) => {
         return folder;
     };
 
+    const handleDownload = (documentId, fileName) => {
+        // Create a temporary link to trigger download
+        const link = document.createElement('a');
+        link.href = route('documents.download', documentId);
+        link.download = fileName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    };
+
+    const formatFileSize = (bytes) => {
+        if (bytes < 1024) return bytes + ' B';
+        if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+        return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    };
+
     const currentFolderContents = getCurrentFolderContents();
     return (
         <GenericResponsibilityLayout
@@ -109,13 +145,16 @@ const DocumentDisplay = ({ auth, documents }) => {
                 )}
                 <div className="px-20 py-12 bg-white rounded-3xl">
                     <div className="space-y-5">
-                        <div className="grid grid-cols-3 ">
+                        <div className="grid grid-cols-4 gap-4">
                             <span className="text-xs font-black">Name</span>
                             <span className="text-center text-xs font-black">
                                 Data
                             </span>
                             <span className="text-center text-xs font-black">
                                 Size
+                            </span>
+                            <span className="text-center text-xs font-black">
+                                Ações
                             </span>
                         </div>
 
@@ -125,7 +164,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 return (
                                     <div
                                         key={item}
-                                        className="grid grid-cols-3"
+                                        className="grid grid-cols-4 gap-4 items-center"
                                     >
                                         <div className="inline-flex items-center space-x-2">
                                             <IoDocumentTextSharp
@@ -134,9 +173,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                                             />
                                             <div className="flex flex-col">
                                                 <span className="text-sm">
-                                                    {getFileNameWithoutExtension(
-                                                        item
-                                                    )}
+                                                    {itemData.name || getFileNameWithoutExtension(item)}
                                                 </span>
                                                 <span className="text-gray-400 text-xs">
                                                     {itemData.extension}
@@ -149,15 +186,25 @@ const DocumentDisplay = ({ auth, documents }) => {
                                         </span>
 
                                         <span className="text-sm text-center">
-                                            {itemData.size} Kb
+                                            {formatFileSize(itemData.size)}
                                         </span>
+
+                                        <div className="flex justify-center">
+                                            <button
+                                                onClick={() => handleDownload(itemData.id, itemData.name || item)}
+                                                className="p-2 text-accent hover:text-primary transition-colors"
+                                                title="Descarregar"
+                                            >
+                                                <IoDownloadOutline size="20" />
+                                            </button>
+                                        </div>
                                     </div>
                                 );
                             } else {
                                 return (
                                     <div
                                         key={item}
-                                        className="cursor-pointer grid grid-cols-3"
+                                        className="cursor-pointer grid grid-cols-4 gap-4 items-center"
                                         onClick={() => enterFolder(item)}
                                     >
                                         <div className="inline-flex items-center space-x-2">
@@ -174,6 +221,9 @@ const DocumentDisplay = ({ auth, documents }) => {
                                                 </span>
                                             </div>
                                         </div>
+                                        <span></span>
+                                        <span></span>
+                                        <span></span>
                                     </div>
                                 );
                             }

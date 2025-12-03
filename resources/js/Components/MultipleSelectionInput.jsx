@@ -9,22 +9,30 @@ export default function MultipleSelectionInput({
     title,
     optional = false,
     eloquent = false,
+    initialValue = [],
 }) {
-    const [selectedOptions, setSelectedOptions] = useState([]);
+    const [selectedOptions, setSelectedOptions] = useState(initialValue);
 
     useEffect(() => {
-        if (eloquent) {
+        if (initialValue && initialValue.length > 0) {
+            // Convert to strings if needed for consistency
+            const stringValues = initialValue.map(v => String(v));
+            setSelectedOptions(stringValues);
+            if (onChange) {
+                onChange(stringValues);
+            }
+        } else if (eloquent) {
             // Filter mandatory options
             const mandatoryOptions = options
                 .filter((item) => item.mandatory)
                 .map((item) => `${item.id}`);
 
             // Append mandatory options to selected_coverages
-            setSelectedOptions(mandatoryOptions);
-            // Append mandatory options
             if (mandatoryOptions.length !== 0) {
                 setSelectedOptions(mandatoryOptions);
-                onChange(mandatoryOptions);
+                if (onChange) {
+                    onChange(mandatoryOptions);
+                }
             }
         }
     }, []);

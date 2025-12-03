@@ -70,17 +70,22 @@ class ProcessManagementController extends Controller
         $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         $issuers = Proposal::where('business_sector_id', 2)
             ->whereNotIn('stage', $completedStages)
+            ->whereNotNull('creator_id') // Only include proposals with creators
             ->with('creator')
             ->get()
             ->groupBy('creator_id')
             ->map(function ($proposals, $creatorId) {
                 $creator = $proposals->first()->creator;
+                if (!$creator) {
+                    return null;
+                }
                 return [
                     'id' => $creator->id,
                     'name' => $creator->name,
                     'count' => $proposals->count(),
                 ];
             })
+            ->filter() // Remove null entries (proposals without creators)
             ->values()
             ->sortByDesc('count')
             ->take(10) // Top 10 issuers
@@ -157,13 +162,18 @@ class ProcessManagementController extends Controller
         $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         $issuers = Proposal::where('business_sector_id', 2)
             ->whereNotIn('stage', $completedStages)
+            ->whereNotNull('creator_id') // Only include proposals with creators
             ->with('creator')
             ->get()
             ->groupBy('creator_id')
             ->map(function ($proposals, $creatorId) {
                 $creator = $proposals->first()->creator;
+                if (!$creator) {
+                    return null;
+                }
                 return $creator->name;
             })
+            ->filter() // Remove null entries (proposals without creators)
             ->values()
             ->sort()
             ->values()
@@ -372,7 +382,7 @@ class ProcessManagementController extends Controller
         $proposal->loadProposalDetails();
 
         // Get supervisor info
-        $supervisor = $proposal->creator->supervisor;
+        $supervisor = $proposal->creator ? $proposal->creator->supervisor : null;
         $supervisorData = null;
         if ($supervisor) {
             $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
@@ -411,12 +421,12 @@ class ProcessManagementController extends Controller
             'priority' => $proposal->priority,
             'pending_side' => $proposal->pending_side ?? 'Cliente',
             'process_notes' => $processNotes,
-            'creator' => [
+            'creator' => $proposal->creator ? [
                 'id' => $proposal->creator->id,
                 'name' => $proposal->creator->name,
                 'email' => $proposal->creator->email,
                 'phone' => $proposal->creator->phone_number,
-            ],
+            ] : null,
             'supervisor' => $supervisorData,
             'fundingProposal' => [
                 'id' => $proposal->proposalDetails->id ?? null,

@@ -1,9 +1,10 @@
-import { Link, Head } from "@inertiajs/react";
-import { useState, useRef, useEffect } from "react";
+import { Link, Head, useForm, usePage } from "@inertiajs/react";
+import { useRef, useEffect, useState } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import TitleWithUnderline from "@/Components/TitleWithUnderline";
 import PrimaryButton from "@/Components/PrimaryButton";
+import InputError from "@/Components/InputError";
 import { FaUser } from "react-icons/fa";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
@@ -77,7 +78,8 @@ const FaqEntry = ({ title, description }) => {
 };
 
 export default function AboutUsPage() {
-    const [formData, setFormData] = useState({
+    const { flash } = usePage().props;
+    const { data, setData, post, processing, errors, reset } = useForm({
         name: "",
         phone: "",
         email: "",
@@ -85,6 +87,7 @@ export default function AboutUsPage() {
     });
 
     const contactFormRef = useRef(null);
+    const successMessageRef = useRef(null);
 
     useEffect(() => {
         // Check if URL has #contact hash and scroll to it
@@ -95,16 +98,20 @@ export default function AboutUsPage() {
         }
     }, []);
 
+    // Scroll to success message when it appears
+    useEffect(() => {
+        if (flash?.success && successMessageRef.current) {
+            successMessageRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }, [flash?.success]);
+
     const handleSubmit = (e) => {
         e.preventDefault();
-        // TODO: Add form submission logic
-        console.log("Form submitted:", formData);
-    };
-
-    const handleChange = (e) => {
-        setFormData({
-            ...formData,
-            [e.target.name]: e.target.value,
+        post(route('contact.store'), {
+            preserveScroll: false,
+            onSuccess: () => {
+                reset();
+            },
         });
     };
 
@@ -254,6 +261,16 @@ export default function AboutUsPage() {
                             Fale Connosco
                         </h2>
 
+                        {/* Success Message */}
+                        {flash?.success && (
+                            <div 
+                                ref={successMessageRef}
+                                className="mb-6 p-4 bg-green-100 border border-green-400 text-green-700 rounded-lg"
+                            >
+                                {flash.success}
+                            </div>
+                        )}
+
                         <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
                             {/* Nome */}
                             <div>
@@ -264,12 +281,13 @@ export default function AboutUsPage() {
                                     type="text"
                                     id="name"
                                     name="name"
-                                    value={formData.name}
-                                    onChange={handleChange}
+                                    value={data.name}
+                                    onChange={(e) => setData('name', e.target.value)}
                                     required
                                     className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                     placeholder="O seu nome"
                                 />
+                                <InputError message={errors.name} />
                             </div>
 
                             {/* Contacto telefónico */}
@@ -281,12 +299,13 @@ export default function AboutUsPage() {
                                     type="tel"
                                     id="phone"
                                     name="phone"
-                                    value={formData.phone}
-                                    onChange={handleChange}
+                                    value={data.phone}
+                                    onChange={(e) => setData('phone', e.target.value)}
                                     required
                                     className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                     placeholder="O seu contacto telefónico"
                                 />
+                                <InputError message={errors.phone} />
                             </div>
 
                             {/* Email */}
@@ -298,12 +317,13 @@ export default function AboutUsPage() {
                                     type="email"
                                     id="email"
                                     name="email"
-                                    value={formData.email}
-                                    onChange={handleChange}
+                                    value={data.email}
+                                    onChange={(e) => setData('email', e.target.value)}
                                     required
                                     className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                     placeholder="O seu email"
                                 />
+                                <InputError message={errors.email} />
                             </div>
 
                             {/* Mensagem */}
@@ -314,26 +334,28 @@ export default function AboutUsPage() {
                                 <textarea
                                     id="message"
                                     name="message"
-                                    value={formData.message}
-                                    onChange={handleChange}
+                                    value={data.message}
+                                    onChange={(e) => setData('message', e.target.value)}
                                     required
                                     rows={6}
                                     className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all resize-none"
                                     placeholder="A sua mensagem"
                                 />
+                                <InputError message={errors.message} />
                             </div>
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">
-                                <PrimaryButton type="submit">
-                                    Enviar
+                                <PrimaryButton type="submit" disabled={processing}>
+                                    {processing ? 'A enviar...' : 'Enviar'}
                                 </PrimaryButton>
                             </div>
                         </form>
                     </div>
                 </section>
 
-                <section className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20">
+                {/* TEMPORARY: FAQ section hidden - uncomment when ready to show */}
+                {/* <section className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20">
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 xl:gap-16">
                         <div className="flex justify-center lg:justify-center order-2 lg:order-1">
                             <img
@@ -354,7 +376,7 @@ export default function AboutUsPage() {
                             </div>
                         </div>
                     </div>
-                </section>
+                </section> */}
             </div>
             <GuestFooter />
         </>

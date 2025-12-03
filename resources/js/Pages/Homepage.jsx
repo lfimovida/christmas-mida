@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
 import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 import SearchInput from "@/Components/SearchInput";
+import { FaFacebook } from "react-icons/fa";
 
 export default function Homepage({ auth }) {
     return (
@@ -31,10 +32,10 @@ export default function Homepage({ auth }) {
                         <span className="text-accent text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
-                        <span className="text-xs font-normal">
+                        <span className="text-sm sm:text-base font-normal">
                             Bem-vindo de volta à aplicação que está aqui para
                             facilitar a tua vida na tua jornada na L&F! O nosso
                             objetivo é proporcionar-te sempre mais tempo, saúde,
@@ -42,18 +43,6 @@ export default function Homepage({ auth }) {
                             para cultivar o melhor para nós próprios e para o
                             mundo que nos rodeia!
                         </span>
-
-                        <div className="flex gap-2">
-                            <a href="https://www.facebook.com/seguroslf/?locale=pt_PT" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
-                                Facebook
-                            </a>
-                            <a href="https://www.linkedin.com/company/lfsegurosefinanciamentos/posts/?feedView=all" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
-                                LinkedIn
-                            </a>
-                            <a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
-                                Instagram
-                            </a>
-                        </div>
                     </div>
                     <div className="w-full md:w-1/2 mt-4 md:mt-0 flex justify-center md:justify-end">
                         <img src="img/BannerHomepage.png" className="w-full max-w-md md:max-w-none h-auto object-contain" alt="Banner" />
@@ -78,21 +67,23 @@ export default function Homepage({ auth }) {
                         <span className="text-accent text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
                             As nossas novidades
                         </span>
-                        <span className="text-xs font-normal">
+                        <span className="text-sm sm:text-base font-normal">
                             Mantém-te atualizado com as últimas notícias, novidades e atualizações da L&F Seguros e Financiamentos. Descobre as nossas campanhas, eventos e informações importantes para a tua jornada profissional.
                         </span>
-
-                        <div>
-                            <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Jornal")}`} className="inline-flex items-center rounded-full text-white text-xs font-bold bg-lf-blue uppercase px-2 py-2 hover:bg-lf-orange transition-colors">
-                                Visitar
-                            </a>
-                        </div>
                     </div>
-                    <div className="w-full md:w-2/3 flex justify-center md:justify-end">
-                        <img src="img/DetalhedoPdfdoJornal.png" className="w-full max-w-md md:max-w-none h-auto object-contain" alt="Jornal" />
+                    <div className="w-full md:flex-1 flex justify-end items-center">
+                        <a 
+                            href="https://www.facebook.com/groups/570707111381801/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-lf-blue uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-lf-orange transition-colors"
+                        >
+                            <FaFacebook className="w-5 h-5 sm:w-6 sm:h-6" />
+                            Visitar
+                        </a>
                     </div>
                 </section>
             </div>

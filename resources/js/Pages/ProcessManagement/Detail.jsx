@@ -25,6 +25,23 @@ function ContactCard({ title, name, phone, email }) {
     );
 }
 
+// Website Submission Card Component
+function WebsiteSubmissionCard() {
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">Submetido através do website</h3>
+            <div className="flex items-center gap-3">
+                <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                    <PersonIcon className="w-6 h-6 text-black" />
+                </div>
+                <div className="flex flex-col gap-1">
+                    <p className="text-black font-medium text-sm sm:text-base">Website</p>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // Pending Side Card Component
 function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
     const allSides = [
@@ -983,6 +1000,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
 
+    // Check if this is a public submission (no creator)
+    const isPublicSubmission = !proposal?.creator;
+
     // Get real data from proposal prop
     const consultantData = proposal?.creator || {
         name: "N/A",
@@ -1159,20 +1179,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </span>
                                 </div>
                                 {/* Contact Cards on Mobile */}
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                                    <ContactCard
-                                        title="Submetido por"
-                                        name={consultantData.name}
-                                        phone={consultantData.phone}
-                                        email={consultantData.email}
-                                    />
-                                    <ContactCard
-                                        title="Superior Hierárquico"
-                                        name={superiorData.name}
-                                        phone={superiorData.phone}
-                                        email={superiorData.email}
-                                    />
-                                </div>
+                                {isPublicSubmission ? (
+                                    <div className="grid grid-cols-1 gap-4 sm:gap-6">
+                                        <WebsiteSubmissionCard />
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+                                        <ContactCard
+                                            title="Submetido por"
+                                            name={consultantData.name}
+                                            phone={consultantData.phone}
+                                            email={consultantData.email}
+                                        />
+                                        <ContactCard
+                                            title="Superior Hierárquico"
+                                            name={superiorData.name}
+                                            phone={superiorData.phone}
+                                            email={superiorData.email}
+                                        />
+                                    </div>
+                                )}
                             </div>
 
                             {/* Desktop Layout (>1023px): Process Title + Contact Cards side by side */}
@@ -1186,20 +1212,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </span>
                                 </div>
                                 {/* Contact Cards on Desktop - aligned to end */}
-                                <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
-                                    <ContactCard
-                                        title="Submetido por"
-                                        name={consultantData.name}
-                                        phone={consultantData.phone}
-                                        email={consultantData.email}
-                                    />
-                                    <ContactCard
-                                        title="Superior Hierárquico"
-                                        name={superiorData.name}
-                                        phone={superiorData.phone}
-                                        email={superiorData.email}
-                                    />
-                                </div>
+                                {isPublicSubmission ? (
+                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                        <WebsiteSubmissionCard />
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                        <ContactCard
+                                            title="Submetido por"
+                                            name={consultantData.name}
+                                            phone={consultantData.phone}
+                                            email={consultantData.email}
+                                        />
+                                        <ContactCard
+                                            title="Superior Hierárquico"
+                                            name={superiorData.name}
+                                            phone={superiorData.phone}
+                                            email={superiorData.email}
+                                        />
+                                    </div>
+                                )}
                             </div>
                         </section>
 

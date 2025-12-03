@@ -11,6 +11,7 @@ export default function VouchersAndAwardsCard({ ...props }) {
         <ResponsibilityCard
             Icon={GiftIcon}
             title={getTitle()}
+            onClick={route("vouchers")}
             {...props}
         />
     );
