@@ -27,7 +27,7 @@ export default function TitleWithUnderline({
                 {title}
             </h2>
             <div
-                className={`${underlineWidth} ${underlineThickness} bg-primary mt-2`}
+                className={`${underlineWidth} ${underlineThickness} bg-accent mt-2`}
             />
         </div>
     );

@@ -4,12 +4,118 @@ import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import ApplicationLogo from "@/Components/ApplicationLogo";
+import GuestFooter from "@/Components/Guest/GuestFooter";
+import { FaUser } from "react-icons/fa";
+import { BsFillHouseFill } from "react-icons/bs";
+import { FaCloudRain } from "react-icons/fa";
+import { GiHealthNormal } from "react-icons/gi";
+import { FaPersonFalling } from "react-icons/fa6";
 
 export default function Simulate({ title, type, ...props }) {
     const { auth } = usePage().props;
-    
+    const isAuthenticated = !!auth?.user;
+
     // If no type is provided, show the selection page
     if (!type) {
+        // Public layout (guest)
+        if (!isAuthenticated) {
+            return (
+                <>
+                    <Head title="Simuladores" />
+                    <div className="relative min-h-screen flex flex-col bg-white">
+                        {/* Header */}
+                        <section
+                            style={{
+                                backgroundImage: "url(img/background.png)",
+                                backgroundSize: "cover",
+                                backgroundPosition: "bottom"
+                            }}
+                            className="min-h-[300px] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
+                        >
+                            <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
+                                <Link href={route("welcome")}>
+                                    <ApplicationLogo
+                                        src="img/logo.png"
+                                        className="w-auto h-12 sm:h-16 md:h-20"
+                                    />
+                                </Link>
+                                <div className="inline-flex items-center space-x-4 sm:space-x-6">
+                                    <Link href={route("login")}>
+                                        <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
+                                    </Link>
+                                </div>
+                            </div>
+                        </section>
+
+                        {/* Content */}
+                        <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
+                            <div className="max-w-6xl mx-auto">
+                                {/* Title */}
+                                <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black text-neutral-900 mb-4 sm:mb-6 text-center">
+                                    Faz a tua simulação gratuita
+                                </h1>
+
+                                {/* Subtitle */}
+                                <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center">
+                                    Qual é o seguro que queres simular?
+                                </p>
+
+                                {/* Insurance Cards */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                                    {/* Seguro de Vida Habitação */}
+                                    <Link
+                                        href={route("simulate.vh")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <BsFillHouseFill className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Vida Habitação
+                                        </h3>
+                                    </Link>
+
+                                    {/* Seguro de Vida Pleno */}
+                                    <Link
+                                        href={route("simulate.vp")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <FaCloudRain className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Vida Pleno
+                                        </h3>
+                                    </Link>
+
+                                    {/* Seguro de Saúde */}
+                                    <Link
+                                        href={route("simulate.health")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Saúde
+                                        </h3>
+                                    </Link>
+
+                                    {/* Seguro de Acidentes Pessoais */}
+                                    <Link
+                                        href={route("simulate.personal-accidents")}
+                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                    >
+                                        <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                            Seguro de Acidentes Pessoais
+                                        </h3>
+                                    </Link>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                    <GuestFooter />
+                </>
+            );
+        }
+
+        // Authenticated layout
         return (
             <>
                 <Head title="Simuladores" />
@@ -21,68 +127,58 @@ export default function Simulate({ title, type, ...props }) {
                         </h2>
                     }
                 >
-                    <div className="py-12">
-                        <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
-                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                                <div className="p-6 text-gray-900">
-                                    <h1 className="text-3xl font-bold text-primary mb-8 text-center">
-                                        Selecione o Simulador
-                                    </h1>
-                                    
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-                                        <Link
-                                            href={route("simulate.vp")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
-                                        >
-                                            <div className="text-4xl mb-4">📋</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
-                                                Vida Pleno
-                                            </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
-                                                Simular seguro de vida pleno
-                                            </p>
-                                        </Link>
+                    <div className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
+                        <div className="max-w-6xl mx-auto bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-sm">
+                            {/* Subtitle */}
+                            <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center">
+                                Qual é o seguro que queres simular?
+                            </p>
 
-                                        <Link
-                                            href={route("simulate.vh")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
-                                        >
-                                            <div className="text-4xl mb-4">🏠</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
-                                                Vida Habitação
-                                            </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
-                                                Simular seguro de vida habitação
-                                            </p>
-                                        </Link>
+                            {/* Insurance Cards */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                                {/* Seguro de Vida Habitação */}
+                                <Link
+                                    href={route("simulate.vh")}
+                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                >
+                                    <BsFillHouseFill className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                        Seguro de Vida Habitação
+                                    </h3>
+                                </Link>
 
-                                        <Link
-                                            href={route("simulate.health")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
-                                        >
-                                            <div className="text-4xl mb-4">🏥</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
-                                                Saúde
-                                            </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
-                                                Simular seguro de saúde
-                                            </p>
-                                        </Link>
+                                {/* Seguro de Vida Pleno */}
+                                <Link
+                                    href={route("simulate.vp")}
+                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                >
+                                    <FaCloudRain className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                        Seguro de Vida Pleno
+                                    </h3>
+                                </Link>
 
-                                        <Link
-                                            href={route("simulate.personal-accidents")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
-                                        >
-                                            <div className="text-4xl mb-4">🛡️</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
-                                                Acidentes Pessoais
-                                            </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
-                                                Simular seguro de acidentes pessoais
-                                            </p>
-                                        </Link>
-                                    </div>
-                                </div>
+                                {/* Seguro de Saúde */}
+                                <Link
+                                    href={route("simulate.health")}
+                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                >
+                                    <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                        Seguro de Saúde
+                                    </h3>
+                                </Link>
+
+                                {/* Seguro de Acidentes Pessoais */}
+                                <Link
+                                    href={route("simulate.personal-accidents")}
+                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                >
+                                    <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                        Seguro de Acidentes Pessoais
+                                    </h3>
+                                </Link>
                             </div>
                         </div>
                     </div>

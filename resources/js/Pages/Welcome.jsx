@@ -7,7 +7,7 @@ import TitleWithUnderline from "@/Components/TitleWithUnderline";
 import PrimaryButton from "@/Components/PrimaryButton";
 import NeutralButton from "@/Components/NeutralButton";
 import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser } from "react-icons/fa";
+import { FaUser, FaWhatsapp } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
 import Dropdown from "@/Components/Dropdown";
 import { BsFillHouseFill } from "react-icons/bs";
@@ -32,6 +32,7 @@ export default function WelcomePage() {
     const vidaHabitacaoRef = useRef(null);
     const vidaPlenoRef = useRef(null);
     const seguroSaudeRef = useRef(null);
+    const acidentesPessoaisRef = useRef(null);
     const produtosServicosRef = useRef(null);
 
     useEffect(() => {
@@ -42,6 +43,8 @@ export default function WelcomePage() {
             vidaPlenoRef.current.scrollIntoView({ behavior: "smooth" });
         } else if (serviceToShow === "Seguro Saúde" && seguroSaudeRef.current) {
             seguroSaudeRef.current.scrollIntoView({ behavior: "smooth" });
+        } else if (serviceToShow === "Acidentes Pessoais Global" && acidentesPessoaisRef.current) {
+            acidentesPessoaisRef.current.scrollIntoView({ behavior: "smooth" });
         }
     }, [serviceToShow]);
     return (
@@ -109,16 +112,24 @@ export default function WelcomePage() {
                                 <span className="text-white">|</span>
                                 <span className="whitespace-nowrap">DINHEIRO</span>
                             </div>
-                            <PrimaryButton
-                                className="text-lg"
-                                onClick={() => {
-                                    produtosServicosRef.current?.scrollIntoView({ behavior: "smooth" });
-                                }}
-                            >
-                                Quero simular
-                            </PrimaryButton>
+                            <Link href={route("simulate")}>
+                                <PrimaryButton className="text-lg">
+                                    Quero simular
+                                </PrimaryButton>
+                            </Link>
                         </div>
                     </div>
+
+                    {/* WhatsApp Button - Fixed bottom right */}
+                    <a
+                        href="https://wa.me/351912653866"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fixed bottom-20 right-6 z-50 bg-[#25D366] hover:bg-[#20BA5A] text-white rounded-full p-4 shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group"
+                        aria-label="Contact us on WhatsApp"
+                    >
+                        <FaWhatsapp className="w-6 h-6 sm:w-7 sm:h-7" />
+                    </a>
                 </section>
 
                 <section className="relative min-h-[600px] sm:min-h-[700px] md:min-h-[800px] lg:min-h-[900px] flex items-center justify-center px-4 sm:px-6 md:px-8 lg:px-12">
@@ -168,16 +179,16 @@ export default function WelcomePage() {
                                     Conheça-nos melhor
                                 </NeutralButton>
                             </Link>
-                            <PrimaryButton  onClick={() => {
-                                produtosServicosRef.current?.scrollIntoView({ behavior: "smooth" });
-                            }}>
-                                Simule agora
-                            </PrimaryButton>
-                            <Link href={route("about")}>
+                            <Link href={route("recrutamento")}>
+                                <PrimaryButton>
+                                    Quero ser consultor
+                                </PrimaryButton>
+                            </Link>
+                            <Link href={`${route("about")}#contact`}>
                                 <PrimaryButton>
                                     Contacte-nos
                                 </PrimaryButton>
-                        </Link>
+                            </Link>
                         </div>
                     </div>
                 </section>
@@ -324,19 +335,12 @@ export default function WelcomePage() {
                             </Link>
 
                             {/* Coluna 3: Financiamento */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
-                                onClick={() => {
-                                    if (serviceToShow == "Financiamento")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Financiamento");
-                                }}
-                            >
+                            <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
                                 <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Financiamento
                                 </span>
-                            </div>
+                            </Link>
                         </div>
                     </div>
                 </section>
@@ -569,6 +573,66 @@ export default function WelcomePage() {
                                     ></GiHealthNormal>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
                                         <Link href={route("simulate.health")}>
+                                            <PrimaryButton>
+                                            Simular
+                                            </PrimaryButton>
+                                        </Link>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section className="py-2 bg-white" />
+                    </>
+                )}
+
+                {serviceToShow == "Acidentes Pessoais Global" && (
+                    <>
+                        <section
+                            ref={acidentesPessoaisRef}
+                            style={{
+                                backgroundImage: "url(img/background.png)",
+                                backgroundSize: "cover",
+                                backgroundPosition: "center",
+                                backgroundRepeat: "no-repeat"
+                            }}
+                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                        >
+                            <div className="flex justify-center">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                            A quem se
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                                &nbsp;destina
+                                            </span>
+                                            ?
+                                        </span>
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
+                                            A todas as pessoas que pretendem proteger-se contra as consequências financeiras de acidentes pessoais. Ideal para profissionais de diversas áreas, desportistas, estudantes e qualquer pessoa que queira garantir protecção adicional em caso de acidente que resulte em invalidez temporária ou permanente, despesas médicas ou morte acidental.
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                            Descrição
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                                &nbsp;:
+                                            </span>
+                                        </span>
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
+                                            O Seguro de Acidentes Pessoais Global oferece uma cobertura abrangente que protege contra os riscos de acidentes pessoais, garantindo apoio financeiro em situações de invalidez, despesas médicas e morte acidental. Este seguro proporciona tranquilidade e segurança, permitindo que se concentre no que realmente importa, sabendo que está protegido contra imprevistos. <br></br>
+                                            <br></br>Faça uma simulação e descubra a protecção adequada para si.
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex justify-center items-center px-4 md:px-0">
+                                <div className="flex flex-col items-center">
+                                    <FaPersonFalling
+                                        color="white"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
+                                    ></FaPersonFalling>
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
+                                        <Link href={route("simulate.personal-accidents")}>
                                             <PrimaryButton>
                                             Simular
                                             </PrimaryButton>
