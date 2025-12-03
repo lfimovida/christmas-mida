@@ -23,10 +23,12 @@ class Simulation extends Model
         'capital',
         'deadline',
         'public_token',
+        'wants_contact',
     ];
 
     protected $casts = [
         'is_public' => 'boolean',
+        'wants_contact' => 'boolean',
         'form_data' => 'array',
         'api_response' => 'array',
         'premium_total' => 'decimal:2',

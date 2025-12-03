@@ -6,6 +6,7 @@ import TextInput from "../TextInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -159,6 +160,14 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 });
                 return;
             }
+            if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                handleToast({
+                    type: 'warning',
+                    message: 'NIF inválido',
+                    description: 'O NIF deve ter exatamente 9 caracteres.'
+                });
+                return;
+            }
         }
         
         if (!selectedProfession) {
@@ -180,6 +189,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             professionCode: selectedProfession.code,
             professionRisk: selectedProfession.risk,
             quoteQuestions: quoteQuestions,
+            policyHolderNIF: isPublic ? formData.policyHolderNIF : formData.policyHolderNIF,
             email: isPublic ? email : undefined,
             phone: isPublic ? phone : undefined,
         };
@@ -214,7 +224,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 return;
             }
 
-            setResultData(result.data);
+            // Store result data with simulation_id
+            const resultDataWithId = {
+                ...result.data,
+                simulation_id: result.simulation_id || null
+            };
+            setResultData(resultDataWithId);
             setIsResult(true);
             console.log("Form submitted successfully", result);
 
@@ -238,25 +253,30 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     return (
         <>
             {loading && <Loader></Loader>}
-            <GuestLayout title="Simulador">
+            <GuestLayout title="Simulador Acidentes Pessoais">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR ACIDENTES PESSOAIS
                             </span>
                         </div>
-                    </section>
-                    <section className="mb-6 md:mb-8">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE ACIDENTES PESSOAIS
-                        </span>
                     </section>
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
+                                    <div className="flex-1">
+                                        <NumberInput
+                                            name="policyHolderNIF"
+                                            title="NIF DO TOMADOR"
+                                            className={`bg-white text-primary p-4`}
+                                            value={formData.policyHolderNIF}
+                                            onChange={(e) => setFormData(prev => ({ ...prev, policyHolderNIF: e.target.value }))}
+                                            maxLength={9}
+                                        />
+                                    </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="email"
@@ -433,14 +453,28 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                             <Button
                                 type="button"
                                 onClick={handlePrint}
-                                className="bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 IMPRIMIR SIMULAÇÃO
+                            </Button>
+                            <Button
+                                type="button"
+                                onClick={() => {
+                                    setIsResult(false);
+                                    setResultData(null);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
+                                Nova Simulação
                             </Button>
                         </div>
                     </div>
                 )}
             </GuestLayout>
+            {isResult && resultData && resultData.simulation_id && isPublic && (
+                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            )}
         </>
     );
 }

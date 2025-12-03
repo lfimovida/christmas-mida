@@ -53,6 +53,7 @@ Route::group(['prefix' => 'public'], function () {
     // Public view to check simulations
     Route::match(['get', 'post'], '/simulations', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
     Route::get('/simulations/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
+    Route::post('/simulations/{id}/update-contact', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
 });
 
 Route::middleware('auth')->group(function () {
@@ -73,6 +74,7 @@ Route::middleware('auth')->group(function () {
     // Authenticated simulations list
     Route::get('/simulations', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
     Route::get('/simulations/{id}', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
+    Route::post('/simulations/{id}/update-contact', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');

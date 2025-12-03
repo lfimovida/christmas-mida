@@ -14,6 +14,7 @@ import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -37,6 +38,7 @@ export default function SimulatorVP({
         paymentType: 68,
         risks: [],
         risk18value: 10,
+        risk52Value: null,
         email: "",
         phone: "",
     });
@@ -71,6 +73,61 @@ export default function SimulatorVP({
     const handleSubmit = async (e) => {
         e.preventDefault();
         
+        // Validate required fields
+        if (!formData.birthDay1Insurance) {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha a data de nascimento do 1º titular.'
+            });
+            return;
+        }
+        
+        if (formData.numberOfInsurances === 2 && !formData.birthDay2Insurance) {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha a data de nascimento do 2º titular.'
+            });
+            return;
+        }
+        
+        if (!formData.capital || formData.capital === '') {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha o Capital Seguro.'
+            });
+            return;
+        }
+        
+        if (!formData.deadLine || formData.deadLine === '') {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha o Prazo do Seguro.'
+            });
+            return;
+        }
+        
+        if (!formData.parcel || formData.parcel === '') {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, selecione o Fraccionamento.'
+            });
+            return;
+        }
+        
+        if (!formData.date || formData.date === '') {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha a Data de Início do Contrato.'
+            });
+            return;
+        }
+        
         // Validate email and phone for public simulators
         if (isPublic) {
             if (!formData.email || !formData.phone) {
@@ -81,9 +138,17 @@ export default function SimulatorVP({
                 });
                 return;
             }
+            if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                handleToast({
+                    type: 'warning',
+                    message: 'NIF inválido',
+                    description: 'O NIF deve ter exatamente 9 caracteres.'
+                });
+                return;
+            }
         }
         
-        // Validate NIF if provided (must be exactly 9 characters)
+        // Validate NIF if provided (must be exactly 9 characters) for authenticated users
         if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
             handleToast({
                 type: 'warning',
@@ -91,6 +156,57 @@ export default function SimulatorVP({
                 description: 'O NIF deve ter exatamente 9 caracteres.'
             });
             return;
+        }
+        
+        // Validate contract start date must be tomorrow or later
+        const selectedDate = new Date(formData.date);
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(0, 0, 0, 0);
+        selectedDate.setHours(0, 0, 0, 0);
+        
+        if (selectedDate < tomorrow) {
+            handleToast({
+                type: 'warning',
+                message: 'Data inválida',
+                description: 'A data de início do contrato deve ser amanhã ou uma data futura.'
+            });
+            return;
+        }
+        
+        // Validate risk18value if risk 18 is selected (must be between 10-50 euros)
+        if (formData.risks.includes('18') || formData.risks.includes(18)) {
+            const risk18value = parseFloat(formData.risk18value);
+            if (isNaN(risk18value) || risk18value < 10 || risk18value > 50) {
+                handleToast({
+                    type: 'warning',
+                    message: 'Valor inválido',
+                    description: 'O valor do Subsídio Diário por Hospitalização por Acidente deve estar entre 10 e 50 euros.'
+                });
+                return;
+            }
+        }
+        
+        // Validate risk52Value if risk 52 is selected
+        if (formData.risks.includes('52') || formData.risks.includes(52)) {
+            if (!formData.risk52Value) {
+                handleToast({
+                    type: 'warning',
+                    message: 'Percentagem obrigatória',
+                    description: 'Deve selecionar a percentagem do Capital Seguro para Doenças Graves.'
+                });
+                return;
+            }
+            const validPercentages = getValidRisk52Percentages();
+            const risk52Value = formData.risk52Value === 'max' ? 'max' : parseFloat(formData.risk52Value);
+            if (!validPercentages.includes(risk52Value)) {
+                handleToast({
+                    type: 'warning',
+                    message: 'Percentagem inválida',
+                    description: 'A percentagem selecionada não é válida para o capital indicado.'
+                });
+                return;
+            }
         }
         
         setLoading(true);
@@ -150,7 +266,12 @@ export default function SimulatorVP({
                 return;
             }
 
-            setResultData(result.data);
+            // Store result data with simulation_id
+            const resultDataWithId = {
+                ...result.data,
+                simulation_id: result.simulation_id || null
+            };
+            setResultData(resultDataWithId);
             setIsResult(true);
             console.log("Form submitted successfully", result);
             
@@ -187,6 +308,41 @@ export default function SimulatorVP({
             risks: mandatoryCoverages, // Assign the array directly
         }));
     }, []);
+    
+    // Remove coverages disabled by age when age changes
+    useEffect(() => {
+        const age = getActuarialAge();
+        if (age === null) return;
+        
+        setFormData((prevFormData) => {
+            let updatedRisks = [...prevFormData.risks];
+            let changed = false;
+            
+            // Remove coverages disabled by age
+            const disabledOver60 = [4, 5, 18, 52, 59, 62, 63, 19, 56, 55];
+            const disabledOver66 = [26, 27];
+            
+            if (age > 60) {
+                disabledOver60.forEach(code => {
+                    if (updatedRisks.includes(String(code))) {
+                        updatedRisks = updatedRisks.filter(r => r !== String(code));
+                        changed = true;
+                    }
+                });
+            }
+            
+            if (age > 66) {
+                disabledOver66.forEach(code => {
+                    if (updatedRisks.includes(String(code))) {
+                        updatedRisks = updatedRisks.filter(r => r !== String(code));
+                        changed = true;
+                    }
+                });
+            }
+            
+            return changed ? { ...prevFormData, risks: updatedRisks } : prevFormData;
+        });
+    }, [formData.birthDay1Insurance]);
 
     const handleCoveragesChange = (value) => {
         // Check if this coverage is mandatory - if so, don't allow removal
@@ -218,6 +374,23 @@ export default function SimulatorVP({
                         );
                     }
                 }
+                
+                // Risk 5 (Morte por Acidente de Circulação) requires Risk 4 (Morte por Acidente)
+                // Documentation: Risk 5 can only be selected if Risk 4 is selected
+                const risk4 = getValueFromCoverage("Morte por Acidente"); // Code 4
+                const risk5 = getValueFromCoverage("Morte por Acidente de Circulação"); // Code 5
+                
+                if (value == risk5) {
+                    // If selecting Risk 5, ensure Risk 4 is also selected
+                    if (!isCoverageChecked(risk4)) {
+                        updatedRisks.push(risk4);
+                    }
+                } else if (value == risk4) {
+                    // If deselecting Risk 4, also deselect Risk 5
+                    if (isCoverageChecked(risk5)) {
+                        updatedRisks = updatedRisks.filter((item) => item !== risk5);
+                    }
+                }
             } else {
                 // Prevent removal of mandatory coverages
                 if (!isMandatory) {
@@ -237,31 +410,135 @@ export default function SimulatorVP({
 
     const getValueFromCoverage = (coverage) => {
         const foundItem = coverages.find((item) => item.name === coverage);
-        return foundItem.rv_code;
+        return foundItem ? foundItem.rv_code : null;
+    };
+    
+    // Calculate age from birthdate
+    const calculateAge = (birthDate) => {
+        if (!birthDate) return null;
+        try {
+            const birth = new Date(birthDate);
+            const today = new Date();
+            let age = today.getFullYear() - birth.getFullYear();
+            const monthDiff = today.getMonth() - birth.getMonth();
+            if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birth.getDate())) {
+                age--;
+            }
+            return age;
+        } catch (e) {
+            return null;
+        }
+    };
+    
+    // Get actuarial age (use first insured person's age)
+    const getActuarialAge = () => {
+        if (formData.birthDay1Insurance) {
+            return calculateAge(formData.birthDay1Insurance);
+        }
+        return null;
+    };
+    
+    // Check if coverage should be disabled based on age
+    const isCoverageDisabledByAge = (coverageCode) => {
+        const age = getActuarialAge();
+        if (age === null) return false;
+        
+        // Coverages disabled if age > 60: 4, 5, 18, 52, 59, 62, 63, 19, 56, 55
+        const disabledOver60 = [4, 5, 18, 52, 59, 62, 63, 19, 56, 55];
+        if (disabledOver60.includes(coverageCode) && age > 60) {
+            return true;
+        }
+        
+        // Coverages disabled if age > 66: 26, 27
+        const disabledOver66 = [26, 27];
+        if (disabledOver66.includes(coverageCode) && age > 66) {
+            return true;
+        }
+        
+        return false;
+    };
+    
+    // Get valid risk52Value percentages based on capital
+    const getValidRisk52Percentages = () => {
+        const capital = parseFloat(formData.capital) || 0;
+        const validPercentages = [];
+        
+        if (capital <= 150000) {
+            validPercentages.push(100);
+        }
+        if (capital <= 200000) {
+            validPercentages.push(75);
+        }
+        if (capital <= 300000) {
+            validPercentages.push(50);
+        }
+        if (capital <= 600000) {
+            validPercentages.push(25);
+        }
+        if (capital <= 1500000) {
+            validPercentages.push(10);
+        }
+        
+        // If capital > 150000, show max option
+        if (capital > 150000) {
+            validPercentages.push('max'); // Special value for "Máx. (150.000,00€)"
+        }
+        
+        return validPercentages.sort((a, b) => {
+            if (a === 'max') return 1;
+            if (b === 'max') return -1;
+            return b - a; // Descending order
+        });
     };
 
     const CheckBoxItem = ({ item }) => {
-        const isMandatory = isMandatoryConverage(item);
-        // Check if it's an "Oferta" coverage (Médico Online, Médico ao Domicílio, Aconselhamento Médico Telefónico)
-        const isOferta = ['Médico Online', 'Médico ao Domicílio', 'Aconselhamento Médico Telefónico'].includes(item);
-        const labelText = isMandatory 
-            ? (isOferta ? `${item} (Oferta)` : `${item} (Obrigatório)`)
+        // Handle both string names and coverage objects
+        const coverage = typeof item === 'string' 
+            ? coverages.find(c => c.name === item)
             : item;
         
+        if (!coverage) return null;
+        
+        const isMandatory = isMandatoryConverage(coverage.name);
+        const coverageCode = coverage.rv_code;
+        const isDisabledByAge = isCoverageDisabledByAge(coverageCode);
+        const isDisabled = isMandatory || isDisabledByAge;
+        
+        // Check if it's an "Oferta" coverage (Médico Online, Médico ao Domicílio, Aconselhamento Médico Telefónico)
+        const isOferta = ['Médico Online', 'Médico ao Domicílio', 'Aconselhamento Médico Telefónico'].includes(coverage.name);
+        
+        let labelText = coverage.name;
+        if (isMandatory) {
+            labelText = isOferta ? `${coverage.name} (Oferta)` : `${coverage.name} (Obrigatório)`;
+        } else if (isDisabledByAge) {
+            const age = getActuarialAge();
+            labelText = `${coverage.name} (Idade > ${coverageCode === 26 || coverageCode === 27 ? 66 : 60})`;
+        }
+        
+        // If disabled by age and currently checked, remove it
+        if (isDisabledByAge && isCoverageChecked(String(coverageCode))) {
+            // Use useEffect to handle this to avoid state update during render
+            setTimeout(() => {
+                handleCoveragesChange(String(coverageCode));
+            }, 0);
+        }
+        
         return (
-            <div className={`w-full mt-2 pb-2 uppercase flex justify-between ${isMandatory ? 'opacity-75' : ''}`}>
+            <div className={`w-full mt-2 pb-2 uppercase flex justify-between ${isDisabled ? 'opacity-75' : ''}`}>
                 <CheckboxInput
                     name={labelText}
-                    labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
-                    onChange={() =>
-                        handleCoveragesChange(getValueFromCoverage(item))
-                    }
-                    disabled={isMandatory}
+                    labelTextColor={isDisabled ? "text-gray-500" : "text-primary"}
+                    onChange={() => {
+                        if (!isDisabled) {
+                            handleCoveragesChange(String(coverageCode));
+                        }
+                    }}
+                    disabled={isDisabled}
                     checked={
                         isMandatory ||
-                        isCoverageChecked(getValueFromCoverage(item))
+                        isCoverageChecked(String(coverageCode))
                     }
-                    className={isMandatory ? 'opacity-60 cursor-not-allowed' : ''}
+                    className={isDisabled ? 'opacity-60 cursor-not-allowed' : ''}
                 />
             </div>
         );
@@ -270,25 +547,30 @@ export default function SimulatorVP({
     return (
         <>
             {loading && <Loader></Loader>}
-            <GuestLayout title="Simulador">
+            <GuestLayout title="Simulador Vida Pleno">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR VIDA PLENO
                             </span>
                         </div>
-                    </section>
-                    <section className="mb-8">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE VIDA PLENO
-                        </span>
                     </section>
 
                     <form onSubmit={handleSubmit}>
                         {isPublic && (
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
+                                    <div className="flex-1">
+                                        <NumberInput
+                                            name="policyHolderNIF"
+                                            title="NIF DO TOMADOR"
+                                            className={`bg-white text-primary p-4`}
+                                            value={formData.policyHolderNIF}
+                                            onChange={handleInputChange}
+                                            maxLength={9}
+                                        />
+                                    </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="email"
@@ -395,6 +677,11 @@ export default function SimulatorVP({
                                             }`}
                                             value={formData.date}
                                             onChange={handleInputChange}
+                                            min={(() => {
+                                                const tomorrow = new Date();
+                                                tomorrow.setDate(tomorrow.getDate() + 1);
+                                                return tomorrow.toISOString().split('T')[0];
+                                            })()}
                                         ></DateInput>
                                     </div>
                                 </div>
@@ -495,11 +782,17 @@ export default function SimulatorVP({
                                         "Morte por Acidente",
                                         "Morte por Acidente de Circulação",
                                     ].map((item) => {
+                                        const capital = parseFloat(formData.capital) || 0;
+                                        const showMaxWarning = capital > 500000;
                                         return (
-                                            <CheckBoxItem
-                                                key={item}
-                                                item={item}
-                                            />
+                                            <div key={item}>
+                                                <CheckBoxItem item={item} />
+                                                {showMaxWarning && (item === "Morte por Acidente" || item === "Morte por Acidente de Circulação") && (
+                                                    <span className="text-xs text-orange-600 ml-2">
+                                                        (Valor máximo aplicado)
+                                                    </span>
+                                                )}
+                                            </div>
                                         );
                                     })}
                                 </div>
@@ -516,8 +809,32 @@ export default function SimulatorVP({
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.risk18value}
+                                            min={10}
+                                            max={50}
                                         ></NumberInput>
                                     </div>
+                                </div>
+                                
+                                {/* Doenças Graves with percentage selector */}
+                                <div className="text-primary pb-2 uppercase flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
+                                    <CheckBoxItem item="Doenças Graves e Medicina de Precisão" />
+                                    {(formData.risks.includes('52') || formData.risks.includes(52)) && (
+                                        <div className="w-full md:w-1/3">
+                                            <select
+                                                name="risk52Value"
+                                                value={formData.risk52Value || ''}
+                                                onChange={handleInputChange}
+                                                className="bg-gray-200 text-primary p-4 uppercase font-semibold w-full rounded-lg"
+                                            >
+                                                <option value="">Selecione %</option>
+                                                {getValidRisk52Percentages().map((percent) => (
+                                                    <option key={percent} value={percent}>
+                                                        {percent === 'max' ? 'Máx. (150.000,00€)' : `${percent}%`}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                             <div className="w-full md:w-1/2 p-4 md:p-6">
@@ -529,8 +846,17 @@ export default function SimulatorVP({
                                     "Médico ao Domicílio",
                                     "Aconselhamento Médico Telefónico",
                                 ].map((item) => {
+                                    const capital = parseFloat(formData.capital) || 0;
+                                    const showMaxWarning = item === "Filhos Menores a Cargo" && capital > 100000;
                                     return (
-                                        <CheckBoxItem key={item} item={item} />
+                                        <div key={item}>
+                                            <CheckBoxItem item={item} />
+                                            {showMaxWarning && (
+                                                <span className="text-xs text-orange-600 ml-2 block">
+                                                    (Valor máximo aplicado)
+                                                </span>
+                                            )}
+                                        </div>
                                     );
                                 })}
                             </div>
@@ -552,11 +878,18 @@ export default function SimulatorVP({
                             resultData={resultData}
                             paymentOptions={paymentOptions}
                             onPrint={handlePrint}
+                            onNewSimulation={() => {
+                                setIsResult(false);
+                                setResultData(null);
+                            }}
                             ref={printRef} 
                         />
                     </div>
                 )}
             </GuestLayout>
+            {isResult && resultData && resultData.simulation_id && isPublic && (
+                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            )}
         </>
     );
 }

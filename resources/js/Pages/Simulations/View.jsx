@@ -87,6 +87,18 @@ export default function SimulationView({ auth, simulation }) {
                                             <p className="font-semibold text-primary">{simulation.phone}</p>
                                         </div>
                                     )}
+                                    {simulation.is_public && (
+                                        <div>
+                                            <p className="text-sm text-gray-600 mb-1">Deseja ser contactado?</p>
+                                            <p className="font-semibold text-primary">
+                                                {simulation.wants_contact ? (
+                                                    <span className="text-green-600">✓ Sim</span>
+                                                ) : (
+                                                    <span className="text-gray-500">✗ Não</span>
+                                                )}
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
 
                                 {(simulation.premium_total || simulation.premium_fractioned) && (
@@ -116,9 +128,59 @@ export default function SimulationView({ auth, simulation }) {
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Dados do Formulário</h3>
                                     <div className="bg-gray-50 rounded-lg p-4">
-                                        <pre className="text-xs overflow-auto">
-                                            {JSON.stringify(formData, null, 2)}
-                                        </pre>
+                                        {Object.keys(formData).length > 0 ? (
+                                            <div className="space-y-3">
+                                                {Object.entries(formData).map(([key, value]) => {
+                                                    // Skip null, empty strings, and empty arrays
+                                                    if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) {
+                                                        return null;
+                                                    }
+                                                    
+                                                    // Format the key name
+                                                    const formatKey = (k) => {
+                                                        return k
+                                                            .replace(/([A-Z])/g, ' $1')
+                                                            .replace(/^./, str => str.toUpperCase())
+                                                            .trim();
+                                                    };
+                                                    
+                                                    // Format the value
+                                                    const formatValue = (v) => {
+                                                        if (v === null || v === undefined) return 'N/A';
+                                                        if (typeof v === 'boolean') return v ? 'Sim' : 'Não';
+                                                        if (Array.isArray(v)) {
+                                                            if (v.length === 0) return 'Nenhum';
+                                                            return v.join(', ');
+                                                        }
+                                                        if (typeof v === 'object') {
+                                                            return JSON.stringify(v, null, 2);
+                                                        }
+                                                        // Format dates
+                                                        if (typeof v === 'string' && v.match(/^\d{4}-\d{2}-\d{2}/)) {
+                                                            try {
+                                                                return formatDate(v);
+                                                            } catch {
+                                                                return v;
+                                                            }
+                                                        }
+                                                        return String(v);
+                                                    };
+                                                    
+                                                    return (
+                                                        <div key={key} className="border-b border-gray-200 pb-2 last:border-b-0">
+                                                            <p className="text-sm font-semibold text-gray-700 mb-1">
+                                                                {formatKey(key)}:
+                                                            </p>
+                                                            <p className="text-sm text-gray-900 ml-4">
+                                                                {formatValue(value)}
+                                                            </p>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        ) : (
+                                            <p className="text-sm text-gray-500">Nenhum dado disponível</p>
+                                        )}
                                     </div>
                                 </div>
 

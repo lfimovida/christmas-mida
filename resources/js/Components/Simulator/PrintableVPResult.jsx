@@ -251,9 +251,21 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <Button
                     type="button"
                     onClick={props.onPrint}
-                    className="bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     IMPRIMIR SIMULAÇÃO
+                </Button>
+                <Button
+                    type="button"
+                    onClick={() => {
+                        if (props.onNewSimulation) {
+                            props.onNewSimulation();
+                        }
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                >
+                    Nova Simulação
                 </Button>
             </div>
         </div>

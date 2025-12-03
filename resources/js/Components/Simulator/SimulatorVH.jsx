@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import DateInput from "@/Components/DateInput";
+import CheckboxInput from "@/Components/CheckboxInput";
 import { BiChevronDown } from "react-icons/bi";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
-import CoveragesSelector from "./CoveragesSelector";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false }) {
@@ -46,46 +47,65 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         }));
     };
 
+    // Set all coverages as mandatory except the last one
+    useEffect(() => {
+        if (coverages && coverages.length > 0) {
+            const mandatoryCoverages = coverages
+                .slice(0, -1) // All except the last one
+                .map((item) => item.name);
+            
+            setFormData((prev) => ({
+                ...prev,
+                risks: mandatoryCoverages,
+            }));
+        }
+    }, []);
+
     return (
         <>
-            <GuestLayout title="Simulador">
+            <GuestLayout title="Simulador Vida Habitação">
                 <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
-                                SIMULADOR
+                                SIMULADOR VIDA HABITAÇÃO
                             </span>
                         </div>
-                    </section>
-                    <section className="mb-6 md:mb-10">
-                        <span className="uppercase text-lg md:text-xl lg:text-1xl text-accent">
-                            SEGURO DE VIDA HABITAÇÃO
-                        </span>
                     </section>
                     {isPublic && (
                         <section className="mb-8 space-y-4">
                             <div className="flex flex-col md:flex-row gap-4">
                                 <div className="flex-1">
-                                        <TextInput
-                                            name="email"
-                                            title="EMAIL"
-                                            className={`bg-white text-primary p-4`}
-                                            value={formData.email}
-                                            onChange={handleInputChange}
-                                            type="email"
-                                            required
-                                        />
-                                    </div>
-                                    <div className="flex-1">
-                                        <TextInput
-                                            name="phone"
-                                            title="TELEFONE"
-                                            className={`bg-white text-primary p-4`}
-                                            value={formData.phone}
-                                            onChange={handleInputChange}
-                                            type="tel"
-                                            required
-                                        />
+                                    <NumberInput
+                                        name="policyHolderNIF"
+                                        title="NIF DO TOMADOR"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.policyHolderNIF}
+                                        onChange={handleInputChange}
+                                        maxLength={9}
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="email"
+                                        title="EMAIL"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.email}
+                                        onChange={handleInputChange}
+                                        type="email"
+                                        required
+                                    />
+                                </div>
+                                <div className="flex-1">
+                                    <TextInput
+                                        name="phone"
+                                        title="TELEFONE"
+                                        className={`bg-white text-primary p-4`}
+                                        value={formData.phone}
+                                        onChange={handleInputChange}
+                                        type="tel"
+                                        required
+                                    />
                                 </div>
                             </div>
                         </section>
@@ -242,7 +262,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         placeholder="0"
                                         value={formData.spread}
                                         onChange={handleInputChange}
+                                        min="0"
+                                        max="2.5"
+                                        step="0.01"
                                     ></NumberInput>
+                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 2.5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -257,7 +281,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         placeholder="0"
                                         value={formData.euribor}
                                         onChange={handleInputChange}
+                                        min="0"
+                                        max="5"
+                                        step="0.01"
                                     ></NumberInput>
+                                    <small className="text-gray-500 text-xs mt-1 block">Valor entre 0 e 5%</small>
                                 </div>
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
@@ -277,27 +305,34 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     ></NumberInput>
                                 </div>
                             </div>
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between ">
-                                <PaymentSplittingSelector
-                                    paymentSplittings={paymentSplittings}
-                                    onChange={(option) =>
-                                        setPaymentSplitting(option)
-                                    }
-                                />
-                            </div>
                         </div>
                         <div className="w-full md:w-1/2 p-2 md:p-4 pt-0">
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between"></div>
-                            <div className="w-full pb-2 uppercase text-primary flex justify-between">
-                                <div className="w-full relative">
+                            <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">
+                                    DATA DE INÍCIO DO CONTRATO
+                                </div>
+                                <div className="w-full md:w-3/4">
                                     <DateInput
                                         name="dataInicio"
                                         className={`text-center bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
                                         placeholder="Data de ínicio do Contrato"
                                         value={formData.dataInicio}
                                         onChange={handleInputChange}
+                                        min={(() => {
+                                            const tomorrow = new Date();
+                                            tomorrow.setDate(tomorrow.getDate() + 1);
+                                            return tomorrow.toISOString().split('T')[0];
+                                        })()}
                                     ></DateInput>
                                 </div>
+                            </div>
+                            <div className="w-full pb-2 uppercase text-primary flex justify-between mt-4">
+                                <PaymentSplittingSelector
+                                    paymentSplittings={paymentSplittings}
+                                    onChange={(option) =>
+                                        setPaymentSplitting(option)
+                                    }
+                                />
                             </div>
                             <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4">
@@ -325,16 +360,44 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         <p>Coberturas</p>
                     </div>
                     <div className="w-full flex p-8 bg-white rounded-3xl">
-                        <div>
-                                <CoveragesSelector
-                                coverages={coverages}
-                                onChange={(data) => {
-                                    setFormData((prev) => ({
-                                        ...prev,
-                                        risks: data || [],
-                                    }));
-                                }}
-                            />
+                        <div className="w-full">
+                            {coverages.map((item, index) => {
+                                // All coverages are mandatory except the last one
+                                const isLast = index === coverages.length - 1;
+                                const isMandatory = !isLast;
+                                const isChecked = formData.risks.includes(item.name);
+                                
+                                return (
+                                    <div 
+                                        key={index}
+                                        className={`w-full mt-2 pb-2 uppercase flex justify-between ${isMandatory ? 'opacity-75' : ''}`}
+                                    >
+                                        <CheckboxInput
+                                            name={isMandatory ? `${item.name} (Obrigatório)` : item.name}
+                                            labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
+                                            onChange={() => {
+                                                if (isMandatory) return; // Prevent unchecking mandatory
+                                                
+                                                setFormData((prev) => {
+                                                    let updatedRisks = [...prev.risks];
+                                                    if (isChecked) {
+                                                        updatedRisks = updatedRisks.filter(r => r !== item.name);
+                                                    } else {
+                                                        updatedRisks.push(item.name);
+                                                    }
+                                                    return {
+                                                        ...prev,
+                                                        risks: updatedRisks,
+                                                    };
+                                                });
+                                            }}
+                                            disabled={isMandatory}
+                                            checked={isMandatory || isChecked}
+                                            className={isMandatory ? 'opacity-60 cursor-not-allowed' : ''}
+                                        />
+                                    </div>
+                                );
+                            })}
                             <div className="w-full mt-4 pb-2 uppercase text-accent flex justify-between ">
                                 <div>
                                     <span>
@@ -358,16 +421,66 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             message: 'Campos obrigatórios',
                                             description: 'Por favor, preencha o email e telefone.'
                                         });
+                                        setIsResult(false);
+                                        return;
+                                    }
+                                    if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'NIF inválido',
+                                            description: 'O NIF deve ter exatamente 9 caracteres.'
+                                        });
+                                        setIsResult(false);
                                         return;
                                     }
                                 }
                                 
-                                // Validate NIF if provided (must be exactly 9 characters)
+                                // Validate NIF if provided (must be exactly 9 characters) for authenticated users
                                 if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
                                     handleToast({
                                         type: 'warning',
                                         message: 'NIF inválido',
                                         description: 'O NIF deve ter exatamente 9 caracteres.'
+                                    });
+                                    return;
+                                }
+                                
+                                // Validate contract start date must be tomorrow or later
+                                if (formData.dataInicio) {
+                                    const selectedDate = new Date(formData.dataInicio);
+                                    const tomorrow = new Date();
+                                    tomorrow.setDate(tomorrow.getDate() + 1);
+                                    tomorrow.setHours(0, 0, 0, 0);
+                                    selectedDate.setHours(0, 0, 0, 0);
+                                    
+                                    if (selectedDate < tomorrow) {
+                                        handleToast({
+                                            type: 'warning',
+                                            message: 'Data inválida',
+                                            description: 'A data de início do contrato deve ser amanhã ou uma data futura.'
+                                        });
+                                        return;
+                                    }
+                                }
+                                
+                                // Validate spread (0 to 2.5%)
+                                const spreadValue = parseFloat(formData.spread);
+                                if (formData.spread && (isNaN(spreadValue) || spreadValue < 0 || spreadValue > 2.5)) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Spread inválido',
+                                        description: 'O valor de Spread deve estar entre 0 e 2.5%.'
+                                    });
+                                    return;
+                                }
+                                
+                                // Validate euribor (0 to 5%)
+                                const euriborValue = parseFloat(formData.euribor);
+                                if (formData.euribor && (isNaN(euriborValue) || euriborValue < 0 || euriborValue > 5)) {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Euribor inválido',
+                                        description: 'O valor da taxa Euribor deve estar entre 0 e 5%.'
                                     });
                                     return;
                                 }
@@ -409,7 +522,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
 
-                                    setResultData(result.data);
+                                    // Store result data with simulation_id
+                                    const resultDataWithId = {
+                                        ...result.data,
+                                        simulation_id: result.simulation_id || null
+                                    };
+                                    setResultData(resultDataWithId);
                                     setIsResult(true);
                                     console.log("Form submitted successfully", result);
                                     
@@ -618,13 +736,31 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             </div>
                         </section>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
-                            <Button className="bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                            <Button
+                                onClick={() => {
+                                    window.print();
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
                                 IMPRIMIR SIMULAÇÃO
+                            </Button>
+                            <Button
+                                onClick={() => {
+                                    setIsResult(false);
+                                    setResultData(null);
+                                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                            >
+                                Nova Simulação
                             </Button>
                         </div>
                     </div>
                 )}
             </GuestLayout>
+            {isResult && resultData && resultData.simulation_id && isPublic && (
+                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            )}
         </>
     );
 }

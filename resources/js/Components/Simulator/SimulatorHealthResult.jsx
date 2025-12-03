@@ -2,8 +2,9 @@ import React from "react";
 import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
+import ContactPreferenceModal from "./ContactPreferenceModal";
 
-const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle }) => {
+const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle, frequency, onFrequencyChange, melhorOpcao }) => {
     // Format currency
     const formatCurrency = (value) => {
         if (!value) return "0,00";
@@ -14,16 +15,24 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
     };
 
     const planKey = planType === 40 ? 'simples' : planType === 41 ? 'completo' : 'total';
+    const displayPremium = frequency === 'annual' ? monthlyPremium * 12 : monthlyPremium;
 
     return (
         <div className="p-2">
-            <div className="bg-accent rounded-3xl">
+            <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-lf-orange ring-offset-2' : ''}`}>
                 <div className="p-4 pl-6 relative">
                     <div className="flex justify-between">
                         <div className="flex flex-col space-y-2">
-                            <p className="text-2xl uppercase">
-                                <b>{name}</b>
-                            </p>
+                            <div className="flex items-center gap-2">
+                                <p className="text-2xl uppercase">
+                                    <b>{name}</b>
+                                </p>
+                                {melhorOpcao && (
+                                    <span className="bg-lf-orange text-white text-xs px-2 py-1 rounded-full font-bold">
+                                        RECOMENDADO
+                                    </span>
+                                )}
+                            </div>
                             <p>
                                 <small className="cursor-pointer text-xs  bg-white p-2 rounded-full text-primary">
                                     Saiba mais
@@ -33,10 +42,13 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
                         <div className="flex flex-col space-y-2">
                             <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
-                                <b>{formatCurrency(monthlyPremium)} €</b>
+                                <b>{formatCurrency(displayPremium)} €</b>
                             </span>
-                            <div className=" cursor-pointer text-white flex justify-end text-xs rounded-full">
-                                MENSAL <FaSortDown />
+                            <div 
+                                className="cursor-pointer text-white flex justify-end text-xs rounded-full"
+                                onClick={() => onFrequencyChange && onFrequencyChange(frequency === 'monthly' ? 'annual' : 'monthly')}
+                            >
+                                {frequency === 'monthly' ? 'MENSAL' : 'ANUAL'} <FaSortDown />
                             </div>
                         </div>
                     </div>
@@ -135,7 +147,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
     );
 };
 
-export default function SimulatorHealthResult({ data }) {
+export default function SimulatorHealthResult({ data, simulationId, isPublic = false }) {
     // Format currency
     const formatCurrency = (value) => {
         if (!value) return "0,00";
@@ -173,6 +185,13 @@ export default function SimulatorHealthResult({ data }) {
 
     // State to track selected optional coverages for each plan
     const [selectedOptionals, setSelectedOptionals] = React.useState(initializeSelectedOptionals);
+    
+    // State to track frequency (monthly or annual)
+    const [frequency, setFrequency] = React.useState('monthly');
+    
+    const handleFrequencyChange = (newFrequency) => {
+        setFrequency(newFrequency);
+    };
 
     // Process API data to extract plans
     const processPlans = () => {
@@ -253,7 +272,10 @@ export default function SimulatorHealthResult({ data }) {
                 optional,
                 optional2,
                 planType: plan.tipo,
-                rawPlan: plan
+                rawPlan: plan,
+                melhorOpcao: plan.melhorOpcao || false,
+                premioComercial: plan.premioComercial || 0,
+                premioTotal: plan.premioTotal || 0
             };
 
             if (plan.tipo === 40) {
@@ -324,7 +346,7 @@ export default function SimulatorHealthResult({ data }) {
                     </div>
                 </section>
                 <section className="mb-8 md:mb-18 mt-2 uppercase text-center text-accent text-lg md:text-xl lg:text-1xl">
-                    SEGURO DE saúde para <b>1 pessoa</b>
+                    SEGURO DE saúde para <b>{data?.numberOfPeople || 1} {data?.numberOfPeople === 1 ? 'pessoa' : 'pessoas'}</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
                     <div className="grid mb-4 grid-cols-1 md:grid-cols-3 gap-2 md:gap-1 font-bold">
@@ -337,6 +359,9 @@ export default function SimulatorHealthResult({ data }) {
                                 monthlyPremium={processedPlans.simples.monthlyPremium}
                                 planType={processedPlans.simples.planType}
                                 onOptionalToggle={handleOptionalToggle}
+                                frequency={frequency}
+                                onFrequencyChange={handleFrequencyChange}
+                                melhorOpcao={processedPlans.simples.melhorOpcao}
                             />
                         )}
 
@@ -349,6 +374,9 @@ export default function SimulatorHealthResult({ data }) {
                                 monthlyPremium={processedPlans.completo.monthlyPremium}
                                 planType={processedPlans.completo.planType}
                                 onOptionalToggle={handleOptionalToggle}
+                                frequency={frequency}
+                                onFrequencyChange={handleFrequencyChange}
+                                melhorOpcao={processedPlans.completo.melhorOpcao}
                             />
                         )}
 
@@ -361,25 +389,63 @@ export default function SimulatorHealthResult({ data }) {
                                 monthlyPremium={processedPlans.total.monthlyPremium}
                                 planType={processedPlans.total.planType}
                                 onOptionalToggle={handleOptionalToggle}
+                                frequency={frequency}
+                                onFrequencyChange={handleFrequencyChange}
+                                melhorOpcao={processedPlans.total.melhorOpcao}
                             />
                         )}
                     </div>
                 </section>
+                
+                {/* Discounts Section */}
+                {data?.descontos && data.descontos.length > 0 && (
+                    <section className="mb-8 md:mb-12">
+                        <div className="w-full text-center mb-4">
+                            <span className="uppercase font-black text-xl md:text-2xl lg:text-3xl text-primary">
+                                DESCONTOS DISPONÍVEIS
+                            </span>
+                        </div>
+                        <div className="bg-white rounded-3xl p-4 md:p-8">
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
+                                {data.descontos.map((desconto, index) => (
+                                    <div key={index} className="bg-accent rounded-2xl p-4 text-white">
+                                        <div className="text-2xl md:text-3xl font-bold mb-2">
+                                            {(desconto.value * 100).toFixed(1)}%
+                                        </div>
+                                        <div className="text-sm md:text-base uppercase">
+                                            {desconto.numberOfProducts === 2 
+                                                ? '2 Produtos' 
+                                                : desconto.numberOfProducts === 3
+                                                ? '3 Produtos'
+                                                : '4 Produtos'}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </section>
+                )}
+                
                 <div className="w-full pb-8 text-center uppercase px-4">
                     <Button
-                        onClick={() => {}}
+                        onClick={() => {
+                            window.print();
+                        }}
                         className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
-                        IMPRIMIR
+                        IMPRIMIR SIMULAÇÃO
                     </Button>
                     <Button
-                        onClick={() => {}}
+                        onClick={() => {
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
                         className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         Nova Simulação
                     </Button>
                 </div>
             </section>
+            {isPublic && <ContactPreferenceModal simulationId={simulationId} />}
         </>
     );
 }

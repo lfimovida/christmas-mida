@@ -150,118 +150,146 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVP($formData, $token)
     {
-        // Check if risk 18 is in the risks array (handle both string and integer)
-        $hasRisk18 = false;
-        if (isset($formData["risks"]) && is_array($formData["risks"])) {
-            $hasRisk18 = in_array("18", $formData["risks"], true) || 
-                        in_array(18, $formData["risks"], true) ||
-                        in_array("18", array_map('strval', $formData["risks"]), true);
-        }
+        Log::info("VP FORMDATA:", $formData);
+
+        // Build payload matching exactly the working format from Postman tests
+        // Working payload uses NUMBERS for: capital, deadLine, parcel, paymentType, risks
+        // Working payload does NOT include award field
+        // Dates remain as ISO strings
         
-        // Build filtered data with only allowed fields (whitelist approach)
         $filteredFormData = [];
-        $allowedFields = [
-            'numberOfInsurances',
-            'birthDay1Insurance',
-            'birthDay2Insurance',
-            'capital',
-            'deadLine',
-            'parcel',
-            'date',
-            'paymentType',
-            'risks',
-        ];
         
-        // Add risk18value only if risk 18 is present
-        if ($hasRisk18) {
-            $allowedFields[] = 'risk18value';
+        // Required fields - match working payload exactly
+        if (isset($formData['numberOfInsurances'])) {
+            $filteredFormData['numberOfInsurances'] = (int)$formData['numberOfInsurances'];
         }
         
-        // Copy only allowed fields - use array_intersect_key for safety
-        $formDataFiltered = array_intersect_key($formData, array_flip($allowedFields));
-        foreach ($allowedFields as $field) {
-            if (isset($formDataFiltered[$field])) {
-                $filteredFormData[$field] = $formDataFiltered[$field];
-            }
-        }
-        
-        // Add award field with same value as capital
-        if (isset($filteredFormData['capital'])) {
-            $filteredFormData['award'] = $filteredFormData['capital'];
-        }
-        
-        // Ensure risks is an array and convert to integers, filter out empty values
-        if (isset($filteredFormData['risks'])) {
-            if (!is_array($filteredFormData['risks'])) {
-                $filteredFormData['risks'] = [$filteredFormData['risks']];
-            }
-            // Convert to integers and filter out empty/null values
-            $filteredFormData['risks'] = array_values(array_filter(
-                array_map('intval', $filteredFormData['risks']),
-                function($value) {
-                    return $value !== null && $value !== '' && $value >= 0;
-                }
-            ));
-            
-            // If risks array is empty after filtering, remove it
-            if (empty($filteredFormData['risks'])) {
-                unset($filteredFormData['risks']);
-            }
-        }
-        
-        // Convert date strings to proper format if needed
-        if (isset($filteredFormData['birthDay1Insurance']) && !empty($filteredFormData['birthDay1Insurance'])) {
+        if (isset($formData['birthDay1Insurance']) && !empty($formData['birthDay1Insurance'])) {
             try {
-                $date = new \DateTime($filteredFormData['birthDay1Insurance']);
+                $date = new \DateTime($formData['birthDay1Insurance']);
                 $filteredFormData['birthDay1Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                // Invalid date format
+                Log::warning("Invalid date format for birthDay1Insurance: " . $formData['birthDay1Insurance']);
             }
         }
         
-        // Handle birthDay2Insurance: remove if empty/null/empty string, especially when numberOfInsurances is 1
-        if (isset($filteredFormData['birthDay2Insurance'])) {
-            $birthDay2Value = $filteredFormData['birthDay2Insurance'];
-            $numberOfInsurances = $filteredFormData['numberOfInsurances'] ?? 1;
-            
-            // Remove if: empty, null, empty string, or if only 1 insurance
-            if (empty($birthDay2Value) || $birthDay2Value === '' || $birthDay2Value === null || $numberOfInsurances == 1) {
-                unset($filteredFormData['birthDay2Insurance']);
-            } else {
+        // birthDay2Insurance - only include if numberOfInsurances > 1 and not empty
+        if (isset($formData['numberOfInsurances']) && $formData['numberOfInsurances'] > 1) {
+            if (isset($formData['birthDay2Insurance']) && !empty($formData['birthDay2Insurance'])) {
                 try {
-                    $date = new \DateTime($birthDay2Value);
+                    $date = new \DateTime($formData['birthDay2Insurance']);
                     $filteredFormData['birthDay2Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
                 } catch (\Exception $e) {
-                    unset($filteredFormData['birthDay2Insurance']);
+                    Log::warning("Invalid date format for birthDay2Insurance: " . $formData['birthDay2Insurance']);
                 }
             }
         }
         
-        if (isset($filteredFormData['date']) && !empty($filteredFormData['date'])) {
+        // Use NUMBERS (not strings) - matching working Postman payload
+        // If capital < 120000, send 120000 to API (minimum required), but keep original in formData for storage
+        if (isset($formData['capital'])) {
+            $originalCapital = (int)$formData['capital'];
+            $apiCapital = $originalCapital < 120000 ? 120000 : $originalCapital;
+            $filteredFormData['capital'] = $apiCapital;
+            // Keep original capital in formData for storage (will be saved correctly)
+        }
+        
+        if (isset($formData['deadLine'])) {
+            $filteredFormData['deadLine'] = (int)$formData['deadLine'];
+        }
+        
+        if (isset($formData['parcel'])) {
+            $filteredFormData['parcel'] = (int)$formData['parcel'];
+        }
+        
+        if (isset($formData['date']) && !empty($formData['date'])) {
             try {
-                $date = new \DateTime($filteredFormData['date']);
+                $date = new \DateTime($formData['date']);
                 $filteredFormData['date'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                // Invalid date format
+                Log::warning("Invalid date format for date: " . $formData['date']);
             }
         }
         
-        // Remove unwanted fields
-        $unwantedFields = ['name1', 'name2', 'policyHolderNIF', 'email', 'phone'];
-        foreach ($unwantedFields as $field) {
-            if (isset($filteredFormData[$field])) {
-                unset($filteredFormData[$field]);
+        if (isset($formData['paymentType'])) {
+            $filteredFormData['paymentType'] = (int)$formData['paymentType'];
+        }
+        
+        // Risks - array of NUMBERS (not strings) - matching working Postman payload
+        if (isset($formData['risks'])) {
+            if (is_array($formData['risks'])) {
+                $filteredFormData['risks'] = array_map('intval', $formData['risks']);
+            } else {
+                $filteredFormData['risks'] = [(int)$formData['risks']];
             }
         }
-
-        $url = 'https://sims.realvidaseguros.pt/sims/fulllife/8/71';
+        
+        // Add risk18value if risk 18 is in the risks array
+        // Documentation: Required if Subsídio Diário por Hospitalização por Acidente (18) is selected
+        // Value must be between 10 and 50 euros
+        if (isset($filteredFormData['risks']) && in_array(18, $filteredFormData['risks'])) {
+            if (isset($formData['risk18value'])) {
+                $risk18value = (int)$formData['risk18value'];
+                // Validate range: 10-50 euros
+                if ($risk18value >= 10 && $risk18value <= 50) {
+                    $filteredFormData['risk18value'] = $risk18value;
+                } else {
+                    Log::warning("VP: risk18value out of range (10-50): " . $risk18value);
+                    // Still include it, let API validate
+                    $filteredFormData['risk18value'] = $risk18value;
+                }
+            }
+        }
+        
+        // Add risk52Value if risk 52 is in the risks array
+        // Documentation: Required if Doenças Graves (52) is selected
+        // Value must be a percentage: 10, 25, 50, 75, or 100% based on capital rules
+        // Special value 'max' means "Máx. (150.000,00€)"
+        if (isset($filteredFormData['risks']) && in_array(52, $filteredFormData['risks'])) {
+            if (isset($formData['risk52Value']) && $formData['risk52Value'] !== null && $formData['risk52Value'] !== '') {
+                // If it's 'max', we might need to send a specific value or handle it differently
+                // For now, send it as-is if it's 'max', otherwise convert to int
+                if ($formData['risk52Value'] === 'max' || $formData['risk52Value'] === 'Máx. (150.000,00€)') {
+                    // API might expect a specific value for max, check documentation
+                    // For now, we'll send it as a string and let API handle it
+                    $filteredFormData['risk52Value'] = $formData['risk52Value'];
+                } else {
+                    $filteredFormData['risk52Value'] = (int)$formData['risk52Value'];
+                }
+            }
+        }
+        
+        // Determine version based on numberOfInsurances:
+        // Version 71 for 1 person (numberOfInsurances = 1)
+        // Version 72 for 2 people (numberOfInsurances = 2)
+        $version = 71; // Default to 71
+        if (isset($filteredFormData['numberOfInsurances']) && $filteredFormData['numberOfInsurances'] == 2) {
+            $version = 72;
+        }
+        
+        // DO NOT include award field - removed per user request
+        $finalPayload = $filteredFormData;
+        
+        // Log the final payload to verify it matches working format
+        Log::info("VP Filtered Data (Final Payload):", $finalPayload);
+        $jsonPayload = json_encode($finalPayload, JSON_PRETTY_PRINT);
+        Log::info("VP Payload JSON: " . $jsonPayload);
+        
+        $url = "https://sims.realvidaseguros.pt/sims/fulllife/8/{$version}";
+        Log::info("VP API URL: " . $url);
+        
         try {
             $response = Http::withToken($token)
                 ->asJson()
-                ->post($url, $filteredFormData);
+                ->post($url, $finalPayload);
+            
+            Log::info("VP API Response Status: " . $response->status());
+            Log::info("VP API Response Body: " . $response->body());
 
             if ($response->successful()) {
-                return $response->json();
+                $data = $response->json();
+                Log::info("VP API Success Data:", $data);
+                return $data;
             }
 
             // Parse error response
@@ -748,11 +776,12 @@ class SimulateController extends Controller
             $result = $this->getSimulationResultForVP($request->all(), $token);
 
             // Save simulation
-            $this->saveSimulation('vp', $request->all(), $result, false);
+            $simulation = $this->saveSimulation('vp', $request->all(), $result, false);
 
             return response()->json([
                 'success' => true,
                 'data' => $result,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("VP Simulation Error: " . $e->getMessage());
@@ -783,9 +812,12 @@ class SimulateController extends Controller
             $result = $this->getSimulationResultForHealth($request->all(), $token);
 
             // Save simulation
-            $this->saveSimulation('health', $request->all(), $result, false);
+            $simulation = $this->saveSimulation('health', $request->all(), $result, false);
             
-            return response()->json($result, 200);
+            $response = is_array($result) ? $result : ['data' => $result];
+            $response['simulation_id'] = $simulation ? $simulation->id : null;
+            
+            return response()->json($response, 200);
         } catch (\Exception $e) {
             Log::error("Health Simulation Error: " . $e->getMessage());
             return response()->json([
@@ -813,12 +845,27 @@ class SimulateController extends Controller
         try {
             $result = $this->getSimulationResultForVH($request->all());
 
+            // Check if the API returned sucesso: false
+            if (isset($result['sucesso']) && $result['sucesso'] === false) {
+                $errorMessage = $result['descErro'] ?? 'Erro na simulação';
+                // Clean up HTML tags from error message
+                $errorMessage = strip_tags($errorMessage);
+                $errorMessage = str_replace(['<br />', '<br>'], ' ', $errorMessage);
+                $errorMessage = trim($errorMessage);
+                
+                return response()->json([
+                    'success' => false,
+                    'error' => $errorMessage,
+                ], 400);
+            }
+
             // Save simulation
-            $this->saveSimulation('vh', $request->all(), $result, false);
+            $simulation = $this->saveSimulation('vh', $request->all(), $result, false);
             
             return response()->json([
                 'success' => true,
                 'data' => $result,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("VH Simulation Error: " . $e->getMessage());
@@ -1023,11 +1070,12 @@ class SimulateController extends Controller
             $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
 
             // Save simulation
-            $this->saveSimulation('personal-accidents', $request->all(), $result, false);
+            $simulation = $this->saveSimulation('personal-accidents', $request->all(), $result, false);
             
             return response()->json([
                 'success' => true,
                 'data' => $result,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("Personal Accidents Simulation Error: " . $e->getMessage());
@@ -1170,6 +1218,7 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("VP Public Simulation Error: " . $e->getMessage());
@@ -1198,6 +1247,20 @@ class SimulateController extends Controller
         try {
             $result = $this->getSimulationResultForVH($request->all());
 
+            // Check if the API returned sucesso: false
+            if (isset($result['sucesso']) && $result['sucesso'] === false) {
+                $errorMessage = $result['descErro'] ?? 'Erro na simulação';
+                // Clean up HTML tags from error message
+                $errorMessage = strip_tags($errorMessage);
+                $errorMessage = str_replace(['<br />', '<br>'], ' ', $errorMessage);
+                $errorMessage = trim($errorMessage);
+                
+                return response()->json([
+                    'success' => false,
+                    'error' => $errorMessage,
+                ], 400);
+            }
+
             // Save simulation
             $simulation = $this->saveSimulation(
                 'vh',
@@ -1212,6 +1275,7 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("VH Public Simulation Error: " . $e->getMessage());
@@ -1255,6 +1319,7 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("Health Public Simulation Error: " . $e->getMessage());
@@ -1296,6 +1361,7 @@ class SimulateController extends Controller
                 'success' => true,
                 'data' => $result,
                 'simulation_token' => $simulation ? $simulation->public_token : null,
+                'simulation_id' => $simulation ? $simulation->id : null,
             ], 200);
         } catch (\Exception $e) {
             Log::error("Personal Accidents Public Simulation Error: " . $e->getMessage());
@@ -1393,6 +1459,26 @@ class SimulateController extends Controller
 
         return Inertia::render('Simulations/View', [
             'simulation' => $simulation,
+        ]);
+    }
+
+    /**
+     * Update contact preference for a simulation
+     * Can be called by anyone (public or authenticated)
+     */
+    public function updateContactPreference(Request $request, $id)
+    {
+        $request->validate([
+            'wants_contact' => 'required|boolean',
+        ]);
+
+        $simulation = Simulation::findOrFail($id);
+        $simulation->wants_contact = $request->wants_contact;
+        $simulation->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Preferência de contacto atualizada com sucesso',
         ]);
     }
 }

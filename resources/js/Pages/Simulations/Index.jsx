@@ -78,6 +78,13 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my' }
                                     Telefone: {simulation.phone}
                                 </p>
                             )}
+                            <p className="text-sm text-gray-600">
+                                Deseja ser contactado: {simulation.wants_contact ? (
+                                    <span className="text-green-600 font-semibold">✓ Sim</span>
+                                ) : (
+                                    <span className="text-gray-500">✗ Não</span>
+                                )}
+                            </p>
                         </>
                     )}
                 </div>
