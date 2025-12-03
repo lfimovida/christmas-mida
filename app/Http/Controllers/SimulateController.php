@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\FamilyRelationship;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
+use App\Models\Simulation;
 use Inertia\Inertia;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Auth;
 
 class SimulateController extends Controller
 {
@@ -148,25 +150,63 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVP($formData, $token)
     {
-        Log::info("VP FORMDATA:", $formData);
-
-        // Fields to filter out
-        $keysToRemove = ["name1", "name2", "policyHolderNIF"];
-
-        if (!isset($formData["risks"]) || !in_array("18", $formData["risks"])) {
-            $keysToRemove[] = "risk18value";
-        }
-
-        $filteredFormData = array_diff_key($formData, array_flip($keysToRemove));
-        
-        // Ensure risks is an array
-        if (isset($filteredFormData['risks']) && !is_array($filteredFormData['risks'])) {
-            $filteredFormData['risks'] = [$filteredFormData['risks']];
+        // Check if risk 18 is in the risks array (handle both string and integer)
+        $hasRisk18 = false;
+        if (isset($formData["risks"]) && is_array($formData["risks"])) {
+            $hasRisk18 = in_array("18", $formData["risks"], true) || 
+                        in_array(18, $formData["risks"], true) ||
+                        in_array("18", array_map('strval', $formData["risks"]), true);
         }
         
-        // Add award field if not present (required by API, default to 0)
-        if (!isset($filteredFormData['award'])) {
-            $filteredFormData['award'] = 0;
+        // Build filtered data with only allowed fields (whitelist approach)
+        $filteredFormData = [];
+        $allowedFields = [
+            'numberOfInsurances',
+            'birthDay1Insurance',
+            'birthDay2Insurance',
+            'capital',
+            'deadLine',
+            'parcel',
+            'date',
+            'paymentType',
+            'risks',
+        ];
+        
+        // Add risk18value only if risk 18 is present
+        if ($hasRisk18) {
+            $allowedFields[] = 'risk18value';
+        }
+        
+        // Copy only allowed fields - use array_intersect_key for safety
+        $formDataFiltered = array_intersect_key($formData, array_flip($allowedFields));
+        foreach ($allowedFields as $field) {
+            if (isset($formDataFiltered[$field])) {
+                $filteredFormData[$field] = $formDataFiltered[$field];
+            }
+        }
+        
+        // Add award field with same value as capital
+        if (isset($filteredFormData['capital'])) {
+            $filteredFormData['award'] = $filteredFormData['capital'];
+        }
+        
+        // Ensure risks is an array and convert to integers, filter out empty values
+        if (isset($filteredFormData['risks'])) {
+            if (!is_array($filteredFormData['risks'])) {
+                $filteredFormData['risks'] = [$filteredFormData['risks']];
+            }
+            // Convert to integers and filter out empty/null values
+            $filteredFormData['risks'] = array_values(array_filter(
+                array_map('intval', $filteredFormData['risks']),
+                function($value) {
+                    return $value !== null && $value !== '' && $value >= 0;
+                }
+            ));
+            
+            // If risks array is empty after filtering, remove it
+            if (empty($filteredFormData['risks'])) {
+                unset($filteredFormData['risks']);
+            }
         }
         
         // Convert date strings to proper format if needed
@@ -175,16 +215,25 @@ class SimulateController extends Controller
                 $date = new \DateTime($filteredFormData['birthDay1Insurance']);
                 $filteredFormData['birthDay1Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                Log::warning("Invalid date format for birthDay1Insurance: " . $filteredFormData['birthDay1Insurance']);
+                // Invalid date format
             }
         }
         
-        if (isset($filteredFormData['birthDay2Insurance']) && !empty($filteredFormData['birthDay2Insurance'])) {
-            try {
-                $date = new \DateTime($filteredFormData['birthDay2Insurance']);
-                $filteredFormData['birthDay2Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
-            } catch (\Exception $e) {
-                Log::warning("Invalid date format for birthDay2Insurance: " . $filteredFormData['birthDay2Insurance']);
+        // Handle birthDay2Insurance: remove if empty/null/empty string, especially when numberOfInsurances is 1
+        if (isset($filteredFormData['birthDay2Insurance'])) {
+            $birthDay2Value = $filteredFormData['birthDay2Insurance'];
+            $numberOfInsurances = $filteredFormData['numberOfInsurances'] ?? 1;
+            
+            // Remove if: empty, null, empty string, or if only 1 insurance
+            if (empty($birthDay2Value) || $birthDay2Value === '' || $birthDay2Value === null || $numberOfInsurances == 1) {
+                unset($filteredFormData['birthDay2Insurance']);
+            } else {
+                try {
+                    $date = new \DateTime($birthDay2Value);
+                    $filteredFormData['birthDay2Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
+                } catch (\Exception $e) {
+                    unset($filteredFormData['birthDay2Insurance']);
+                }
             }
         }
         
@@ -193,25 +242,26 @@ class SimulateController extends Controller
                 $date = new \DateTime($filteredFormData['date']);
                 $filteredFormData['date'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                Log::warning("Invalid date format for date: " . $filteredFormData['date']);
+                // Invalid date format
             }
         }
         
-        Log::info("VP Filtered Data:", $filteredFormData);
+        // Remove unwanted fields
+        $unwantedFields = ['name1', 'name2', 'policyHolderNIF', 'email', 'phone'];
+        foreach ($unwantedFields as $field) {
+            if (isset($filteredFormData[$field])) {
+                unset($filteredFormData[$field]);
+            }
+        }
 
         $url = 'https://sims.realvidaseguros.pt/sims/fulllife/8/71';
         try {
             $response = Http::withToken($token)
                 ->asJson()
                 ->post($url, $filteredFormData);
-            
-            Log::info("VP API Response Status: " . $response->status());
-            Log::info("VP API Response Body: " . $response->body());
 
             if ($response->successful()) {
-                $data = $response->json();
-                Log::info("VP API Success Data:", $data);
-                return $data;
+                return $response->json();
             }
 
             // Parse error response
@@ -663,6 +713,12 @@ class SimulateController extends Controller
 
     public function personalAccidents()
     {
+        // Check if not on localhost - show coming soon
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return redirect()->route('coming-soon', ['feature' => 'Simulador de Acidentes Pessoais']);
+        }
+
         $props = [
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
@@ -676,9 +732,23 @@ class SimulateController extends Controller
     {
         Log::info("VP Simulation Request:", $request->all());
 
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
         try {
             $token = $this->getRVToken('vp');
-                $result = $this->getSimulationResultForVP($request->all(), $token);
+            $result = $this->getSimulationResultForVP($request->all(), $token);
+
+            // Save simulation
+            $this->saveSimulation('vp', $request->all(), $result, false);
 
             return response()->json([
                 'success' => true,
@@ -697,9 +767,23 @@ class SimulateController extends Controller
     {
         Log::info("Health Simulation Request:", $request->all());
 
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
+
+            // Save simulation
+            $this->saveSimulation('health', $request->all(), $result, false);
             
             return response()->json($result, 200);
         } catch (\Exception $e) {
@@ -715,24 +799,47 @@ class SimulateController extends Controller
     {
         Log::info("VH Simulation Request:", $request->all());
 
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
         try {
             $result = $this->getSimulationResultForVH($request->all());
+
+            // Save simulation
+            $this->saveSimulation('vh', $request->all(), $result, false);
             
             return response()->json([
                 'success' => true,
                 'data' => $result,
             ], 200);
-            } catch (\Exception $e) {
+        } catch (\Exception $e) {
             Log::error("VH Simulation Error: " . $e->getMessage());
-                return response()->json([
-                    'success' => false,
-                    'error' => $e->getMessage(),
-                ], 500);
-            }
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
     }
 
     public function getPersonalAccidentsProfessions()
     {
+        // Check if not on localhost - return error
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Esta funcionalidade estará disponível em breve.',
+            ], 503);
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
             
@@ -822,6 +929,15 @@ class SimulateController extends Controller
 
     public function getPersonalAccidentsQuestions($professionId)
     {
+        // Check if not on localhost - return error
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Esta funcionalidade estará disponível em breve.',
+            ], 503);
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
             
@@ -882,6 +998,15 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidents(Request $request)
     {
+        // Check if not on localhost - return error
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Esta funcionalidade estará disponível em breve.',
+            ], 503);
+        }
+
         Log::info("Personal Accidents Simulation Request:", $request->all());
 
         try {
@@ -896,6 +1021,9 @@ class SimulateController extends Controller
             }
             
             $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
+
+            // Save simulation
+            $this->saveSimulation('personal-accidents', $request->all(), $result, false);
             
             return response()->json([
                 'success' => true,
@@ -908,5 +1036,363 @@ class SimulateController extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Save simulation to database
+     */
+    private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null)
+    {
+        try {
+            // Extract summary data from API response
+            $premiumTotal = null;
+            $premiumFractioned = null;
+            $capital = $formData['capital'] ?? $formData['capitalEmDivida'] ?? null;
+            $deadline = $formData['deadLine'] ?? $formData['prazo'] ?? null;
+
+            if (is_array($apiResponse)) {
+                $premiumTotal = $apiResponse['premioTotalAnual'] ?? $apiResponse['premiumTotal'] ?? null;
+                $premiumFractioned = $apiResponse['premioTotalFracionado'] ?? $apiResponse['premiumTotalFracionado'] ?? $apiResponse['premiumFractioned'] ?? null;
+            }
+
+            $simulation = Simulation::create([
+                'simulation_type' => $simulationType,
+                'is_public' => $isPublic,
+                'email' => $email,
+                'phone' => $phone,
+                'user_id' => Auth::check() ? Auth::id() : null,
+                'form_data' => $formData,
+                'api_response' => $apiResponse,
+                'premium_total' => $premiumTotal,
+                'premium_fractioned' => $premiumFractioned,
+                'capital' => $capital,
+                'deadline' => $deadline,
+            ]);
+
+            return $simulation;
+        } catch (\Exception $e) {
+            Log::error("Error saving simulation: " . $e->getMessage());
+            // Don't throw - simulation should still work even if saving fails
+            return null;
+        }
+    }
+
+    // Public route methods
+    public function vpPublic()
+    {
+        $coverages = config('lf.vp_coverages');
+        $props = [
+            'title' => 'Simular VP',
+            'type' => 'vp',
+            'isPublic' => true,
+            'paymentSplittings' => PaymentSplitting::all(),
+            'coverages' => $coverages,
+            'paymentOptions' => PaymentOption::all()
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
+    public function vhPublic()
+    {
+        $coverages = config('lf.vh_coverages');
+        $props = [
+            'title' => 'Simular VH',
+            'type' => 'vh',
+            'isPublic' => true,
+            'paymentSplittings' => PaymentSplitting::all(),
+            'coverages' => $coverages,
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
+    public function healthPublic()
+    {
+        $props = [
+            'title' => 'Simular health',
+            'type' => 'health',
+            'isPublic' => true,
+            'familyRelationships' => FamilyRelationship::all()
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
+    public function personalAccidentsPublic()
+    {
+        // Check if not on localhost - show coming soon
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return redirect()->route('coming-soon', ['feature' => 'Simulador de Acidentes Pessoais']);
+        }
+
+        $props = [
+            'title' => 'Simular Acidentes Pessoais',
+            'type' => 'personal-accidents',
+            'isPublic' => true,
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
+    // Public POST endpoints
+    public function simulateVPPublic(Request $request)
+    {
+        Log::info("VP Public Simulation Request:", $request->all());
+
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
+        try {
+            $token = $this->getRVToken('vp');
+            $result = $this->getSimulationResultForVP($request->all(), $token);
+
+            // Save simulation
+            $simulation = $this->saveSimulation(
+                'vp',
+                $request->all(),
+                $result,
+                true,
+                $request->input('email'),
+                $request->input('phone')
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $result,
+                'simulation_token' => $simulation ? $simulation->public_token : null,
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error("VP Public Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function simulateVHPublic(Request $request)
+    {
+        Log::info("VH Public Simulation Request:", $request->all());
+
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
+        try {
+            $result = $this->getSimulationResultForVH($request->all());
+
+            // Save simulation
+            $simulation = $this->saveSimulation(
+                'vh',
+                $request->all(),
+                $result,
+                true,
+                $request->input('email'),
+                $request->input('phone')
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $result,
+                'simulation_token' => $simulation ? $simulation->public_token : null,
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error("VH Public Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function simulateHealthPublic(Request $request)
+    {
+        Log::info("Health Public Simulation Request:", $request->all());
+
+        // Validate NIF if provided (must be exactly 9 characters)
+        if ($request->has('policyHolderNIF') && $request->input('policyHolderNIF') !== '') {
+            $nif = $request->input('policyHolderNIF');
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
+        try {
+            $token = $this->getRVToken('health');
+            $result = $this->getSimulationResultForHealth($request->all(), $token);
+
+            // Save simulation
+            $simulation = $this->saveSimulation(
+                'health',
+                $request->all(),
+                $result,
+                true,
+                $request->input('email'),
+                $request->input('phone')
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $result,
+                'simulation_token' => $simulation ? $simulation->public_token : null,
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error("Health Public Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function simulatePersonalAccidentsPublic(Request $request)
+    {
+        // Check if not on localhost - return error
+        $host = request()->getHost();
+        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
+            return response()->json([
+                'success' => false,
+                'error' => 'Esta funcionalidade estará disponível em breve.',
+            ], 503);
+        }
+
+        Log::info("Personal Accidents Public Simulation Request:", $request->all());
+
+        try {
+            $token = $this->getRVToken('personal-accidents');
+            $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
+
+            // Save simulation
+            $simulation = $this->saveSimulation(
+                'personal-accidents',
+                $request->all(),
+                $result,
+                true,
+                $request->input('email'),
+                $request->input('phone')
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $result,
+                'simulation_token' => $simulation ? $simulation->public_token : null,
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error("Personal Accidents Public Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    // Public view methods
+    public function publicSimulations(Request $request)
+    {
+        if ($request->isMethod('post')) {
+            $email = $request->input('email');
+            $phone = $request->input('phone');
+
+            if (empty($email) && empty($phone)) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Por favor, forneça pelo menos um email ou telefone.',
+                ], 400);
+            }
+
+            $query = Simulation::where('is_public', true);
+
+            if (!empty($email)) {
+                $query->where('email', $email);
+            }
+
+            if (!empty($phone)) {
+                $query->where('phone', $phone);
+            }
+
+            $simulations = $query->orderBy('created_at', 'desc')->get();
+
+            return response()->json([
+                'success' => true,
+                'simulations' => $simulations,
+            ]);
+        }
+
+        return Inertia::render('Simulations/PublicIndex');
+    }
+
+    public function viewPublicSimulation($token)
+    {
+        $simulation = Simulation::where('public_token', $token)
+            ->where('is_public', true)
+            ->firstOrFail();
+
+        return Inertia::render('Simulations/PublicView', [
+            'simulation' => $simulation,
+        ]);
+    }
+
+    // Authenticated simulations methods
+    public function indexSimulations(Request $request)
+    {
+        $tab = $request->get('tab', 'my'); // 'my' or 'public'
+        
+        if ($tab === 'public') {
+            // Public simulations: is_public = true and no user_id
+            $simulations = Simulation::where('is_public', true)
+                ->whereNull('user_id')
+                ->orderBy('created_at', 'desc')
+                ->paginate(20);
+        } else {
+            // My simulations: linked to authenticated user
+            $simulations = Simulation::where('user_id', Auth::id())
+                ->orderBy('created_at', 'desc')
+                ->paginate(20);
+        }
+
+        return Inertia::render('Simulations/Index', [
+            'simulations' => $simulations,
+            'activeTab' => $tab,
+        ]);
+    }
+
+    public function viewSimulation($id)
+    {
+        // Allow viewing if:
+        // 1. User owns the simulation (user_id matches)
+        // 2. OR it's a public simulation (is_public = true and user_id is null)
+        $simulation = Simulation::where('id', $id)
+            ->where(function ($query) {
+                $query->where('user_id', Auth::id())
+                    ->orWhere(function ($q) {
+                        $q->where('is_public', true)
+                          ->whereNull('user_id');
+                    });
+            })
+            ->firstOrFail();
+
+        return Inertia::render('Simulations/View', [
+            'simulation' => $simulation,
+        ]);
     }
 }
