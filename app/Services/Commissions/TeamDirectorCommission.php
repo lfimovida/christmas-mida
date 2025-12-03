@@ -219,7 +219,99 @@ class TeamDirectorCommission implements CommissionInterface
 
         if ($paidPayments->isEmpty()) {
             Log::info("No paid team payments found for month {$this->month}/{$this->year}");
-            return [0, 0, 0];
+            
+            // FALLBACK: Use policies directly as if PolicyPayment didn't exist
+            // This calculates commissions based on policy start_date matching the target month
+            // Uses first-year commission rates from config, just like the original system would
+            Log::info("Using policy-based calculation (no PolicyPayment records) for month {$this->month}/{$this->year}");
+            
+            // Get policies from subordinates and the director that started in this month
+            $policies = Policy::whereIn('user_id', $subordinateIds)
+                ->whereYear('start_date', $this->date->year)
+                ->whereMonth('start_date', $this->date->month)
+                ->where(function ($query) {
+                    $query->whereNull('cancel_date')
+                        ->orWhere('cancel_date', '>', $this->date);
+                })
+                ->with(['insuranceType', 'paymentSplitting', 'user'])
+                ->get();
+            
+            if ($policies->isEmpty()) {
+                Log::info("No team policies found for month {$this->month}/{$this->year}");
+                return [0, 0, 0];
+            }
+            
+            Log::info("Found {$policies->count()} team policies for month {$this->month}/{$this->year} (using policy data directly)");
+            
+            $allowedRappelSlugs = config("commissions.insurances.rappel.TeamDirector.insurance_types_slugs") ?? [];
+            $totalCommission = 0;
+            $totalAPIForRappel = 0;
+            $totalAPI = 0;
+            $totalActiveCharged = 0;
+            
+            foreach ($policies as $policy) {
+                if (!$policy->insuranceType) {
+                    Log::error("Policy ID {$policy->id} está sem tipo de seguro definido. Ignorando.");
+                    continue;
+                }
+                
+                $insuranceSlug = $policy->insuranceType->slug;
+                
+                // Use first-year commission rates (same as original system for new policies)
+                $commissionRates = $this->getCommissionRatesForPolicy($policy);
+                
+                // Calculate using policy API values directly
+                $policyAPI = $policy->totalAPI(); // base_api + complementary_api
+                $policyCommission = $policy->getTotalCommission(
+                    $commissionRates['base'], 
+                    $commissionRates['complementary']
+                );
+                
+                // For charged amount, use the monthly/period amount based on payment splitting
+                $policyCharged = $policy->getTotalChargedAmount();
+                
+                $totalCommission += $policyCommission;
+                $totalAPI += $policyAPI;
+                $totalActiveCharged += $policyCharged;
+                
+                // Check if eligible for rappel bonus
+                $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
+                if ($allowedForRappel) {
+                    $totalAPIForRappel += $policyAPI;
+                }
+                
+                Log::info("Team Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Charged: €{$policyCharged}, Insurance: {$policy->insuranceType->name}");
+                
+                // Create policy summary matching the structure used with PolicyPayment records
+                $policySummary = [
+                    'policy' => $policy,
+                    'total_api' => $policyAPI,
+                    'total_commission' => $policyCommission,
+                    'charged_base_ammount' => $policy->getChargedBaseAmount(),
+                    'base_api' => floatval($policy->base_api),
+                    'base_rate' => $commissionRates['base'],
+                    'base_commission' => $policy->getBaseCommission($commissionRates['base']),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
+                    'complementary_api' => floatval($policy->complementary_api),
+                    'complementary_rate' => $commissionRates['complementary'],
+                    'complementary_commission' => $policy->getComplementaryCommission($commissionRates['complementary']),
+                ];
+                
+                $teamMonth->addActivePolicy($policySummary);
+            }
+            
+            // Calculate rappel bonus if applicable
+            $rappelToReceive = $totalAPIForRappel > 0 ? $this->calculateRappel($totalAPIForRappel) : 0;
+            
+            // Set summary totals
+            $teamMonth->active_api = $totalAPI;
+            $teamMonth->active_charged = $totalActiveCharged;
+            $teamMonth->bonus_receivable = $rappelToReceive;
+            $teamMonth->commission_receivable = $totalCommission + $rappelToReceive;
+            
+            Log::info("Team policy-based calculation complete: API={$totalAPI}, Commission={$totalCommission}, Rappel={$rappelToReceive}, Charged={$totalActiveCharged}");
+            
+            return [$totalAPI, $totalCommission + $rappelToReceive, $totalActiveCharged];
         }
 
         Log::info("Found {$paidPayments->count()} paid team payments in month {$this->month}/{$this->year}");

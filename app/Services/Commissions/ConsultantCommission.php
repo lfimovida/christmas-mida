@@ -57,7 +57,8 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateTotalAPICanceledInMonth()
     {
-        return $this->consultant->visiblePolicies($this->date)
+        // Regular commission calculation - don't filter by unlock_start_date
+        return $this->consultant->policies()
             ->whereYear('cancel_date', $this->date->year)
             ->whereMonth('cancel_date', $this->date->month)
             ->get()
@@ -66,7 +67,8 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateTotalAPIInMonth(Carbon $data)
     {
-        return $this->consultant->visiblePolicies($this->date)
+        // Regular commission calculation - don't filter by unlock_start_date
+        return $this->consultant->policies()
             ->whereYear('start_date', $data->year)
             ->whereMonth('start_date', $data->month)
             ->where(function ($query) use ($data) {
@@ -217,7 +219,10 @@ class ConsultantCommission implements CommissionInterface
             Log::info("Using policy-based calculation (no PolicyPayment records) for month {$this->month}/{$this->year}");
             
             // Get policies that started in this month and are still active
-            $policies = $this->consultant->visiblePolicies($this->date)
+            // NOTE: Don't use visiblePolicies() here as it filters by unlock_start_date
+            // which can push forward and exclude valid policies for commission calculation
+            // Commissions should be based on actual policy dates, not wallet unlock eligibility
+            $policies = $this->consultant->policies()
                 ->whereYear('start_date', $this->date->year)
                 ->whereMonth('start_date', $this->date->month)
                 ->where(function ($query) {

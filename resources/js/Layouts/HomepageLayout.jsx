@@ -20,7 +20,8 @@ export default function Homepage({ auth, children }) {
                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                             Página inicial
                         </span>
-                        <SearchInput />
+                        {/* Search box commented out for now */}
+                        {/* <SearchInput /> */}
                     </div>
                 </section>
 

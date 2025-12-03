@@ -53,15 +53,32 @@ DOCUMENTOS
 VOUCHERS
 - Documentos privados
 
+PROPOSTAS 
+- Mudar cores de propostas com estado diferente de pendente
+- Adicionar opcao ao consultor para ver as suas propostas
+- Propostas deve permitir ver tambem as aprovadas
+- Deve ter filtros
+- Pagina de producao nao leva para lado nenhum (uniformizar com as propostas)
+- Pagina de producao deve filtrar por user se for um consultor a aceder
+- Validar responsividade
+
+GERAR COMISSOES
+- Gerar comissões de teste sem necessidade de ficheiro
+- Atualizar valores da comissao
+- Rever coordenador (deixa de ter comissoes)
+- Rever diretor de operacoes (para ja deixa tambem de ter comissoes)
+
 # IN PROGRESS
 
-# TO DO
-GERAR COMISSOES
-- Rever layout
-- Comissão em cima do valor anual
-- Fracionamento NA
-- Teste rapel
+- Testar comissões
+    - Comissão em cima do valor anual
+    - Fracionamento NA
+    - Teste rapel
 - Visão de todas as comissões geradas
+- Rever layout
+- Repor comissões com ficheiro
+
+# TO DO
 
 GERAL
 - Migrar links para PT
@@ -84,12 +101,6 @@ PROPOSTAS
 - Clique nas checkboxes por vezes só funciona ä segunda
 - Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
 - Possibilidade de nao ter API complementar
-- Mudar cores de propostas com estado diferente de pendente
-- Adicionar opcao ao consultor para ver as suas propostas
-- Propostas deve permitir ver tambem as aprovadas
-- Deve ter filtros
-- Pagina de producao nao leva para lado nenhum (uniformizar com as propostas)
-- Pagina de producao deve filtrar por user se for um consultor a aceder
 - Ao emitir proposta, tem que carregar CC
 - Botão de fechar pop up de sucesso na submissão de propostas
 
@@ -104,11 +115,6 @@ RECIBOS
 
 CARTEIRAS
 - Importante (rever depois com os excels)
-
-COMISSOES
-- Atualizar valores da comissao
-- Rever coordenador (deixa de ter comissoes)
-- Rever diretor de operacoes (para ja deixa tambem de ter comissoes)
 
 RECRUTAMENTO
 - Onboarding do colaborador adiciona o user para se dar seguimento na academia

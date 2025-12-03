@@ -10,10 +10,14 @@ export default function SingleSelectionInput({
     value,
     optional = false,
     eloquent = false,
+    disabled = false,
 }) {
     const [selectedOption, setSelectedOption] = useState("");
 
     const handleOptionChange = (e) => {
+        if (disabled) {
+            return;
+        }
         const newData = e.target.value != selectedOption ? e.target.value : "";
         setSelectedOption(newData);
         onChange(newData);
@@ -28,9 +32,9 @@ export default function SingleSelectionInput({
     }, [value]);
 
     return (
-        <div className="flex flex-col">
+        <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
             <div className="inline-flex">
-                <span className="text-primary uppercase font-bold">
+                <span className={`text-primary uppercase font-bold ${disabled ? 'text-gray-500' : ''}`}>
                     {title}
                 </span>
                 {!optional && (
@@ -44,7 +48,7 @@ export default function SingleSelectionInput({
             )}
 
             {eloquent && (
-                <div className="mt-2">
+                <div className={`mt-2 ${disabled ? 'pointer-events-none' : ''}`}>
                     {options.map((item, i) => (
                         <div key={i}>
                             <CheckboxInput
@@ -52,6 +56,7 @@ export default function SingleSelectionInput({
                                 value={item.id}
                                 onChange={handleOptionChange}
                                 name={item.display_name ?? item.name}
+                                disabled={disabled}
                             />
                         </div>
                     ))}
@@ -59,7 +64,7 @@ export default function SingleSelectionInput({
             )}
 
             {!eloquent && (
-                <div className="mt-2">
+                <div className={`mt-2 ${disabled ? 'pointer-events-none' : ''}`}>
                     {options.map((item, i) => (
                         <div key={i}>
                             <CheckboxInput
@@ -67,6 +72,7 @@ export default function SingleSelectionInput({
                                 value={item}
                                 onChange={handleOptionChange}
                                 name={item}
+                                disabled={disabled}
                             />
                         </div>
                     ))}
