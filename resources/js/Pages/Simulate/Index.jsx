@@ -33,7 +33,7 @@ export default function Simulate({ title, type, ...props }) {
                             }}
                             className="min-h-[300px] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
                         >
-                            <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
+                            <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center mb-8 sm:mb-12">
                                 <Link href={route("welcome")}>
                                     <ApplicationLogo
                                         src="img/logo.png"
@@ -46,15 +46,16 @@ export default function Simulate({ title, type, ...props }) {
                                     </Link>
                                 </div>
                             </div>
+                            <div className="flex-1 flex items-center justify-center">
+                                <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white text-center px-4">
+                                    Faz a tua simulação gratuita
+                                </h1>
+                            </div>
                         </section>
 
                         {/* Content */}
                         <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
                             <div className="max-w-6xl mx-auto">
-                                {/* Title */}
-                                <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-black text-neutral-900 mb-4 sm:mb-6 text-center">
-                                    Faz a tua simulação gratuita
-                                </h1>
 
                                 {/* Subtitle */}
                                 <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center">
