@@ -4,6 +4,7 @@ GERAL
 - Email/Morada/Redes sociais do footer clicável
 - Botoes das redes a cor dourada
 - Páginas estáticas ainda nao existem (termos/politicas/cookies)
+- Configurar emails
 
 HOMEPAGE
 - "Contacte-nos" envia para o formulário de contacto no sobre nós
@@ -16,9 +17,11 @@ SOBRE NÓS
 - Muda fotografia
 - Responsividade
 - Adicionar formulário de contacto
+- Formulario de contacto -> falta backend integration 
 
 RECRUTAMENTO
 - Usar página de rebranding bom
+- Integração backend (gerar email)
 
 SIMULADORES
 - Rever cores
@@ -29,16 +32,9 @@ SIMULADORES
 - Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
 - Opção ver simulacoes no backoffice
 
-# IN PROGRESS
-GERAL
-- Configurar emails
-
 NOTÍCIAS
 - Backoffice para gerir notícias    
 - Página de detalhe da notícia
-
-RECRUTAMENTO
-- Integração backend (gerar email)
 
 FINANCIAMENTOS
 - Criar página com formulário que cria um novo nos processos
@@ -46,9 +42,6 @@ FINANCIAMENTOS
 WELCOME
 - Esconder temporariamente a caixa de pesquisa
 - Esconder temporariamente a imagem de newsletter
-
-SOBRE NÓS
-- Formulario de contacto -> falta backend integration 
 
 CALENDÁRIO
 - Meter coming soon para já
@@ -59,6 +52,8 @@ DOCUMENTOS
 
 VOUCHERS
 - Documentos privados
+
+# IN PROGRESS
 
 # TO DO
 GERAR COMISSOES
