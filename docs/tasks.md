@@ -1,6 +1,15 @@
 # DONE
 
 # IN PROGRESS
+SIMULADORES
+- Rever cores
+- Rever diferença de campos entre a versao publica e privada: possível que seja necessário criar páginas separadas
+- Rever header em mobile (o nome da página está muito para cima)
+- Falta validaçöes antes de simular
+- Validar atualizaçao de capitais/coberturas
+- Validar feedback de errors
+- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
+- Opção ver simulacoes
 
 # TO DO
 GERAL
@@ -28,15 +37,6 @@ SOBRE NÓS
 
 RECRUTAMENTO
 - Usar página de rebranding bom (gera email)
-
-SIMULADORES
-- Rever cores
-- Rever diferença de campos entre a versao publica e privada: possível que seja necessário criar páginas separadas
-- Rever header em mobile (o nome da página está muito para cima)
-- Falta validaçöes antes de simular
-- Validar atualizaçao de capitais/coberturas
-- Validar feedback de errors
-- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
 
 IMOBILIÁRIO (menos prioritário)
 - Criar backend e backoffice

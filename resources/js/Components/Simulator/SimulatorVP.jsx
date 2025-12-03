@@ -8,15 +8,18 @@ import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
 import NumberInput from "../NumberInput";
+import TextInput from "../TextInput";
 import CheckboxInput from "../CheckboxInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
+import { handleToast } from "@/Components/toast";
 
 export default function SimulatorVP({
     paymentSplittings,
     coverages,
     paymentOptions,
+    isPublic = false,
 }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
@@ -34,6 +37,8 @@ export default function SimulatorVP({
         paymentType: 68,
         risks: [],
         risk18value: 10,
+        email: "",
+        phone: "",
     });
     const [loading, setLoading] = useState(false);
 
@@ -65,13 +70,44 @@ export default function SimulatorVP({
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        
+        // Validate email and phone for public simulators
+        if (isPublic) {
+            if (!formData.email || !formData.phone) {
+                handleToast({
+                    type: 'warning',
+                    message: 'Campos obrigatórios',
+                    description: 'Por favor, preencha o email e telefone.'
+                });
+                return;
+            }
+        }
+        
+        // Validate NIF if provided (must be exactly 9 characters)
+        if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+            handleToast({
+                type: 'warning',
+                message: 'NIF inválido',
+                description: 'O NIF deve ter exatamente 9 caracteres.'
+            });
+            return;
+        }
+        
         setLoading(true);
 
         const csrfToken = document
             .querySelector('meta[name="csrf-token"]')
             .getAttribute("content");
 
-        const updatedFormData = { ...formData };
+        // Ensure mandatory coverages are always included
+        const mandatoryCoverages = coverages
+            .filter((item) => item.mandatory)
+            .map((item) => `${item.rv_code}`);
+        
+        const updatedFormData = { 
+            ...formData,
+            risks: [...new Set([...mandatoryCoverages, ...formData.risks])]
+        };
 
         // Convert the date field to ISO 8601 format
         if (updatedFormData.birthDay1Insurance) {
@@ -91,7 +127,8 @@ export default function SimulatorVP({
         }
 
         try {
-            const response = await fetch(route("simulate-vp"), {
+            const routeName = isPublic ? "simulate-vp-public" : "simulate-vp";
+            const response = await fetch(route(routeName), {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -105,7 +142,11 @@ export default function SimulatorVP({
             if (!response.ok || !result.success) {
                 setLoading(false);
                 const errorMessage = result.error || `Error: ${response.statusText}`;
-                alert("Erro na simulação: " + errorMessage);
+                handleToast({
+                    type: 'error',
+                    message: 'Erro na simulação',
+                    description: errorMessage
+                });
                 return;
             }
 
@@ -120,7 +161,11 @@ export default function SimulatorVP({
         } catch (error) {
             setLoading(false);
             console.error("Simulation error:", error);
-            alert("Erro ao enviar simulação: " + error.message);
+            handleToast({
+                type: 'error',
+                message: 'Erro ao enviar simulação',
+                description: error.message
+            });
         }
 
         setLoading(false);
@@ -144,6 +189,10 @@ export default function SimulatorVP({
     }, []);
 
     const handleCoveragesChange = (value) => {
+        // Check if this coverage is mandatory - if so, don't allow removal
+        const coverageName = coverages.find(item => `${item.rv_code}` === value)?.name;
+        const isMandatory = coverageName && isMandatoryConverage(coverageName);
+        
         setFormData((prevFormData) => {
             let updatedRisks = [...prevFormData.risks];
             if (!isCoverageChecked(value)) {
@@ -170,7 +219,10 @@ export default function SimulatorVP({
                     }
                 }
             } else {
-                updatedRisks = updatedRisks.filter((item) => item !== value);
+                // Prevent removal of mandatory coverages
+                if (!isMandatory) {
+                    updatedRisks = updatedRisks.filter((item) => item !== value);
+                }
             }
             return {
                 ...prevFormData,
@@ -189,19 +241,27 @@ export default function SimulatorVP({
     };
 
     const CheckBoxItem = ({ item }) => {
+        const isMandatory = isMandatoryConverage(item);
+        // Check if it's an "Oferta" coverage (Médico Online, Médico ao Domicílio, Aconselhamento Médico Telefónico)
+        const isOferta = ['Médico Online', 'Médico ao Domicílio', 'Aconselhamento Médico Telefónico'].includes(item);
+        const labelText = isMandatory 
+            ? (isOferta ? `${item} (Oferta)` : `${item} (Obrigatório)`)
+            : item;
+        
         return (
-            <div className="w-full mt-2 pb-2 uppercase text-primary flex justify-between">
+            <div className={`w-full mt-2 pb-2 uppercase flex justify-between ${isMandatory ? 'opacity-75' : ''}`}>
                 <CheckboxInput
-                    name={item}
-                    labelTextColor="text-primary"
+                    name={labelText}
+                    labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
                     onChange={() =>
                         handleCoveragesChange(getValueFromCoverage(item))
                     }
-                    disabled={isMandatoryConverage(item)}
+                    disabled={isMandatory}
                     checked={
-                        isMandatoryConverage(item) ||
+                        isMandatory ||
                         isCoverageChecked(getValueFromCoverage(item))
                     }
+                    className={isMandatory ? 'opacity-60 cursor-not-allowed' : ''}
                 />
             </div>
         );
@@ -211,7 +271,7 @@ export default function SimulatorVP({
         <>
             {loading && <Loader></Loader>}
             <GuestLayout title="Simulador">
-                <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
+                <div className="pt-16 sm:pt-20 md:pt-12 px-4 md:px-8 lg:px-40">
                     <section className="flex justify-center">
                         <div className="w-full flex justify-between items-center">
                             <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
@@ -226,16 +286,47 @@ export default function SimulatorVP({
                     </section>
 
                     <form onSubmit={handleSubmit}>
-                        <section className="inline-flex mb-8">
-                            <NumberInput
-                                name="policyHolderNIF"
-                                title="NIF DO TOMADOR"
-                                className={`bg-white text-primary p-4`}
-                                value={formData.policyHolderNIF}
-                                onChange={handleInputChange}
-                                optional
-                            ></NumberInput>
-                        </section>
+                        {isPublic && (
+                            <section className="mb-8 space-y-4">
+                                <div className="flex flex-col md:flex-row gap-4">
+                                    <div className="flex-1">
+                                        <TextInput
+                                            name="email"
+                                            title="EMAIL"
+                                            className={`bg-white text-primary p-4`}
+                                            value={formData.email}
+                                            onChange={handleInputChange}
+                                            type="email"
+                                            required
+                                        />
+                                    </div>
+                                    <div className="flex-1">
+                                        <TextInput
+                                            name="phone"
+                                            title="TELEFONE"
+                                            className={`bg-white text-primary p-4`}
+                                            value={formData.phone}
+                                            onChange={handleInputChange}
+                                            type="tel"
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+                        {!isPublic && (
+                            <section className="inline-flex mb-8">
+                                <NumberInput
+                                    name="policyHolderNIF"
+                                    title="NIF DO TOMADOR"
+                                    className={`bg-white text-primary p-4`}
+                                    value={formData.policyHolderNIF}
+                                    onChange={handleInputChange}
+                                    maxLength={9}
+                                    optional
+                                ></NumberInput>
+                            </section>
+                        )}
                         <section className="mb-8">
                             <InsuredPeople
                                 formData={formData}
@@ -447,7 +538,7 @@ export default function SimulatorVP({
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"
-                                className="bg-lf-orange hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
                                 SIMULAR
                             </Button>

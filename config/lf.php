@@ -19,8 +19,10 @@ return [
     ],
 
     'vp_coverages' => [
+        // Mandatory coverages
         ["name" => "Morte", "mandatory" => true, 'rv_code' => 0],
         ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true, 'rv_code' => 3],
+        // Optional coverages
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false, 'rv_code' => 27],
         ['name' => "Invalidez Total e Permanente 65%", "mandatory" => false, 'rv_code' => 26],
         ['name' => "Morte por Acidente", "mandatory" => false, 'rv_code' => 4],
@@ -30,20 +32,23 @@ return [
         ['name' => "Filhos Menores a Cargo", "mandatory" => false, 'rv_code' => 62],
         ['name' => "Lista de Espera", "mandatory" => false, 'rv_code' => 59],
         ['name' => "Subsídio de Funeral", "mandatory" => false, 'rv_code' => 63],
+        // Mandatory coverages (Oferta)
         ['name' => "Médico Online", "mandatory" => true, 'rv_code' => 19],
         ['name' => "Médico ao Domicílio", "mandatory" => true, 'rv_code' => 56],
         ['name' => "Aconselhamento Médico Telefónico", "mandatory" => true, 'rv_code' => 55]
     ],
     'vh_coverages' => [
-        ["name" => "Morte", "mandatory" => true],
-        ["name" => "Morte Por Acidente (Oferta)", "mandatory" => true],
-        ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => true],
-        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true],
+        // All coverages are optional - can be adjusted if business requirements change
+        ["name" => "Morte", "mandatory" => false],
+        ["name" => "Morte Por Acidente (Oferta)", "mandatory" => false],
+        ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => false],
+        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => false],
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false]
     ],
     'personal_accidents_coverages' => [
-        ["name" => "Morte", "mandatory" => true, 'rv_code' => 0],
-        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true, 'rv_code' => 3],
+        // All coverages are optional - can be adjusted if business requirements change
+        ["name" => "Morte", "mandatory" => false, 'rv_code' => 0],
+        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => false, 'rv_code' => 3],
         ['name' => "Morte por Acidente", "mandatory" => false, 'rv_code' => 4],
         ['name' => "Morte por Acidente de Circulação", "mandatory" => false, 'rv_code' => 5],
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false, 'rv_code' => 27],

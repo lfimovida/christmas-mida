@@ -5,6 +5,7 @@ import { FaFacebook } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import { FaInstagram } from "react-icons/fa";
 import { FaLinkedinIn } from "react-icons/fa";
+import { Link } from "@inertiajs/react";
 
 export default function GuestFooter() {
     return (

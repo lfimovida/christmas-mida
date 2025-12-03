@@ -295,8 +295,8 @@ export default function SimulatorHealthResult({ data }) {
         return (
             <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                 <section className="flex justify-center">
-                    <div className="w-full text-center">
-                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white mb-8">
+                    <div className="w-full text-center mb-8">
+                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                             RESULTADOS DA SIMULAÇÃO
                         </span>
                     </div>
@@ -316,9 +316,9 @@ export default function SimulatorHealthResult({ data }) {
     return (
         <>
             <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
-                <section className="flex justify-center">
+                <section className="flex justify-center mb-8">
                     <div className="w-full text-center">
-                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                        <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                             RESULTADOS DA SIMULAÇÃO
                         </span>
                     </div>
@@ -368,13 +368,13 @@ export default function SimulatorHealthResult({ data }) {
                 <div className="w-full pb-8 text-center uppercase px-4">
                     <Button
                         onClick={() => {}}
-                        className="m-2 md:m-8 bg-lf-orange text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         IMPRIMIR
                     </Button>
                     <Button
                         onClick={() => {}}
-                        className="m-2 md:m-8 bg-lf-orange text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         Nova Simulação
                     </Button>

@@ -43,7 +43,7 @@ export default function InsuredPeople({ formData, onChange }) {
             <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
                 <div className="w-full md:w-1/2 p-2 md:p-4">
                     <p className="text-center">
-                        <span className="font-bold bg-lf-blue text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
+                        <span className="font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
                             1 PESSOA SEGURA
                         </span>
                     </p>

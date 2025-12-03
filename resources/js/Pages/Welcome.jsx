@@ -63,18 +63,6 @@ export default function WelcomePage() {
                             className="w-auto h-12 sm:h-16 md:h-20"
                         /> */}
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            {/* <Dropdown>
-                                <Dropdown.Trigger>
-                                    <VscSearch className="w-[30px] h-[30px] text-white" />
-                                </Dropdown.Trigger>
-
-                                <Dropdown.Content>
-                                    <Dropdown.Link href="">
-                                        WTV IS NEEDED
-                                    </Dropdown.Link>
-                                </Dropdown.Content>
-                            </Dropdown> */}
-
                             <Link href={route("login")}>
                                 <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                             </Link>
@@ -208,14 +196,13 @@ export default function WelcomePage() {
                         </p>
 
                         {/* Botão */}
-                        <Link
-                            href={route("simulate.vh")}
-                            className="mt-8 sm:mt-10 md:mt-12"
-                        >
-                            <PrimaryButton>
+                        <div className="mt-8 sm:mt-10 md:mt-12">
+                            <PrimaryButton onClick={() => {
+                                produtosServicosRef.current?.scrollIntoView({ behavior: "smooth" });
+                            }}>
                                 Quero simular
                             </PrimaryButton>
-                        </Link>
+                        </div>
                     </div>
                 </section>
 
@@ -402,7 +389,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></BsFillHouseFill>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vh")}>
+                                        <Link href={route("simulate.vh.public")}>
                                             <PrimaryButton>
                                             Simular
                                             </PrimaryButton>
@@ -488,7 +475,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaCloudRain>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vp")}>
+                                        <Link href={route("simulate.vp.public")}>
                                             <PrimaryButton>
                                             Simular
                                             </PrimaryButton>
@@ -568,7 +555,7 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></GiHealthNormal>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health")}>
+                                        <Link href={route("simulate.health.public")}>
                                             <PrimaryButton>
                                             Simular
                                             </PrimaryButton>
@@ -642,8 +629,69 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPills>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health")} className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
+                                        <Link href={route("simulate.health.public")} className="inline-flex items-center rounded-full text-primary font-bold bg-white px-6 sm:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-[40px] transition-all duration-500 ease-in-out">
                                             Simular
+                                        </Link>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
+                        <section className="py-2 bg-white" />
+                    </>
+                )}
+
+                {serviceToShow == "Acidentes Pessoais Global" && (
+                    <>
+                        <section
+                            style={{
+                                backgroundImage: "url(img/background.png)",
+                                backgroundSize: "cover",
+                                backgroundPosition: "center",
+                                backgroundRepeat: "no-repeat"
+                            }}
+                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                        >
+                            <div className="flex justify-center">
+                                <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                            A quem se
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                                &nbsp;destina
+                                            </span>
+                                            ?
+                                        </span>
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
+                                            O Seguro de Acidentes Pessoais destina-se a todas as pessoas que pretendem proteger-se contra as consequências de acidentes pessoais, garantindo uma indemnização em caso de morte ou invalidez permanente resultante de acidente.
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-col space-y-4 sm:space-y-6">
+                                        <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                            Principais vantagens
+                                            <span className="font-black uppercase text-2xl sm:text-3xl text-white">
+                                                &nbsp;:
+                                            </span>
+                                        </span>
+                                        <span className="mt-4 sm:mt-6 font-regular text-base sm:text-lg text-balance text-white">
+                                            - Cobertura para morte por acidente;<br></br>
+                                            - Cobertura para invalidez permanente;<br></br>
+                                            - Proteção 24 horas por dia, em todo o mundo;<br></br>
+                                            - Flexibilidade na escolha do capital segurado.
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div className="flex justify-center items-center px-4 md:px-0">
+                                <div className="flex flex-col items-center">
+                                    <FaPersonFalling
+                                        color="white"
+                                        className="size-48 sm:size-64 md:size-80 lg:size-96"
+                                    ></FaPersonFalling>
+                                    <div className="mt-6 sm:mt-8 md:mt-10">
+                                        <Link href={route("simulate.personal-accidents.public")}>
+                                            <PrimaryButton>
+                                                Simular
+                                            </PrimaryButton>
                                         </Link>
                                     </div>
                                 </div>

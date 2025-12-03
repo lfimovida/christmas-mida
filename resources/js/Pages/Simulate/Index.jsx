@@ -4,6 +4,10 @@ import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { FaCloudRain } from "react-icons/fa";
+import { BsFillHouseFill } from "react-icons/bs";
+import { GiHealthNormal } from "react-icons/gi";
+import { FaPersonFalling } from "react-icons/fa6";
 
 export default function Simulate({ title, type, ...props }) {
     const { auth } = usePage().props;
@@ -32,52 +36,52 @@ export default function Simulate({ title, type, ...props }) {
                                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                                         <Link
                                             href={route("simulate.vp")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
+                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105 group"
                                         >
-                                            <div className="text-4xl mb-4">📋</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
+                                            <FaCloudRain className="text-5xl mb-4 text-primary group-hover:text-accent transition-colors" />
+                                            <h3 className="text-xl font-bold mb-2 text-center group-hover:text-accent transition-colors">
                                                 Vida Pleno
                                             </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
+                                            <p className="text-sm text-center text-gray-600 group-hover:text-accent transition-colors">
                                                 Simular seguro de vida pleno
                                             </p>
                                         </Link>
 
                                         <Link
                                             href={route("simulate.vh")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
+                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105 group"
                                         >
-                                            <div className="text-4xl mb-4">🏠</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
+                                            <BsFillHouseFill className="text-5xl mb-4 text-primary group-hover:text-accent transition-colors" />
+                                            <h3 className="text-xl font-bold mb-2 text-center group-hover:text-accent transition-colors">
                                                 Vida Habitação
                                             </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
+                                            <p className="text-sm text-center text-gray-600 group-hover:text-accent transition-colors">
                                                 Simular seguro de vida habitação
                                             </p>
                                         </Link>
 
                                         <Link
                                             href={route("simulate.health")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
+                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105 group"
                                         >
-                                            <div className="text-4xl mb-4">🏥</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
+                                            <GiHealthNormal className="text-5xl mb-4 text-primary group-hover:text-accent transition-colors" />
+                                            <h3 className="text-xl font-bold mb-2 text-center group-hover:text-accent transition-colors">
                                                 Saúde
                                             </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
+                                            <p className="text-sm text-center text-gray-600 group-hover:text-accent transition-colors">
                                                 Simular seguro de saúde
                                             </p>
                                         </Link>
 
                                         <Link
                                             href={route("simulate.personal-accidents")}
-                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105"
+                                            className="flex flex-col items-center p-6 bg-white border-2 border-lf-blue rounded-3xl hover:bg-lf-blue hover:text-white transition-all duration-300 transform hover:scale-105 group"
                                         >
-                                            <div className="text-4xl mb-4">🛡️</div>
-                                            <h3 className="text-xl font-bold mb-2 text-center">
+                                            <FaPersonFalling className="text-5xl mb-4 text-primary group-hover:text-accent transition-colors" />
+                                            <h3 className="text-xl font-bold mb-2 text-center group-hover:text-accent transition-colors">
                                                 Acidentes Pessoais
                                             </h3>
-                                            <p className="text-sm text-center text-gray-600 hover:text-white">
+                                            <p className="text-sm text-center text-gray-600 group-hover:text-accent transition-colors">
                                                 Simular seguro de acidentes pessoais
                                             </p>
                                         </Link>
