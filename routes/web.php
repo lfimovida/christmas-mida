@@ -28,6 +28,18 @@ Route::get('/about', function () {
     return Inertia::render('About');
 })->name('about');
 
+Route::get('/condicoes-gerais', function () {
+    return Inertia::render('TermsOfUse');
+})->name('terms-of-use');
+
+Route::get('/politica-privacidade', function () {
+    return Inertia::render('PrivacyPolicy');
+})->name('privacy-policy');
+
+Route::get('/cookies', function () {
+    return Inertia::render('Cookies');
+})->name('cookies');
+
 Route::get('/imobiliario', function () {
     return Inertia::render('RealEstate');
 })->name('real-estate');
@@ -36,6 +48,28 @@ Route::get('/imobiliario/{propertyId}', function ($propertyId) {
     return Inertia::render('PropertyDetails', ['propertyId' => $propertyId]);
 })->name('property-details');
 
+Route::get('/financiamento', function () {
+    return Inertia::render('Financiamento');
+})->name('financiamento');
+
+Route::get('/recrutamento', function () {
+    return Inertia::render('Recrutamento');
+})->name('recrutamento');
+
+// Simulate routes (public and authenticated)
+Route::group(['prefix' => 'simulate'], function () {
+    Route::get('/', [SimulateController::class, 'index'])->name('simulate');
+    Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
+    Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
+    Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+    Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+    Route::get('/acidentes-pessoais/professions', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
+    Route::get('/acidentes-pessoais/questions/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
+    Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
+    Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+    Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
+    Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+});
 
 Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
@@ -57,24 +91,6 @@ Route::group(['prefix' => 'public'], function () {
 });
 
 Route::middleware('auth')->group(function () {
-    Route::group(['prefix' => 'simulate'], function () {
-        Route::get('/', [SimulateController::class, 'index'])->name('simulate');
-        Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
-        Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
-        Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-        Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
-        Route::get('/acidentes-pessoais/professions', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
-        Route::get('/acidentes-pessoais/questions/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
-        Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
-        Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-        Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
-        Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
-    });
-    
-    // Authenticated simulations list
-    Route::get('/simulations', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
-    Route::get('/simulations/{id}', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
-    Route::post('/simulations/{id}/update-contact', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -112,7 +128,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'processos'], function () {
         Route::get('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'create'])->name('process.create');
         Route::post('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'store'])->name('process.store');
-        
+
         Route::get('/prioridade/{priority}', [\App\Http\Controllers\ProcessManagementController::class, 'showByPriority'])
             ->name('process.priority');
 

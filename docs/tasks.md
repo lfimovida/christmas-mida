@@ -1,42 +1,62 @@
 # DONE
-
-# IN PROGRESS
-SIMULADORES
-- Rever cores
-- Rever diferença de campos entre a versao publica e privada: possível que seja necessário criar páginas separadas
-- Rever header em mobile (o nome da página está muito para cima)
-- Falta validaçöes antes de simular
-- Validar atualizaçao de capitais/coberturas
-- Validar feedback de errors
-- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
-- Opção ver simulacoes
-
-# TO DO
 GERAL
 - Botao Whatsapp sempre presente
 - Email/Morada/Redes sociais do footer clicável
 - Botoes das redes a cor dourada
 - Páginas estáticas ainda nao existem (termos/politicas/cookies)
+
+HOMEPAGE
+- "Contacte-nos" envia para o formulário de contacto no sobre nós
+- Rever cor das linhas
+- "Quero simulador"/"Simular agora" leva para página de escolher simuladores
+- Trocar segundo "Simule agora" para "Quero ser consultor"
+- Rever "Produtos e Serviços" para enviar para cada simulador/imobiliária/financiamentos
+
+SOBRE NÓS
+- Muda fotografia
+- Responsividade
+- Adicionar formulário de contacto
+
+RECRUTAMENTO
+- Usar página de rebranding bom
+
+SIMULADORES
+- Rever cores
+- Rever header em mobile (o nome da página está muito para cima)
+- Falta validaçöes antes de simular
+- Validar atualizaçao de capitais/coberturas
+- Validar feedback de errors
+- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
+- Opção ver simulacoes no backoffice
+
+# IN PROGRESS
+
+# TO DO
+GERAR COMISSOES
+- Rever layout
+- Comissão em cima do valor anual
+- Fracionamento NA
+- Teste rapel
+- Visão de todas as comissões geradas
+
+RECRUTAMENTO
+- Integração backend (gerar email)
+
+GERAL
 ----
 - Pesquisar deve pesquisar por todas as opçöes e conteúdos (incluindo apolices) (nao priortario)
 - Secçao "ja estavamos com saudades tuas" deve ter conteudo revisto (e no futuro ter backoffice)
 - Botao de dar feedback/pedir ajuda
-- Migrar linha de design para a nova
 
 HOMEPAGE
-- "Quero simulador"/"Simular agora" leva para página de escolher simuladores
-- "Contacte-nos" envia para o formulário de contacto no sobre nós
-- Rever cor das linhas
 - Trocar vídeo
-- Rever "Produtos e Serviços" para enviar para cada simulador/imobiliária/financiamentos
-- Trocar segundo "Simule agora" para "Quero ser consultor"
 
 SOBRE NÓS
-- Muda fotografia
-- Adicionar formulário de contacto
+- Texto de 3 Faqs em falta
+- Formulario de contacto -> falta backend integration 
 
 RECRUTAMENTO
-- Usar página de rebranding bom (gera email)
+- Usar página de rebranding bom (gera email) -> Acabar o layout de acordo com o adobexd
 
 IMOBILIÁRIO (menos prioritário)
 - Criar backend e backoffice
@@ -59,13 +79,6 @@ DASHBOARD
 - Dashboard de crédito deve ter a tab logo selecionada
 - Falta atualizar valores do dasbhoard de crédito
 - Dashboard de crédito
-
-GERAR COMISSOES
-- Rever layout
-- Comissão em cima do valor anual
-- Fracionamento NA
-- Teste rapel
-- Visão de todas as comissões geradas
 
 CALENDÁRIO
 - Meter coming soon para já
@@ -122,3 +135,14 @@ STAFF
 DOCUMENTOS
 - Permitir download
 - Backoffice para gerir
+
+# TO DO (low)
+HOMEPAGE
+- Rever o conteudo Acidentes Pessoais Global em "Produtos e Serviços" (neste momento o conteudo foi gerado pela AI)
+
+SIMULADORES
+- Rever diferença de campos entre a versao publica e privada
+
+GERAL
+- Migrar linha de design para a nova
+- Rever conteúdo das páginas estáticas

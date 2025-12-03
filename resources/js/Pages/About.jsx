@@ -2,12 +2,14 @@ import { Link, Head } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import TitleWithUnderline from "@/Components/TitleWithUnderline";
+import PrimaryButton from "@/Components/PrimaryButton";
 import { FaUser } from "react-icons/fa";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
     return (
-        <div className="flex gap-2 items-center">
-            <div className="w-32 h-32 flex items-center justify-center">
+        <div className="flex flex-col md:flex-row gap-2 sm:gap-3 md:gap-4 items-center md:items-start w-full">
+            <div className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 xl:w-32 xl:h-32 flex items-center justify-center flex-shrink-0">
                 {img && (
                     <img
                         src={img}
@@ -16,23 +18,23 @@ const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
                     />
                 )}
                 {lefText && (
-                    <span className="uppercase font-black text-white text-5xl">
+                    <span className="uppercase font-black text-white text-xl sm:text-2xl md:text-3xl lg:text-4xl xl:text-5xl">
                         {lefText}
                     </span>
                 )}
             </div>
 
-            <div className="flex flex-col justify-center">
+            <div className="flex flex-col justify-center items-center md:items-start min-w-0 flex-1 text-center md:text-left">
                 <span
-                    className="text-4xl text-accent font-black"
+                    className="text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent font-black leading-tight"
                     dangerouslySetInnerHTML={{ __html: firstText }}
                 />
                 <span
-                    className="text-2xl text-white font-black"
+                    className="text-sm sm:text-base md:text-lg lg:text-xl xl:text-2xl text-white font-black leading-tight"
                     dangerouslySetInnerHTML={{ __html: secondText }}
                 />
                 <span
-                    className="text-xl text-white uppercase"
+                    className="text-xs sm:text-sm md:text-base lg:text-lg xl:text-xl text-white uppercase leading-tight"
                     dangerouslySetInnerHTML={{ __html: thirdText }}
                 />
             </div>
@@ -45,26 +47,26 @@ const FaqEntry = ({ title, description }) => {
     return (
         <div className="flex flex-col">
             <div
-                className="flex gap-4 cursor-pointer"
+                className="flex gap-2 sm:gap-3 md:gap-4 cursor-pointer items-start"
                 onClick={() => setShowDescription(!showDescription)}
             >
                 <span
-                    className="font-medium text-black text-xl"
+                    className="font-medium text-black text-sm sm:text-base md:text-lg lg:text-xl flex-1 leading-relaxed"
                     dangerouslySetInnerHTML={{
                         __html: title,
                     }}
                 />
-                <span className="cursor-pointer font-black text-black text-2xl transition ease-out duration-500">
+                <span className="cursor-pointer font-black text-black text-lg sm:text-xl md:text-2xl flex-shrink-0 transition ease-out duration-500 mt-0.5">
                     {`${showDescription ? "-" : "+"}`}
                 </span>
             </div>
 
             <div
-                className={`mt-2 overflow-hidden transition-all duration-500 ease-in-out ${showDescription ? "max-h-40 opacity-100 mt-2" : "max-h-0 opacity-0"}
+                className={`mt-2 overflow-hidden transition-all duration-500 ease-in-out ${showDescription ? "max-h-96 opacity-100 mt-2" : "max-h-0 opacity-0"}
         `}
             >
-                <span
-                    className="block text-black"
+                <p
+                    className="block text-black text-sm sm:text-base leading-relaxed"
                     dangerouslySetInnerHTML={{
                         __html: description,
                     }}
@@ -75,6 +77,37 @@ const FaqEntry = ({ title, description }) => {
 };
 
 export default function AboutUsPage() {
+    const [formData, setFormData] = useState({
+        name: "",
+        phone: "",
+        email: "",
+        message: "",
+    });
+
+    const contactFormRef = useRef(null);
+
+    useEffect(() => {
+        // Check if URL has #contact hash and scroll to it
+        if (window.location.hash === "#contact" && contactFormRef.current) {
+            setTimeout(() => {
+                contactFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 100);
+        }
+    }, []);
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        // TODO: Add form submission logic
+        console.log("Form submitted:", formData);
+    };
+
+    const handleChange = (e) => {
+        setFormData({
+            ...formData,
+            [e.target.name]: e.target.value,
+        });
+    };
+
     return (
         <>
             <Head title="Welcome" />
@@ -82,18 +115,18 @@ export default function AboutUsPage() {
             <div className="relative min-h-screen flex flex-col">
                 <section
                     style={{
-                        backgroundImage: "url(img/about/about.png)",
+                        backgroundImage: "url(img/about/new-about.png)",
                         backgroundSize: "cover",
                         backgroundPosition: "center",
-                        height: "600px",
+                        height: "100dvh",
                         width: "100%",
                     }}
                     className="pt-[50px]"
                 >
-                    <div className="flex justify-between px-[50px]  items-center">
+                    <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
                         <Link href={route("welcome")}>
                             <ApplicationLogo
-                                src="img/logo.png"
+                                src="img/logo-black.svg"
                                 className="w-auto h-12 sm:h-16 md:h-20"
                             />
                         </Link>
@@ -129,16 +162,21 @@ export default function AboutUsPage() {
                     </div>
                 </section>
 
-                <section className="p-20">
+                <section className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20">
                     <div className="flex justify-center">
-                        <span className="font-black uppercase text-7xl text-primary">
-                            Sobre Nós
-                        </span>
+                        <TitleWithUnderline
+                            title="Sobre Nós"
+                            titleColor="text-primary"
+                            size="text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl"
+                            className="mb-6 sm:mb-8"
+                            underlineWidth="w-1/2"
+                            underlineThickness="h-1.5"
+                        />
                     </div>
 
-                    <div className="flex justify-center mt-5">
-                        <div className="flex justify-center text-center w-1/2">
-                            <span className="text-lg text-black">
+                    <div className="flex justify-center mt-4 sm:mt-6 md:mt-8">
+                        <div className="flex justify-center text-center w-full sm:w-5/6 md:w-4/5 lg:w-3/4 xl:w-1/2 max-w-4xl">
+                            <p className="text-base sm:text-lg md:text-xl text-black leading-relaxed">
                                 Estamos aqui para cuidar do que é mais
                                 importante: A sua vida e a segurança dos seus
                                 entes queridos. A nossa equipa experiente está
@@ -147,78 +185,171 @@ export default function AboutUsPage() {
                                 situação. Oferecemos planos de seguro de vida
                                 variados e também fornecemos orientações sobre o
                                 assunto.
-                            </span>
+                            </p>
                         </div>
                     </div>
-                    <div className="flex justify-center mt-5">
-                        <Link href={`${route("coming-soon")}?feature=${encodeURIComponent("Candidatura")}`} className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-[30px] py-[10px] uppercase hover:px-[40px] transition-all duration-500 ease-in-out">
+                    <div className="flex justify-center mt-6 sm:mt-8 md:mt-10">
+                        <Link href={`${route("coming-soon")}?feature=${encodeURIComponent("Candidatura")}`} className="inline-flex items-center rounded-full text-white font-bold bg-lf-blue px-6 sm:px-8 md:px-[30px] py-2 sm:py-[10px] text-sm sm:text-base uppercase hover:px-8 sm:hover:px-10 md:hover:px-[40px] transition-all duration-500 ease-in-out">
                             Candidata-te
                         </Link>
                     </div>
                 </section>
 
-                <section className="bg-primary p-20">
-                    <div className="grid grid-cols-2">
-                        <div className="flex justify-center">
-                            <div className="flex flex-col items-center w-auto justify-center">
-                                <span className="uppercase text-6xl text-white font-black">
-                                    Os nossos
-                                </span>
-                                <span className="mt-2 uppercase text-6xl text-accent font-black">
-                                    Números
-                                </span>
-                            </div>
-                        </div>
-                        <div className="flex justify-start">
-                            <div className="flex gap-8">
-                                <div className="flex flex-col gap-2">
-                                    <StatsContainer
-                                        img="img/about/person.svg"
-                                        firstText="80"
-                                        secondText="Consultores"
-                                        thirdText="Em todo o país"
-                                    />
-
-                                    <StatsContainer
-                                        img="img/about/graph.svg"
-                                        firstText="833M"
-                                        secondText="Clientes"
-                                        thirdText="Em Portugal"
-                                    />
+                <section className="bg-primary py-6 sm:py-8 md:py-12 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 xl:gap-16">
+                            {/* Heading Section */}
+                            <div className="flex justify-center lg:justify-center">
+                                <div className="flex flex-col items-center justify-center">
+                                    <span className="uppercase text-2xl sm:text-3xl md:text-4xl lg:text-5xl xl:text-6xl text-white font-black text-center">
+                                        Os nossos
+                                    </span>
+                                    <span className="mt-1 sm:mt-2 uppercase text-2xl sm:text-3xl md:text-4xl lg:text-5xl xl:text-6xl text-accent font-black text-center">
+                                        Números
+                                    </span>
                                 </div>
-                                <div className="flex flex-col gap-2">
-                                    <StatsContainer
-                                        img="img/about/document.svg"
-                                        firstText="+60"
-                                        secondText="Novos seguros"
-                                        thirdText="Por mês"
-                                    />
+                            </div>
 
-                                    <StatsContainer
-                                        lefText="Até"
-                                        firstText="60%"
-                                        secondText="Redução<br>de Preço"
-                                        thirdText="Comparado a<br>outros bancos"
-                                    />
+                            {/* Stats Section */}
+                            <div className="w-full">
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6 md:gap-8">
+                                    <div className="flex flex-col gap-3 sm:gap-4 md:gap-6">
+                                        <StatsContainer
+                                            img="img/about/person.svg"
+                                            firstText="80"
+                                            secondText="Consultores"
+                                            thirdText="Em todo o país"
+                                        />
+                                        <StatsContainer
+                                            img="img/about/graph.svg"
+                                            firstText="833M"
+                                            secondText="Clientes"
+                                            thirdText="Em Portugal"
+                                        />
+                                    </div>
+                                    <div className="flex flex-col gap-3 sm:gap-4 md:gap-6">
+                                        <StatsContainer
+                                            img="img/about/document.svg"
+                                            firstText="+60"
+                                            secondText="Novos seguros"
+                                            thirdText="Por mês"
+                                        />
+                                        <StatsContainer
+                                            lefText="Até"
+                                            firstText="60%"
+                                            secondText="Redução<br>de Preço"
+                                            thirdText="Comparado a<br>outros bancos"
+                                        />
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     </div>
                 </section>
 
-                <section className="p-20">
-                    <div className="grid grid-cols-2">
-                        <div className="flex justify-center">
-                            <img width="400" src="img/about/faq.svg"></img>
+                {/* Contact Form Section */}
+                <section id="contact" ref={contactFormRef} className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 bg-secondary">
+                    <div className="max-w-2xl mx-auto">
+                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-accent mb-8 sm:mb-10 md:mb-12 text-center">
+                            Fale Connosco
+                        </h2>
+
+                        <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6">
+                            {/* Nome */}
+                            <div>
+                                <label htmlFor="name" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Nome
+                                </label>
+                                <input
+                                    type="text"
+                                    id="name"
+                                    name="name"
+                                    value={formData.name}
+                                    onChange={handleChange}
+                                    required
+                                    className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                    placeholder="O seu nome"
+                                />
+                            </div>
+
+                            {/* Contacto telefónico */}
+                            <div>
+                                <label htmlFor="phone" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Contacto telefónico
+                                </label>
+                                <input
+                                    type="tel"
+                                    id="phone"
+                                    name="phone"
+                                    value={formData.phone}
+                                    onChange={handleChange}
+                                    required
+                                    className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                    placeholder="O seu contacto telefónico"
+                                />
+                            </div>
+
+                            {/* Email */}
+                            <div>
+                                <label htmlFor="email" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Email
+                                </label>
+                                <input
+                                    type="email"
+                                    id="email"
+                                    name="email"
+                                    value={formData.email}
+                                    onChange={handleChange}
+                                    required
+                                    className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                    placeholder="O seu email"
+                                />
+                            </div>
+
+                            {/* Mensagem */}
+                            <div>
+                                <label htmlFor="message" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Qual é a sua mensagem?
+                                </label>
+                                <textarea
+                                    id="message"
+                                    name="message"
+                                    value={formData.message}
+                                    onChange={handleChange}
+                                    required
+                                    rows={6}
+                                    className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all resize-none"
+                                    placeholder="A sua mensagem"
+                                />
+                            </div>
+
+                            {/* Submit Button */}
+                            <div className="flex justify-center pt-4">
+                                <PrimaryButton type="submit">
+                                    Enviar
+                                </PrimaryButton>
+                            </div>
+                        </form>
+                    </div>
+                </section>
+
+                <section className="py-8 sm:py-12 md:py-16 lg:py-20 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 xl:gap-16">
+                        <div className="flex justify-center lg:justify-center order-2 lg:order-1">
+                            <img
+                                src="img/about/faq.svg"
+                                alt="FAQ"
+                                className="w-full max-w-[300px] sm:max-w-[350px] md:max-w-[400px] h-auto"
+                            />
                         </div>
-                        <div className="ml-10 flex justify-start">
-                            <div className="flex flex-col gap-10">
+                        <div className="flex justify-start lg:justify-start order-1 lg:order-2">
+                            <div className="flex flex-col gap-4 sm:gap-6 md:gap-8 lg:gap-10 w-full">
                                 <FaqEntry
                                     title="Porque é que as coberturas da Real Vida Seguros<br> são melhores que o meu seguro do banco?"
                                     description="A Real Vida Seguros atualmente garante a ITP a 60% e é a única<br>companhia que dá capital aos herdeiros legais em caso de morte por<br> acidente ou se forem menores."
                                 />
                                 <FaqEntry title="Porque é que as coberturas da Real Vida Seguros<br> são melhores que o meu seguro do banco?" />
-                                <FaqEntry title="Porque é que as coberturas da Real Vida Seguros<br> são melhores que o meu seguro do banco?" />{" "}
+                                <FaqEntry title="Porque é que as coberturas da Real Vida Seguros<br> são melhores que o meu seguro do banco?" />
                                 <FaqEntry title="Porque é que as coberturas da Real Vida Seguros<br> são melhores que o meu seguro do banco?" />
                             </div>
                         </div>
