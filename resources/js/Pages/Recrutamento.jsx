@@ -1,49 +1,40 @@
-import { Link, Head } from "@inertiajs/react";
-import { useState } from "react";
+import { Link, Head, useForm, usePage } from "@inertiajs/react";
+import { useEffect, useRef } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
+import InputError from "@/Components/InputError";
 import { FaUser } from "react-icons/fa";
 
 export default function RecrutamentoPage() {
-    const [formData, setFormData] = useState({
+    const { flash } = usePage().props;
+    const successMessageRef = useRef(null);
+    const { data, setData, post, processing, errors, reset } = useForm({
         nomeCompleto: "",
         email: "",
         contacto: "",
     });
 
+    // Debug: Log flash messages
+    useEffect(() => {
+        console.log('Flash messages:', flash);
+    }, [flash]);
+
+    // Scroll to success message when it appears
+    useEffect(() => {
+        if (flash?.success && successMessageRef.current) {
+            successMessageRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }, [flash?.success]);
+
     const handleSubmit = (e) => {
         e.preventDefault();
-        
-        // Create email body with form data
-        const emailBody = `Olá,
-
-Gostaria de me candidatar para a posição de consultor.
-
-Os meus dados:
-- Nome Completo: ${formData.nomeCompleto}
-- Email: ${formData.email}
-- Contacto: ${formData.contacto}
-
-Atenciosamente,
-${formData.nomeCompleto}`;
-
-        // Encode the email content
-        const subject = encodeURIComponent("Candidatura - Quero ser consultor");
-        const body = encodeURIComponent(emailBody);
-        const recipient = "geral@lfimovida.pt";
-
-        // Create mailto link
-        const mailtoLink = `mailto:${recipient}?subject=${subject}&body=${body}`;
-
-        // Open email client
-        window.location.href = mailtoLink;
-    };
-
-    const handleChange = (e) => {
-        setFormData({
-            ...formData,
-            [e.target.name]: e.target.value,
+        post(route('recrutamento.store'), {
+            preserveScroll: false,
+            onSuccess: () => {
+                // Reset form after successful submission
+                reset();
+            },
         });
     };
 
@@ -89,6 +80,16 @@ ${formData.nomeCompleto}`;
                             Candidata-te
                         </h2>
 
+                        {/* Success Message */}
+                        {flash?.success && (
+                            <div 
+                                ref={successMessageRef}
+                                className="mb-6 p-4 bg-green-100 border border-green-400 text-green-700 rounded-lg"
+                            >
+                                {flash.success}
+                            </div>
+                        )}
+
                         {/* Form */}
                         <form onSubmit={handleSubmit} className="space-y-6 sm:space-y-8">
                             {/* Nome Completo */}
@@ -100,12 +101,13 @@ ${formData.nomeCompleto}`;
                                     type="text"
                                     id="nomeCompleto"
                                     name="nomeCompleto"
-                                    value={formData.nomeCompleto}
-                                    onChange={handleChange}
+                                    value={data.nomeCompleto}
+                                    onChange={(e) => setData('nomeCompleto', e.target.value)}
                                     required
                                     className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                     placeholder="O seu nome completo"
                                 />
+                                <InputError message={errors.nomeCompleto} />
                             </div>
 
                             {/* Email and Contacto - Side by side */}
@@ -119,12 +121,13 @@ ${formData.nomeCompleto}`;
                                         type="email"
                                         id="email"
                                         name="email"
-                                        value={formData.email}
-                                        onChange={handleChange}
+                                        value={data.email}
+                                        onChange={(e) => setData('email', e.target.value)}
                                         required
                                         className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                         placeholder="O seu email"
                                     />
+                                    <InputError message={errors.email} />
                                 </div>
 
                                 {/* Contacto */}
@@ -136,12 +139,13 @@ ${formData.nomeCompleto}`;
                                         type="tel"
                                         id="contacto"
                                         name="contacto"
-                                        value={formData.contacto}
-                                        onChange={handleChange}
+                                        value={data.contacto}
+                                        onChange={(e) => setData('contacto', e.target.value)}
                                         required
                                         className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                         placeholder="O seu contacto"
                                     />
+                                    <InputError message={errors.contacto} />
                                 </div>
                             </div>
 
@@ -157,8 +161,8 @@ ${formData.nomeCompleto}`;
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">
-                                <PrimaryButton type="submit">
-                                    Quero candidatar-me
+                                <PrimaryButton type="submit" disabled={processing}>
+                                    {processing ? 'A enviar...' : 'Quero candidatar-me'}
                                 </PrimaryButton>
                             </div>
                         </form>

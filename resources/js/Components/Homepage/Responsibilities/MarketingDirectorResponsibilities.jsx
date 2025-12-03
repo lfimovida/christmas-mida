@@ -9,7 +9,8 @@ import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AnnouncementsCard from "../ResponsibilityCards/Announcements";
 import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampaigns";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
+import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
+import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
@@ -21,6 +22,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <LeadsCard invertColors />
             <SettingsCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            {hasNewsManagementAccess(user) && <NewsManagementCard invertColors />}
             <AnnouncementsCard invertColors />
             <ProductivityCampaignsCard invertColors />
             <OrganizationalChartCard invertColors />

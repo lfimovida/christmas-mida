@@ -1,6 +1,7 @@
 import SearchInput from "@/Components/SearchInput";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
+import { FaFacebook } from "react-icons/fa";
 
 export default function Homepage({ auth, children }) {
     return (
@@ -28,10 +29,10 @@ export default function Homepage({ auth, children }) {
                         <span className="text-accent text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
-                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
                             Já estávamos com saudades tuas!
                         </span>
-                        <span className="text-xs font-normal">
+                        <span className="text-sm sm:text-base font-normal">
                             Bem-vindo de volta à aplicação que está aqui para
                             facilitar a tua vida na tua jornada na L&F! O nosso
                             objetivo é proporcionar-te sempre mais tempo, saúde,
@@ -39,17 +40,6 @@ export default function Homepage({ auth, children }) {
                             para cultivar o melhor para nós próprios e para o
                             mundo que nos rodeia!
                         </span>
-
-                        <div>
-                            <a
-                                href="https://www.facebook.com/groups/570707111381801/"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2"
-                            >
-                                Redes sociais
-                            </a>
-                        </div>
                     </div>
                     <div className="w-full md:w-1/2 flex justify-center md:justify-end">
                         <img src="img/BannerHomepage.png" className="h-auto w-auto max-w-full object-contain" alt="Homepage Banner"></img>
@@ -63,29 +53,26 @@ export default function Homepage({ auth, children }) {
                         <span className="text-accent text-xs font-normal">
                             #jornal #noticias
                         </span>
-                        <span className="text-primary text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-black uppercase">
+                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
                             As nossas novidades
                         </span>
-                        <span className="text-xs font-normal">
+                        <span className="text-sm sm:text-base font-normal">
                             Mantém-te atualizado com as últimas notícias e novidades da L&F Seguros e Financiamentos. 
                             Aqui encontrarás informações importantes sobre a empresa, novos produtos, eventos, 
                             campanhas e muito mais. Fica a par de tudo o que acontece na nossa organização e 
                             não percas nenhuma oportunidade de crescimento e desenvolvimento profissional.
                         </span>
-
-                        <div>
-                            <a
-                                href="https://www.facebook.com/groups/570707111381801/"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center rounded-full text-white text-xs font-bold bg-primary uppercase px-2 py-2"
-                            >
-                                Visitar
-                            </a>
-                        </div>
                     </div>
-                    <div className="w-full md:w-auto flex justify-center md:justify-start">
-                        <img src="img/DetalhedoPdfdoJornal.png" className="h-auto w-auto max-w-full object-contain" alt="Journal Details"></img>
+                    <div className="w-full md:flex-1 flex justify-end items-center">
+                        <a
+                            href="https://www.facebook.com/groups/570707111381801/"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors"
+                        >
+                            <FaFacebook className="w-5 h-5 sm:w-6 sm:h-6" />
+                            Visitar
+                        </a>
                     </div>
                 </section>
             </div>

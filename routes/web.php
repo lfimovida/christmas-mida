@@ -3,13 +3,18 @@
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\CommissionController;
+use App\Http\Controllers\ContactController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DocumentsController;
 use App\Http\Controllers\HomepageController;
+use App\Http\Controllers\NewsController;
+use App\Http\Controllers\VouchersController;
 use App\Http\Controllers\PaymentsController;
 use App\Http\Controllers\PerformanceAnalysisController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\FinanciamentoController;
+use App\Http\Controllers\RecrutamentoController;
 use App\Http\Controllers\SimulateController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
@@ -27,6 +32,8 @@ Route::get('/welcome', function () {
 Route::get('/about', function () {
     return Inertia::render('About');
 })->name('about');
+
+Route::post('/about', [ContactController::class, 'store'])->name('contact.store');
 
 Route::get('/condicoes-gerais', function () {
     return Inertia::render('TermsOfUse');
@@ -52,9 +59,13 @@ Route::get('/financiamento', function () {
     return Inertia::render('Financiamento');
 })->name('financiamento');
 
+Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
+
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
+
+Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('recrutamento.store');
 
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simulate'], function () {
@@ -119,9 +130,17 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/apolices', PolicyController::class)->name('policies');
 
-    Route::get('/documentos', DocumentsController::class)->name('documents');
+    // Documents routes (accessible to all authenticated users)
+    Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
+    Route::get('/documentos/{id}/download', [DocumentsController::class, 'download'])->name('documents.download');
+
+    // Vouchers routes (accessible to all authenticated users)
+    Route::get('/vouchers', [VouchersController::class, 'index'])->name('vouchers');
+    Route::get('/vouchers/{id}/download', [VouchersController::class, 'download'])->name('vouchers.download');
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
+
+    Route::get('/simulations', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
@@ -205,6 +224,41 @@ Route::middleware('auth')->group(function () {
             'feature' => request()->query('feature')
         ]);
     })->name('coming-soon');
+
+    // News management routes (protected by NewsManagementAccess middleware)
+    Route::group(['prefix' => 'news', 'middleware' => [\App\Http\Middleware\NewsManagementAccess::class]], function () {
+        Route::get('/', [NewsController::class, 'index'])->name('news.index');
+        Route::get('/create', [NewsController::class, 'create'])->name('news.create');
+        Route::post('/', [NewsController::class, 'store'])->name('news.store');
+        Route::get('/{id}/edit', [NewsController::class, 'edit'])->name('news.edit');
+        Route::patch('/{id}', [NewsController::class, 'update'])->name('news.update');
+        Route::delete('/{id}', [NewsController::class, 'destroy'])->name('news.destroy');
+        Route::patch('/{id}/toggle-publish', [NewsController::class, 'togglePublish'])->name('news.toggle-publish');
+    });
+
+    // Public news detail route (accessible to all authenticated users)
+    Route::get('/noticias/{slug}', [NewsController::class, 'show'])->name('news.show');
+
+    // Documents management routes (protected by DocumentsManagementAccess middleware)
+    Route::group(['prefix' => 'admin/documentos', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {
+        Route::get('/', [DocumentsController::class, 'manage'])->name('documents.manage');
+        Route::get('/create', [DocumentsController::class, 'create'])->name('documents.create');
+        Route::post('/', [DocumentsController::class, 'store'])->name('documents.store');
+        Route::get('/{id}/edit', [DocumentsController::class, 'edit'])->name('documents.edit');
+        Route::patch('/{id}', [DocumentsController::class, 'update'])->name('documents.update');
+        Route::delete('/{id}', [DocumentsController::class, 'destroy'])->name('documents.destroy');
+        Route::post('/{id}/assign', [DocumentsController::class, 'assignUsers'])->name('documents.assign');
+    });
+
+    // Vouchers management routes (protected by DocumentsManagementAccess middleware)
+    Route::group(['prefix' => 'admin/vouchers', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {
+        Route::get('/', [VouchersController::class, 'manage'])->name('vouchers.manage');
+        Route::get('/create', [VouchersController::class, 'create'])->name('vouchers.create');
+        Route::post('/', [VouchersController::class, 'store'])->name('vouchers.store');
+        Route::get('/{id}/edit', [VouchersController::class, 'edit'])->name('vouchers.edit');
+        Route::patch('/{id}', [VouchersController::class, 'update'])->name('vouchers.update');
+        Route::delete('/{id}', [VouchersController::class, 'destroy'])->name('vouchers.destroy');
+    });
 });
 
 require __DIR__ . '/auth.php';

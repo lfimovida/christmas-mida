@@ -1,6 +1,7 @@
 import { CiClock1 } from "react-icons/ci";
 import { BiSolidHeart } from "react-icons/bi";
 import { FaRegEye } from "react-icons/fa";
+import { Link } from "@inertiajs/react";
 
 function NewsCard({ news }) {
     const getCardColorForCategory = () => {
@@ -46,7 +47,7 @@ function NewsCard({ news }) {
     const CardSizeClasses = "w-40 h-40 sm:w-44 sm:h-44 md:w-48 md:h-48";
     const charLimit = 25;
 
-    return (
+    const cardContent = (
         <div
             className={
                 `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-3xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
@@ -87,16 +88,32 @@ function NewsCard({ news }) {
                 </div>
             </div>
 
-            <a
-                href={news.url}
-                target="_blank"
-                rel="noopener noreferrer"
+            <span
                 className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-[10px] sm:text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
             >
                 Novidades
-            </a>
+            </span>
         </div>
     );
+
+    // Make card clickable - all news should have slugs now
+    if (news.slug) {
+        return (
+            <Link 
+                href={route("news.show", news.slug)} 
+                className="block cursor-pointer"
+                onClick={(e) => {
+                    // Ensure the link works
+                    e.stopPropagation();
+                }}
+            >
+                {cardContent}
+            </Link>
+        );
+    }
+
+    // Fallback for news without slugs (shouldn't happen after migration)
+    return cardContent;
 }
 
 export default NewsCard;

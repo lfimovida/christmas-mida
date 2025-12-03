@@ -13,14 +13,15 @@ export default function TitleSection({ title, subtitle, showSupport = true }) {
                     ) : null}
                 </div>
 
-                {showSupport ? (
+                {/* TEMPORARY: Contactar suporte hidden - uncomment when ready to show */}
+                {/* {showSupport ? (
                     <div className="inline-flex items-center bg-white rounded-lg px-4">
                         <span className="uppercase  text-black text-base">
                             Contactar suporte
                         </span>
                         <IoMdArrowDropdown color="#00A4DF"/>
                     </div>
-                ) : null}
+                ) : null} */}
             </div>
         </section>
     );

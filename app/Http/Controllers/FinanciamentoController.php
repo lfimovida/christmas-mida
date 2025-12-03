@@ -1,0 +1,79 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AccountHolder;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class FinanciamentoController extends Controller
+{
+    public function store(Request $request)
+    {
+        $validated = $request->validate([
+            'requested_capital' => 'required|numeric|min:0',
+            'client_name' => 'required|string|max:255',
+            'client_email' => 'required|email|max:255',
+            'client_phone' => 'required|string|max:255',
+        ]);
+
+        try {
+            DB::beginTransaction();
+
+            // Get proposal status - required field
+            $proposalStatus = ProposalStatus::where('business_sector_id', 2)
+                ->where('slug', 'funding-pending-validation')
+                ->first();
+            
+            if (!$proposalStatus) {
+                throw new \Exception('Proposal status "funding-pending-validation" not found for business sector 2 (Funding)');
+            }
+
+            // Create proposal
+            $proposal = new Proposal();
+            $proposal->business_sector_id = 2; // Funding
+            $proposal->creator_id = null; // Public form, no creator
+            $proposal->proposal_status_id = $proposalStatus->id;
+            $proposal->stage = 'Novo';
+            $proposal->priority = 'media'; // Default priority for public submissions
+            $proposal->pending_side = 'Cliente';
+            
+            $proposal->save();
+
+            // Create funding proposal
+            $fundingProposal = new FundingProposal();
+            $fundingProposal->requested_capital = $validated['requested_capital'];
+            $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
+            $proposal->proposalDetails()->save($fundingProposal);
+
+            // Create first account holder
+            $accountHolder = new AccountHolder();
+            $accountHolder->name = $validated['client_name'];
+            $accountHolder->email = $validated['client_email'];
+            $accountHolder->phone_number = $validated['client_phone'];
+            $accountHolder->first_holder = true;
+            $fundingProposal->accountHolders()->save($accountHolder);
+
+            DB::commit();
+
+            return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            
+            // Log the actual error for debugging
+            Log::error('Financiamento form submission error', [
+                'message' => $e->getMessage(),
+                'trace' => $e->getTraceAsString(),
+                'data' => $validated ?? []
+            ]);
+            
+            // Return user-friendly error message
+            return back()->withErrors(['error' => 'Ocorreu um erro ao enviar o pedido. Por favor, tente novamente mais tarde.']);
+        }
+    }
+}
+

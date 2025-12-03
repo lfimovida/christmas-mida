@@ -21,6 +21,7 @@ import { RiCloseCircleFill } from "react-icons/ri";
 import { BsFillCreditCardFill } from "react-icons/bs";
 import { IoWallet } from "react-icons/io5";
 import { IoReceiptSharp } from "react-icons/io5";
+import { IoNewspaper } from "react-icons/io5";
 import { SiBookstack } from "react-icons/si";
 import { SiTodoist } from "react-icons/si";
 
@@ -139,4 +140,8 @@ export function SearchIcon({ ...props }) {
  
 export function CreditCardIcon({ ...props }) {
     return <BsCreditCard2FrontFill {...props} />;
+}
+
+export function NewsIcon({ ...props }) {
+    return <IoNewspaper {...props} />;
 }

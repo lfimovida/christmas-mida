@@ -9,7 +9,10 @@ import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import CustomerSupportCard from "../ResponsibilityCards/CustomerSupport";
 import ContractsCard from "../ResponsibilityCards/Contracts";
 import DelayedPaymentsCard from "../ResponsibilityCards/DelayedPayments";
+import DocumentsManagementCard from "../ResponsibilityCards/DocumentsManagement";
+import VouchersManagementCard from "../ResponsibilityCards/VouchersManagement";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
+import { hasDocumentsManagementAccess } from "@/Utils/permissions";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
     return (
@@ -19,6 +22,8 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <ReviewProposalsCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
+            {hasDocumentsManagementAccess(user) && <DocumentsManagementCard invertColors />}
+            {hasDocumentsManagementAccess(user) && <VouchersManagementCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <DelayedPaymentsCard invertColors />
             <EmitProposalsCard invertColors />
