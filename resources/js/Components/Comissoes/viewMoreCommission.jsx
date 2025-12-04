@@ -256,6 +256,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   status: commissionSummary.status,
                   total_amount: commissionSummary.gross_commission,
                   total_value: commissionSummary.net_amount,
+                  gross_commission: commissionSummary.gross_commission,
+                  retention_fund: commissionSummary.retention_fund,
+                  commission_refund_total: commissionSummary.commission_refund_total,
+                  net_amount: commissionSummary.net_amount,
                   publication_date: commissionSummary.created_at,
                   insurance_totals: commissionSummary.insurance_totals,
                 }}
