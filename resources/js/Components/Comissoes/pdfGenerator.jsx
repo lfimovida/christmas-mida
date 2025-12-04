@@ -170,6 +170,12 @@ const styles = StyleSheet.create({
     marginTop: 10,
     textAlign: 'right',
   },
+  totalFinalLarge: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: 'white',
+    textAlign: 'right',
+  },
   logoSection: {
     position: 'absolute',
     top: 24,
@@ -218,12 +224,44 @@ const styles = StyleSheet.create({
 // Componente para o conteúdo do PDF
 const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null }) => {
   // Calcular valores para o recibo
-  const totalComissao = commissions.reduce((sum, item) => sum + item.total_commission, 0);
+  const totalComissao = groupData?.gross_commission || commissions.reduce((sum, item) => sum + item.total_commission, 0);
   const totalApi = commissions.reduce((sum, item) => sum + item.total_api, 0);
+
+  // Get values from groupData or calculate
+  // Note: gross_commission from backend already has refunds subtracted, so we use it as-is
+  const grossCommission = groupData?.gross_commission || totalComissao;
+  const retentionFund = groupData?.retention_fund || (grossCommission * 0.05);
+  const commissionRefundTotal = groupData?.commission_refund_total || 0;
+  // Net amount = gross - retention - cancelled (as per user requirement)
+  // If net_amount is provided, use it; otherwise calculate: gross - retention - refund
+  const netAmount = groupData?.net_amount ?? (grossCommission - retentionFund - commissionRefundTotal);
 
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
   const bonusReceivable = insuranceTotals?.P?.bonus_receivable || insuranceTotals?.T?.bonus_receivable || 0;
   const bonusRefund = insuranceTotals?.P?.bonus_refund || insuranceTotals?.T?.bonus_refund || 0;
+
+  // Helper function to get splitting factor from payment_splitting name
+  const getSplittingFactor = (paymentSplitting) => {
+    const factors = {
+      'Mensal': 12,
+      'Trimestral': 4,
+      'Semestral': 2,
+      'Anual': 1,
+    };
+    return factors[paymentSplitting] || 12; // Default to 12 if not found
+  };
+
+  // Helper function to calculate charged value (base + complementary) / fractioning
+  const getChargedValue = (commission) => {
+    if (commission.charged_base_ammount && commission.charged_complementary_ammount) {
+      return commission.charged_base_ammount + commission.charged_complementary_ammount;
+    }
+    // Fallback: calculate from annual values
+    const splittingFactor = getSplittingFactor(commission.payment_splitting);
+    const baseCharged = (commission.base_api || 0) / splittingFactor;
+    const complementaryCharged = (commission.complementary_api || 0) / splittingFactor;
+    return baseCharged + complementaryCharged;
+  };
 
   // Formatar data do documento
   const formatarData = () => {
@@ -283,8 +321,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {/* Informações financeiras */}
             <View style={styles.financialSection}>
               <View style={styles.infoSection}>
-                <Text style={styles.financialTitle}>Retenção (5%):</Text>
-                <Text style={styles.financialValue}>{formatarCurrency(totalComissao * 0.05).replace(' €', '€')}</Text>
+                <Text style={styles.financialTitle}>Fundo de retenção (5%):</Text>
+                <Text style={styles.financialValue}>{formatarCurrency(retentionFund).replace(' €', '€')}</Text>
               </View>
 
               <View style={styles.infoSection}>
@@ -315,7 +353,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
               <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
               <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(commission.charged_base_ammount)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(commission.total_api)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(commission.total_commission)}</Text>
             </View>
@@ -427,41 +465,47 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
           </View>
 
-          {/* Linha de Total Brutos */}
+          {/* Linha de Total de comissão bruta */}
           <View style={styles.summaryRow}>
             <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol5]}>Total Brutos</Text>
-            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(totalComissao)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol5]}>Total de comissão bruta</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(grossCommission)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(totalApi)}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(totalComissao)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(grossCommission)}</Text>
           </View>
 
           {/* Resumo final */}
           <View style={styles.totalSection}>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>API:</Text>
-              <Text style={styles.totalLabel}>Total Bruto:</Text>
+              <Text style={styles.totalLabel}>Total de comissão bruta:</Text>
               {/* <Text style={styles.totalLabel}>IRS:</Text> */}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(totalApi)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(grossCommission)}</Text>
               {/* <Text style={styles.totalValue}>- €</Text> */}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Comissão a devolver:</Text>
-              <Text style={styles.totalLabel}>Saldo dos cancelados:</Text>
-              <Text style={styles.totalLabel}>Cobrados:</Text>
-              <Text style={styles.totalFinal}>Total Líquido:</Text>
+              <Text style={styles.totalLabel}>Fundo de retenção:</Text>
             </View>
             <View style={styles.totalColumn}>
-              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(0)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(totalComissao)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(totalComissao * 0.95)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(commissionRefundTotal)}</Text>
+              <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
+            </View>
+          </View>
+
+          {/* Total Líquido - moved down with bigger value */}
+          <View style={[styles.totalSection, { marginTop: 30, justifyContent: 'flex-end' }]}>
+            <View style={[styles.totalColumn, { width: '30%' }]}>
+              <Text style={[styles.totalFinal, { fontSize: 20, marginBottom: 0, textAlign: 'right' }]}>Total Líquido:</Text>
+            </View>
+            <View style={[styles.totalColumn, { width: '20%', marginLeft: 10 }]}>
+              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(netAmount)}</Text>
             </View>
           </View>
         </View>
