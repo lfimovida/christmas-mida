@@ -2,7 +2,7 @@ import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import CheckboxInput from "@/Components/CheckboxInput";
-import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
+import SearchableMultiSelect from "@/Components/SearchableMultiSelect";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 
@@ -96,14 +96,20 @@ export default function DocumentsEdit({ auth, document, users }) {
                             />
 
                             {!data.is_public && (
-                                <MultipleSelectionInput
+                                <SearchableMultiSelect
                                     title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
                                     options={userOptions}
-                                    initialValue={data.assigned_user_ids}
-                                    onChange={(value) => setData("assigned_user_ids", value)}
+                                    value={data.assigned_user_ids}
+                                    onChange={(value) => {
+                                        // Convert to integers
+                                        const intValues = Array.isArray(value) 
+                                            ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
+                                            : [];
+                                        setData("assigned_user_ids", intValues);
+                                    }}
                                     errorMessage={errors.assigned_user_ids}
                                     optional
-                                    eloquent
+                                    placeholder="Pesquisar e selecionar utilizadores..."
                                 />
                             )}
 

@@ -22,28 +22,134 @@ use Illuminate\Support\Str;
 
 class ProposalsController extends Controller
 {
-    public function reviewProposals(): Response
+    public function reviewProposals(Request $request): Response
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        $proposals = null;
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
         $businessSector = null;
+        $statuses = [];
+        $proposals = collect();
+        $policies = collect();
+        $users = collect();
+        
+        // Determine business sector and access level
         if ($user_role == 'AdministrativeCoordinator') {
-            $proposals = Proposal::getInsurancesProposalsWithPendingStatus();
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
+            $statuses = ProposalStatus::insuranceStatuses();
+            $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
+            
         } else if ($user_role == 'CreditManager') {
-            $proposals = Proposal::getFundingProposalsWithPendingStatus();
             $businessSector = BusinessSector::where('slug', 'fundings')->first();
+            $statuses = ProposalStatus::fundingStatuses();
+            $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
+            
+        } else if ($user_role == 'Consultant') {
+            // Consultants only see their own proposals/policies
+            $businessSector = BusinessSector::where('slug', 'insurances')->first();
+            $statuses = ProposalStatus::insuranceStatuses();
+            
         } else {
             abort(404);
         }
+        
+        // Build proposals query
+        $proposalsQuery = Proposal::query()
+            ->with(['status', 'creator', 'businessSector'])
+            ->byBusinessSectorSlug($businessSector->slug);
+        
+        // Apply user filter (only for administrative roles)
+        if (in_array($user_role, ['AdministrativeCoordinator', 'CreditManager'])) {
+            if ($request->has('user_id') && $request->user_id) {
+                $proposalsQuery->where('creator_id', $request->user_id);
+            }
+        } else if ($user_role == 'Consultant') {
+            // Consultants only see their own proposals
+            $proposalsQuery->where('creator_id', $user->id);
+        }
+        
+        // Filter by status
+        if ($request->has('status_id') && $request->status_id) {
+            $proposalsQuery->where('proposal_status_id', $request->status_id);
+        }
+        
+        // Filter by date range
+        if ($request->has('start_date') && $request->start_date) {
+            $proposalsQuery->whereDate('created_at', '>=', $request->start_date);
+        }
+        if ($request->has('end_date') && $request->end_date) {
+            $proposalsQuery->whereDate('created_at', '<=', $request->end_date);
+        }
+        
+        $proposals = $proposalsQuery->orderBy('created_at', 'desc')->get();
+        
+        // Get proposal IDs to fetch related policies
+        $proposalIds = $proposals->pluck('id')->toArray();
+        
+        // Build policies query (consolidated view)
+        $policiesQuery = Policy::query()
+            ->with(['policyStatus', 'user', 'proposal', 'insuranceType'])
+            ->whereHas('insuranceType', function($q) use ($businessSector) {
+                // Only insurance policies (not funding policies)
+                $q->where('business_sector_id', $businessSector->id);
+            });
+        
+        // Apply user filter for policies (only for administrative roles)
+        if (in_array($user_role, ['AdministrativeCoordinator', 'CreditManager'])) {
+            if ($request->has('user_id') && $request->user_id) {
+                $policiesQuery->where('user_id', $request->user_id);
+            }
+        } else if ($user_role == 'Consultant') {
+            // Consultants only see their own policies
+            $policiesQuery->where('user_id', $user->id);
+        }
+        
+        // Filter policies by date range
+        if ($request->has('start_date') && $request->start_date) {
+            $policiesQuery->whereDate('start_date', '>=', $request->start_date);
+        }
+        if ($request->has('end_date') && $request->end_date) {
+            $policiesQuery->whereDate('start_date', '<=', $request->end_date);
+        }
+        
+        // Filter policies by status (map proposal status to policy status if needed)
+        if ($request->has('policy_status_id') && $request->policy_status_id) {
+            $policiesQuery->where('policy_status_id', $request->policy_status_id);
+        }
+        
+        $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+        
+        // Get proposal IDs that have policies - these proposals should not be shown
+        $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
+        
+        // Filter out proposals that already have a policy - only show the policy, not the proposal
+        $proposals = $proposals->reject(function($proposal) use ($proposalIdsWithPolicies) {
+            return in_array($proposal->id, $proposalIdsWithPolicies);
+        })->values()->toArray();
 
-        return Inertia::render('Proposal/ReviewProposals', ['proposals' => $proposals, 'businessSector' => $businessSector]);
+        return Inertia::render('Proposal/ReviewProposals', [
+            'proposals' => $proposals,
+            'policies' => $policies,
+            'businessSector' => $businessSector,
+            'statuses' => $statuses,
+            'users' => $users,
+            'policyStatuses' => PolicyStatus::all(),
+            'selectedStatusId' => $request->status_id,
+            'selectedUserId' => $request->user_id,
+            'selectedPolicyStatusId' => $request->policy_status_id,
+            'startDate' => $request->start_date,
+            'endDate' => $request->end_date,
+            'userRole' => $user_role,
+        ]);
     }
 
     public function reviewInsuranceProposal($id): Response|RedirectResponse
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        if (!in_array($user_role, ['AdministrativeCoordinator'])) {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Allow AdministrativeCoordinator and Consultant (for their own proposals)
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'Consultant'])) {
             abort(404);
         }
 
@@ -62,10 +168,13 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        // Validate that the proposal is in a pending status (security check)
-        if (!str_starts_with($proposal->status->slug, 'insurance-pending')) {
-            abort(404, 'This proposal is not pending review');
+        // Consultant can only view their own proposals
+        if ($user_role == 'Consultant' && $proposal->creator_id != $user->id) {
+            abort(403, 'You can only view your own proposals');
         }
+
+        // Allow viewing proposals in any status - removed restriction to enable viewing all proposals
+        // Security is maintained through role-based access control above
 
         $proposal->loadProposalDetails();
         
@@ -74,6 +183,10 @@ class ProposalsController extends Controller
             abort(404, 'Insurance proposal details not found');
         }
 
+        // Load policy if it exists
+        $policy = Policy::with(['policyStatus', 'insuranceType'])
+            ->where('proposal_id', $proposal->id)
+            ->first();
 
         $statuses =  ProposalStatus::insuranceStatuses();
         $proposal->proposalDetails->loadInsuranceDetails();
@@ -92,7 +205,14 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        return Inertia::render("Proposal/ReviewInsuranceProposal", ['proposal' => $proposal, 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories]);
+        return Inertia::render("Proposal/ReviewInsuranceProposal", [
+            'proposal' => $proposal,
+            'statuses' => $statuses,
+            'statusHistory' => $proposalStatusHistories,
+            'policy' => $policy,
+            'userRole' => $user_role,
+            'canEdit' => $user_role == 'AdministrativeCoordinator' && !$policy
+        ]);
     }
 
     private function validateApprovedStatus($statusId, $type = null)
@@ -133,22 +253,29 @@ class ProposalsController extends Controller
 
     public function reviewInsuranceProposalPost(Request $request, $id)
     {
-        $user_role = Auth::user()->getRoleNames()->first();
-        if (!in_array($user_role, ['AdministrativeCoordinator'])) {
-            abort(404);
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only allow AdministrativeCoordinator to edit proposals
+        if ($user_role != 'AdministrativeCoordinator') {
+            abort(403, 'Only administrative coordinators can edit proposals');
         }
-
+        
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
+        
+        // Check if proposal already has a policy - if so, prevent any edits
+        $policy = Policy::where('proposal_id', $proposal->id)->first();
+        if ($policy) {
+            abort(403, 'Cannot edit proposal that already has a policy');
+        }
         
         // Validate that the proposal is actually an insurance proposal
         if ($proposal->business_sector_id != 1) {
             abort(404);
         }
 
-        // Validate that the proposal is in a pending status (security check)
-        if (!str_starts_with($proposal->status->slug, 'insurance-pending')) {
-            abort(404, 'This proposal is not pending review');
-        }
+        // Allow status changes from any status - removed restriction to enable workflow flexibility
+        // Security is maintained through role-based access control above
 
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',
@@ -212,10 +339,8 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        // Validate that the proposal is in a pending status (security check)
-        if (!str_starts_with($proposal->status->slug, 'funding-pending')) {
-            abort(404, 'This proposal is not pending review');
-        }
+        // Allow viewing proposals in any status - removed restriction to enable viewing all proposals
+        // Security is maintained through role-based access control above
 
         $proposal->loadProposalDetails();
         
@@ -239,8 +364,20 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        return Inertia::render("Proposal/ReviewFundingProposal", ['proposal' => $proposal, 'statuses' => $statuses, 'statusHistory' => $proposalStatusHistories, 'banks' =>
-        Bank::all()]);
+        // Check if proposal already has a funding (equivalent to policy)
+        $funding = Funding::where('proposal_id', $proposal->id)->first();
+        
+        // Both CreditManager and AdministrativeCoordinator can edit funding proposals (if no funding exists)
+        $canEdit = in_array($user_role, ['CreditManager', 'AdministrativeCoordinator']) && !$funding;
+        
+        return Inertia::render("Proposal/ReviewFundingProposal", [
+            'proposal' => $proposal,
+            'statuses' => $statuses,
+            'statusHistory' => $proposalStatusHistories,
+            'banks' => Bank::all(),
+            'userRole' => $user_role,
+            'canEdit' => $canEdit
+        ]);
     }
 
 
@@ -253,15 +390,19 @@ class ProposalsController extends Controller
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
         
+        // Check if proposal already has a funding - if so, prevent any edits
+        $funding = Funding::where('proposal_id', $proposal->id)->first();
+        if ($funding) {
+            abort(403, 'Cannot edit proposal that already has a funding');
+        }
+        
         // Validate that the proposal is actually a funding proposal
         if ($proposal->business_sector_id != 2) {
             abort(404);
         }
 
-        // Validate that the proposal is in a pending status (security check)
-        if (!str_starts_with($proposal->status->slug, 'funding-pending')) {
-            abort(404, 'This proposal is not pending review');
-        }
+        // Allow status changes from any status - removed restriction to enable workflow flexibility
+        // Security is maintained through role-based access control above
 
         $validatedData = $request->validate([
             'new_status' => 'required|exists:proposal_statuses,id',

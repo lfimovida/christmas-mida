@@ -19,7 +19,7 @@ class DocumentsController extends Controller
         $user = Auth::user();
         
         // Check if user is admin (can manage documents)
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
         
         if ($isAdmin) {
             // Admins see all documents
@@ -76,7 +76,7 @@ class DocumentsController extends Controller
         $document = Document::findOrFail($id);
         
         // Check access: public or assigned to user or admin
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
         $hasAccess = $document->is_public || 
                      $document->assignedUsers->contains('id', $user->id) ||
                      $isAdmin;

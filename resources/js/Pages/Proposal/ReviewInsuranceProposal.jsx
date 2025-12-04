@@ -16,8 +16,14 @@ export default function ReviewInsuranceProposal({
     proposal,
     statuses,
     statusHistory,
+    policy,
+    userRole,
+    canEdit = true,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
+
+    // Determine if editing should be disabled
+    const isReadOnly = !canEdit || !!policy;
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
@@ -29,6 +35,9 @@ export default function ReviewInsuranceProposal({
 
     const submit = (e) => {
         e.preventDefault();
+        if (isReadOnly) {
+            return;
+        }
         post(route("proposal.review-insurance-specific-post", { id: proposal.id }));
     };
 
@@ -64,8 +73,97 @@ export default function ReviewInsuranceProposal({
                     />
 
                     {/* Coluna Esquerda */}
-                    <div className="w-1/2 pr-8 rounded-lg">
+                    <div className="w-1/2 pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} />
+                        
+                        {/* Policy Information Section */}
+                        {policy && (
+                            <div className="bg-white p-8 rounded-3xl">
+                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                    Informações da Apólice
+                                </h2>
+                                <div className="space-y-4">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                Número da Apólice
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={policy.number || "N/A"}
+                                                disabled
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                Estado da Apólice
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={policy.policy_status?.name || "N/A"}
+                                                disabled
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                            />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                Data de Início
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={
+                                                    policy.start_date
+                                                        ? new Date(policy.start_date).toLocaleDateString("pt-PT")
+                                                        : "N/A"
+                                                }
+                                                disabled
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                            />
+                                        </div>
+                                        {policy.cancel_date && (
+                                            <div>
+                                                <label className="uppercase text-sm font-semibold mb-2 block">
+                                                    Data de Cancelamento
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
+                                                    disabled
+                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                API Base
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
+                                                disabled
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="uppercase text-sm font-semibold mb-2 block">
+                                                API Complementar
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
+                                                disabled
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
@@ -86,9 +184,10 @@ export default function ReviewInsuranceProposal({
                                         options={statuses}
                                         onChange={onStatusChanged}
                                         eloquent
+                                        disabled={isReadOnly}
                                         errorMessage={
                                             errors.new_status &&
-                                            "Insira um estado"
+                                                "Insira um estado"
                                         }
                                     />
 
@@ -96,16 +195,17 @@ export default function ReviewInsuranceProposal({
                                         title="Notas"
                                         optional
                                         placeholder={
-                                            statusHistory[0].description ??
+                                            statusHistory[0]?.description ??
                                             "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                         }
                                         className="mt-2 rounded-lg bg-gray-100 "
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
                                         }
+                                        disabled={isReadOnly}
                                         errorMessage={
                                             errors.notes &&
-                                            "Insira uma descrição para o estado"
+                                                "Insira uma descrição para o estado"
                                         }
                                     />
                                 </div>
@@ -123,9 +223,9 @@ export default function ReviewInsuranceProposal({
                                         }
                                         errorMessage={
                                             errors.base_api &&
-                                            "Insira o API base"
+                                                "Insira o API base"
                                         }
-                                        disabled={!statusIsApproved()}
+                                        disabled={isReadOnly || !statusIsApproved()}
                                         optional={!statusIsApproved()}
                                         value={data.base_api}
                                     />
@@ -141,11 +241,11 @@ export default function ReviewInsuranceProposal({
                                         }
                                         errorMessage={
                                             errors.complementary_api &&
-                                            "Insira o API complementar"
+                                                "Insira o API complementar"
                                         }
                                         value={data.complementary_api}
                                         optional={!statusIsApproved()}
-                                        disabled={!statusIsApproved()}
+                                        disabled={isReadOnly || !statusIsApproved()}
                                     />
 
                                     <div className="w-full">
@@ -164,7 +264,7 @@ export default function ReviewInsuranceProposal({
                                                     proposal.proposal_details
                                                         .insurance_type.rv_code
                                                 }
-                                                disabled={!statusIsApproved()}
+                                                disabled={isReadOnly || !statusIsApproved()}
                                                 className={`mt-2 rounded-lg bg-primary-light text-center w-1/3 ${
                                                     errors.number
                                                         ? "border border-red-500 focus:border-red-500 focus:ring-0"
@@ -185,7 +285,7 @@ export default function ReviewInsuranceProposal({
                                                         e.target.value
                                                     )
                                                 }
-                                                disabled={!statusIsApproved()}
+                                                disabled={isReadOnly || !statusIsApproved()}
                                             />
                                         </div>
                                     </div>
@@ -197,9 +297,20 @@ export default function ReviewInsuranceProposal({
                                             </button>
                                         </Link>
 
-                                        <button className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition">
-                                            CONFIRMAR
-                                        </button>
+                                        {!isReadOnly && (
+                                            <button
+                                                type="submit"
+                                                disabled={processing}
+                                                className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                CONFIRMAR
+                                            </button>
+                                        )}
+                                        {isReadOnly && (
+                                            <div className="ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed">
+                                                {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
+                                            </div>
+                                        )}
                                     </div>
                                     {false && (
                                         <>

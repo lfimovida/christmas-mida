@@ -21,9 +21,10 @@ export default function Homepage({ auth }) {
                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                             Página inicial
                         </span>
-                        <div className="w-full sm:w-auto">
+                        {/* Search box commented out for now */}
+                        {/* <div className="w-full sm:w-auto">
                             <SearchInput />
-                        </div>
+                        </div> */}
                     </div>
                 </section>
 
