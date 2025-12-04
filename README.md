@@ -31,3 +31,23 @@ Additional testing DB data:
 - Build the frontend: `npm run build`
 - Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
 - Pull the code on the server using `git pull origin main` on the path **/public_html/app**
+
+### After updating .env on cPanel (IMPORTANT!)
+If you update the `.env` file and changes aren't being reflected, you need to clear Laravel caches:
+
+**Via SSH/Terminal (recommended):**
+```bash
+cd /public_html/app
+php artisan config:clear
+php artisan cache:clear
+php artisan route:clear
+php artisan view:clear
+```
+
+**Via cPanel File Manager:**
+1. Delete these files/folders if they exist:
+   - `bootstrap/cache/config.php` (if exists)
+   - `storage/framework/cache/data/*` (clear cache files)
+   - `storage/framework/views/*` (clear compiled views)
+
+**Note:** If `config.php` exists in `bootstrap/cache/`, Laravel will NOT read from `.env` - it will only use the cached config. Always clear config cache after updating `.env`.
