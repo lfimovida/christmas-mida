@@ -11,6 +11,9 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withSanctum(
+        stateful: array_filter(explode(',', env('SANCTUM_STATEFUL_DOMAINS', 'localhost,127.0.0.1'))),
+    )
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
