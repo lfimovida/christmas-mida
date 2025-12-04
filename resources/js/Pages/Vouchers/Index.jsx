@@ -62,7 +62,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                 <div className="py-12">
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                            <h1 className="text-3xl font-bold text-primary">Vouchers</h1>
+                            <span className="uppercase font-black text-5xl text-primary">Vouchers</span>
                             <div className="flex gap-4 items-center">
                                 <div className="w-64">
                                     <SearchableUserSelect

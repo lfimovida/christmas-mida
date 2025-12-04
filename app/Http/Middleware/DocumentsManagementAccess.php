@@ -21,21 +21,42 @@ class DocumentsManagementAccess
             return redirect()->route('login');
         }
 
-        // Define roles that have access to documents/vouchers management
-        // Same as news but minus MarketingDirector and plus AdministrativeCoordinator
-        $allowedRoles = [
+        // Base roles that have access to both documents and vouchers
+        $baseRoles = [
             'CEO',
             'SuperAdmin',
             'OperationsDirector',
             'AdministrativeCoordinator',
         ];
 
+        // Check if accessing documents or vouchers route
+        $isDocumentsRoute = str_contains($request->path(), 'documentos');
+        $isVouchersRoute = str_contains($request->path(), 'vouchers');
+
+        // Build allowed roles based on route
+        $allowedRoles = $baseRoles;
+        
+        if ($isDocumentsRoute) {
+            // Add MarketingDirector for documents management
+            $allowedRoles[] = 'MarketingDirector';
+        }
+        
+        if ($isVouchersRoute) {
+            // Add FinancialDirector for vouchers management
+            $allowedRoles[] = 'FinancialDirector';
+        }
+
         // Check if user has any of the allowed roles
         $hasAccess = $user->hasAnyRole($allowedRoles);
 
         if (!$hasAccess) {
             // Redirect unauthorized users to homepage with error message
-            return redirect()->route('homepage')->with('error', 'Não tem permissão para aceder à gestão de documentos e vouchers.');
+            $message = $isDocumentsRoute 
+                ? 'Não tem permissão para aceder à gestão de documentos.'
+                : ($isVouchersRoute 
+                    ? 'Não tem permissão para aceder à gestão de vouchers.'
+                    : 'Não tem permissão para aceder à gestão de documentos e vouchers.');
+            return redirect()->route('homepage')->with('error', $message);
         }
 
         return $next($request);

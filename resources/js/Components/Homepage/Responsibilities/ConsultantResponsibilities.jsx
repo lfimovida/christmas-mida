@@ -3,6 +3,7 @@ import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationsCard from "../ResponsibilityCards/Simulations";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
@@ -15,6 +16,7 @@ export default function ConsultantResponsibilities() {
             <SimulationsCard invertColors />
             <DashboardCard invertColors />
             <EmitProposalsCard invertColors />
+            <ReviewProposalsCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />

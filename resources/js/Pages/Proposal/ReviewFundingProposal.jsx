@@ -19,8 +19,13 @@ export default function ReviewFundingProposal({
     statuses,
     statusHistory,
     banks,
+    userRole,
+    canEdit = true,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
+
+    // Determine if editing should be disabled
+    const isReadOnly = !canEdit;
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
@@ -33,6 +38,9 @@ export default function ReviewFundingProposal({
 
     const submit = (e) => {
         e.preventDefault();
+        if (isReadOnly) {
+            return;
+        }
         post(
             route("proposal.review-funding-specific-post", { id: proposal.id })
         );
@@ -105,9 +113,10 @@ export default function ReviewFundingProposal({
                                         options={statuses}
                                         onChange={onStatusChanged}
                                         eloquent
+                                        disabled={isReadOnly}
                                         errorMessage={
                                             errors.new_status &&
-                                            "Insira um estado"
+                                                "Insira um estado"
                                         }
                                     />
 
@@ -122,9 +131,10 @@ export default function ReviewFundingProposal({
                                         onChange={(e) =>
                                             setData("notes", e.target.value)
                                         }
+                                        disabled={isReadOnly}
                                         errorMessage={
                                             errors.notes &&
-                                            "Insira uma descrição para o estado"
+                                                "Insira uma descrição para o estado"
                                         }
                                     />
                                     <div className="w-full">
@@ -153,7 +163,7 @@ export default function ReviewFundingProposal({
                                         </div>
                                     </div>
                                 </div>
-                                {!proposal.number && (
+                                {!proposal.number && !isReadOnly && (
                                     <div
                                         className="flex justify-end mt-2"
                                         onClick={getProposalNumber}
@@ -172,7 +182,7 @@ export default function ReviewFundingProposal({
                                     <DateInput
                                         className="rounded-lg"
                                         title="Data da Escritura"
-                                        disabled={!statusIsApproved()}
+                                        disabled={isReadOnly || !statusIsApproved()}
                                         optional={!statusIsApproved()}
                                         onChange={(e) =>
                                             setData("deed_date", e.target.value)
@@ -180,7 +190,7 @@ export default function ReviewFundingProposal({
                                         value={data.deed_date}
                                         errorMessage={
                                             errors.deed_date &&
-                                            "Insira a data da escritura"
+                                                "Insira a data da escritura"
                                         }
                                     />
 
@@ -195,9 +205,9 @@ export default function ReviewFundingProposal({
                                         }
                                         errorMessage={
                                             errors.deed_amount &&
-                                            "Insira o valor escriturado"
+                                                "Insira o valor escriturado"
                                         }
-                                        disabled={!statusIsApproved()}
+                                        disabled={isReadOnly || !statusIsApproved()}
                                         optional={!statusIsApproved()}
                                         value={data.deed_amount}
                                     />
@@ -207,7 +217,7 @@ export default function ReviewFundingProposal({
                                             errorMessage={
                                                 errors.bank && "Insira o banco"
                                             }
-                                            disabled={!statusIsApproved()}
+                                            disabled={isReadOnly || !statusIsApproved()}
                                             optional={!statusIsApproved()}
                                         />
 
@@ -217,7 +227,7 @@ export default function ReviewFundingProposal({
                                                     ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                                                     : "border-none focus:border-none focus:ring-0 "
                                             }`}
-                                            disabled={!statusIsApproved()}
+                                            disabled={isReadOnly || !statusIsApproved()}
                                             onChange={(e) =>
                                                 setData("bank", e.target.value)
                                             }
@@ -242,9 +252,20 @@ export default function ReviewFundingProposal({
                                             </button>
                                         </Link>
 
-                                        <button className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition">
-                                            CONFIRMAR
-                                        </button>
+                                        {!isReadOnly && (
+                                            <button
+                                                type="submit"
+                                                disabled={processing}
+                                                className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                CONFIRMAR
+                                            </button>
+                                        )}
+                                        {isReadOnly && (
+                                            <div className="ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed">
+                                                Financiamento já criado - Edição bloqueada
+                                            </div>
+                                        )}
                                     </div>
                                     {false && (
                                         <>

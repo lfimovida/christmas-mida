@@ -1,0 +1,205 @@
+import React, { useState, useRef, useEffect } from "react";
+import { BiChevronDown, BiX } from "react-icons/bi";
+import InputError from "./InputError";
+
+export default function SearchableMultiSelect({
+    options = [],
+    value = [],
+    onChange,
+    title,
+    placeholder = "Pesquisar utilizadores...",
+    optional = false,
+    errorMessage = null,
+}) {
+    const [isOpen, setIsOpen] = useState(false);
+    const [searchTerm, setSearchTerm] = useState("");
+    const dropdownRef = useRef(null);
+    const searchInputRef = useRef(null);
+
+    // Convert value to array of strings for consistency
+    const selectedIds = Array.isArray(value) 
+        ? value.map(v => String(v)).filter(v => v && v !== 'undefined' && v !== 'null')
+        : [];
+
+    // Close dropdown when clicking outside
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+                setIsOpen(false);
+                setSearchTerm("");
+            }
+        };
+
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => {
+            document.removeEventListener("mousedown", handleClickOutside);
+        };
+    }, []);
+
+    // Focus search input when dropdown opens
+    useEffect(() => {
+        if (isOpen && searchInputRef.current) {
+            setTimeout(() => {
+                searchInputRef.current?.focus();
+            }, 100);
+        }
+    }, [isOpen]);
+
+    const filteredOptions = options.filter((option) => {
+        const name = option.name?.toLowerCase() || "";
+        const search = searchTerm.toLowerCase();
+        return name.includes(search);
+    });
+
+    const selectedOptions = options.filter((opt) =>
+        selectedIds.includes(String(opt.id))
+    );
+
+    const handleToggle = (optionId) => {
+        const optionIdStr = String(optionId);
+        const isSelected = selectedIds.includes(optionIdStr);
+
+        let newSelection;
+        if (isSelected) {
+            newSelection = selectedIds.filter((id) => id !== optionIdStr);
+        } else {
+            newSelection = [...selectedIds, optionIdStr];
+        }
+
+        onChange(newSelection);
+    };
+
+    const handleRemove = (optionId, e) => {
+        e.stopPropagation();
+        const optionIdStr = String(optionId);
+        const newSelection = selectedIds.filter((id) => id !== optionIdStr);
+        onChange(newSelection);
+    };
+
+    const handleClearAll = (e) => {
+        e.stopPropagation();
+        onChange([]);
+    };
+
+    return (
+        <div className="flex flex-col" ref={dropdownRef}>
+            <div className="inline-flex">
+                <span className="text-primary uppercase font-bold">{title}</span>
+                {!optional && (
+                    <span className="text-accent uppercase font-bold">*</span>
+                )}
+            </div>
+
+            {errorMessage && (
+                <InputError className="mt-1" message={errorMessage} />
+            )}
+
+            <div className="relative mt-2">
+                {/* Selected users display */}
+                <div
+                    onClick={() => setIsOpen(!isOpen)}
+                    className="w-full min-h-[48px] rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 cursor-pointer flex items-center flex-wrap gap-2"
+                >
+                    {selectedOptions.length > 0 ? (
+                        <>
+                            {selectedOptions.map((option) => (
+                                <span
+                                    key={option.id}
+                                    className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-full text-sm font-medium"
+                                >
+                                    {option.name}
+                                    <button
+                                        type="button"
+                                        onClick={(e) => handleRemove(option.id, e)}
+                                        className="hover:bg-gray-200 rounded-full p-0.5 transition-colors"
+                                    >
+                                        <BiX size={16} />
+                                    </button>
+                                </span>
+                            ))}
+                            {selectedOptions.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleClearAll}
+                                    className="text-xs text-gray-500 hover:text-gray-700 ml-auto"
+                                >
+                                    Limpar tudo
+                                </button>
+                            )}
+                        </>
+                    ) : (
+                        <span className="text-gray-500">{placeholder}</span>
+                    )}
+                    <BiChevronDown
+                        className={`text-accent transition-transform ml-auto ${
+                            isOpen ? "transform rotate-180" : ""
+                        }`}
+                        size="20"
+                    />
+                </div>
+
+                {/* Dropdown */}
+                {isOpen && (
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-80 overflow-hidden">
+                        <div className="p-2 border-b border-gray-200">
+                            <input
+                                ref={searchInputRef}
+                                type="text"
+                                placeholder="Pesquisar utilizadores..."
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                onClick={(e) => e.stopPropagation()}
+                            />
+                        </div>
+                        <div className="max-h-64 overflow-y-auto">
+                            {filteredOptions.length > 0 ? (
+                                filteredOptions.map((option) => {
+                                    const isSelected = selectedIds.includes(String(option.id));
+                                    return (
+                                        <button
+                                            key={option.id}
+                                            type="button"
+                                            onClick={() => handleToggle(option.id)}
+                                            className={`w-full text-left px-4 py-2 hover:bg-primary-light transition-colors flex items-center gap-2 ${
+                                                isSelected
+                                                    ? "bg-primary-light font-semibold"
+                                                    : ""
+                                            }`}
+                                        >
+                                            <input
+                                                type="checkbox"
+                                                checked={isSelected}
+                                                onChange={() => {}}
+                                                className="w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
+                                                readOnly
+                                            />
+                                            <span>{option.name}</span>
+                                        </button>
+                                    );
+                                })
+                            ) : (
+                                <div className="px-4 py-2 text-gray-500 text-sm">
+                                    {searchTerm
+                                        ? "Nenhum utilizador encontrado"
+                                        : "Nenhum utilizador disponível"}
+                                </div>
+                            )}
+                        </div>
+                        {selectedOptions.length > 0 && (
+                            <div className="p-2 border-t border-gray-200 bg-gray-50">
+                                <div className="text-xs text-gray-600">
+                                    {selectedOptions.length}{" "}
+                                    {selectedOptions.length === 1
+                                        ? "utilizador selecionado"
+                                        : "utilizadores selecionados"}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
