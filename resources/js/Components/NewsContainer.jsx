@@ -123,6 +123,7 @@ function NewsContainer() {
                             >
                                 <NewsCard
                                     news={news}
+                                    index={index}
                                     selected={adjustedOffset === 0}
                                 />
                             </div>

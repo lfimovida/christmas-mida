@@ -59,7 +59,9 @@ export function hasDocumentsManagementAccess(user) {
 		'CEO',
 		'SuperAdmin',
 		'OperationsDirector',
-		'AdministrativeCoordinator'
+		'AdministrativeCoordinator',
+		'MarketingDirector', // Can manage documents
+		'FinancialDirector' // Can manage vouchers
 	];
 	
 	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }

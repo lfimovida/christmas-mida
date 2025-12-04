@@ -1,11 +1,16 @@
 import React, { useState, useRef, useEffect } from "react";
 import { IoMdArrowDropdown } from "react-icons/io";
 
-const SimpleDropdown = ({ text, options, optionSelectCallback }) => {
+const SimpleDropdown = ({ text, options, optionSelectCallback, selectedValue = 0 }) => {
     const [isOpen, setIsOpen] = useState(false);
-    const [selectedOption, setSelectedOption] = useState(0);
+    const [selectedOption, setSelectedOption] = useState(selectedValue);
 
     const dropdownRef = useRef(null); // Reference for the dropdown
+
+    // Update selectedOption when selectedValue prop changes
+    useEffect(() => {
+        setSelectedOption(selectedValue);
+    }, [selectedValue]);
 
     // Toggle the dropdown
     const toggleDropdown = () => {
@@ -39,7 +44,10 @@ const SimpleDropdown = ({ text, options, optionSelectCallback }) => {
                 onClick={toggleDropdown}
                 className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase  text-black"
             >
-                {text}
+                {(() => {
+                    const selectedOptionObj = options.find(opt => opt.id == selectedOption);
+                    return selectedOptionObj ? selectedOptionObj.name : text;
+                })()}
                 <IoMdArrowDropdown className="ml-2 text-primary" />
             </button>
 

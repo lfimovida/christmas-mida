@@ -17,7 +17,8 @@ SOBRE NÓS
 - Muda fotografia
 - Responsividade
 - Adicionar formulário de contacto
-- Formulario de contacto -> falta backend integration 
+- Formulario de contacto
+- falta backend integration 
 
 RECRUTAMENTO
 - Usar página de rebranding bom
@@ -129,10 +130,21 @@ STAFF
 - Permissões especiais DO
 - CEO deve ver tudo
 
+SIMULADORES
+- Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
+- Alguns titulos estao em branco
+
+GERAL
+- Gerar emails para notificacoes (ex novas leads)
+
 # TO DO (low)
 HOMEPAGE
 - Rever o conteudo Acidentes Pessoais Global em "Produtos e Serviços" (neste momento o conteudo foi gerado pela AI)
 - Trocar vídeo
+
+DOCUMENTOS
+- Adicionar com base no role (e nao so com base no user especifico)
+- Colocar um preview documento
 
 SIMULADORES
 - Rever diferença de campos entre a versao publica e privada
@@ -152,6 +164,7 @@ RECRUTAMENTO
 
 FINANCIMENTOS
 - Mapa de simuladores automáticos
+- Rever texto de acordo com o adobe xd
 
 SOBRE NÓS
 - Texto para as FAQs

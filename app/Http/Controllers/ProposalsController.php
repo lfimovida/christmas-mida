@@ -119,12 +119,13 @@ class ProposalsController extends Controller
         
         $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
         
-        // Add policy information to proposals that have policies
-        $proposals = $proposals->map(function($proposal) use ($policies) {
-            $policy = $policies->firstWhere('proposal_id', $proposal->id);
-            $proposal->policy = $policy;
-            return $proposal;
-        });
+        // Get proposal IDs that have policies - these proposals should not be shown
+        $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
+        
+        // Filter out proposals that already have a policy - only show the policy, not the proposal
+        $proposals = $proposals->reject(function($proposal) use ($proposalIdsWithPolicies) {
+            return in_array($proposal->id, $proposalIdsWithPolicies);
+        })->values()->toArray();
 
         return Inertia::render('Proposal/ReviewProposals', [
             'proposals' => $proposals,
@@ -366,13 +367,16 @@ class ProposalsController extends Controller
         // Check if proposal already has a funding (equivalent to policy)
         $funding = Funding::where('proposal_id', $proposal->id)->first();
         
+        // Both CreditManager and AdministrativeCoordinator can edit funding proposals (if no funding exists)
+        $canEdit = in_array($user_role, ['CreditManager', 'AdministrativeCoordinator']) && !$funding;
+        
         return Inertia::render("Proposal/ReviewFundingProposal", [
             'proposal' => $proposal,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
             'banks' => Bank::all(),
             'userRole' => $user_role,
-            'canEdit' => !$funding
+            'canEdit' => $canEdit
         ]);
     }
 

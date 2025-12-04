@@ -19,7 +19,7 @@ class VouchersController extends Controller
         $user = Auth::user();
         
         // Check if user is admin (can manage vouchers)
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector']);
         
         if ($isAdmin) {
             // Admins see all vouchers
@@ -69,7 +69,7 @@ class VouchersController extends Controller
         $voucher = Voucher::findOrFail($id);
         
         // Check access: user owns voucher or is admin
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector']);
         $hasAccess = $voucher->user_id === $user->id || $isAdmin;
 
         if (!$hasAccess) {

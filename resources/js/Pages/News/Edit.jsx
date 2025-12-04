@@ -4,7 +4,6 @@ import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import RichTextEditor from "@/Components/RichTextEditor";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
-import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 
@@ -124,20 +123,6 @@ export default function NewsEdit({ auth, news, categories }) {
                                         </p>
                                     </div>
                                 )}
-                            </div>
-
-                            <div className="space-y-4">
-                                <CheckboxInput
-                                    title="Publicar imediatamente"
-                                    checked={data.published}
-                                    onChange={(checked) => setData("published", checked)}
-                                />
-
-                                <CheckboxInput
-                                    title="Notícia pública (visível para todos os utilizadores autenticados)"
-                                    checked={data.is_public}
-                                    onChange={(checked) => setData("is_public", checked)}
-                                />
                             </div>
 
                             <div className="flex gap-4 justify-end">

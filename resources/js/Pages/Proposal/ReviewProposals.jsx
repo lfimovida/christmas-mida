@@ -84,9 +84,7 @@ export default function ReviewProposals({
     endDate,
     userRole,
 }) {
-    const title = `Revisão de<br>${
-        businessSector?.slug === "insurances" ? "Propostas e Apólices" : "Financiamentos"
-    }`;
+    const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
     const [viewMode, setViewMode] = useState("all"); // "all", "proposals", "policies"
     const [searchQuery, setSearchQuery] = useState("");
@@ -249,10 +247,9 @@ export default function ReviewProposals({
         } else if (viewMode === "policies") {
             return { proposals: [], policies: filteredPolicies };
         } else {
-            // Show all proposals + policies that don't have proposals (to avoid duplicates)
-            const proposalIds = new Set(filteredProposals.map(p => p.id));
-            const standalonePolicies = filteredPolicies.filter(p => !p.proposal_id || !proposalIds.has(p.proposal_id));
-            return { proposals: filteredProposals, policies: standalonePolicies };
+            // Show all proposals (which don't have policies) + all policies
+            // Proposals with policies are already filtered out on the backend
+            return { proposals: filteredProposals, policies: filteredPolicies };
         }
     };
 
@@ -275,16 +272,16 @@ export default function ReviewProposals({
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Revisão de Propostas e Apólices
+                    Produção
                 </h2>
             }
         >
             <Head
-                title={`Revisão de ${
+                title={
                     businessSector?.slug === "insurances"
-                        ? "Propostas e Apólices"
-                        : "Financiamentos"
-                }`}
+                        ? "Produção"
+                        : "Revisão de Financiamentos"
+                }
             />
 
             <div className="pt-12 px-4 md:px-20 lg:px-40">
@@ -317,22 +314,25 @@ export default function ReviewProposals({
                                     text="Consultor"
                                     options={userOptions}
                                     optionSelectCallback={handleUserFilter}
+                                    selectedValue={selectedUserId || 0}
                                 />
                             )}
-                            {/* Only show proposal status filter when not viewing policies only */}
-                            {viewMode !== "policies" && (
+                            {/* Only show proposal status filter when viewing proposals only (not "Todos") */}
+                            {viewMode === "proposals" && (
                                 <SimpleDropdown
                                     text="Estado Proposta"
                                     options={statusOptions}
                                     optionSelectCallback={handleStatusFilter}
+                                    selectedValue={selectedStatusId || 0}
                                 />
                             )}
-                            {/* Only show policy status filter when viewing all or policies only */}
-                            {(viewMode === "all" || viewMode === "policies") && (
+                            {/* Only show policy status filter when viewing policies only (not "Todos") */}
+                            {viewMode === "policies" && (
                                 <SimpleDropdown
                                     text="Estado Apólice"
                                     options={policyStatusOptions}
                                     optionSelectCallback={handlePolicyStatusFilter}
+                                    selectedValue={selectedPolicyStatusId || 0}
                                 />
                             )}
                             {/* Search box commented out for now */}

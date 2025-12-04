@@ -1,49 +1,30 @@
 import { CiClock1 } from "react-icons/ci";
-import { BiSolidHeart } from "react-icons/bi";
-import { FaRegEye } from "react-icons/fa";
 import { Link } from "@inertiajs/react";
 
-function NewsCard({ news }) {
-    const getCardColorForCategory = () => {
-        if (news.category_id == 1) {
-            return "bg-primary";
-        } else if (news.category_id == 2) {
-            return "bg-accent";
-        } else {
-            return "bg-white";
-        }
+function NewsCard({ news, index = 0 }) {
+    // Alternate between primary and accent (secondary) colors
+    const isPrimary = index % 2 === 0;
+    
+    const getCardColor = () => {
+        return isPrimary ? "bg-primary" : "bg-accent";
     };
 
-    const getTextColorForCategory = () => {
-        if (news.category_id == 3) {
-            return "primary";
-        } else {
-            return "white";
-        }
+    const getTextColor = () => {
+        return "white";
     };
 
-    const getButtonColorForCategory = () => {
-        if (news.category_id == 3) {
-            return "primary";
-        } else {
-            return "white";
-        }
+    const getButtonColor = () => {
+        return "white";
     };
 
-    const getButtonTextColorForCategory = () => {
-        if (news.category_id == 1) {
-            return "primary";
-        } else if (news.category_id == 2) {
-            return "accent";
-        } else {
-            return "white";
-        }
+    const getButtonTextColor = () => {
+        return isPrimary ? "primary" : "accent";
     };
 
-    const cardColor = getCardColorForCategory();
-    const textColor = getTextColorForCategory();
-    const buttonColor = getButtonColorForCategory();
-    const buttonTextColor = getButtonTextColorForCategory();
+    const cardColor = getCardColor();
+    const textColor = getTextColor();
+    const buttonColor = getButtonColor();
+    const buttonTextColor = getButtonTextColor();
     const CardSizeClasses = "w-40 h-40 sm:w-44 sm:h-44 md:w-48 md:h-48";
     const charLimit = 25;
 
@@ -74,19 +55,6 @@ function NewsCard({ news }) {
                     ? `${news.title.slice(0, charLimit)}...`
                     : news.title}
             </span>
-
-            <div
-                className={`flex justify-center items-center text-${textColor} opacity-50 space-x-1`}
-            >
-                <div className="flex flex-col justify-center items-center">
-                    <BiSolidHeart className="w-3 h-3 sm:w-4 sm:h-4" />
-                    <span className="text-[10px] sm:text-xs">{news.likes}</span>
-                </div>
-                <div className="flex flex-col justify-center items-center">
-                    <FaRegEye className="w-3 h-3 sm:w-4 sm:h-4" />
-                    <span className="text-[10px] sm:text-xs">{news.views}</span>
-                </div>
-            </div>
 
             <span
                 className={`inline-flex items-center rounded-full text-${buttonTextColor} font-bold bg-${buttonColor} uppercase text-[10px] sm:text-xs font-bold px-3 py-1.5 sm:px-4 sm:py-2`}
