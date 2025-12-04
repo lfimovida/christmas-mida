@@ -81,6 +81,7 @@ GERAR COMISSOES
 - DE e DDJ devem ter acesso as comissoes
 - Fix versao em prod
 - Upload do recibo
+- Evidenciar o consultor nos recibos do DE e DDJ
 
 # TO DO
 
