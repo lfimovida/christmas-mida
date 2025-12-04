@@ -477,9 +477,24 @@ class TeamDirectorCommission implements CommissionInterface
     public function calculateTotalToReceiveFromFundingsInMonth()
     {
         $configFile = config("commissions.fundings.royal.TeamDirector");
+        
+        // Get the "funding-deeded" status ID
+        $deededStatus = \App\Models\ProposalStatus::where('slug', 'funding-deeded')->first();
+        
+        if (!$deededStatus) {
+            Log::warning("Funding deeded status not found");
+            return;
+        }
+
+        // Find fundings where the proposal status changed to "funding-deeded" in this month
+        // We check ProposalStatusHistory to see when the status changed to "funding-deeded"
         $fundings = $this->teamFundings()
-            ->whereYear('deed_date', $this->date->year)
-            ->whereMonth('deed_date', $this->date->month)->get();
+            ->whereHas('proposal.proposalStatusHistory', function ($query) use ($deededStatus) {
+                $query->where('proposal_status_id', $deededStatus->id)
+                    ->whereYear('created_at', $this->date->year)
+                    ->whereMonth('created_at', $this->date->month);
+            })
+            ->get();
 
         if ($fundings->isEmpty()) {
             return;
