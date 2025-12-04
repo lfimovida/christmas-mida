@@ -78,11 +78,18 @@ GERAR COMISSOES
 - Visão de todas as comissões geradas
 - Rever layout
 - Repor comissões com ficheiro
+- DE e DDJ devem ter acesso as comissoes
+- Fix versao em prod
+- Upload do recibo
 
 # TO DO
 
 GERAL
 - Migrar links para PT
+
+FINANCIMENTOS
+Consultor tem que ter a visão das propostas de FINANCIMENTO
+Financeira envia para pagamento financiamentos escriturados
 
 IMOBILIÁRIO
 - Criar backend e backoffice
