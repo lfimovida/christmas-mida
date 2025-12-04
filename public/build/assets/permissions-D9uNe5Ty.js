@@ -1,1 +1,0 @@
-function r(e){if(!e||!e.roles)return!1;const n=["CEO","OperationsDirector","NationalCoordinator","JuniorDistrictDirector","TeamDirector"];return e.roles.some(t=>typeof t=="string"?n.includes(t):t&&typeof t=="object"&&"name"in t?n.includes(t.name):!1)}export{r as h};
