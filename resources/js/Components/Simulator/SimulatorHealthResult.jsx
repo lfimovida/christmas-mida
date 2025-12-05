@@ -44,7 +44,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                             <span className="font-bold text-primary bg-white p-1 px-2 text-lg rounded-lg">
                                 <b>{formatCurrency(displayPremium)} €</b>
                             </span>
-                            <div 
+                            <div
                                 className="cursor-pointer text-white flex justify-end text-xs rounded-full"
                                 onClick={() => onFrequencyChange && onFrequencyChange(frequency === 'monthly' ? 'annual' : 'monthly')}
                             >
@@ -83,7 +83,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                         key={i}
                                         className="p-2 pl-8 pr-0 relative"
                                     >
-                                        <Checkbox 
+                                        <Checkbox
                                             checked={item.isSelected}
                                             onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
                                             className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
@@ -117,7 +117,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                         key={i}
                                         className="p-2 pl-8 pr-0 relative"
                                     >
-                                        <Checkbox 
+                                        <Checkbox
                                             checked={item.isSelected}
                                             onChange={() => onOptionalToggle && onOptionalToggle(item.key, planKey)}
                                             className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
@@ -169,9 +169,9 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
         if (!data || !data.opcoesPlano) {
             return { simples: new Set(), completo: new Set(), total: new Set() };
         }
-        
+
         const selected = { simples: new Set(), completo: new Set(), total: new Set() };
-        
+
         data.opcoesPlano.forEach(plan => {
             const planKey = plan.tipo === 40 ? 'simples' : plan.tipo === 41 ? 'completo' : 'total';
             plan.coberturasOpcionais?.forEach(cov => {
@@ -179,16 +179,16 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                 selected[planKey].add(covKey);
             });
         });
-        
+
         return selected;
     };
 
     // State to track selected optional coverages for each plan
     const [selectedOptionals, setSelectedOptionals] = React.useState(initializeSelectedOptionals);
-    
+
     // State to track frequency (monthly or annual)
     const [frequency, setFrequency] = React.useState('monthly');
-    
+
     const handleFrequencyChange = (newFrequency) => {
         setFrequency(newFrequency);
     };
@@ -212,10 +212,10 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
         data.opcoesPlano.forEach(plan => {
             // Calculate base premium from mandatory coverages only
             const basePremium = plan.coberturasObrigatorias?.reduce((sum, cov) => sum + (cov.premioTotal || 0), 0) || 0;
-            
+
             // Get plan type key
             const planKey = plan.tipo === 40 ? 'simples' : plan.tipo === 41 ? 'completo' : 'total';
-            
+
             // Calculate current premium: base + selected optionals
             const selectedOptionalsPremium = plan.coberturasOpcionais?.reduce((sum, cov) => {
                 const covKey = `${plan.tipo}-${cov.codigo}-${cov.capital || '0'}`;
@@ -224,10 +224,10 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                 }
                 return sum;
             }, 0) || 0;
-            
+
             const currentPremium = basePremium + selectedOptionalsPremium;
             const monthlyPremium = currentPremium / 12;
-            
+
             // Map coverages
             const mandatory = plan.coberturasObrigatorias?.map(cov => ({
                 l: cov.descricao || '',
@@ -240,7 +240,7 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
             plan.coberturasOpcionais?.forEach(cov => {
                 const covKey = `${plan.tipo}-${cov.codigo}-${cov.capital || '0'}`;
                 const isSelected = selectedOptionals[planKey].has(covKey);
-                
+
                 const coverage = {
                     l: cov.descricao || '',
                     r: cov.capital ? formatCurrency(cov.capital) + '€' : 'Sem limite',
@@ -251,13 +251,13 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                 };
 
                 // Group by category
-                if (cov.descricao?.includes('AMBULATÓRIO') || 
+                if (cov.descricao?.includes('AMBULATÓRIO') ||
                     cov.descricao?.includes('MORTE POR ACIDENTE') ||
                     cov.descricao?.includes('INTERNACIONAL') ||
                     cov.descricao?.includes('CONSULTAS') ||
                     cov.descricao?.includes('CMP SAUDE')) {
                     optional.push(coverage);
-                } else if (cov.descricao?.includes('ESTOMATOLOGIA') || 
+                } else if (cov.descricao?.includes('ESTOMATOLOGIA') ||
                           cov.descricao?.includes('DENTINET')) {
                     optional2.push(coverage);
                 } else {
@@ -396,7 +396,7 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                         )}
                     </div>
                 </section>
-                
+
                 {/* Discounts Section */}
                 {data?.descontos && data.descontos.length > 0 && (
                     <section className="mb-8 md:mb-12">
@@ -413,8 +413,8 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                                             {(desconto.value * 100).toFixed(1)}%
                                         </div>
                                         <div className="text-sm md:text-base uppercase">
-                                            {desconto.numberOfProducts === 2 
-                                                ? '2 Produtos' 
+                                            {desconto.numberOfProducts === 2
+                                                ? '2 Produtos'
                                                 : desconto.numberOfProducts === 3
                                                 ? '3 Produtos'
                                                 : '4 Produtos'}
@@ -425,13 +425,13 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                         </div>
                     </section>
                 )}
-                
+
                 <div className="w-full pb-8 text-center uppercase px-4">
                     <Button
                         onClick={() => {
                             window.print();
                         }}
-                        className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         IMPRIMIR SIMULAÇÃO
                     </Button>
@@ -439,9 +439,9 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                         onClick={() => {
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="m-2 md:m-8 bg-accent text-white p-3 md:p-4 text-base md:text-lg font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                    >
-                        Nova Simulação
+                        className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        >
+                        NOVA SIMULAÇÃO
                     </Button>
                 </div>
             </section>

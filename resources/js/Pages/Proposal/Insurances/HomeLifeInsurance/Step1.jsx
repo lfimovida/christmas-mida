@@ -49,7 +49,10 @@ export default function HomeLifeInsuranceStep1Form({
             auth={auth}
             formTitle="Seguro de Vida Habitação"
         >
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">

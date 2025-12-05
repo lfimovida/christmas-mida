@@ -44,7 +44,10 @@ export default function PersonalAccidentsInsuranceStep1Form({
             auth={auth}
             formTitle="SEGURO DE ACIDENTES PESSOAIS GLOBAL"
         >
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">

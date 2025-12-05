@@ -98,11 +98,11 @@ class FundingProposalEmissionController extends Controller
     {
         $validated = $request->validate([
             "name" => 'required',
-            "birth_date" => 'required',
-            "email" => 'required',
-            "phone_number" => 'required',
-            "requested_capital" => 'required|regex:/^\d+(\.\d{1,4})?$/',
-            "add_next_holder" => 'required',
+            "birth_date" => 'required|date|before:today',
+            "email" => 'required|email',
+            "phone_number" => ['required', 'regex:/^[0-9+\\s-]{7,20}$/'],
+            "requested_capital" => 'required|numeric|min:0.01',
+            "add_next_holder" => 'required|boolean',
         ]);
 
         $proposal = session()->get('proposal');
@@ -130,9 +130,18 @@ class FundingProposalEmissionController extends Controller
     {
         $validated = $request->validate([
             "name" => 'required',
-            "birth_date" => 'required',
-            "email" => 'required',
-            "phone_number" => 'required',
+            "birth_date" => 'required|date|before:today',
+            "email" => [
+                'required',
+                'email',
+                function ($attribute, $value, $fail) {
+                    $firstHolderEmail = data_get(session()->get('proposal'), 'steps.proposal.first-holder.email');
+                    if ($firstHolderEmail && strcasecmp($firstHolderEmail, $value) === 0) {
+                        $fail('O email do 2º titular deve ser diferente do 1º titular.');
+                    }
+                }
+            ],
+            "phone_number" => ['required', 'regex:/^[0-9+\\s-]{7,20}$/'],
         ]);
 
         $proposal = session()->get('proposal');

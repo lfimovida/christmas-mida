@@ -69,6 +69,23 @@ GERAR COMISSOES
 - Rever coordenador (deixa de ter comissoes)
 - Rever diretor de operacoes (para ja deixa tambem de ter comissoes)
 
+FINANCIMENTOS
+Rever pagina de detalhe de processos (status nao esta atualizar ao dar save)
+
+PROPOSTAS
+- Clique nas checkboxes por vezes só funciona ä segunda
+- Botão de fechar pop up de sucesso na submissão de propostas
+- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
+- Adicionado estado "disable" ao "produto base" em Seguro de Saúde e Hospitalização
+- Apos finalizar a proposta, levar o user para o primeiro step para evitar que ele feche o popup e submeta novamente a proposta.
+
+SIMULADORES
+- Alguns titulos estao em branco
+
+AVALIAÇAO DE PERFORMANCE
+- Rever layout to botao do pop up
+- Rever cores de quando submete
+
 # IN PROGRESS
 
 - Testar comissões
@@ -107,11 +124,8 @@ DASHBOARD
 
 PROPOSTAS
 - Faltam validaçoes
-- Clique nas checkboxes por vezes só funciona ä segunda
-- Seguro de saude tem todas as coberturas selecionadas e nao deixa tirar a opcao
 - Possibilidade de nao ter API complementar
 - Ao emitir proposta, tem que carregar CC
-- Botão de fechar pop up de sucesso na submissão de propostas
 
 PAGAMENTOS
 - Páginas de pagamentos
@@ -130,8 +144,6 @@ RECRUTAMENTO
 
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
-- Rever layout to botao do pop up
-- Rever cores de quando submete
 
 STAFF
 - Rever quem tem acesso e que opçao existe no menu
@@ -140,7 +152,6 @@ STAFF
 
 SIMULADORES
 - Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
-- Alguns titulos estao em branco
 
 GERAL
 - Gerar emails para notificacoes (ex novas leads)

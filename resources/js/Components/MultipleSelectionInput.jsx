@@ -85,10 +85,17 @@ export default function MultipleSelectionInput({
                             <CheckboxInput
                                 checked={isOptionChecked(`${item.id}`)}
                                 value={item.id}
+                                disabled={item.mandatory}
                                 onChange={(e) =>
                                     handleOptionsChange(e, item.mandatory)
                                 }
                                 name={item.name}
+                                className={
+                                    item.mandatory ? "opacity-70 cursor-not-allowed" : ""
+                                }
+                                labelTextColor={
+                                    item.mandatory ? "text-gray-500" : "text-black"
+                                }
                             />
                         </div>
                     ))}

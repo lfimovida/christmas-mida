@@ -53,7 +53,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
             const mandatoryCoverages = coverages
                 .slice(0, -1) // All except the last one
                 .map((item) => item.name);
-            
+
             setFormData((prev) => ({
                 ...prev,
                 risks: mandatoryCoverages,
@@ -366,9 +366,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 const isLast = index === coverages.length - 1;
                                 const isMandatory = !isLast;
                                 const isChecked = formData.risks.includes(item.name);
-                                
+
                                 return (
-                                    <div 
+                                    <div
                                         key={index}
                                         className={`w-full mt-2 pb-2 uppercase flex justify-between ${isMandatory ? 'opacity-75' : ''}`}
                                     >
@@ -377,7 +377,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             labelTextColor={isMandatory ? "text-gray-500" : "text-primary"}
                                             onChange={() => {
                                                 if (isMandatory) return; // Prevent unchecking mandatory
-                                                
+
                                                 setFormData((prev) => {
                                                     let updatedRisks = [...prev.risks];
                                                     if (isChecked) {
@@ -434,7 +434,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
                                 }
-                                
+
                                 // Validate NIF if provided (must be exactly 9 characters) for authenticated users
                                 if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
                                     handleToast({
@@ -444,7 +444,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     });
                                     return;
                                 }
-                                
+
                                 // Validate contract start date must be tomorrow or later
                                 if (formData.dataInicio) {
                                     const selectedDate = new Date(formData.dataInicio);
@@ -452,7 +452,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     tomorrow.setDate(tomorrow.getDate() + 1);
                                     tomorrow.setHours(0, 0, 0, 0);
                                     selectedDate.setHours(0, 0, 0, 0);
-                                    
+
                                     if (selectedDate < tomorrow) {
                                         handleToast({
                                             type: 'warning',
@@ -462,7 +462,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
                                 }
-                                
+
                                 // Validate spread (0 to 2.5%)
                                 const spreadValue = parseFloat(formData.spread);
                                 if (formData.spread && (isNaN(spreadValue) || spreadValue < 0 || spreadValue > 2.5)) {
@@ -473,7 +473,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     });
                                     return;
                                 }
-                                
+
                                 // Validate euribor (0 to 5%)
                                 const euriborValue = parseFloat(formData.euribor);
                                 if (formData.euribor && (isNaN(euriborValue) || euriborValue < 0 || euriborValue > 5)) {
@@ -484,7 +484,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     });
                                     return;
                                 }
-                                
+
                                 setLoading(true);
                                 const csrfToken = document
                                     .querySelector('meta[name="csrf-token"]')
@@ -530,7 +530,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     setResultData(resultDataWithId);
                                     setIsResult(true);
                                     console.log("Form submitted successfully", result);
-                                    
+
                                     // Scroll to results
                                     setTimeout(() => {
                                         window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
@@ -564,7 +564,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </section>
 
                         <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
+                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
                                 SEGURO DE VIDA HABITAÇÃO
                             </span>
                         </section>
@@ -648,7 +648,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     </p>
                                 </div>
                                 <div className="mt-8 md:mt-44 text-center md:text-end">
-                                    <Button className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                                    <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                                         PRÊMIO POR MÊS: {resultData.premioTotalFracionado
                                             ? new Intl.NumberFormat("pt-PT", {
                                                   minimumFractionDigits: 2,
@@ -696,21 +696,21 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </section>
                         <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
                             <div className="w-full flex justify-between items-center">
-                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                                <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                     DESCONTOS
                                 </span>
                             </div>
                         </section>
 
                         <section className="mb-8 md:mb-18 pl-2 md:pl-4">
-                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
+                            <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
                                 REAL VIDA
                             </span>
                         </section>
 
                         <section className="text-white p-2 md:p-4 mt-4 w-full uppercase">
                             <div className="grid mb-4 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-xs md:text-base">
-                                <div className="bg-lf-orange p-3">
+                                <div className="bg-accent p-3">
                                     OPÇÕES DISPONÍVEIS
                                 </div>
                                 <div className="bg-accent p-3">
@@ -740,8 +740,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 onClick={() => {
                                     window.print();
                                 }}
-                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                            >
+                                className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                >
                                 IMPRIMIR SIMULAÇÃO
                             </Button>
                             <Button
@@ -750,9 +750,9 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     setResultData(null);
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
-                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
-                                Nova Simulação
+                                NOVA SIMULAÇÃO
                             </Button>
                         </div>
                     </div>

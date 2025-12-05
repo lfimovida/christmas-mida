@@ -21,7 +21,10 @@ export default function Emit({ auth, month, previousRoute }) {
 
     return (
         <FundingProposalsLayout auth={auth}>
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <div className="flex flex-col gap-5">
                 <span className="text-primary uppercase font-bold">

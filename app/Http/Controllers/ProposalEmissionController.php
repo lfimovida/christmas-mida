@@ -43,4 +43,13 @@ class ProposalEmissionController extends Controller
 
         return redirect()->intended(route($nextRoute));
     }
+
+    public function resetProposalAndRedirect()
+    {
+        // Clear the proposal session
+        session()->forget('proposal');
+
+        // Redirect to business sector selection page to start a new proposal
+        return redirect()->route('proposal.business-sector');
+    }
 }
