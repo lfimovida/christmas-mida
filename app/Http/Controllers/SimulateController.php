@@ -741,12 +741,6 @@ class SimulateController extends Controller
 
     public function personalAccidents()
     {
-        // Check if not on localhost - show coming soon
-        $host = request()->getHost();
-        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
-            return redirect()->route('coming-soon', ['feature' => 'Simulador de Acidentes Pessoais']);
-        }
-
         $props = [
             'title' => 'Simular Acidentes Pessoais',
             'type' => 'personal-accidents',
@@ -1045,15 +1039,6 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidents(Request $request)
     {
-        // Check if not on localhost - return error
-        $host = request()->getHost();
-        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
-            return response()->json([
-                'success' => false,
-                'error' => 'Esta funcionalidade estará disponível em breve.',
-            ], 503);
-        }
-
         Log::info("Personal Accidents Simulation Request:", $request->all());
 
         try {
