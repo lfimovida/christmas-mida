@@ -325,7 +325,14 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
 
           <View style={styles.policyRow}>
             <Text style={styles.policyLabel}>Número da Apólice:</Text>
-            <Text style={styles.policyValue}>{commission?.policy_number || 'N/A'}</Text>
+            <View>
+              <Text style={styles.policyValue}>{commission?.policy_number || 'N/A'}</Text>
+              {commission?.policy_creator && commission?.policy_creator.name && (
+                <Text style={[styles.policyValue, { fontSize: 10, color: '#666', marginTop: 2 }]}>
+                  Gerado por: {commission.policy_creator.name}
+                </Text>
+              )}
+            </View>
           </View>
 
           <View style={styles.policyRow}>
@@ -386,7 +393,14 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
           {/* Linha com os dados da comissão */}
           <View style={styles.tableRow}>
             <Text style={[styles.tableRowText, styles.tableCol1]}>{commission?.id || '-'}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol2]}>{commission?.policy_number || '-'}</Text>
+            <View style={styles.tableCol2}>
+              <Text style={styles.tableRowText}>{commission?.policy_number || '-'}</Text>
+              {commission?.policy_creator && commission?.policy_creator.name && (
+                <Text style={[styles.tableRowText, { fontSize: 9, color: '#AAA', marginTop: 1 }]}>
+                  Gerado por: {commission.policy_creator.name}
+                </Text>
+              )}
+            </View>
             <Text style={[styles.tableRowText, styles.tableCol3]}>{translateStatus(commission?.status) || '-'}</Text>
             <Text style={[styles.tableRowText, styles.tableCol2]}>{commission?.start_date ? formatDatePt(commission.start_date, 'dd/MM/yyyy') : '-'}</Text>
             <Text style={[styles.tableRowText, styles.tableCol4]}>{formatarCurrency(commission?.base_api || 0)}</Text>

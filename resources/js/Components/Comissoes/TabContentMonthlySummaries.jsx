@@ -3,7 +3,7 @@ import { TabsContent } from "@/Components/ui/tabs";
 import { Button } from "@/Components/ui/button";
 import { ViewMoreCommission } from "./viewMoreCommission";
 import { formatarCurrency } from "@/lib/format-currency";
-import { FileCheck, Calendar, TrendingUp, Award } from "lucide-react";
+import { FileCheck, Calendar, TrendingUp, Award, CheckCircle2, AlertCircle } from "lucide-react";
 
 const getMonthName = (month) => {
   const months = [
@@ -19,6 +19,32 @@ const translateStatus = (status) => {
     case 'pending-payment': return 'Pendente de Pagamento';
     case 'paid': return 'Pago';
     default: return status;
+  }
+};
+
+const getStatusColor = (status) => {
+  switch (status) {
+    case 'pending-receipt':
+      return 'bg-red-50 border-red-200'; // Red for pending receipt
+    case 'pending-payment':
+      return 'bg-yellow-50 border-yellow-200'; // Yellow for pending payment
+    case 'paid':
+      return 'bg-green-50 border-green-200'; // Green for paid
+    default:
+      return 'bg-gray-50 border-gray-200';
+  }
+};
+
+const getStatusBadgeColor = (status) => {
+  switch (status) {
+    case 'pending-receipt':
+      return 'bg-red-200 text-red-700';
+    case 'pending-payment':
+      return 'bg-yellow-200 text-yellow-700';
+    case 'paid':
+      return 'bg-green-200 text-green-700';
+    default:
+      return 'bg-gray-200 text-gray-700';
   }
 };
 
@@ -47,7 +73,10 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
         <CardContent className='py-5 px-4 md:px-10'>
           <div className="space-y-4 w-full">
             {monthlySummaries.map((summary) => (
-              <Card key={summary.id} className="w-full bg-primary-light border-none shadow-xl rounded-3xl">
+              <Card 
+                key={summary.id} 
+                className={`w-full border-2 shadow-xl rounded-3xl ${getStatusColor(summary.status)}`}
+              >
                 <CardContent className='p-4 md:p-8 border-0 text-primary'>
                   {/* Mobile Layout */}
                   <div className="flex flex-col gap-4 lg:hidden">
@@ -63,9 +92,20 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                           </span>
                         </div>
                       </div>
-                      <span className="text-xs font-medium px-2 py-1 bg-slate-200 rounded">
-                        {translateStatus(summary.status)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className={`text-xs font-medium px-2 py-1 rounded ${getStatusBadgeColor(summary.status)}`}>
+                          {summary.status === 'paid' && (
+                            <CheckCircle2 size={12} className="inline mr-1" />
+                          )}
+                          {summary.status === 'pending-receipt' && (
+                            <AlertCircle size={12} className="inline mr-1" />
+                          )}
+                          {summary.status === 'pending-payment' && (
+                            <AlertCircle size={12} className="inline mr-1" />
+                          )}
+                          {translateStatus(summary.status)}
+                        </span>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -157,7 +197,16 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
 
                     <div className="flex flex-col">
                       <span className="font-bold text-xs">Estado</span>
-                      <span className="font-medium text-sm">
+                      <span className={`font-medium text-sm px-2 py-1 rounded ${getStatusBadgeColor(summary.status)}`}>
+                        {summary.status === 'paid' && (
+                          <CheckCircle2 size={12} className="inline mr-1" />
+                        )}
+                        {summary.status === 'pending-receipt' && (
+                          <AlertCircle size={12} className="inline mr-1" />
+                        )}
+                        {summary.status === 'pending-payment' && (
+                          <AlertCircle size={12} className="inline mr-1" />
+                        )}
                         {translateStatus(summary.status)}
                       </span>
                     </div>

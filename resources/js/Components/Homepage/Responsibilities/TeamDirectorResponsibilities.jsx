@@ -10,6 +10,7 @@ import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import CreditCard from "../ResponsibilityCards/Credit";
 
 export default function TeamDirectorResponsibilities() {
     return (
@@ -25,6 +26,7 @@ export default function TeamDirectorResponsibilities() {
             <OrganizationalChartCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <NationalRankingCard invertColors />
+            <CreditCard invertColors />
         </ResponsibilityContainer>
     );
 }

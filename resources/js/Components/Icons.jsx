@@ -1,4 +1,4 @@
-import { FaMousePointer, FaEuroSign, FaSearchPlus, FaClipboardList } from "react-icons/fa";
+import { FaMousePointer, FaEuroSign, FaSearchPlus, FaClipboardList, FaCoins, FaMoneyBillWave, FaDollarSign } from "react-icons/fa";
 import { GiPieChart } from "react-icons/gi";
 import { BsCreditCard2FrontFill, BsSuitcaseLgFill } from "react-icons/bs";
 import { RiOrganizationChart } from "react-icons/ri";
@@ -27,6 +27,7 @@ import { SiTodoist } from "react-icons/si";
 import { FaHome } from "react-icons/fa";
 import { FaBell } from "react-icons/fa";
 import { MdEmail } from "react-icons/md";
+import { TbCurrencyEuro, TbReceipt } from "react-icons/tb";
 
 
 export function SimulationIcon({ ...props }) {
@@ -159,4 +160,24 @@ export function BellIcon({ ...props }) {
 
 export function EmailIcon({ ...props }) {
     return <MdEmail {...props} />;
+}
+
+export function CommissionsIcon({ ...props }) {
+    return <FaCoins {...props} />;
+}
+
+export function ExpensesIcon({ ...props }) {
+    return <FaMoneyBillWave {...props} />;
+}
+
+export function PaymentsDashboardIcon({ ...props }) {
+    return <TbReceipt {...props} />;
+}
+
+export function ConsultantPaymentsIcon({ ...props }) {
+    return <FaPeopleGroup {...props} />;
+}
+
+export function InternalPaymentsIcon({ ...props }) {
+    return <FaUser {...props} />;
 }

@@ -7,11 +7,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
 import { useQuery } from "@tanstack/react-query";
-import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet } from "lucide-react";
+import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
+import { MdOutlineFileUpload, MdCheckCircle, MdDelete, MdClose } from 'react-icons/md';
+import { useDropzone } from 'react-dropzone';
+import { useState, useCallback } from 'react';
 import ComissionPdfGenerator from "./pdfGenerator";
+import { router } from "@inertiajs/react";
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
+  const [previewFile, setPreviewFile] = useState(null);
+  const [isUploading, setIsUploading] = useState(false);
 
   const { data: commissionSummary, isLoading, error, isError } = useQuery({
     queryKey: ["commission-summary", commissionId],
@@ -86,6 +92,67 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     }
   };
 
+  const uploadFile = useCallback(async (file) => {
+    setIsUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+        method: 'POST',
+        headers: {
+          'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: formData,
+      });
+      const result = await response.json();
+      if (result.success) {
+        handleToast({ message: 'Recibo carregado com sucesso!', type: 'success' });
+        router.reload({ only: ['monthlySummaries'] });
+        setPreviewFile(null);
+      } else {
+        throw new Error(result.message || 'Erro ao carregar recibo');
+      }
+    } catch (error) {
+      handleToast({ message: error.message || 'Erro ao carregar recibo', type: 'error' });
+    } finally {
+      setIsUploading(false);
+    }
+  }, [commissionId]);
+
+  const handleConfirmUpload = () => {
+    if (previewFile) {
+      uploadFile(previewFile);
+    }
+  };
+
+  const onDrop = useCallback((acceptedFiles) => {
+    const file = acceptedFiles[0];
+    if (file) {
+      const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+      if (!validTypes.includes(file.type)) {
+        handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 5MB', type: 'error' });
+        return;
+      }
+      setPreviewFile(file);
+    }
+  }, []);
+
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({
+    onDrop,
+    accept: {
+      'application/pdf': ['.pdf'],
+      'image/jpeg': ['.jpg', '.jpeg'],
+      'image/png': ['.png'],
+    },
+    maxSize: 5 * 1024 * 1024,
+    multiple: false,
+  });
+
   return (
     <Sheet modal={false}>
       <SheetTrigger asChild>
@@ -96,7 +163,15 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
           <div className="flex items-start px-4 py-8 flex-col justify-center">
             <h2 className="text-2xl font-medium text-white">Resumo da Comissão</h2>
             <div className="w-full flex items-center gap-2 ">
-              <span className="mt-4 uppercase bg-white p-2 text-xs text-accent font-bold rounded-md w-full max-w-[200px]">
+              <span className={`mt-4 uppercase p-2 text-xs font-bold rounded-md w-full max-w-[200px] ${
+                commissionSummary?.status === 'pending-receipt' 
+                  ? 'bg-red-200 text-red-700' 
+                  : commissionSummary?.status === 'pending-payment'
+                  ? 'bg-yellow-200 text-yellow-700'
+                  : commissionSummary?.status === 'paid'
+                  ? 'bg-green-200 text-green-700'
+                  : 'bg-white text-accent'
+              }`}>
                 {commissionSummary ? translateStatus(commissionSummary.status) : '...'}
               </span>
             </div>
@@ -123,7 +198,17 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
           data-[state=active]:border-b-primary
            data-[state=active]:text-primary'
             >
-              Gerar Recibo
+              Gerar resumo
+            </TabsTrigger>
+            <TabsTrigger value="receipt"
+              className='data-[state=active]:border-0
+          data-[state=active]:shadow-none
+          data-[state=active]:border-b-2
+          data-[state=active]:rounded-none
+          data-[state=active]:border-b-primary
+           data-[state=active]:text-primary'
+            >
+              Recibo
             </TabsTrigger>
           </TabsList>
 
@@ -235,14 +320,14 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
             {isLoading ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
                 <FaSpinner size={32} className="text-accent animate-spin" />
-                <span className="text-sm text-center">Carregando dados para o recibo...</span>
+                <span className="text-sm text-center">Carregando dados para o resumo...</span>
               </div>
             ) : isError ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
                   <p className="font-bold mb-2">Erro ao carregar dados</p>
                   <p className="text-sm text-slate-600">
-                    {error?.response?.data?.error || error?.message || 'Não foi possível carregar os dados para gerar o recibo.'}
+                    {error?.response?.data?.error || error?.message || 'Não foi possível carregar os dados para gerar o resumo.'}
                   </p>
                 </div>
               </div>
@@ -283,6 +368,171 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 />
               )
             )}
+          </TabsContent>
+
+          <TabsContent value="receipt" className='px-4 py-4 overflow-y-auto'>
+            <div className="flex flex-col space-y-4 max-w-full">
+              <div className="mb-4">
+                <h3 className="text-lg font-semibold text-primary mb-2">Recibo de Comissão</h3>
+                <p className="text-sm text-slate-600">
+                  Faça upload do recibo desta comissão. O recibo é necessário para processar o pagamento.
+                </p>
+              </div>
+
+              {commissionSummary?.has_receipt ? (
+                <div className="space-y-4">
+                  {/* Receipt Status */}
+                  <div className="flex items-center gap-2 p-3 bg-green-50 border border-green-200 rounded-lg">
+                    <MdCheckCircle className="text-green-600 flex-shrink-0" size={20} />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-green-700">Recibo carregado</p>
+                      <p className="text-xs text-green-600 truncate">{commissionSummary.receipt_file_name}</p>
+                    </div>
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="flex flex-col gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => window.open(`/api/commissions/${commissionId}/receipt/view`, '_blank')}
+                      className="flex items-center justify-center gap-2 w-full"
+                    >
+                      <FileCheck size={16} />
+                      Recibo
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => window.open(`/api/commissions/${commissionId}/receipt/download`, '_blank')}
+                      className="flex items-center justify-center gap-2 w-full"
+                    >
+                      <Download size={16} />
+                      Descarregar Recibo
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
+                          return;
+                        }
+                        try {
+                          const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+                            method: 'DELETE',
+                            headers: {
+                              'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+                              'X-Requested-With': 'XMLHttpRequest',
+                            },
+                          });
+                          const result = await response.json();
+                          if (result.success) {
+                            handleToast({ message: 'Recibo eliminado com sucesso!', type: 'success' });
+                            router.reload({ only: ['monthlySummaries'] });
+                          } else {
+                            throw new Error(result.message);
+                          }
+                        } catch (error) {
+                          handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
+                        }
+                      }}
+                      className="flex items-center justify-center gap-2 w-full text-red-600 hover:text-red-700 hover:bg-red-50"
+                    >
+                      <MdDelete size={16} />
+                      Eliminar Recibo
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        const input = document.createElement('input');
+                        input.type = 'file';
+                        input.accept = '.pdf,.jpg,.jpeg,.png';
+                        input.onchange = (e) => {
+                          const file = e.target.files[0];
+                          if (file) {
+                            const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+                            if (!validTypes.includes(file.type)) {
+                              handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
+                              return;
+                            }
+                            if (file.size > 5 * 1024 * 1024) {
+                              handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 5MB', type: 'error' });
+                              return;
+                            }
+                            setPreviewFile(file);
+                          }
+                        };
+                        input.click();
+                      }}
+                      className="flex items-center justify-center gap-2 w-full"
+                    >
+                      <MdOutlineFileUpload size={16} />
+                      Substituir Recibo
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {/* Upload Area */}
+                  <div
+                    {...getRootProps()}
+                    className={`
+                      border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors
+                      ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                      ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
+                    `}
+                  >
+                    <input {...getInputProps()} disabled={isUploading} />
+                    <div className="flex flex-col items-center justify-center gap-3">
+                      <MdOutlineFileUpload
+                        size={40}
+                        className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                      />
+                      <div className="text-center">
+                        <p className="text-sm font-medium text-gray-700 mb-1">
+                          {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                          PDF, JPG ou PNG (máx. 5MB)
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {previewFile && (
+                    <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                      <MdCheckCircle className="text-blue-600 flex-shrink-0" size={20} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium text-blue-900 truncate">{previewFile.name}</p>
+                        <p className="text-xs text-blue-600">
+                          {(previewFile.size / 1024).toFixed(2)} KB
+                        </p>
+                      </div>
+                      <div className="flex gap-2 flex-shrink-0">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={handleConfirmUpload}
+                          disabled={isUploading}
+                          className="bg-blue-600 text-white hover:bg-blue-700"
+                        >
+                          {isUploading ? 'A carregar...' : 'Confirmar'}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setPreviewFile(null)}
+                          disabled={isUploading}
+                        >
+                          <MdClose size={16} />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           </TabsContent>
         </Tabs>
       </SheetContent>

@@ -1,0 +1,246 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Funding;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
+use App\Services\EmailNotificationService;
+use Carbon\Carbon;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+
+class FinancialEscrituradosController extends Controller
+{
+    /**
+     * Display list of proposals with stage 'Escriturado' that need to be marked as funding-deeded
+     */
+    public function index()
+    {
+        $user = Auth::user();
+        
+        // Only FinancialDirector can access
+        if (!$user->hasRole('FinancialDirector')) {
+            abort(403, 'Only Financial Director can access this page');
+        }
+
+        // Get proposals with stage 'Escriturado' that don't have a Funding record yet
+        $fundingProposalIds = Funding::whereNotNull('proposal_id')->pluck('proposal_id');
+        
+        $proposals = Proposal::where('business_sector_id', 2) // Funding proposals only
+            ->where('stage', 'Escriturado')
+            ->whereNotIn('id', $fundingProposalIds) // Only show those without Funding record
+            ->with([
+                'creator',
+                'status',
+            ])
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(function($proposal) {
+                // Load proposal details manually since it's a dynamic relationship
+                $proposal->loadProposalDetails();
+                
+                return [
+                    'id' => $proposal->id,
+                    'number' => $proposal->number,
+                    'stage' => $proposal->stage,
+                    'status' => $proposal->status ? [
+                        'id' => $proposal->status->id,
+                        'name' => $proposal->status->name,
+                        'slug' => $proposal->status->slug,
+                    ] : null,
+                    'creator' => $proposal->creator ? [
+                        'id' => $proposal->creator->id,
+                        'name' => $proposal->creator->name,
+                    ] : null,
+                    'created_at' => $proposal->created_at,
+                    'proposal_details' => $proposal->proposalDetails ? [
+                        'loan_capital' => $proposal->proposalDetails->loan_capital,
+                        'requested_capital' => $proposal->proposalDetails->requested_capital,
+                    ] : null,
+                ];
+            });
+
+        return Inertia::render('Financial/Escriturados', [
+            'proposals' => $proposals,
+        ]);
+    }
+
+    /**
+     * Bulk update proposals to funding-deeded status and create Funding records
+     */
+    public function bulkUpdateToFundingDeeded(Request $request)
+    {
+        $user = Auth::user();
+        
+        // Only FinancialDirector can access
+        if (!$user->hasRole('FinancialDirector')) {
+            abort(403, 'Only Financial Director can perform this action');
+        }
+
+        $validated = $request->validate([
+            'proposal_ids' => 'required|array',
+            'proposal_ids.*' => 'required|integer|exists:proposals,id',
+        ]);
+
+        $proposalIds = $validated['proposal_ids'];
+
+        // Get the funding-deeded status
+        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+        
+        if (!$deededStatus) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->route('financial.escriturados')
+                    ->with('error', 'Estado "funding-deeded" não encontrado.');
+            }
+            
+            return response()->json([
+                'success' => false,
+                'message' => 'Status "funding-deeded" not found',
+            ], 404);
+        }
+
+        $successCount = 0;
+        $errors = [];
+
+        DB::beginTransaction();
+        
+        try {
+            foreach ($proposalIds as $proposalId) {
+                try {
+                    $proposal = Proposal::where('business_sector_id', 2)
+                        ->where('stage', 'Escriturado')
+                        ->findOrFail($proposalId);
+
+                    // Check if Funding already exists
+                    $existingFunding = Funding::where('proposal_id', $proposal->id)->first();
+                    if ($existingFunding) {
+                        $errors[] = "Proposal #{$proposal->number} already has a Funding record";
+                        continue;
+                    }
+
+                    // Ensure proposal has a number
+                    if (!$proposal->number) {
+                        $proposal->number = $this->generateProposalNumber();
+                    }
+
+                    // Use loan_capital as deed_amount if available, otherwise use requested_capital
+                    $proposal->loadProposalDetails();
+                    $deedAmount = $proposal->proposalDetails?->loan_capital 
+                        ?? $proposal->proposalDetails?->requested_capital 
+                        ?? 0;
+
+                    if ($deedAmount <= 0) {
+                        $errors[] = "Proposal #{$proposal->number} has no valid capital amount";
+                        continue;
+                    }
+
+                    // Update proposal status to funding-deeded
+                    $proposal->proposal_status_id = $deededStatus->id;
+                    $proposal->save();
+
+                    // Add to status history
+                    ProposalStatusHistory::create([
+                        'proposal_id' => $proposal->id,
+                        'proposal_status_id' => $deededStatus->id,
+                        'user_id' => $user->id,
+                        'description' => 'Marcado como escriturado pela financeira',
+                    ]);
+
+                    // Create Funding record
+                    $funding = Funding::create([
+                        'number' => $proposal->number,
+                        'user_id' => $proposal->creator_id,
+                        'deed_date' => Carbon::now(), // Use current date as default
+                        'deed_amount' => $deedAmount,
+                        'proposal_id' => $proposal->id,
+                    ]);
+
+                    // Send funding created notification
+                    try {
+                        EmailNotificationService::send('funding_created', [
+                            'funding_number' => $proposal->number,
+                            'deed_date' => $funding->deed_date->format('Y-m-d'),
+                            'deed_amount' => $deedAmount,
+                            'proposal_id' => $proposal->id,
+                        ], $funding);
+                    } catch (\Exception $e) {
+                        Log::warning('Failed to send funding created notification: ' . $e->getMessage());
+                    }
+
+                    $successCount++;
+
+                } catch (\Exception $e) {
+                    Log::error("Error processing proposal {$proposalId}: " . $e->getMessage());
+                    $errors[] = "Error processing proposal #{$proposalId}: " . $e->getMessage();
+                }
+            }
+
+            DB::commit();
+
+            // Check if this is an Inertia request
+            if ($request->header('X-Inertia')) {
+                $message = $successCount > 0 
+                    ? "{$successCount} proposta(s) marcada(s) como prontas para comissões com sucesso!"
+                    : 'Nenhuma proposta foi atualizada.';
+                
+                if (!empty($errors)) {
+                    $message .= ' Alguns erros ocorreram: ' . implode(', ', $errors);
+                }
+                
+                return redirect()->route('financial.escriturados')
+                    ->with('success', $message);
+            }
+
+            // Fallback for non-Inertia requests (API calls)
+            return response()->json([
+                'success' => true,
+                'message' => "Successfully updated {$successCount} proposal(s)",
+                'success_count' => $successCount,
+                'errors' => $errors,
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Bulk update to funding-deeded failed: ' . $e->getMessage());
+            
+            // Check if this is an Inertia request
+            if ($request->header('X-Inertia')) {
+                return redirect()->route('financial.escriturados')
+                    ->with('error', 'Erro ao atualizar propostas: ' . $e->getMessage());
+            }
+            
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to update proposals: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Generate proposal number in format LFS.{month}.{number}
+     */
+    private function generateProposalNumber(): string
+    {
+        $month = Carbon::now()->format('m');
+        $prefix = "LFS." . $month . ".";
+        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
+            ->first();
+
+        $nextNumber = 1;
+        if ($lastProposal) {
+            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
+            $nextNumber = $lastNumber + 1;
+        }
+
+        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
+        return $prefix . $nextNumberFormat;
+    }
+}
+

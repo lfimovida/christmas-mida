@@ -106,28 +106,30 @@ PROPOSTAS
 - Faltam validaçoes
 - Possibilidade de nao ter API complementar
 
-# IN PROGRESS
-- Visão de todas as comissões geradas
-- Rever layout
-- Repor comissões com ficheiro
-- DE e DDJ devem ter acesso as comissoes
-- Fix versao em prod
-- Upload do recibo
-- Evidenciar o consultor nos recibos do DE e DDJ
+- Avaliação dos internos coming soon
 - Financeira envia para pagamento financiamentos escriturados
-- Páginas de pagamentos
+- Visão de todas as comissões geradas
+- Upload do recibo
+- Páginas de pagamentos (Pagamento Consultores e Pagamento Internos)
+- DE e DDJ devem ter acesso as comissoes
+- Evidenciar o consultor nos recibos do DE e DDJ
+- Fracionamento NA
+
+# IN PROGRESS
+- Carteiras page
 
 # TO DO
+- Deploy (fix versao em prod comissoes)
+
 - Testar comissões
     - Comissão em cima do valor anual
-    - Fracionamento NA
     - Teste rapel
     - Cancelados
     - Cancelados Com rapel
     - Financiamentos
     - Superiores hierarquicos
 
-Google Analytics
+- Repor comissões com ficheiro
 
 DASHBOARD
 - Rever seletores das datas
@@ -137,15 +139,8 @@ DASHBOARD
 - Dashboard de crédito
 
 PAGAMENTOS
-
-AVALICACAO DOS INTERNOS
-- Colocar comissao
-
 RECIBOS
-- Integrar com os recibos associados äs comissoes
-
-CARTEIRAS
-- Importante (rever depois com os excels)
+- Integrar com os recibos associados às comissoes
 
 RECRUTAMENTO
 - Onboarding do colaborador adiciona o user para se dar seguimento na academia
@@ -159,12 +154,18 @@ STAFF
 - CEO deve ver tudo
 
 SIMULADORES
+- Mostrar valores acidentes pessoais
 - Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO (low)
+Google Analytics
+
 HOMEPAGE
 - Rever o conteudo Acidentes Pessoais Global em "Produtos e Serviços" (neste momento o conteudo foi gerado pela AI)
 - Trocar vídeo
+
+COMISSOES
+- Rever layout
 
 DOCUMENTOS
 - Adicionar com base no role (e nao so com base no user especifico)

@@ -35,4 +35,43 @@ class Commission extends Model
         return $this->belongsTo(CommissionStatus::class);
     }
 
+    /**
+     * Get the receipt for this commission
+     */
+    public function receipt()
+    {
+        return $this->hasOne(CommissionReceipt::class);
+    }
+
+    /**
+     * Get the receipt document (through receipt relationship)
+     */
+    public function receiptDocument()
+    {
+        return $this->hasOneThrough(
+            Document::class,
+            CommissionReceipt::class,
+            'commission_id', // Foreign key on commission_receipts table
+            'id', // Foreign key on documents table
+            'id', // Local key on commissions table
+            'document_id' // Local key on commission_receipts table
+        )->where('documents.document_type', 'commission_receipt');
+    }
+
+    /**
+     * Check if this commission has a receipt
+     */
+    public function hasReceipt(): bool
+    {
+        return $this->receipt()->exists();
+    }
+
+    /**
+     * Check if this commission is paid
+     */
+    public function isPaid(): bool
+    {
+        $paidStatus = CommissionStatus::where('slug', 'paid')->first();
+        return $this->commission_status_id === $paidStatus?->id;
+    }
 }

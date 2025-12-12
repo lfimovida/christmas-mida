@@ -20,3 +20,4 @@ class NewInsuranceProposalNotification extends BaseNotification
     }
 }
 
+

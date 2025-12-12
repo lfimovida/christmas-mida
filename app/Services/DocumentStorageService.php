@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Commission;
 use App\Models\Document;
 use App\Models\Proposal;
+use App\Models\SalaryPayment;
+use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Crypt;
@@ -256,6 +259,128 @@ class DocumentStorageService
         }
 
         return null;
+    }
+
+    /**
+     * Store a commission receipt with encryption
+     *
+     * @param UploadedFile $file The uploaded file
+     * @param Commission $commission The commission this receipt belongs to
+     * @return Document The created document record
+     * @throws Exception
+     */
+    public static function storeCommissionReceipt(
+        UploadedFile $file,
+        Commission $commission
+    ): Document {
+        // Generate file path
+        $path = self::generateCommissionReceiptPath($commission, $file->getClientOriginalExtension());
+
+        // Read file contents
+        $fileContents = file_get_contents($file->getRealPath());
+
+        // Encrypt the file contents
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Store encrypted file
+        Storage::disk('private')->put($path, $encryptedContents);
+
+        // Set proper permissions (600 = read/write for owner only)
+        $fullPath = Storage::disk('private')->path($path);
+        chmod($fullPath, 0600);
+
+        // Create document record
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => null, // Private documents don't have public URLs
+            'commission_id' => $commission->id,
+            'document_type' => 'commission_receipt',
+            'is_sensitive' => true,
+            'encrypted' => true,
+            'created_by' => auth()->id(),
+        ]);
+
+        return $document;
+    }
+
+    /**
+     * Generate the file path for a commission receipt
+     *
+     * @param Commission $commission
+     * @param string $extension
+     * @return string
+     */
+    private static function generateCommissionReceiptPath(
+        Commission $commission,
+        string $extension
+    ): string {
+        $timestamp = now()->format('YmdHis');
+        $filename = "receipt_{$timestamp}." . strtolower($extension);
+        
+        return "commissions/{$commission->id}/receipts/{$filename}";
+    }
+
+    /**
+     * Store a salary receipt with encryption
+     *
+     * @param UploadedFile $file The uploaded file
+     * @param SalaryPayment $salaryPayment The salary payment this receipt belongs to
+     * @return Document The created document record
+     * @throws Exception
+     */
+    public static function storeSalaryReceipt(
+        UploadedFile $file,
+        SalaryPayment $salaryPayment
+    ): Document {
+        // Generate file path
+        $path = self::generateSalaryReceiptPath($salaryPayment, $file->getClientOriginalExtension());
+
+        // Read file contents
+        $fileContents = file_get_contents($file->getRealPath());
+
+        // Encrypt the file contents
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Store encrypted file
+        Storage::disk('private')->put($path, $encryptedContents);
+
+        // Set proper permissions (600 = read/write for owner only)
+        $fullPath = Storage::disk('private')->path($path);
+        chmod($fullPath, 0600);
+
+        // Create document record
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => null, // Private documents don't have public URLs
+            'salary_payment_id' => $salaryPayment->id,
+            'document_type' => 'salary_receipt',
+            'is_sensitive' => true,
+            'encrypted' => true,
+            'created_by' => auth()->id(),
+        ]);
+
+        return $document;
+    }
+
+    /**
+     * Generate the file path for a salary receipt
+     *
+     * @param SalaryPayment $salaryPayment
+     * @param string $extension
+     * @return string
+     */
+    private static function generateSalaryReceiptPath(
+        SalaryPayment $salaryPayment,
+        string $extension
+    ): string {
+        $timestamp = now()->format('YmdHis');
+        $filename = "receipt_{$timestamp}." . strtolower($extension);
+        
+        return "salaries/{$salaryPayment->user_id}/{$salaryPayment->year}/{$salaryPayment->month}/{$filename}";
     }
 }
 

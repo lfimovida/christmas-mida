@@ -9,6 +9,7 @@ import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import CandidatesCard from "../ResponsibilityCards/Candidates";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import CreditCard from "../ResponsibilityCards/Credit";
 
 export default function JuniorDistrictDirectorResponsibilities() {
     return (
@@ -23,6 +24,7 @@ export default function JuniorDistrictDirectorResponsibilities() {
             <RecruitmentCard invertColors />
             <OrganizationalChartCard invertColors />
             <PerformanceEvaluationCard invertColors />
+            <CreditCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -20,3 +20,4 @@ class NewLeadCreatedNotification extends BaseNotification
     }
 }
 
+

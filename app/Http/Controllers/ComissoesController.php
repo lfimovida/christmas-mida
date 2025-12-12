@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use Illuminate\Support\Facades\Auth;
@@ -52,7 +53,7 @@ class ComissoesController extends Controller
         $paid = $transformedData->where('status', 'paid')->values();
 
         // Get monthly commission summaries
-        $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals'])
+        $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
             ->where('user_id', $user->id)
             ->orderBy('year', 'desc')
             ->orderBy('month', 'desc')
@@ -72,6 +73,8 @@ class ComissoesController extends Controller
                     'retention_fund' => (float) $commission->retention_fund,
                     'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
                     'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
+                    'has_receipt' => $commission->hasReceipt(),
+                    'is_paid' => $commission->isPaid(),
                     'created_at' => $commission->created_at,
                 ];
             });
@@ -97,6 +100,125 @@ class ComissoesController extends Controller
         ];
 
         return Inertia::render('Comissoes/Last', $props);
+    }
+
+    public function financial()
+    {
+        $user = Auth::user();
+        
+        // Only financial role can access
+        if (!$user->hasRole('FinancialDirector')) {
+            abort(403, 'Only financial role can access this page');
+        }
+
+        // Get filters from request
+        $userId = request()->get('user_id');
+        $startDate = request()->get('start_date');
+        $endDate = request()->get('end_date');
+        $receiptStatus = request()->get('receipt_status'); // 'with_receipt', 'without_receipt', null
+        $paymentStatus = request()->get('payment_status'); // 'paid', 'unpaid', null
+
+        // Build query
+        $query = Commission::with([
+            'user',
+            'commissionStatus',
+            'receipt.document',
+            'commissionInsuranceTotals',
+            'commissionFundingTotals'
+        ]);
+
+        // Filter by user
+        if ($userId) {
+            $query->where('user_id', $userId);
+        }
+
+        // Filter by date range
+        if ($startDate || $endDate) {
+            $query->where(function ($q) use ($startDate, $endDate) {
+                if ($startDate) {
+                    $q->whereRaw("STR_TO_DATE(CONCAT(year, '-', month, '-01'), '%Y-%m-%d') >= ?", [$startDate]);
+                }
+                if ($endDate) {
+                    $q->whereRaw("STR_TO_DATE(CONCAT(year, '-', month, '-01'), '%Y-%m-%d') <= ?", [$endDate]);
+                }
+            });
+        }
+
+        // Filter by receipt status
+        if ($receiptStatus === 'with_receipt') {
+            $query->has('receipt');
+        } elseif ($receiptStatus === 'without_receipt') {
+            $query->doesntHave('receipt');
+        }
+
+        // Filter by payment status
+        if ($paymentStatus) {
+            $statusSlug = $paymentStatus === 'paid' ? 'paid' : ($paymentStatus === 'unpaid' ? 'pending-payment' : null);
+            if ($statusSlug) {
+                $status = CommissionStatus::where('slug', $statusSlug)->first();
+                if ($status) {
+                    $query->where('commission_status_id', $status->id);
+                }
+            }
+        }
+
+        // Get commissions
+        $commissions = $query->orderBy('year', 'desc')
+            ->orderBy('month', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(function ($commission) {
+                $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
+                $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
+                
+                return [
+                    'id' => $commission->id,
+                    'user_id' => $commission->user_id,
+                    'user_name' => $commission->user->name,
+                    'user_email' => $commission->user->email,
+                    'month' => $commission->month,
+                    'year' => $commission->year,
+                    'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
+                    'status_name' => $commission->commissionStatus->name ?? 'Pendente de Recibo',
+                    'total_api' => (float) $commission->total_api,
+                    'gross_commission' => (float) $commission->gross_commission,
+                    'net_amount' => (float) $commission->net_amount,
+                    'retention_fund' => (float) $commission->retention_fund,
+                    'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
+                    'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
+                    'has_receipt' => $commission->hasReceipt(),
+                    'is_paid' => $commission->isPaid(),
+                    'receipt_file_name' => $commission->receipt->file_name ?? null,
+                    'created_at' => $commission->created_at,
+                ];
+            });
+
+        // Get all users for filter dropdown - include all users, not just those with commissions
+        // This ensures the selected user appears in the dropdown even if they don't have commissions yet
+        $users = \App\Models\User::with('roles')
+            ->get()
+            ->map(function ($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                ];
+            })
+            ->sortBy('name')
+            ->values();
+
+        return Inertia::render('Comissoes/Financial', [
+            'commissions' => $commissions,
+            'users' => $users,
+            'filters' => [
+                'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'receipt_status' => $receiptStatus,
+                'payment_status' => $paymentStatus,
+            ],
+        ]);
     }
 
     private function mapTypeToFrontend($type)

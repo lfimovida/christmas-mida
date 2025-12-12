@@ -20,3 +20,4 @@ class NewUserRegisteredNotification extends BaseNotification
     }
 }
 
+

@@ -12,6 +12,7 @@ use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
 use App\Models\User;
 use App\Models\PolicyPayment;
+use App\Models\SalaryPayment;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -529,7 +530,7 @@ class DashboardController extends Controller
             ? round((($contratosAssinados - $contratosAssinadosAnterior) / $contratosAssinadosAnterior) * 100, 1)
             : ($contratosAssinados > 0 ? 100 : 0);
 
-        // Get chart data - gastosInternos by month
+        // Get chart data - gastosInternos by month (commission expenses)
         $gastosInternos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
             })
@@ -1193,19 +1194,31 @@ class DashboardController extends Controller
         $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
         $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
 
-        // Get total expenses (commissions) for current month
-        $totalGastos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+        // Get total expenses (commissions + salaries) for current month
+        $totalGastosCommissions = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
                 $query->where('year', $currentYear)
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
+        
+        $totalGastosSalaries = SalaryPayment::where('year', $currentYear)
+            ->where('month', $currentMonth)
+            ->sum('amount');
+        
+        $totalGastos = $totalGastosCommissions + $totalGastosSalaries;
 
         // Get last month expenses
-        $ultimoMes = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+        $ultimoMesCommissions = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
                 $query->where('year', $previousYear)
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
+        
+        $ultimoMesSalaries = SalaryPayment::where('year', $previousYear)
+            ->where('month', $previousMonth)
+            ->sum('amount');
+        
+        $ultimoMes = $ultimoMesCommissions + $ultimoMesSalaries;
 
         // Monthly objective (could be configurable, using last month * 1.1 as example)
         $objetivoMensal = $ultimoMes * 1.1;
@@ -1433,11 +1446,19 @@ class DashboardController extends Controller
         }
 
         // Get financial totals for current month
-        $totalGastos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+        // Include commissions
+        $totalGastosCommissions = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
                 $query->where('year', $currentYear)
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
+        
+        // Include salary payments
+        $totalGastosSalaries = SalaryPayment::where('year', $currentYear)
+            ->where('month', $currentMonth)
+            ->sum('amount');
+        
+        $totalGastos = $totalGastosCommissions + $totalGastosSalaries;
 
         $totalEntradas = PolicyPayment::where('payment_status', 'paid')
             ->whereYear('payment_date', $currentYear)
@@ -1445,11 +1466,17 @@ class DashboardController extends Controller
             ->sum('premium_total');
 
         // Get previous month values for comparison
-        $totalGastosAnterior = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+        $totalGastosAnteriorCommissions = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
                 $query->where('year', $previousYear)
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
+        
+        $totalGastosAnteriorSalaries = SalaryPayment::where('year', $previousYear)
+            ->where('month', $previousMonth)
+            ->sum('amount');
+        
+        $totalGastosAnterior = $totalGastosAnteriorCommissions + $totalGastosAnteriorSalaries;
 
         $totalEntradasAnterior = PolicyPayment::where('payment_status', 'paid')
             ->whereYear('payment_date', $previousYear)
@@ -1465,9 +1492,7 @@ class DashboardController extends Controller
             ? round((($totalEntradas - $totalEntradasAnterior) / $totalEntradasAnterior) * 100, 1)
             : ($totalEntradas > 0 ? 100 : 0);
 
-        // Get expense items grouped by commission type (simplified - can be expanded)
-        // This is a placeholder structure - in a real scenario, you'd have expense categories
-        // For now, we'll create a simplified version based on commission types
+        // Get expense items grouped by commission type and salary payments
         $expenseItems = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
                 $query->where('year', $currentYear)
                       ->where('month', $currentMonth);
@@ -1488,10 +1513,28 @@ class DashboardController extends Controller
                     'icon' => null // Frontend will handle icons
                 ];
             })
-            ->take(8)
             ->toArray();
+        
+        // Add salary payments as expense item
+        $salaryTotal = SalaryPayment::where('year', $currentYear)
+            ->where('month', $currentMonth)
+            ->sum('amount');
+        
+        if ($salaryTotal > 0) {
+            $expenseItems[] = [
+                'text' => 'Salários Internos',
+                'value' => round($salaryTotal, 2),
+                'icon' => null
+            ];
+        }
+        
+        // Sort by value descending and take top 8
+        usort($expenseItems, function($a, $b) {
+            return $b['value'] <=> $a['value'];
+        });
+        $expenseItems = array_slice($expenseItems, 0, 8);
 
-        // Get most expensive expenses (top 4 by commission amount)
+        // Get most expensive expenses (top 4 by commission amount + salary payments)
         $maisCaras = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
                 $query->where('year', $currentYear)
                       ->where('month', $currentMonth);
@@ -1505,10 +1548,31 @@ class DashboardController extends Controller
                     'icon' => null // Frontend will handle icons
                 ];
             })
-            ->sortByDesc('value')
-            ->take(4)
+            ->toArray();
+        
+        // Add salary payments grouped by user
+        $salaryPaymentsByUser = SalaryPayment::where('year', $currentYear)
+            ->where('month', $currentMonth)
+            ->with('user')
+            ->get()
+            ->groupBy('user_id')
+            ->map(function($payments, $userId) {
+                return [
+                    'text' => $payments->first()->user->name ?? 'N/A',
+                    'value' => round($payments->sum('amount'), 2),
+                    'icon' => null
+                ];
+            })
             ->values()
             ->toArray();
+        
+        $maisCaras = array_merge($maisCaras, $salaryPaymentsByUser);
+        
+        // Sort by value descending and take top 4
+        usort($maisCaras, function($a, $b) {
+            return $b['value'] <=> $a['value'];
+        });
+        $maisCaras = array_slice($maisCaras, 0, 4);
 
         $resultados = [
             'dash' => [
@@ -1549,15 +1613,32 @@ class DashboardController extends Controller
         $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
         $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
 
-        // Get chart data - gastosInternos (internal expenses) and recuperados (recovered/income) by month
-        $gastosInternos = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
+        // Get chart data - gastosInternos (internal expenses: commissions + salaries) and recuperados (recovered/income) by month
+        // Internal expenses = commissions for internos + salary payments
+        $gastosInternosCommissions = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
+            })
+            ->whereHas('user', function($query) {
+                $query->where('is_interno', true);
             })
             ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
             ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
             ->groupBy(DB::raw('MONTH(commissions.created_at)'))
             ->pluck('total', 'month')
             ->toArray();
+
+        // Get salary payments by month
+        $gastosInternosSalaries = SalaryPayment::where('year', $currentYear)
+            ->selectRaw('month, SUM(amount) as total')
+            ->groupBy('month')
+            ->pluck('total', 'month')
+            ->toArray();
+
+        // Combine commissions and salaries for internos
+        $gastosInternos = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $gastosInternos[$i] = ($gastosInternosCommissions[$i] ?? 0) + ($gastosInternosSalaries[$i] ?? 0);
+        }
 
         $recuperados = PolicyPayment::where('payment_status', 'paid')
             ->whereYear('payment_date', $currentYear)
@@ -1580,11 +1661,18 @@ class DashboardController extends Controller
             ->whereMonth('payment_date', $currentMonth)
             ->sum('premium_total');
 
-        $gastosMes = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
+        // Include both commissions and salary payments in expenses
+        $gastosMesCommissions = CommissionPolicy::whereHas('commission', function($query) use ($currentYear, $currentMonth) {
                 $query->where('year', $currentYear)
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
+        
+        $gastosMesSalaries = SalaryPayment::where('year', $currentYear)
+            ->where('month', $currentMonth)
+            ->sum('amount');
+        
+        $gastosMes = $gastosMesCommissions + $gastosMesSalaries;
 
         // Get previous month values for comparison
         $entradasMesAnterior = PolicyPayment::where('payment_status', 'paid')
@@ -1592,11 +1680,17 @@ class DashboardController extends Controller
             ->whereMonth('payment_date', $previousMonth)
             ->sum('premium_total');
 
-        $gastosMesAnterior = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
+        $gastosMesAnteriorCommissions = CommissionPolicy::whereHas('commission', function($query) use ($previousYear, $previousMonth) {
                 $query->where('year', $previousYear)
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
+        
+        $gastosMesAnteriorSalaries = SalaryPayment::where('year', $previousYear)
+            ->where('month', $previousMonth)
+            ->sum('amount');
+        
+        $gastosMesAnterior = $gastosMesAnteriorCommissions + $gastosMesAnteriorSalaries;
 
         // Calculate variations
         $variacaoEntradas = $entradasMesAnterior > 0 
@@ -1789,6 +1883,297 @@ class DashboardController extends Controller
         $props = [
             'role' => $user_role,
             'reference' => 'credit',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function production()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = str_replace(' ', '', $user_role);
+
+        // Get user_id from request (for linking from wallets page)
+        $selectedUserId = request()->get('user_id');
+
+        // Get production data for all users (similar to team but for financial director)
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+
+        // Get date range filters from request for production charts
+        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
+        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
+        
+        $user = null;
+        if ($selectedUserId) {
+            $user = User::find($selectedUserId);
+        }
+        
+        // Build base query for insurance policies
+        $insuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionYearlyYear);
+        
+        // If user_id is provided, filter for that user
+        if ($user) {
+            $insuranceQuery->where('user_id', $user->id);
+        }
+        
+        // Insurance: Yearly production (monthly totals for selected year)
+        $yearlyProductionInsurance = $insuranceQuery
+            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('MONTH(start_date)'))
+            ->pluck('total_api', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionInsuranceArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        // Insurance: Get production data for charts - monthly (by day for selected month)
+        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
+        $monthlyProductionInsurance = [];
+        
+        // Build query for monthly insurance
+        $monthlyInsuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereYear('start_date', $productionMonthlyYear)
+            ->whereMonth('start_date', $productionMonthlyMonth);
+        
+        if ($user) {
+            $monthlyInsuranceQuery->where('user_id', $user->id);
+        }
+        
+        // Get policies by day for selected month
+        $dailyProductionInsurance = $monthlyInsuranceQuery
+            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
+            ->groupBy(DB::raw('DAY(start_date)'))
+            ->pluck('total_api', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
+        }
+        
+        // Funding: Yearly production (monthly totals for selected year)
+        $fundingQuery = DB::table('fundings')
+            ->whereYear('deed_date', $productionYearlyYear);
+        
+        if ($user) {
+            $fundingQuery->where('user_id', $user->id);
+        }
+        
+        $yearlyProductionFunding = $fundingQuery
+            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('MONTH(deed_date)'))
+            ->pluck('total_amount', 'month')
+            ->toArray();
+        
+        // Fill array with 0 for missing months
+        $yearlyProductionFundingArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
+        }
+        
+        // Funding: Get production data for charts - monthly (by day for selected month)
+        $monthlyProductionFunding = [];
+        
+        // Build query for monthly funding
+        $monthlyFundingQuery = DB::table('fundings')
+            ->whereYear('deed_date', $productionMonthlyYear)
+            ->whereMonth('deed_date', $productionMonthlyMonth);
+        
+        if ($user) {
+            $monthlyFundingQuery->where('user_id', $user->id);
+        }
+        
+        // Get fundings by day for selected month
+        $dailyProductionFunding = $monthlyFundingQuery
+            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
+            ->groupBy(DB::raw('DAY(deed_date)'))
+            ->pluck('total_amount', 'day')
+            ->toArray();
+        
+        // Fill array with 0 for missing days (up to days in selected month)
+        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
+            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
+        }
+
+        $resultados = [
+            'production' => [
+                'insurance' => [
+                    'yearly' => $yearlyProductionInsuranceArray,
+                    'monthly' => $monthlyProductionInsurance
+                ],
+                'funding' => [
+                    'yearly' => $yearlyProductionFundingArray,
+                    'monthly' => $monthlyProductionFunding
+                ],
+                // Keep backward compatibility
+                'yearly' => $yearlyProductionInsuranceArray,
+                'monthly' => $monthlyProductionInsurance
+            ],
+            'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
+            'selected_user' => $user ? [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'avatar' => $user->photo
+            ] : null
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'production',
+            'resultados' => $resultados
+        ];
+
+        return Inertia::render('Dashboard/Index', $props);
+    }
+
+    public function wallets()
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        $user_role = str_replace(' ', '', $user_role);
+
+        // Get user_id from request (for linking from policies page)
+        $selectedUserId = request()->get('user_id');
+
+        // Get active status for policies
+        $activeStatus = PolicyStatus::where('slug', 'active')->first();
+
+        // Get global wallet value - sum of valorCarteira for all policies with all_paid status
+        $globalWalletValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->where('current_payment_status', 'all_paid')
+            ->get()
+            ->sum(fn($policy) => $policy->getValorCarteira());
+
+        // Get wallet value per user with unlock information
+        $walletByUser = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->where('current_payment_status', 'all_paid')
+            ->with('user.roles')
+            ->get()
+            ->groupBy('user_id')
+            ->map(function($policies, $userId) {
+                $user = $policies->first()->user;
+                $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
+                $policyCount = $policies->count();
+                
+                // Get wallet unlock information
+                $walletUnlocked = $user->wallet_unlocked ?? false;
+                $unlockStartDate = $user->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
+                
+                // Calculate current API from the policies in wallet (all_paid policies)
+                // API is base_api + complementary_api from the same policies that are in the wallet
+                $currentAPI = $policies->sum(fn($policy) => $policy->totalApi());
+                
+                // Get required API based on user role
+                $userRole = $user->roles->first()?->name ?? '';
+                $requiredAPI = config("commissions.insurances.api_for_wallet_unlock.{$userRole}", 20000);
+                
+                return [
+                    'id' => $userId,
+                    'name' => $user->name ?? 'N/A',
+                    'email' => $user->email ?? null,
+                    'wallet_value' => round($walletValue, 2),
+                    'policy_count' => $policyCount,
+                    'avatar' => $user->photo ?? null,
+                    'wallet_unlocked' => $walletUnlocked,
+                    'unlock_start_date' => $unlockStartDate,
+                    'current_api' => round($currentAPI, 2),
+                    'required_api' => $requiredAPI,
+                    'api_percentage' => $requiredAPI > 0 ? round(($currentAPI / $requiredAPI) * 100, 1) : 0
+                ];
+            })
+            ->sortByDesc('wallet_value')
+            ->values()
+            ->toArray();
+
+        // Get expected wallet payments - commission policies with type WP (Personal Wallet) or WT (Team Wallet)
+        $currentYear = now()->year;
+        $currentMonth = now()->month;
+        
+        $paidCommissionStatus = CommissionStatus::where('slug', 'paid')->first();
+        $pendingCommissionStatus = CommissionStatus::where('slug', 'pending-payment')->first();
+        $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
+
+        // Get total expected wallet payments (all time)
+        $totalExpectedWalletPayments = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->sum('total_commission');
+
+        // Get wallet payments by user
+        $walletPaymentsByUser = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->with(['user', 'commission'])
+            ->get()
+            ->groupBy('user_id')
+            ->map(function($policies, $userId) {
+                $user = $policies->first()->user;
+                $totalExpected = $policies->sum('total_commission');
+                
+                // Get current month expected payments
+                $currentMonthExpected = $policies->filter(function($policy) {
+                    $commission = $policy->commission;
+                    return $commission && 
+                           $commission->year == now()->year && 
+                           $commission->month == now()->month;
+                })->sum('total_commission');
+                
+                return [
+                    'id' => $userId,
+                    'name' => $user->name ?? 'N/A',
+                    'email' => $user->email ?? null,
+                    'total_expected' => round($totalExpected, 2),
+                    'current_month_expected' => round($currentMonthExpected, 2),
+                    'avatar' => $user->photo ?? null
+                ];
+            })
+            ->sortByDesc('total_expected')
+            ->values()
+            ->toArray();
+
+        // Get wallet payments by month for current year
+        $walletPaymentsByMonth = CommissionPolicy::whereIn('type', ['WP', 'WT'])
+            ->whereHas('commission', function($query) use ($currentYear) {
+                $query->where('year', $currentYear);
+            })
+            ->selectRaw('MONTH(commissions.created_at) as month, SUM(total_commission) as total')
+            ->join('commissions', 'commission_policies.commission_id', '=', 'commissions.id')
+            ->groupBy(DB::raw('MONTH(commissions.created_at)'))
+            ->pluck('total', 'month')
+            ->toArray();
+
+        // Fill array with 0 for missing months
+        $walletPaymentsArray = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $walletPaymentsArray[] = round($walletPaymentsByMonth[$i] ?? 0, 2);
+        }
+
+        $resultados = [
+            'global' => [
+                'wallet_value' => round($globalWalletValue, 2),
+                'total_expected_payments' => round($totalExpectedWalletPayments, 2)
+            ],
+            'by_user' => [
+                'wallet_values' => $walletByUser,
+                'expected_payments' => $walletPaymentsByUser
+            ],
+            'chart' => [
+                'data' => $walletPaymentsArray,
+                'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            ],
+            'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null
+        ];
+
+        $props = [
+            'role' => $user_role,
+            'reference' => 'wallets',
             'resultados' => $resultados
         ];
 

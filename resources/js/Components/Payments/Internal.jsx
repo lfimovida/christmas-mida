@@ -1,27 +1,14 @@
 import { useState } from "react";
 import SearchInput from "./SearchInput";
-import { FaCaretDown } from "react-icons/fa";
+import SalaryPaymentList from "./SalaryPaymentList";
+import { X } from "lucide-react";
 
-export default function PaymentsInternal({ resultados }) {
-    const [selectedGroup, setSelectedGroup] = useState('internos');
+export default function PaymentsInternal({ internos = [] }) {
     const [searchQuery, setSearchQuery] = useState('');
-
-    const groupLabels = {
-        'internos': 'INTERNOS',
-        'c': 'C',
-        'de': 'DE',
-        'ddj': 'DDJ',
-        'cn': 'CN',
-        'do': 'DO',
-        'da': 'DA',
-        'df': 'DF'
-    };
-
-    // Get users for selected group
-    const users = resultados?.groups?.[selectedGroup] || [];
+    const [selectedUser, setSelectedUser] = useState(null);
     
     // Filter users by search query
-    const filteredUsers = users.filter(user => {
+    const filteredUsers = internos.filter(user => {
         if (!searchQuery) return true;
         const query = searchQuery.toLowerCase();
         return (
@@ -31,68 +18,75 @@ export default function PaymentsInternal({ resultados }) {
         );
     });
 
+    // If user is selected, show their salary payments
+    if (selectedUser) {
+        return (
+            <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                    <button
+                        onClick={() => setSelectedUser(null)}
+                        className="flex items-center gap-2 text-primary hover:text-accent"
+                    >
+                        <X size={20} />
+                        <span>Voltar</span>
+                    </button>
+                </div>
+                <SalaryPaymentList
+                    userId={selectedUser.id}
+                    userName={selectedUser.name}
+                />
+            </div>
+        );
+    }
+
     return (
-        <> 
-            <div className="w-4/12 relative">
+        <div className="px-4 sm:px-6 md:px-0"> 
+            <div className="w-full sm:w-1/2 md:w-4/12 relative mb-4 sm:mb-6">
                 <SearchInput 
                     placeholder={'Procure uma pessoa ou número interno'}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                 />
             </div>
-            <br/>
-            <p className="text-accent mb-4">SELECIONAR</p>
-            <p className="text-primary font-bold text-6xl flex">
-                <b>GRUPO</b>
+            
+            <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR</p>
+            <p className="text-primary font-bold text-2xl sm:text-4xl md:text-5xl lg:text-6xl mb-4 sm:mb-6">
+                INTERNOS
             </p>
-            <br/>
-            <p>
-                {Object.entries(groupLabels).map(([key, label]) => (
-                    <b
-                        key={key}
-                        onClick={() => setSelectedGroup(key)}
-                        className={`p-4 cursor-pointer font-bold text-lg rounded-lg mr-4 ${
-                            selectedGroup === key
-                                ? 'text-white bg-lf-orange'
-                                : 'text-primary bg-white'
-                        }`}
-                    >
-                        {label}
-                    </b>
-                ))}
-            </p>
-            <br/>
-            <br/>
-            <p className="text-accent mb-4">SELECIONAR PESSOAS DE</p>
-            <p className="text-primary font-bold text-6xl flex">
-                <b>{groupLabels[selectedGroup]}</b>
-            </p>
-            <br/>
-            <div className="grid grid-cols-3">
+            
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                 {filteredUsers.length > 0 ? (
                     filteredUsers.map((user) => (
-                        <div key={user.id} className="pr-4 pb-4">
-                            <div className="bg-white p-4 rounded-lg pl-20 relative">
+                        <div 
+                            key={user.id} 
+                            className="cursor-pointer"
+                            onClick={() => setSelectedUser(user)}
+                        >
+                            <div className="bg-white p-3 sm:p-4 rounded-lg pl-16 sm:pl-20 relative hover:shadow-lg transition-shadow">
                                 {user.photo ? (
                                     <img
-                                        src={user.photo}
+                                        src={`/storage/${user.photo}`}
                                         alt={user.name}
-                                        className="bg-lf-orange rounded-full p-6 absolute left-4 w-14 h-14 object-cover"
+                                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover absolute left-3 sm:left-4 border-2 border-primary"
                                     />
                                 ) : (
-                                    <div className="bg-lf-orange rounded-full p-6 absolute left-4"></div>
+                                    <img
+                                        src="img/default-avatar.png"
+                                        alt={user.name}
+                                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover absolute left-3 sm:left-4 border-2 border-primary"
+                                    />
                                 )}
-                                <b>{user.name || 'N/A'}</b><br/>
-                                {user.role || 'N/A'}
+                                <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
+                                <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
                             </div>
                         </div>
                     ))
                 ) : (
-                    <div className="col-span-3 text-center text-gray-500 py-8">
-                        {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum usuário encontrado neste grupo'}
+                    <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
+                        {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum interno encontrado'}
                     </div>
                 )}
             </div>
-        </>
+        </div>
     );
 }

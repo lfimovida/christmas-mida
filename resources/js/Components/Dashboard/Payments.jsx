@@ -94,7 +94,7 @@ export default function PaymentsDashboard({ resultados }) {
                             <PolicyStatusCounter
                                 status="Aprovadas"
                                 numberOfPolicies={pagamentosGrupoInterno.aprovadas ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("payments.internal")}
                                 Icon={
                                     <IoIosCheckmarkCircle
                                         size="20"
@@ -105,13 +105,13 @@ export default function PaymentsDashboard({ resultados }) {
                             <PolicyStatusCounter
                                 status="Em falta"
                                 numberOfPolicies={pagamentosGrupoInterno.emFalta ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("payments.internal")}
                                 Icon={<MdCancel size="20" color="#FF0000" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
                                 numberOfPolicies={pagamentosGrupoInterno.pendentes ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("payments.internal")}
                                 Icon={
                                     <TbClockHour9Filled
                                         size="20"
@@ -127,7 +127,7 @@ export default function PaymentsDashboard({ resultados }) {
                             <PolicyStatusCounter
                                 status="Aprovadas"
                                 numberOfPolicies={pagamentosComissoes.aprovadas ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("commissions.financial")}
                                 Icon={
                                     <IoIosCheckmarkCircle
                                         size="20"
@@ -138,13 +138,13 @@ export default function PaymentsDashboard({ resultados }) {
                             <PolicyStatusCounter
                                 status="Em falta"
                                 numberOfPolicies={pagamentosComissoes.emFalta ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("commissions.financial")}
                                 Icon={<MdCancel size="20" color="#FF0000" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
                                 numberOfPolicies={pagamentosComissoes.pendentes ?? 0}
-                                plusHyperLinkRoute={route("policies")}
+                                plusHyperLinkRoute={route("commissions.financial")}
                                 Icon={
                                     <TbClockHour9Filled
                                         size="20"

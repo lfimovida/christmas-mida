@@ -161,6 +161,15 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
                 onChange={(e) => setData("iban", e.target.value)}
                 errorMessage={errors.iban && 'Insira o IBAN'}
             />
+
+            <CheckboxInput
+                id="is_interno"
+                name="is_interno"
+                title="Interno (com salário)"
+                checked={data.is_interno}
+                onChange={(e) => setData("is_interno", e.target.checked)}
+                optional={true}
+            />
         </div>
     );
 };
@@ -178,6 +187,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         responsible_person: user.entry_responsible_id ? String(user.entry_responsible_id) : "",
         register_date: user.register_date ? format(new Date(user.register_date), 'yyyy-MM-dd') : "",
         iban: user.iban || "",
+        is_interno: user.is_interno || false,
         photo: null
     });
 

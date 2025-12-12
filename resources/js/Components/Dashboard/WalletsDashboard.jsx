@@ -1,0 +1,287 @@
+import React, { useState, useEffect } from "react";
+import { Link } from "@inertiajs/react";
+import { Bar } from "react-chartjs-2";
+import RankingTeam from "./RankingTeam";
+import { IoCaretUpOutline } from "react-icons/io5";
+
+export default function WalletsDashboard({ resultados }) {
+    const selectedUserIdFromUrl = resultados?.selected_user_id;
+    const walletByUser = resultados?.by_user?.wallet_values || [];
+    
+    // Find user from URL parameter if provided
+    const initialSelectedUser = selectedUserIdFromUrl 
+        ? walletByUser.find(u => u.id === selectedUserIdFromUrl) 
+        : null;
+    
+    const [selectedUser, setSelectedUser] = useState(initialSelectedUser);
+    const [viewMode, setViewMode] = useState(initialSelectedUser ? 'user' : 'global'); // 'global' or 'user'
+
+    // Update selected user when URL parameter changes
+    useEffect(() => {
+        if (selectedUserIdFromUrl) {
+            const user = walletByUser.find(u => u.id === selectedUserIdFromUrl);
+            if (user) {
+                setSelectedUser(user);
+                setViewMode('user');
+            }
+        }
+    }, [selectedUserIdFromUrl, walletByUser]);
+
+    const globalWalletValue = resultados?.global?.wallet_value ?? 0;
+    const totalExpectedPayments = resultados?.global?.total_expected_payments ?? 0;
+    
+    const expectedPaymentsByUser = resultados?.by_user?.expected_payments || [];
+    
+    const chartData = resultados?.chart?.data || [];
+    const chartLabels = resultados?.chart?.labels || ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
+
+    const labelColors = { titleColor: "#FF6600", barColor: "#FF6600" };
+
+    // Combine wallet values and expected payments for user list
+    const userList = walletByUser.map(walletUser => {
+        const expectedPayment = expectedPaymentsByUser.find(ep => ep.id === walletUser.id);
+        return {
+            ...walletUser,
+            total_expected: expectedPayment?.total_expected ?? 0,
+            current_month_expected: expectedPayment?.current_month_expected ?? 0
+        };
+    }).sort((a, b) => b.wallet_value - a.wallet_value);
+
+    const handleUserClick = (user) => {
+        setSelectedUser(user);
+        setViewMode('user');
+    };
+
+    const handleBackToGlobal = () => {
+        setSelectedUser(null);
+        setViewMode('global');
+    };
+
+    if (viewMode === 'user' && selectedUser) {
+        return (
+            <section className="space-y-6 sm:space-y-8">
+                <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+                    <button
+                        onClick={handleBackToGlobal}
+                        className="mb-4 text-primary hover:text-accent flex items-center gap-2"
+                    >
+                        <IoCaretUpOutline className="rotate-[-90deg]" /> Voltar
+                    </button>
+                    <h2 className="text-2xl sm:text-3xl font-black text-primary mb-6">
+                        Carteira: {selectedUser.name}
+                    </h2>
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+                        <div className="bg-accent-light rounded-2xl p-4 sm:p-6">
+                            <p className="text-primary font-bold text-lg sm:text-xl mb-2">
+                                Valor em Carteira
+                            </p>
+                            <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
+                                {selectedUser.wallet_value.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                            <Link
+                                href={route('dashboard.production', { user_id: selectedUser.id })}
+                                className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
+                            >
+                                {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}
+                            </Link>
+                        </div>
+                        
+                        <div className="bg-accent-light rounded-2xl p-4 sm:p-6">
+                            <p className="text-primary font-bold text-lg sm:text-xl mb-2">
+                                Estado do Desbloqueio da Carteira
+                            </p>
+                            {selectedUser.wallet_unlocked ? (
+                                <div>
+                                    <p className="text-green-600 font-bold text-lg sm:text-xl mb-2">
+                                        ✓ Carteira Desbloqueada
+                                    </p>
+                                    {selectedUser.unlock_start_date && (
+                                        <p className="text-sm text-gray-600">
+                                            Data de início: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
+                                        </p>
+                                    )}
+                                </div>
+                            ) : (
+                                <div>
+                                    <p className="text-orange-600 font-bold text-lg sm:text-xl mb-2">
+                                        Carteira Bloqueada
+                                    </p>
+                                    {selectedUser.current_api !== undefined && selectedUser.required_api !== undefined && (
+                                        <div className="mt-3">
+                                            <div className="w-full bg-gray-200 rounded-full h-4 mb-2">
+                                                <div 
+                                                    className="bg-primary h-4 rounded-full transition-all"
+                                                    style={{ width: `${Math.min(selectedUser.api_percentage, 100)}%` }}
+                                                ></div>
+                                            </div>
+                                            <p className="text-sm text-gray-600">
+                                                {selectedUser.current_api.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API / {selectedUser.required_api.toLocaleString("de-DE")} API
+                                            </p>
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {selectedUser.api_percentage.toFixed(1)}% concluído
+                                            </p>
+                                        </div>
+                                    )}
+                                    {selectedUser.unlock_start_date && (
+                                        <p className="text-sm text-gray-600 mt-2">
+                                            Data de início: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                        
+                        <div className="bg-accent-light rounded-2xl p-4 sm:p-6">
+                            <p className="text-primary font-bold text-lg sm:text-xl mb-2">
+                                Pagamentos Esperados (Total)
+                            </p>
+                            <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
+                                {selectedUser.total_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                            <p className="text-sm text-gray-600 mt-2">
+                                Este mês: {selectedUser.current_month_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        );
+    }
+
+    return (
+        <section className="space-y-6 sm:space-y-8">
+            <div className="bg-white rounded-3xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10">
+                <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
+                    <div className="w-full xl:w-3/4 min-w-0">
+                        <div className="p-2 sm:p-4">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-primary">
+                                Pagamentos de Carteira por Mês ({new Date().getFullYear()})
+                            </p>
+                            <Bar
+                                data={{
+                                    labels: chartLabels,
+                                    datasets: [
+                                        {
+                                            data: chartData,
+                                            backgroundColor: labelColors.barColor,
+                                            borderColor: labelColors.barColor,
+                                            borderRadius: 50,
+                                            barPercentage: 0.4,
+                                            categoryPercentage: 0.9,
+                                        },
+                                    ],
+                                }}
+                                options={{
+                                    plugins: {
+                                        legend: { display: false },
+                                    },
+                                    scales: {
+                                        x: {
+                                            ticks: {
+                                                display: true,
+                                            },
+                                            border: {
+                                                display: false,
+                                            },
+                                            grid: {
+                                                drawOnChartArea: false,
+                                                drawBorder: false,
+                                                lineWidth: 0,
+                                            },
+                                        },
+                                        y: {
+                                            beginAtZero: true,
+                                            ticks: {
+                                                display: true,
+                                            },
+                                            border: {
+                                                display: false,
+                                            },
+                                            grid: {
+                                                drawOnChartArea: false,
+                                                drawBorder: false,
+                                                lineWidth: 0,
+                                            },
+                                        },
+                                    },
+                                }}
+                            />
+                        </div>
+                    </div>
+                    <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-primary">
+                                Valor Global em Carteira
+                            </p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                                {globalWalletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                        </div>
+                        <div className="p-2 sm:p-4 bg-white rounded-2xl">
+                            <p className="font-black text-lg sm:text-xl pb-2 text-primary">
+                                Total Pagamentos Esperados
+                            </p>
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                                {totalExpectedPayments.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+                <h2 className="text-xl sm:text-2xl font-black text-primary mb-6">
+                    Carteiras por Utilizador
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+                    {userList.map((user) => (
+                        <div
+                            key={user.id}
+                            onClick={() => handleUserClick(user)}
+                            className="bg-accent-light rounded-2xl p-4 sm:p-6 cursor-pointer hover:shadow-lg transition-shadow"
+                        >
+                            <div className="flex items-center gap-3 mb-4">
+                                {user.avatar ? (
+                                    <img
+                                        src={user.avatar}
+                                        alt={user.name}
+                                        className="w-12 h-12 rounded-full object-cover"
+                                    />
+                                ) : (
+                                    <div className="w-12 h-12 rounded-full bg-primary flex items-center justify-center text-white font-bold">
+                                        {user.name.charAt(0).toUpperCase()}
+                                    </div>
+                                )}
+                                <div>
+                                    <p className="font-bold text-primary">{user.name}</p>
+                                    {user.email && (
+                                        <p className="text-sm text-gray-600">{user.email}</p>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="space-y-2">
+                                <div>
+                                    <p className="text-sm text-gray-600">Valor em Carteira</p>
+                                    <p className="font-black text-lg sm:text-xl text-accent">
+                                        {user.wallet_value.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                    </p>
+                                </div>
+                                <div>
+                                    <p className="text-sm text-gray-600">Pagamentos Esperados</p>
+                                    <p className="font-black text-lg sm:text-xl text-accent">
+                                        {user.total_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                    </p>
+                                </div>
+                                <p className="text-xs text-gray-500 mt-2">
+                                    {user.policy_count} {user.policy_count === 1 ? 'apólice' : 'apólices'} • Clique para ver detalhes
+                                </p>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </section>
+    );
+}
+

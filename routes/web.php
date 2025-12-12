@@ -126,6 +126,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
         Route::get('/cobrancas', [DashboardController::class, 'charges'])->name('dashboard.charges');
         Route::get('/credito', [DashboardController::class, 'credit'])->name('dashboard.credit');
+        Route::get('/carteiras', [DashboardController::class, 'wallets'])->name('dashboard.wallets');
+        Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
     Route::group(['prefix' => 'comissoes'], function () {
@@ -223,6 +225,40 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
+    Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
+
+    // Financial Escriturados Routes (Financial only)
+    Route::middleware(['role:FinancialDirector'])->group(function () {
+        Route::get('/financeira/escriturados', [\App\Http\Controllers\FinancialEscrituradosController::class, 'index'])->name('financial.escriturados');
+        Route::post('/financeira/escriturados/bulk-update', [\App\Http\Controllers\FinancialEscrituradosController::class, 'bulkUpdateToFundingDeeded'])->name('financial.escriturados.bulk-update');
+    });
+
+    // Commission Receipt Routes
+    Route::prefix('api/commissions')->group(function () {
+        Route::post('/{commission}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'upload']);
+        Route::get('/{commission}/receipt/view', [\App\Http\Controllers\CommissionReceiptController::class, 'view']);
+        Route::get('/{commission}/receipt/download', [\App\Http\Controllers\CommissionReceiptController::class, 'download']);
+        Route::delete('/{commission}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'delete']);
+        Route::post('/bulk-mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'bulkMarkPaid']);
+        Route::post('/{commission}/mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'markPaid']);
+        Route::post('/{commission}/mark-unpaid', [\App\Http\Controllers\CommissionReceiptController::class, 'markUnpaid']);
+        Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
+    });
+
+    // Salary Payment Routes (Financial only)
+    Route::middleware(['role:FinancialDirector'])->prefix('api/salaries')->group(function () {
+        Route::get('/', [\App\Http\Controllers\SalaryPaymentController::class, 'index']);
+        Route::post('/', [\App\Http\Controllers\SalaryPaymentController::class, 'store']);
+        Route::post('/{salary}/receipt', [\App\Http\Controllers\SalaryPaymentController::class, 'uploadReceipt']);
+        Route::get('/{salary}/receipt/view', [\App\Http\Controllers\SalaryPaymentController::class, 'viewReceipt']);
+        Route::get('/{salary}/receipt/download', [\App\Http\Controllers\SalaryPaymentController::class, 'downloadReceipt']);
+        Route::delete('/{salary}/receipt', [\App\Http\Controllers\SalaryPaymentController::class, 'deleteReceipt']);
+        Route::put('/{salary}', [\App\Http\Controllers\SalaryPaymentController::class, 'update']);
+        Route::post('/bulk-mark-paid', [\App\Http\Controllers\SalaryPaymentController::class, 'bulkMarkPaid']);
+        Route::post('/{salary}/mark-paid', [\App\Http\Controllers\SalaryPaymentController::class, 'markPaid']);
+        Route::post('/{salary}/mark-unpaid', [\App\Http\Controllers\SalaryPaymentController::class, 'markUnpaid']);
+        Route::get('/export-receipts', [\App\Http\Controllers\SalaryPaymentController::class, 'exportReceipts']);
+    });
 
     Route::group(['prefix' => 'pagamentos'], function () {
         Route::get('/interno', [PaymentsController::class, 'internal'])->name('payments.internal');

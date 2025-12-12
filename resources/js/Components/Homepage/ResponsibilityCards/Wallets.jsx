@@ -6,6 +6,11 @@ export default function WalletsCard({ ...props }) {
         <ResponsibilityCard
             Icon={WalletIcon}
             title="Carteiras"
+            onClick={
+                props.specificRoute
+                    ? route(props.specificRoute)
+                    : route("dashboard.wallets")
+            }
             {...props}
         />
     );

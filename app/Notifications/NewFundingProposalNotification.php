@@ -20,3 +20,4 @@ class NewFundingProposalNotification extends BaseNotification
     }
 }
 
+

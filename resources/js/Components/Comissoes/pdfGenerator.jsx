@@ -225,7 +225,6 @@ const styles = StyleSheet.create({
 const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null }) => {
   // Calcular valores para o recibo
   const totalComissao = groupData?.gross_commission || commissions.reduce((sum, item) => sum + item.total_commission, 0);
-  const totalApi = commissions.reduce((sum, item) => sum + item.total_api, 0);
 
   // Get values from groupData or calculate
   // Note: gross_commission from backend already has refunds subtracted, so we use it as-is
@@ -242,6 +241,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
   // Helper function to get splitting factor from payment_splitting name
   const getSplittingFactor = (paymentSplitting) => {
+    if (!paymentSplitting) {
+      return 12; // Default to 12 if null/undefined
+    }
     const factors = {
       'Mensal': 12,
       'Trimestral': 4,
@@ -262,6 +264,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     const complementaryCharged = (commission.complementary_api || 0) / splittingFactor;
     return baseCharged + complementaryCharged;
   };
+
+  // Helper function to calculate annualized total (valor cobrado × splitting factor)
+  const getAnnualizedTotal = (commission) => {
+    const chargedValue = getChargedValue(commission);
+    const splittingFactor = getSplittingFactor(commission.payment_splitting);
+    return chargedValue * splittingFactor;
+  };
+
+  // Calculate total API as sum of all annualized totals from charged values
+  const totalApi = commissions.reduce((sum, item) => sum + getAnnualizedTotal(item), 0);
 
   // Formatar data do documento
   const formatarData = () => {
@@ -348,13 +360,20 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
           {commissions.map((commission, index) => (
             <View key={index} style={styles.tableRow}>
-              <Text style={[styles.tableRowText, styles.tableCol1]}>{commission.policy_number}</Text>
+              <View style={styles.tableCol1}>
+                <Text style={styles.tableRowText}>{commission.policy_number}</Text>
+                {commission.policy_creator && commission.policy_creator.name && (
+                  <Text style={[styles.tableRowText, { fontSize: 10, color: '#AAA', marginTop: 2 }]}>
+                    Gerado por: {commission.policy_creator.name}
+                  </Text>
+                )}
+              </View>
               <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
               <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
               <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
               <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(commission.total_api)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(getAnnualizedTotal(commission))}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(commission.total_commission)}</Text>
             </View>
           ))}
@@ -602,7 +621,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
       <Card className="p-6 bg-white border-0 ">
         <div className="flex flex-col space-y-6">
           <div className="flex items-center justify-between">
-            <h3 className="text-base font-semibold text-primary">Recibo de Comissões</h3>
+            <h3 className="text-base font-semibold text-primary">Resumo de comissões</h3>
             <span className="text-sm text-slate-500">
               Total: {formatarCurrency(groupData?.total_value || 0)}
             </span>
@@ -610,7 +629,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
 
           <div className="bg-slate-50 p-4 rounded-md border border-slate-200">
             <p className="text-sm text-slate-600 mb-4">
-              Gere o recibo deste grupo de comissões em formato PDF para download, visualização ou salvamento no sistema.
+              Gere o resumo deste grupo de comissões em formato PDF para download, visualização ou salvamento no sistema.
             </p>
 
             <div className="flex flex-col items-start justify-start ">

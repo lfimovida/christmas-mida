@@ -14,18 +14,8 @@ class PaymentsController extends Controller
      */
     private function getUsersByGroups()
     {
-        // Get users by role groups
-        $internos = User::whereHas('roles', function($query) {
-                $query->whereIn('name', [
-                    'CEO',
-                    'OperationsDirector',
-                    'FinancialDirector',
-                    'MarketingDirector',
-                    'AcademyDirector',
-                    'CreditManager',
-                    'AdministrativeCoordinator'
-                ]);
-            })
+        // Get internos - users marked as interno
+        $internos = User::where('is_interno', true)
             ->with('roles')
             ->get()
             ->map(function($user) {
@@ -36,7 +26,8 @@ class PaymentsController extends Controller
                     'role' => $user->roles->first()?->display_name ?? 'N/A',
                     'photo' => $user->photo ?? null
                 ];
-            });
+            })
+            ->values(); // Ensure it's a proper array, not a collection
 
         $coordinators = User::whereHas('roles', function($query) {
                 $query->where('name', 'Coordinator');
@@ -143,26 +134,169 @@ class PaymentsController extends Controller
                 ];
             });
 
+        $consultants = User::whereHas('roles', function($query) {
+                $query->where('name', 'Consultant');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $ceos = User::whereHas('roles', function($query) {
+                $query->where('name', 'CEO');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $marketingDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'MarketingDirector');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $academyDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'AcademyDirector');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $creditManagers = User::whereHas('roles', function($query) {
+                $query->where('name', 'CreditManager');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $northCoordinators = User::whereHas('roles', function($query) {
+                $query->where('name', 'NorthCoordinator');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $southCoordinators = User::whereHas('roles', function($query) {
+                $query->where('name', 'SouthCoordinator');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
+        $inactive = User::whereHas('roles', function($query) {
+                $query->where('name', 'Inactive');
+            })
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            });
+
         return [
             'groups' => [
                 'internos' => $internos,
                 'c' => $coordinators,
+                'consultant' => $consultants,
                 'de' => $teamDirectors,
                 'ddj' => $juniorDistrictDirectors,
                 'cn' => $nationalCoordinators,
                 'do' => $operationsDirectors,
                 'da' => $administrativeCoordinators,
-                'df' => $financialDirectors
+                'df' => $financialDirectors,
+                'ceo' => $ceos,
+                'md' => $marketingDirectors,
+                'ad' => $academyDirectors,
+                'cm' => $creditManagers,
+                'nc' => $northCoordinators,
+                'sc' => $southCoordinators,
+                'inactive' => $inactive
             ]
         ];
     }
 
     public function internal()
     {
-        $resultados = $this->getUsersByGroups();
+        // For internos, only get users marked as interno (no groups)
+        // Use the exact same query logic as getUsersByGroups() to ensure consistency
+        $internos = User::where('is_interno', true)
+            ->with('roles')
+            ->get()
+            ->map(function($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                    'photo' => $user->photo ?? null
+                ];
+            })
+            ->values() // Ensure it's a proper array, not a collection
+            ->toArray(); // Convert to array for Inertia
 
         return Inertia::render('Payments/internal', [
-            'resultados' => $resultados
+            'internos' => $internos
         ]);
     }
 

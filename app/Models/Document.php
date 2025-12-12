@@ -60,6 +60,22 @@ class Document extends Model
     }
 
     /**
+     * Get the commission this document belongs to (for commission receipts)
+     */
+    public function commission()
+    {
+        return $this->belongsTo(Commission::class);
+    }
+
+    /**
+     * Get the salary payment this document belongs to (for salary receipts)
+     */
+    public function salaryPayment()
+    {
+        return $this->belongsTo(SalaryPayment::class);
+    }
+
+    /**
      * Scope a query to only include public documents
      */
     public function scopePublic($query)

@@ -87,6 +87,7 @@ export default function Create({
         responsible_person: "",
         documents: [],
         register_date: format(new Date(), 'yyyy-MM-dd'),
+        is_interno: false,
         photo: null
     });
 
@@ -286,6 +287,15 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("register_date", e.target.value)
                                     }
+                                />
+
+                                <CheckboxInput
+                                    id="is_interno"
+                                    name="is_interno"
+                                    title="Interno (com salário)"
+                                    checked={data.is_interno}
+                                    onChange={(e) => setData("is_interno", e.target.checked)}
+                                    optional={true}
                                 />
 
                                 <DocumentsUploaderInput

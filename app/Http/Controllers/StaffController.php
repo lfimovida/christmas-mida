@@ -84,6 +84,31 @@ class StaffController extends Controller
         $internal_members = $this->getMembersFromRoles(['CEO', 'OperationsDirector', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditManager']);
         $inactive_members = $this->getMembersFromRoles(['Inactive']);
 
+        // Get active status for policies
+        $activeStatus = \App\Models\PolicyStatus::where('slug', 'active')->first();
+
+        // Calculate wallet value for each user
+        $calculateWalletValue = function($users) use ($activeStatus) {
+            return $users->map(function($user) use ($activeStatus) {
+                $walletValue = \App\Models\Policy::where('user_id', $user->id)
+                    ->where('policy_status_id', $activeStatus->id ?? 0)
+                    ->whereNull('cancel_date')
+                    ->where('current_payment_status', 'all_paid')
+                    ->get()
+                    ->sum(fn($policy) => $policy->getValorCarteira());
+                
+                $user->wallet_value = round($walletValue, 2);
+                return $user;
+            });
+        };
+
+        $consultants = $calculateWalletValue($consultants);
+        $team_directors = $calculateWalletValue($team_directors);
+        $junior_district_directors = $calculateWalletValue($junior_district_directors);
+        $coordinators = $calculateWalletValue($coordinators);
+        $internal_members = $calculateWalletValue($internal_members);
+        $inactive_members = $calculateWalletValue($inactive_members);
+
         return Inertia::render('Staff/Display', ['internal_members' =>  $internal_members, 'consultants' => $consultants, 'team_directors' => $team_directors, 'junior_district_directors' => $junior_district_directors, 'coordinators' => $coordinators, 'inactive_members' => $inactive_members]);
         //
     }
@@ -122,6 +147,7 @@ class StaffController extends Controller
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'is_interno' => 'nullable|boolean',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
         ]);
 
@@ -145,6 +171,7 @@ class StaffController extends Controller
             'api_token' => Str::random(60),
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
+            'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
             'photo' => $photoPath,
         ];
 
@@ -246,6 +273,7 @@ class StaffController extends Controller
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code,' . $id,
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'is_interno' => 'nullable|boolean',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
         ]);
 
@@ -270,6 +298,7 @@ class StaffController extends Controller
             'iban' => $request->iban,
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
+            'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
         ];
 
         // Add photo to data if uploaded

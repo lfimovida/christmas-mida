@@ -35,6 +35,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
+            'role' => \App\Http\Middleware\RoleMiddleware::class,
         ]);
     })
 

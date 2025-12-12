@@ -1,0 +1,261 @@
+import { useState, useCallback } from 'react';
+import { useDropzone } from 'react-dropzone';
+import { router } from '@inertiajs/react';
+import { Button } from '@/Components/ui/button';
+import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
+import { handleToast } from '@/Components/toast';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/Components/ui/dialog';
+
+export default function ReceiptUploader({
+    commissionId,
+    hasReceipt = false,
+    receiptFileName = null,
+    onUploadSuccess,
+    onDeleteSuccess,
+    canDelete = true,
+}) {
+    const [isUploading, setIsUploading] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
+    const [previewFile, setPreviewFile] = useState(null);
+    const [showPreviewDialog, setShowPreviewDialog] = useState(false);
+
+    const uploadFile = useCallback(async (file) => {
+        setIsUploading(true);
+
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+                method: 'POST',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+                body: formData,
+            });
+
+            const result = await response.json();
+
+            if (result.success) {
+                handleToast({
+                    message: 'Recibo carregado com sucesso!',
+                    type: 'success',
+                });
+                if (onUploadSuccess) {
+                    onUploadSuccess(result.receipt);
+                } else {
+                    // Only reload if no callback provided (for backward compatibility)
+                    router.reload({ 
+                        only: ['monthlySummaries', 'commissions'],
+                        preserveScroll: true 
+                    });
+                }
+            } else {
+                throw new Error(result.message || 'Erro ao carregar recibo');
+            }
+        } catch (error) {
+            handleToast({
+                message: error.message || 'Erro ao carregar recibo',
+                type: 'error',
+            });
+        } finally {
+            setIsUploading(false);
+            setPreviewFile(null);
+        }
+    }, [commissionId, onUploadSuccess]);
+
+    const deleteReceipt = useCallback(async () => {
+        if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
+            return;
+        }
+
+        setIsDeleting(true);
+
+        try {
+            const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+                method: 'DELETE',
+                headers: {
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+
+            const result = await response.json();
+
+            if (result.success) {
+                handleToast({
+                    message: 'Recibo eliminado com sucesso!',
+                    type: 'success',
+                });
+                if (onDeleteSuccess) {
+                    onDeleteSuccess();
+                } else {
+                    // Only reload if no callback provided (for backward compatibility)
+                    router.reload({ 
+                        only: ['monthlySummaries', 'commissions'],
+                        preserveScroll: true 
+                    });
+                }
+            } else {
+                throw new Error(result.message || 'Erro ao eliminar recibo');
+            }
+        } catch (error) {
+            handleToast({
+                message: error.message || 'Erro ao eliminar recibo',
+                type: 'error',
+            });
+        } finally {
+            setIsDeleting(false);
+        }
+    }, [commissionId, onDeleteSuccess]);
+
+    const viewReceipt = () => {
+        window.open(`/api/commissions/${commissionId}/receipt/view`, '_blank');
+    };
+
+    const downloadReceipt = () => {
+        window.open(`/api/commissions/${commissionId}/receipt/download`, '_blank');
+    };
+
+    const onDrop = useCallback((acceptedFiles) => {
+        const file = acceptedFiles[0];
+        if (file) {
+            // Validate file type
+            const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+            if (!validTypes.includes(file.type)) {
+                handleToast({
+                    message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.',
+                    type: 'error',
+                });
+                return;
+            }
+
+            // Validate file size (5MB max)
+            if (file.size > 5 * 1024 * 1024) {
+                handleToast({
+                    message: 'Ficheiro muito grande. Tamanho máximo: 5MB',
+                    type: 'error',
+                });
+                return;
+            }
+
+            setPreviewFile(file);
+        }
+    }, []);
+
+    const { getRootProps, getInputProps, isDragActive } = useDropzone({
+        onDrop,
+        accept: {
+            'application/pdf': ['.pdf'],
+            'image/jpeg': ['.jpg', '.jpeg'],
+            'image/png': ['.png'],
+        },
+        maxSize: 5 * 1024 * 1024, // 5MB
+        multiple: false,
+    });
+
+    const handleConfirmUpload = () => {
+        if (previewFile) {
+            uploadFile(previewFile);
+        }
+    };
+
+    // If receipt exists, show status only (buttons are handled by parent)
+    if (hasReceipt && receiptFileName) {
+        return (
+            <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-green-100 rounded-lg">
+                    <MdCheckCircle className="text-green-600" size={18} />
+                    <span className="text-sm font-medium text-green-700">Recibo carregado</span>
+                    <span className="text-xs text-green-600 truncate max-w-[150px]">{receiptFileName}</span>
+                </div>
+            </div>
+        );
+    }
+
+    // Upload area
+    return (
+        <>
+            {previewFile ? (
+                <div className="flex items-center gap-2 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                    <MdCheckCircle className="text-blue-600" size={20} />
+                    <div className="flex-1">
+                        <p className="text-sm font-medium text-blue-900">{previewFile.name}</p>
+                        <p className="text-xs text-blue-600">
+                            {(previewFile.size / 1024).toFixed(2)} KB
+                        </p>
+                    </div>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={handleConfirmUpload}
+                        disabled={isUploading}
+                        className="h-8 bg-blue-600 text-white hover:bg-blue-700"
+                    >
+                        {isUploading ? 'A carregar...' : 'Confirmar'}
+                    </Button>
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setPreviewFile(null)}
+                        disabled={isUploading}
+                        className="h-8"
+                    >
+                        <MdClose size={16} />
+                    </Button>
+                </div>
+            ) : (
+                <div
+                    {...getRootProps()}
+                    className={`
+                        border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
+                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                        ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
+                    `}
+                >
+                    <input {...getInputProps()} disabled={isUploading} />
+                    <div className="flex flex-col items-center justify-center gap-2">
+                        <MdOutlineFileUpload
+                            size={32}
+                            className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                        />
+                        <p className="text-sm text-center text-gray-600">
+                            {isDragActive
+                                ? 'Solte o ficheiro aqui'
+                                : 'Clique ou arraste o recibo aqui'}
+                        </p>
+                        <p className="text-xs text-gray-500">
+                            PDF, JPG ou PNG (máx. 5MB)
+                        </p>
+                    </div>
+                </div>
+            )}
+
+            {/* Preview Dialog */}
+            {previewFile && (
+                <Dialog open={showPreviewDialog} onOpenChange={setShowPreviewDialog}>
+                    <DialogContent className="max-w-4xl">
+                        <DialogHeader>
+                            <DialogTitle>Pré-visualização do Recibo</DialogTitle>
+                        </DialogHeader>
+                        <div className="mt-4">
+                            {previewFile.type.startsWith('image/') ? (
+                                <img
+                                    src={URL.createObjectURL(previewFile)}
+                                    alt="Preview"
+                                    className="max-w-full h-auto rounded"
+                                />
+                            ) : (
+                                <div className="flex items-center justify-center p-8 bg-gray-100 rounded">
+                                    <p className="text-gray-600">Pré-visualização não disponível para PDF</p>
+                                </div>
+                            )}
+                        </div>
+                    </DialogContent>
+                </Dialog>
+            )}
+        </>
+    );
+}
+

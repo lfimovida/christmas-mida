@@ -10,6 +10,17 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
         }
     };
 
+    const handleWalletClick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (user?.id) {
+            router.visit(route('dashboard.wallets', { user_id: user.id }));
+        }
+    };
+
+    const walletValue = user?.wallet_value ?? 0;
+    const isFinancialDirector = currentUser?.roles?.some(role => role.name === 'FinancialDirector');
+
     return (
         <div className="relative">
             <div className="flex flex-col items-center">
@@ -26,6 +37,15 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
                 <span className="text-xs">{user.name}</span>
                 {user.agent_code && (
                     <span className="text-xs text-gray-500">Código: {user.agent_code}</span>
+                )}
+                {isFinancialDirector && walletValue > 0 && (
+                    <Link
+                        href={route('dashboard.wallets', { user_id: user.id })}
+                        onClick={handleWalletClick}
+                        className="mt-2 text-xs text-primary hover:text-accent font-semibold cursor-pointer hover:underline"
+                    >
+                        Valor em Carteira: {walletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                    </Link>
                 )}
                 {hasStaffManagementAccess(currentUser) && user?.id && (
                     <button

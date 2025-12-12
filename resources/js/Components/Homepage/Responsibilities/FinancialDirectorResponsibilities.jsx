@@ -1,12 +1,15 @@
 import ResponsibilityContainer from "../ResponsibilityContainer";
+import ExpensesDashboardCard from "../ResponsibilityCards/ExpensesDashboard";
+import PaymentsDashboardCard from "../ResponsibilityCards/PaymentsDashboard";
+import CommissionsCard from "../ResponsibilityCards/Commissions";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
+import ConsultantPaymentsCard from "../ResponsibilityCards/ConsultantPayments";
+import InternalPaymentsCard from "../ResponsibilityCards/InternalPayments";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
-import PaymentsCard from "../ResponsibilityCards/Payments";
 import VouchersAndAwardsCard from "../ResponsibilityCards/VouchersAndAwards";
 import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
-import InvoiceReceiptAcademyCard from "../ResponsibilityCards/InvoiceReceiptAcademy";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 
 export default function FinancialDirectorResponsibilities() {
@@ -36,28 +39,37 @@ export default function FinancialDirectorResponsibilities() {
 
     return (
         <ResponsibilityContainer isOpen>
-            <DashboardCard
+            <ExpensesDashboardCard
                 title={getExpensesDashboardTitle()}
                 invertColors
                 specificRoute="dashboard.expenses"
             />
-            <DashboardCard
+            <PaymentsDashboardCard
                 title={getPaymentsDashboardTitle()}
                 invertColors
                 specificRoute="dashboard.payments"
-
             />
-            <PaymentsCard
+            <CommissionsCard
+                title="Comissões"
+                invertColors
+                specificRoute="commissions.financial"
+            />
+            <DashboardCard
+                title="Financiamentos Escriturados"
+                invertColors
+                specificRoute="financial.escriturados"
+            />
+            <ConsultantPaymentsCard
                 title={getConsultantPaymentsTitle()}
                 invertColors
                 specificRoute="payments.consultant"
             />
-            <PaymentsCard title={getStaffPaymentsTitle()} invertColors specificRoute="payments.internal" />
-            <DocumentsCard invertColors />
-            <InvoiceReceiptAcademyCard 
+            <InternalPaymentsCard 
+                title={getStaffPaymentsTitle()} 
                 invertColors 
-                onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Fatura/Recibo (inscritos da academia)")}`}
+                specificRoute="payments.internal" 
             />
+            <DocumentsCard invertColors />
             <StaffEvaluationCard invertColors />
             <VouchersAndAwardsCard 
                 invertColors 
@@ -66,7 +78,7 @@ export default function FinancialDirectorResponsibilities() {
             <CalendarCard invertColors />
             <WalletsCard 
                 invertColors 
-                onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
+                specificRoute="dashboard.wallets"
             />
             <GenerateCommissionsCard invertColors />
         </ResponsibilityContainer>

@@ -278,12 +278,21 @@ class CommissionController extends Controller
             ], 401);
         }
 
-        $commission = \App\Models\Commission::with([
+        // Build query - financial users can view any commission, others only their own
+        $query = \App\Models\Commission::with([
             'commissionInsuranceTotals', 
             'commissionFundingTotals',
             'policies', 
-            'commissionStatus'
-        ])->where('user_id', $user->id)->find($commissionId);
+            'commissionStatus',
+            'receipt.document'
+        ]);
+
+        // Financial users can view any commission, others only their own
+        if (!$user->hasRole('FinancialDirector')) {
+            $query->where('user_id', $user->id);
+        }
+
+        $commission = $query->find($commissionId);
 
         if (!$commission) {
             return response()->json([
@@ -310,7 +319,19 @@ class CommissionController extends Controller
         $policiesCount = $commission->policies->count();
         Log::info("Commission {$commissionId}: Found {$policiesCount} policies for user {$user->id}");
         
-        $policies = $commission->policies->map(function ($policy) {
+        $policies = $commission->policies->map(function ($policy) use ($user) {
+            // Lookup the original Policy to get the creator
+            $originalPolicy = \App\Models\Policy::with('user')->where('number', $policy->policy_number)->first();
+            $policyCreator = null;
+            
+            // If original policy exists and creator is different from commission receiver, include creator info
+            if ($originalPolicy && $originalPolicy->user_id != $user->id) {
+                $policyCreator = [
+                    'id' => $originalPolicy->user_id,
+                    'name' => $originalPolicy->user->name ?? null,
+                ];
+            }
+            
             return [
                 'id' => $policy->id,
                 'status' => $policy->status,
@@ -332,6 +353,7 @@ class CommissionController extends Controller
                 'complementary_rate' => (float) $policy->complementary_rate,
                 'complementary_commission' => (float) $policy->complementary_commission,
                 'months_paid' => $policy->months_paid,
+                'policy_creator' => $policyCreator,
             ];
         });
         
@@ -356,6 +378,8 @@ class CommissionController extends Controller
             'total_charged' => (float) $commission->total_charged,
             'insurance_totals' => $insuranceTotals,
             'policies' => $policiesArray,
+            'has_receipt' => $commission->hasReceipt(),
+            'receipt_file_name' => $commission->receipt->file_name ?? null,
             'created_at' => $commission->created_at,
             'updated_at' => $commission->updated_at,
         ]);
