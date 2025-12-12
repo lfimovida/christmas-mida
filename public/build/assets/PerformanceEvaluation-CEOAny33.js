@@ -1,0 +1,1 @@
+import{j as e}from"./app-Bdb_tDf6.js";import{u as r}from"./AuthenticatedLayout-BIG2KzyT.js";import{R as a}from"./Calendar-D2TMmn2c.js";function c({...o}){return e.jsx(a,{Icon:r,onClick:o.specificRoute?route(o.specificRoute):route("performance.analysis.personal"),title:"Avaliação de Performance",...o})}export{c as P};

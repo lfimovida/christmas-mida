@@ -1,0 +1,1 @@
+import{j as o}from"./app-Bdb_tDf6.js";import{V as t}from"./AuthenticatedLayout-BIG2KzyT.js";import{R as r}from"./Calendar-D2TMmn2c.js";function a({...i}){return o.jsx(r,{Icon:t,title:"Ver Simulações",onClick:route("simulations.index"),...i})}export{a as S};
