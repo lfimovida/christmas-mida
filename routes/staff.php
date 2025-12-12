@@ -4,11 +4,11 @@ use App\Http\Controllers\StaffController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'staff.access'])->group(function () {
-    Route::group(['prefix' => 'staff'], function () {
+    Route::group(['prefix' => 'equipa'], function () {
         Route::get('/', [StaffController::class, 'index'])->name('staff');
-        Route::get('/create', [StaffController::class, 'create'])->name('staff.create');
-        Route::post('/store', [StaffController::class, 'store'])->name('staff.store');
-        Route::get('/{id}/edit', [StaffController::class, 'edit'])->name('staff.edit');
+        Route::get('/criar', [StaffController::class, 'create'])->name('staff.create');
+        Route::post('/criar', [StaffController::class, 'store'])->name('staff.store');
+        Route::get('/{id}/editar', [StaffController::class, 'edit'])->name('staff.edit');
         Route::put('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::patch('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::post('/{id}', [StaffController::class, 'update'])->name('staff.update');

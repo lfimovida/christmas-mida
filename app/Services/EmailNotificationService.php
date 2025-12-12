@@ -1,0 +1,209 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\EmailNotificationType;
+use App\Models\EmailNotificationSetting;
+use App\Models\User;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Database\Eloquent\Model;
+
+class EmailNotificationService
+{
+    /**
+     * Send email notification for a given type
+     *
+     * @param string $typeKey The key of the notification type (e.g., 'new_lead')
+     * @param array $data Data to pass to the notification
+     * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
+     * @return bool Success status
+     */
+    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null): bool
+    {
+        try {
+            // Get notification type
+            $notificationType = EmailNotificationType::where('key', $typeKey)
+                ->where('is_active', true)
+                ->first();
+
+            if (!$notificationType) {
+                Log::warning("Email notification type '{$typeKey}' not found or inactive");
+                return false;
+            }
+
+            // Get settings
+            $setting = $notificationType->setting;
+            if (!$setting) {
+                Log::warning("Email notification setting not found for type '{$typeKey}'");
+                return false;
+            }
+
+            // Check if enabled
+            if (!$setting->is_enabled) {
+                Log::debug("Email notification '{$typeKey}' is disabled");
+                return false;
+            }
+
+            // Determine recipients
+            $recipients = self::getRecipients($setting, $relatedModel);
+
+            if (empty($recipients)) {
+                Log::warning("No recipients found for email notification '{$typeKey}'");
+                return false;
+            }
+
+            // Get notification class name
+            $notificationClass = self::getNotificationClass($typeKey);
+            if (!class_exists($notificationClass)) {
+                Log::error("Notification class '{$notificationClass}' not found for type '{$typeKey}'");
+                return false;
+            }
+
+            // Send notifications
+            foreach ($recipients as $recipient) {
+                try {
+                    if ($recipient instanceof User) {
+                        // Send to User model (supports both email and in-app)
+                        $recipient->notify(new $notificationClass($data, $relatedModel));
+                    } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                        // Send to email address directly (email only)
+                        Notification::route('mail', $recipient)
+                            ->notify(new $notificationClass($data, $relatedModel));
+                    }
+                } catch (\Exception $e) {
+                    Log::error("Failed to send notification '{$typeKey}' to recipient: " . ($recipient instanceof User ? $recipient->email : $recipient), [
+                        'error' => $e->getMessage(),
+                    ]);
+                }
+            }
+
+            Log::info("Email notification '{$typeKey}' sent to " . count($recipients) . " recipient(s)");
+            return true;
+        } catch (\Exception $e) {
+            Log::error("Error sending email notification '{$typeKey}': " . $e->getMessage(), [
+                'trace' => $e->getTraceAsString(),
+            ]);
+            return false;
+        }
+    }
+
+    /**
+     * Get recipients based on settings
+     *
+     * @param EmailNotificationSetting $setting
+     * @param Model|null $relatedModel
+     * @return array Array of User models or email addresses
+     */
+    public static function getRecipients(EmailNotificationSetting $setting, ?Model $relatedModel = null): array
+    {
+        $recipients = [];
+
+        // Get recipients based on recipient_type
+        switch ($setting->recipient_type) {
+            case 'roles':
+                if ($setting->recipient_roles) {
+                    $users = User::role($setting->recipient_roles)->get();
+                    $recipients = array_merge($recipients, $users->all());
+                }
+                break;
+
+            case 'emails':
+                if ($setting->recipient_emails) {
+                    $recipients = array_merge($recipients, $setting->recipient_emails);
+                }
+                break;
+
+            case 'user_related':
+                if ($setting->user_related_field && $relatedModel) {
+                    $userId = $relatedModel->{$setting->user_related_field};
+                    if ($userId) {
+                        $user = User::find($userId);
+                        if ($user) {
+                            $recipients[] = $user;
+                        }
+                    }
+                }
+                break;
+
+            case 'mixed':
+                // Get users by roles
+                if ($setting->recipient_roles) {
+                    $users = User::role($setting->recipient_roles)->get();
+                    $recipients = array_merge($recipients, $users->all());
+                }
+
+                // Get specific emails
+                if ($setting->recipient_emails) {
+                    $recipients = array_merge($recipients, $setting->recipient_emails);
+                }
+
+                // Get user-related recipient
+                if ($setting->user_related_field && $relatedModel) {
+                    $userId = $relatedModel->{$setting->user_related_field};
+                    if ($userId) {
+                        $user = User::find($userId);
+                        if ($user) {
+                            $recipients[] = $user;
+                        }
+                    }
+                }
+                break;
+        }
+
+        // Remove duplicates
+        $uniqueRecipients = [];
+        $seenEmails = [];
+
+        foreach ($recipients as $recipient) {
+            if ($recipient instanceof User) {
+                if (!in_array($recipient->email, $seenEmails)) {
+                    $uniqueRecipients[] = $recipient;
+                    $seenEmails[] = $recipient->email;
+                }
+            } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                if (!in_array($recipient, $seenEmails)) {
+                    $uniqueRecipients[] = $recipient;
+                    $seenEmails[] = $recipient;
+                }
+            }
+        }
+
+        return $uniqueRecipients;
+    }
+
+    /**
+     * Get notification class name for a type key
+     *
+     * @param string $typeKey
+     * @return string
+     */
+    private static function getNotificationClass(string $typeKey): string
+    {
+        // Convert snake_case to StudlyCase
+        $className = str_replace('_', '', ucwords($typeKey, '_')) . 'Notification';
+        return "App\\Notifications\\{$className}";
+    }
+
+    /**
+     * Check if a notification type is enabled
+     *
+     * @param string $typeKey
+     * @return bool
+     */
+    public static function isEnabled(string $typeKey): bool
+    {
+        $notificationType = EmailNotificationType::where('key', $typeKey)
+            ->where('is_active', true)
+            ->first();
+
+        if (!$notificationType) {
+            return false;
+        }
+
+        $setting = $notificationType->setting;
+        return $setting && $setting->is_enabled;
+    }
+}
+

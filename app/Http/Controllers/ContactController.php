@@ -2,10 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\ContactMail;
+use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 
 class ContactController extends Controller
 {
@@ -36,7 +35,8 @@ class ContactController extends Controller
         }
 
         try {
-            Mail::to($contactEmail)->send(new ContactMail($validated));
+            // Use the new notification service
+            EmailNotificationService::send('contact_form_submitted', $validated);
             
             return redirect()->route('about')->with('success', 'A sua mensagem foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {

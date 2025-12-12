@@ -149,10 +149,11 @@ function CompletedCard({ Icon, label }) {
     );
 }
 
-export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], completed = {} }) {
+export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], completed = {}, userRole = null, canCreateProcesso = false }) {
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
     const issuersData = issuers.length > 0 ? issuers.map(issuer => issuer.name) : [];
+    const showIssuers = userRole !== 'Consultant';
 
     return (
         <AuthenticatedLayout
@@ -160,24 +161,26 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Processos
+                    Processos de Crédito
                 </h2>
             }
         >
-            <Head title="Processos" />
+            <Head title="Processos de Crédito" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                        PROCESSOS
+                        PROCESSOS DE CRÉDITO
                     </span>
-                    <button
-                        onClick={() => router.visit(route('process.create'))}
-                        className="bg-lf-blue text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-medium hover:bg-lf-blue/90 transition-colors flex items-center gap-2"
-                    >
-                        <span>+</span>
-                        <span>Criar Novo Processo</span>
-                    </button>
+                    {canCreateProcesso && (
+                        <button
+                            onClick={() => router.visit(route('process.create'))}
+                            className="bg-lf-blue text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-medium hover:bg-lf-blue/90 transition-colors flex items-center gap-2"
+                        >
+                            <span>+</span>
+                            <span>Criar Novo Processo</span>
+                        </button>
+                    )}
                 </section>
 
                 {/* Priority Section */}
@@ -238,32 +241,34 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     </div>
                 </section>
 
-                {/* Issuer Section */}
-                <section className="mt-10 sm:mt-12 md:mt-16">
-                    <div className="flex flex-col items-center">
-                        <span className="text-accent text-base lg:text-2xl font-bold uppercase">
-                            POR EMISSOR
-                        </span>
-                        <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
-                            *Apenas com pendências
-                        </span>
+                {/* Issuer Section - Hidden for Consultants */}
+                {showIssuers && (
+                    <section className="mt-10 sm:mt-12 md:mt-16">
+                        <div className="flex flex-col items-center">
+                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                                POR EMISSOR
+                            </span>
+                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                                *Apenas com pendências
+                            </span>
 
-                        {/* Issuer Cards Grid */}
-                        <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
-                            {issuersData.length > 0 ? (
-                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
-                                    {issuersData.map((issuer, index) => (
-                                        <IssuerCard key={index} name={issuer} />
-                                    ))}
-                                </div>
-                            ) : (
-                                <div className="text-center text-gray-500 text-sm mt-4">
-                                    Nenhum emissor com pendências
-                                </div>
-                            )}
+                            {/* Issuer Cards Grid */}
+                            <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
+                                {issuersData.length > 0 ? (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                        {issuersData.map((issuer, index) => (
+                                            <IssuerCard key={index} name={issuer} />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                        Nenhum emissor com pendências
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                    </div>
-                </section>
+                    </section>
+                )}
 
                 {/* Completed Section */}
                 <section className="mt-10 sm:mt-12 md:mt-16">

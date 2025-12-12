@@ -43,7 +43,7 @@ function WebsiteSubmissionCard() {
 }
 
 // Pending Side Card Component
-function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
+function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true }) {
     const allSides = [
         { id: "Cliente", label: "Cliente", icon: PersonIcon },
         { id: "GC", label: "GC", icon: PersonIcon },
@@ -55,7 +55,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
     const otherSides = allSides.filter(s => s.id !== pendingSide);
 
     const handleSideClick = async (newSide) => {
-        if (newSide === pendingSide || !proposalId) return;
+        if (newSide === pendingSide || !proposalId || !canEdit) return;
 
         try {
             await router.patch(route('process.update-pending-side', { id: proposalId }), {
@@ -80,8 +80,8 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
             <div className="flex flex-col items-center flex-1">
                 {/* Active side on top */}
                 <div
-                    className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
-                    onClick={() => handleSideClick(activeSide.id)}
+                    className={`bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 ${canEdit ? 'cursor-pointer hover:scale-105' : 'cursor-not-allowed opacity-50'} transition-transform`}
+                    onClick={() => canEdit && handleSideClick(activeSide.id)}
                 >
                     <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
                 </div>
@@ -92,8 +92,8 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
                     {otherSides.map((side) => (
                         <div
                             key={side.id}
-                            className="flex flex-col items-center cursor-pointer"
-                            onClick={() => handleSideClick(side.id)}
+                            className={`flex flex-col items-center ${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                            onClick={() => canEdit && handleSideClick(side.id)}
                         >
                             <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-accent/80 transition-colors">
                                 <side.icon className="w-6 h-6 text-black" />
@@ -108,7 +108,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSaving = false }) {
+function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false }) {
     const allStages = [
         "Novo",
         "RGPD Submetido",
@@ -121,6 +121,8 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
         "Cancelado",
         "Descontinuado"
     ];
+    
+    const finalStages = ["Escriturado", "Cancelado", "Descontinuado"];
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
@@ -128,42 +130,50 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
                 Em que etapa se encontra o processo?
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
-                {allStages.map((stage) => (
-                    <label key={stage} className="flex items-center gap-2 cursor-pointer">
-                        <div className="relative">
-                            <input
-                                type="checkbox"
-                                checked={currentStage === stage}
-                                onChange={() => onStageChange(stage)}
-                                className="sr-only"
-                            />
-                            <div className={`w-5 h-5 border-2 rounded ${
-                                currentStage === stage
-                                    ? 'bg-primary border-primary'
-                                    : 'border-gray-300'
-                            } flex items-center justify-center`}>
-                                {currentStage === stage && (
-                                    <FaCheck className="w-3 h-3 text-white" />
-                                )}
+                {allStages.map((stage) => {
+                    const isFinalStage = finalStages.includes(stage);
+                    const canSelectStage = canEdit && (!isFinalStage || canSetFinalStage);
+                    
+                    return (
+                        <label key={stage} className={`flex items-center gap-2 ${canSelectStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
+                            <div className="relative">
+                                <input
+                                    type="checkbox"
+                                    checked={currentStage === stage}
+                                    onChange={() => canSelectStage && onStageChange(stage)}
+                                    disabled={!canSelectStage}
+                                    className="sr-only"
+                                />
+                                <div className={`w-5 h-5 border-2 rounded ${
+                                    currentStage === stage
+                                        ? 'bg-primary border-primary'
+                                        : 'border-gray-300'
+                                } flex items-center justify-center`}>
+                                    {currentStage === stage && (
+                                        <FaCheck className="w-3 h-3 text-white" />
+                                    )}
+                                </div>
                             </div>
-                        </div>
-                        <span className="text-sm sm:text-base text-black">{stage}</span>
-                    </label>
-                ))}
+                            <span className="text-sm sm:text-base text-black">{stage}</span>
+                        </label>
+                    );
+                })}
             </div>
-            <button
-                onClick={onSave}
-                disabled={isSaving}
-                className="w-full lg:w-auto lg:self-start lg:px-8 bg-accent text-black text-sm py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors mt-auto disabled:opacity-50"
-            >
-                {isSaving ? "A guardar..." : "Guardar"}
-            </button>
+            {canEdit && (
+                <button
+                    onClick={onSave}
+                    disabled={isSaving}
+                    className="w-full lg:w-auto lg:self-start lg:px-8 bg-accent text-black text-sm py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors mt-auto disabled:opacity-50"
+                >
+                    {isSaving ? "A guardar..." : "Guardar"}
+                </button>
+            )}
         </div>
     );
 }
 
 // Document Item Component
-function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false }) {
+function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false, canDelete = true }) {
     const fileInputRef = useRef(null);
     const [localIsUploading, setLocalIsUploading] = useState(false);
 
@@ -250,13 +260,15 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
             >
                 <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-black transition-colors" />
             </a>
-            <button
-                onClick={handleDelete}
-                className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
-                title="Eliminar documento"
-            >
-                <FaTimes className="w-3 h-3" />
-            </button>
+            {canDelete && (
+                <button
+                    onClick={handleDelete}
+                    className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
+                    title="Eliminar documento"
+                >
+                    <FaTimes className="w-3 h-3" />
+                </button>
+            )}
             <div className="text-center">
                 <p className="text-xs sm:text-sm text-black font-medium leading-tight truncate w-full" title={document.name}>
                     {document.name.length > 15 ? document.name.substring(0, 15) + '...' : document.name}
@@ -270,7 +282,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, holderId, proposalId, documents = [] }) {
+function HolderCard({ holderNumber, holderName, email, phone, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true }) {
     const [isEditing, setIsEditing] = useState(false);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
@@ -372,19 +384,21 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
-                <button
-                    onClick={() => {
-                        if (isEditing) {
-                            handleSave();
-                        } else {
-                            setIsEditing(true);
-                        }
-                    }}
-                    disabled={isSaving}
-                    className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                >
-                    {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
-                </button>
+                {canEdit && (
+                    <button
+                        onClick={() => {
+                            if (isEditing) {
+                                handleSave();
+                            } else {
+                                setIsEditing(true);
+                            }
+                        }}
+                        disabled={isSaving}
+                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                    >
+                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                    </button>
+                )}
             </div>
 
             {/* Contact Information - Side by Side */}
@@ -436,6 +450,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                             document={doc}
                             onDelete={handleDocumentDelete}
                             isUploading={isUploading}
+                            canDelete={canDeleteDocuments}
                         />
                     ))}
                     <DocumentItem
@@ -993,12 +1008,25 @@ function DetailsCard({ details, onEdit, proposalId }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [] }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {} }) {
     // Use real data from backend
     const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+
+    // Default permissions if not provided
+    const defaultPermissions = {
+        canEditStage: false,
+        canEditPriority: false,
+        canEditPendingSide: false,
+        canEditSimulationMap: false,
+        canSetFinalStage: false,
+        canDeleteDocuments: false,
+        canEditFundingDetails: false,
+        canEditAccountHolder: false,
+    };
+    const effectivePermissions = { ...defaultPermissions, ...permissions };
 
     // Check if this is a public submission (no creator)
     const isPublicSubmission = !proposal?.creator;
@@ -1146,6 +1174,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
+                        showIssuers={showIssuers}
                     />
 
                     {/* Main Content */}
@@ -1245,6 +1274,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         pendingSide={pendingSide}
                                         onSideChange={setPendingSide}
                                         proposalId={proposal?.id}
+                                        canEdit={effectivePermissions.canEditPendingSide}
                                     />
                                 </div>
                                 <div className="w-full lg:w-[70%] flex">
@@ -1254,6 +1284,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         onStageChange={handleStageChange}
                                         onSave={handleSave}
                                         isSaving={isSaving}
+                                        canEdit={effectivePermissions.canEditStage}
+                                        canSetFinalStage={effectivePermissions.canSetFinalStage}
                                     />
                                 </div>
                             </div>
@@ -1279,6 +1311,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     holderId={holder1Data.id}
                                     proposalId={proposal?.id}
                                     documents={holder1Data.documents || []}
+                                    canEdit={effectivePermissions.canEditAccountHolder}
+                                    canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                 />
                                 {holder2Data.id && (
                                     <HolderCard
@@ -1289,6 +1323,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         holderId={holder2Data.id}
                                         proposalId={proposal?.id}
                                         documents={holder2Data.documents || []}
+                                        canEdit={effectivePermissions.canEditAccountHolder}
+                                        canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                     />
                                 )}
                             </div>

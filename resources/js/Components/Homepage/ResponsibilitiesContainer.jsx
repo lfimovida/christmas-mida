@@ -6,6 +6,7 @@ import AcademicResponsibilities from "@/Components/Homepage/Responsibilities/Top
 import MarketingResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/MarketingResponsibilities";
 import CreditManagementResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/CreditManagementResponsibilities";
 import FinancialResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/FinancialResponsibilities";
+import RealEstateResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/RealEstateResponsibilities";
 import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopLevel/GeneralResponsibilities";
 import ResponsibilityButton from "./ResponsibilityButton";
 
@@ -63,6 +64,14 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
                 onButtonClicked={onButtonClicked}
                 checkIfVisible={checkIfVisible}
                 Responsibility={CreditManagementResponsibilities}
+                user={user}
+            />
+
+            <ResponsibilityButton
+                title="Gestão Imobiliário"
+                onButtonClicked={onButtonClicked}
+                checkIfVisible={checkIfVisible}
+                Responsibility={RealEstateResponsibilities}
                 user={user}
             />
 

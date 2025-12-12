@@ -8,6 +8,7 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import CandidatesCard from "../ResponsibilityCards/Candidates";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
+import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 
 export default function JuniorDistrictDirectorResponsibilities() {
     return (
@@ -15,6 +16,7 @@ export default function JuniorDistrictDirectorResponsibilities() {
             <DashboardCard invertColors />
             <NationalRankingCard invertColors />
             <EmitProposalsCard invertColors />
+            <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
             <CandidatesCard invertColors />

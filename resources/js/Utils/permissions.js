@@ -75,3 +75,29 @@ export function hasDocumentsManagementAccess(user) {
 		return false;
 	});
 }
+
+// Helper function to check if user has housing management access
+export function hasHousingManagementAccess(user) {
+	if (!user || !user.roles) {
+		return false;
+	}
+	
+	const allowedRoles = [
+		'RealEstateManager',
+		'CEO',
+		'SuperAdmin',
+		'AdministrativeCoordinator',
+		'MarketingDirector'
+	];
+	
+	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }
+	return user.roles.some((role) => {
+		if (typeof role === 'string') {
+			return allowedRoles.includes(role);
+		}
+		if (role && typeof role === 'object' && 'name' in role) {
+			return allowedRoles.includes(role.name);
+		}
+		return false;
+	});
+}

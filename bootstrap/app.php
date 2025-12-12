@@ -39,6 +39,23 @@ return Application::configure(basePath: dirname(__DIR__))
     })
 
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, \Illuminate\Http\Request $request) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => 'Página não encontrada.'], 404);
+            }
+
+            // Check if user is authenticated to determine which 404 page to show
+            if (\Illuminate\Support\Facades\Auth::check()) {
+                return \Inertia\Inertia::render('Errors/Private404', [
+                    'auth' => [
+                        'user' => \Illuminate\Support\Facades\Auth::user(),
+                    ],
+                ])->toResponse($request)->setStatusCode(404);
+            }
+
+            return \Inertia\Inertia::render('Errors/Public404')
+                ->toResponse($request)
+                ->setStatusCode(404);
+        });
     })->create();
 

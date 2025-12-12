@@ -1,10 +1,19 @@
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
+import { BellIcon } from "@/Components/Icons";
 import NewsContainer from "@/Components/NewsContainer";
+import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
+    const { unreadNotificationsCount = 0 } = usePage().props;
+    const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
+
+    useEffect(() => {
+        setUnreadCount(unreadNotificationsCount || 0);
+    }, [unreadNotificationsCount]);
+
     const formatUserName = (fullName) => {
         if (!fullName) return ""; // Handle empty cases
 
@@ -37,13 +46,27 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 className="w-auto h-12 sm:h-16 md:h-20"
                             />
                         </Link>
-                        <div className="inline-flex items-center sm:hidden">
+                        <div className="inline-flex items-center gap-3 sm:hidden">
+                            <Link
+                                href={route("notifications.index")}
+                                className="relative text-white"
+                            >
+                                <BellIcon className="w-6 h-6" />
+                                {unreadCount > 0 && (
+                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                                        {unreadCount > 9 ? '9+' : unreadCount}
+                                    </span>
+                                )}
+                            </Link>
                             <Dropdown>
                                 <Dropdown.Trigger>
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
+                                    <Dropdown.Link href={route("notifications.index")}>
+                                        Notificações {unreadCount > 0 && `(${unreadCount})`}
+                                    </Dropdown.Link>
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Profile
                                     </Dropdown.Link>
@@ -67,12 +90,26 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                     {/* Hamburger for desktop */}
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
+                        <Link
+                            href={route("notifications.index")}
+                            className="relative text-white hover:text-primary transition-colors"
+                        >
+                            <BellIcon className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                            {unreadCount > 0 && (
+                                <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                                    {unreadCount > 9 ? '9+' : unreadCount}
+                                </span>
+                            )}
+                        </Link>
                         <Dropdown>
                             <Dropdown.Trigger>
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>
+                                <Dropdown.Link href={route("notifications.index")}>
+                                    Notificações {unreadCount > 0 && `(${unreadCount})`}
+                                </Dropdown.Link>
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Profile
                                 </Dropdown.Link>

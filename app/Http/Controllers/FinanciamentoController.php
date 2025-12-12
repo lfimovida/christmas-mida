@@ -6,6 +6,7 @@ use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
+use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -59,6 +60,19 @@ class FinanciamentoController extends Controller
             $fundingProposal->accountHolders()->save($accountHolder);
 
             DB::commit();
+
+            // Send email notification
+            try {
+                EmailNotificationService::send('new_funding_proposal', [
+                    'client_name' => $validated['client_name'],
+                    'client_email' => $validated['client_email'],
+                    'client_phone' => $validated['client_phone'],
+                    'requested_capital' => $validated['requested_capital'],
+                    'proposal_id' => $proposal->id,
+                ], $proposal);
+            } catch (\Exception $e) {
+                Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
 
             return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {

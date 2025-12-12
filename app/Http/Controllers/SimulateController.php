@@ -1117,6 +1117,21 @@ class SimulateController extends Controller
                 'deadline' => $deadline,
             ]);
 
+            // Send email notification if this is a public simulation with contact info
+            if ($isPublic && ($email || $phone)) {
+                try {
+                    \App\Services\EmailNotificationService::send('new_lead_created', [
+                        'simulation_type' => $simulationType,
+                        'email' => $email,
+                        'phone' => $phone,
+                        'premium_total' => $premiumTotal,
+                        'capital' => $capital,
+                    ], $simulation);
+                } catch (\Exception $e) {
+                    Log::warning('Failed to send new lead notification: ' . $e->getMessage());
+                }
+            }
+
             return $simulation;
         } catch (\Exception $e) {
             Log::error("Error saving simulation: " . $e->getMessage());
@@ -1473,8 +1488,24 @@ class SimulateController extends Controller
         ]);
 
         $simulation = Simulation::findOrFail($id);
+        $oldWantsContact = $simulation->wants_contact;
         $simulation->wants_contact = $request->wants_contact;
         $simulation->save();
+
+        // Send email notification if wants_contact changed to true
+        if (!$oldWantsContact && $simulation->wants_contact) {
+            try {
+                \App\Services\EmailNotificationService::send('lead_wants_contact', [
+                    'simulation_type' => $simulation->simulation_type,
+                    'email' => $simulation->email,
+                    'phone' => $simulation->phone,
+                    'premium_total' => $simulation->premium_total,
+                    'capital' => $simulation->capital,
+                ], $simulation);
+            } catch (\Exception $e) {
+                Log::warning('Failed to send lead wants contact notification: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'success' => true,

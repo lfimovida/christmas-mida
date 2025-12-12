@@ -8,6 +8,7 @@ import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
+import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 
 export default function ConsultantResponsibilities() {
     return (
@@ -17,6 +18,7 @@ export default function ConsultantResponsibilities() {
             <DashboardCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
+            <ProcessManagementCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />

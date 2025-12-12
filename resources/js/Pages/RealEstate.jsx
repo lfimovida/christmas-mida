@@ -1,23 +1,28 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
+import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
-import { realEstateProperties } from "@/data/realEstateProperties";
 
-export default function RealEstate() {
+export default function RealEstate({ settings, statistics, houses }) {
     const [searchTab, setSearchTab] = useState("buy"); // "buy" or "rent"
     const [location, setLocation] = useState("");
     const [propertyType, setPropertyType] = useState("");
     const [priceRange, setPriceRange] = useState("");
-    const [favorites, setFavorites] = useState(new Set()); // Track favorited properties
+    // Load favorites from localStorage
+    const [favorites, setFavorites] = useState(() => {
+        const saved = localStorage.getItem('realEstateFavorites');
+        return saved ? new Set(JSON.parse(saved)) : new Set();
+    });
     const [displayCount, setDisplayCount] = useState(6); // Number of properties to display
     const [currentImageIndex, setCurrentImageIndex] = useState({}); // Track current image index for each property
     const [searchActive, setSearchActive] = useState(false); // Track if search is active
     const [searchResults, setSearchResults] = useState([]); // Search results
     const [searchResultsCount, setSearchResultsCount] = useState(4); // Number of search results to display
+    const [isSearching, setIsSearching] = useState(false);
     const [sidebarFilters, setSidebarFilters] = useState({
         listingType: "buy", // "buy" = para comprar, "rent" = para arrendar (sincronizado com searchTab)
         location: "",
@@ -34,18 +39,19 @@ export default function RealEstate() {
     });
     const resultsSectionRef = useRef(null);
 
-    // TODO: Replace with API call when backend is ready
-    // Example: const { data: properties } = useQuery('properties', fetchProperties);
-    const properties = realEstateProperties;
+    // Use houses from API
+    const properties = houses || [];
     const displayedProperties = properties.slice(0, displayCount);
     const hasMoreProperties = properties.length > displayCount;
+    const isSimplifiedMode = settings?.is_simplified_mode ?? true;
+    const heroText = settings?.hero_text || 'O Grupo L&F é o teu aliado';
 
     // Filter properties based on search criteria
     const filterProperties = (allProperties, searchCriteria, filters = {}) => {
         return allProperties.filter(property => {
             // Listing type filter (buy/rent) - use sidebar filter (always set, no "all" option)
             const listingTypeFilter = filters.listingType || searchCriteria.searchTab;
-            if (listingTypeFilter && property.listingType !== listingTypeFilter) {
+            if (listingTypeFilter && property.listing_type !== listingTypeFilter) {
                 return false;
             }
 
@@ -59,7 +65,7 @@ export default function RealEstate() {
             // Property type filter (from search criteria or sidebar filters)
             // If value is empty string, don't filter by property type
             const propertyTypeFilter = filters.propertyType !== "" ? filters.propertyType : (searchCriteria.propertyType || "");
-            if (propertyTypeFilter && propertyTypeFilter.trim() !== "" && property.type !== propertyTypeFilter) {
+            if (propertyTypeFilter && propertyTypeFilter.trim() !== "" && property.property_type !== propertyTypeFilter) {
                 return false;
             }
 
@@ -68,7 +74,7 @@ export default function RealEstate() {
             const maxPriceFilter = filters.maxPrice || "";
 
             if (minPriceFilter || maxPriceFilter) {
-                const propertyPrice = parseInt(property.price.replace(/[^\d]/g, ""));
+                const propertyPrice = typeof property.price === 'number' ? property.price : parseInt(String(property.price).replace(/[^\d]/g, ""));
 
                 if (minPriceFilter && propertyPrice < parseInt(minPriceFilter)) return false;
                 if (maxPriceFilter && propertyPrice > parseInt(maxPriceFilter)) return false;
@@ -80,14 +86,14 @@ export default function RealEstate() {
             if (filters.minBathrooms && property.bathrooms < parseInt(filters.minBathrooms)) return false;
             if (filters.maxBathrooms && property.bathrooms > parseInt(filters.maxBathrooms)) return false;
             if (filters.minArea) {
-                const propertyArea = parseInt(property.area.replace(/[^\d]/g, ""));
+                const propertyArea = typeof property.area === 'number' ? property.area : parseInt(String(property.area).replace(/[^\d]/g, ""));
                 if (propertyArea < parseInt(filters.minArea)) return false;
             }
             if (filters.maxArea) {
-                const propertyArea = parseInt(property.area.replace(/[^\d]/g, ""));
+                const propertyArea = typeof property.area === 'number' ? property.area : parseInt(String(property.area).replace(/[^\d]/g, ""));
                 if (propertyArea > parseInt(filters.maxArea)) return false;
             }
-            if (filters.priceDrop !== null && property.priceDrop !== filters.priceDrop) return false;
+            if (filters.priceDrop !== null && property.is_highlighted !== filters.priceDrop) return false;
 
             return true;
         });
@@ -118,9 +124,11 @@ export default function RealEstate() {
     };
 
     const getCurrentImage = (property) => {
-        if (!property.images) return property.image || property.images[0];
+        if (!property.images || property.images.length === 0) {
+            return property.image || '/img/house/house-2.png'; // Fallback image
+        }
         const index = currentImageIndex[property.id] || 0;
-        return property.images[index];
+        return property.images[index] || property.images[0];
     };
 
     const toggleFavorite = (propertyId) => {
@@ -131,10 +139,10 @@ export default function RealEstate() {
             } else {
                 newFavorites.add(propertyId);
             }
+            // Save to localStorage
+            localStorage.setItem('realEstateFavorites', JSON.stringify(Array.from(newFavorites)));
             return newFavorites;
         });
-        // TODO: Add API call to save favorite when backend is ready
-        // Example: await api.post(`/properties/${propertyId}/favorite`);
     };
 
     // Parse price range string to min and max values
@@ -160,14 +168,20 @@ export default function RealEstate() {
         return { min: "", max: "" };
     };
 
-    const handleSearch = (e) => {
+    const handleSearch = async (e) => {
         e.preventDefault();
+
+        if (isSimplifiedMode) {
+            return; // Don't allow search in simplified mode
+        }
+
+        setIsSearching(true);
 
         // Parse price range and update sidebar filters
         const { min, max } = parsePriceRange(priceRange);
         const updatedFilters = {
             ...sidebarFilters,
-            listingType: searchTab, // Sincronizar com o searchTab selecionado
+            listingType: searchTab,
             location: location || "",
             propertyType: propertyType || "",
             minPrice: min,
@@ -176,22 +190,48 @@ export default function RealEstate() {
 
         setSidebarFilters(updatedFilters);
 
-        const searchCriteria = {
-            searchTab,
-            location,
-            propertyType,
-            priceRange,
-        };
+        // Call API for search
+        try {
+            const response = await fetch(route('real-estate.search') + '?' + new URLSearchParams({
+                listing_type: searchTab,
+                city: location || '',
+                property_type: propertyType || '',
+                min_price: min || '',
+                max_price: max || '',
+                min_bedrooms: sidebarFilters.minBedrooms || '',
+                max_bedrooms: sidebarFilters.maxBedrooms || '',
+                min_bathrooms: sidebarFilters.minBathrooms || '',
+                max_bathrooms: sidebarFilters.maxBathrooms || '',
+                min_area: sidebarFilters.minArea || '',
+                max_area: sidebarFilters.maxArea || '',
+                price_drop: sidebarFilters.priceDrop !== null ? sidebarFilters.priceDrop : '',
+            }));
 
-        const filtered = filterProperties(properties, searchCriteria, updatedFilters);
-        setSearchResults(filtered);
-        setSearchActive(true);
-        setSearchResultsCount(4);
+            const data = await response.json();
+            setSearchResults(data.data || []);
+            setSearchActive(true);
+            setSearchResultsCount(4);
 
-        // Scroll to results section
-        setTimeout(() => {
-            resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 100);
+            // Scroll to results section
+            setTimeout(() => {
+                resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 100);
+        } catch (error) {
+            console.error('Search error:', error);
+            // Fallback to client-side filtering
+            const searchCriteria = {
+                searchTab,
+                location,
+                propertyType,
+                priceRange,
+            };
+            const filtered = filterProperties(properties, searchCriteria, updatedFilters);
+            setSearchResults(filtered);
+            setSearchActive(true);
+            setSearchResultsCount(4);
+        } finally {
+            setIsSearching(false);
+        }
     };
 
     // Format number with thousand separators for display
@@ -241,23 +281,49 @@ export default function RealEstate() {
         }));
     }, [searchTab]);
 
-    // Re-filter results when sidebar filters change and search is active
+    // Re-filter results when sidebar filters change and search is active (only in complete mode)
     // Note: Form fields (location, propertyType, priceRange) are NOT in dependencies
     // Results only update when "Pesquisar" is clicked, not when form fields change
     useEffect(() => {
-        if (searchActive) {
-            const searchCriteria = {
-                searchTab,
-                location,
-                propertyType,
-                priceRange,
-            };
-            const filtered = filterProperties(properties, searchCriteria, sidebarFilters);
-            setSearchResults(filtered);
-            setSearchResultsCount(4);
+        if (!isSimplifiedMode && searchActive) {
+            // Re-run search with updated filters
+            const { min, max } = parsePriceRange(priceRange);
+            const searchParams = new URLSearchParams({
+                listing_type: searchTab,
+                city: location || '',
+                property_type: propertyType || '',
+                min_price: sidebarFilters.minPrice || min || '',
+                max_price: sidebarFilters.maxPrice || max || '',
+                min_bedrooms: sidebarFilters.minBedrooms || '',
+                max_bedrooms: sidebarFilters.maxBedrooms || '',
+                min_bathrooms: sidebarFilters.minBathrooms || '',
+                max_bathrooms: sidebarFilters.maxBathrooms || '',
+                min_area: sidebarFilters.minArea || '',
+                max_area: sidebarFilters.maxArea || '',
+                price_drop: sidebarFilters.priceDrop !== null ? sidebarFilters.priceDrop : '',
+            });
+
+            fetch(route('real-estate.search') + '?' + searchParams)
+                .then(res => res.json())
+                .then(data => {
+                    setSearchResults(data.data || []);
+                    setSearchResultsCount(4);
+                })
+                .catch(() => {
+                    // Fallback to client-side filtering
+                    const searchCriteria = {
+                        searchTab,
+                        location,
+                        propertyType,
+                        priceRange,
+                    };
+                    const filtered = filterProperties(properties, searchCriteria, sidebarFilters);
+                    setSearchResults(filtered);
+                    setSearchResultsCount(4);
+                });
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [sidebarFilters, searchActive]);
+    }, [sidebarFilters, searchActive, isSimplifiedMode]);
 
     const clearFilters = () => {
         const clearedFilters = {
@@ -275,17 +341,45 @@ export default function RealEstate() {
             priceDrop: null,
         };
         setSidebarFilters(clearedFilters);
+        setLocation("");
+        setPropertyType("");
+        setPriceRange("");
 
-        if (searchActive) {
-            const searchCriteria = {
-                searchTab,
-                location,
-                propertyType,
-                priceRange,
-            };
-            const filtered = filterProperties(properties, searchCriteria, clearedFilters);
-            setSearchResults(filtered);
-            setSearchResultsCount(4);
+        if (!isSimplifiedMode && searchActive) {
+            // Re-run search with cleared filters
+            const searchParams = new URLSearchParams({
+                listing_type: searchTab,
+                city: '',
+                property_type: '',
+                min_price: '',
+                max_price: '',
+                min_bedrooms: '',
+                max_bedrooms: '',
+                min_bathrooms: '',
+                max_bathrooms: '',
+                min_area: '',
+                max_area: '',
+                price_drop: '',
+            });
+
+            fetch(route('real-estate.search') + '?' + searchParams)
+                .then(res => res.json())
+                .then(data => {
+                    setSearchResults(data.data || []);
+                    setSearchResultsCount(4);
+                })
+                .catch(() => {
+                    // Fallback to client-side filtering
+                    const searchCriteria = {
+                        searchTab,
+                        location: "",
+                        propertyType: "",
+                        priceRange: "",
+                    };
+                    const filtered = filterProperties(properties, searchCriteria, clearedFilters);
+                    setSearchResults(filtered);
+                    setSearchResultsCount(4);
+                });
         }
     };
 
@@ -332,8 +426,13 @@ export default function RealEstate() {
                                 />
                             </Link>
                         </div>
-                        {/* Ícone de usuário no lado direito */}
-                        <div className="flex-shrink-0">
+                        {/* Ícone de usuário e favoritos no lado direito */}
+                        <div className="flex-shrink-0 flex items-center gap-4">
+                            {favorites.size > 0 && (
+                                <Link href={route("favorites")}>
+                                    <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent fill-accent hover:text-primary transition-colors" />
+                                </Link>
+                            )}
                             <Link href={route("login")}>
                                 <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white hover:text-primary transition-colors" />
                             </Link>
@@ -349,42 +448,17 @@ export default function RealEstate() {
                             dos teus <span className="text-accent">sonhos</span> hoje!
                         </h1>
                         <p className="text-white text-base sm:text-lg lg:text-xl text-center lg:text-left mb-8 sm:mb-10 lg:mb-12">
-                            O Grupo L&F tem propriedades para venda em +19 países
+                            {heroText}
                         </p>
 
-                        {/* Tabs - Desktop only */}
-                        <div className="hidden lg:flex gap-2 mb-0 w-full max-w-6xl items-end">
-                            <button
-                                onClick={() => setSearchTab("buy")}
-                                className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
-                                    searchTab === "buy"
-                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
-                                        : "bg-white text-neutral-900 hover:bg-secondary"
-                                }`}
-                            >
-                                Para comprar
-                            </button>
-                            <button
-                                onClick={() => setSearchTab("rent")}
-                                className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
-                                    searchTab === "rent"
-                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
-                                        : "bg-white text-neutral-900 hover:bg-secondary"
-                                }`}
-                            >
-                                Para arrendar
-                            </button>
-                        </div>
-
-                        {/* Search Form and CTA Card Container */}
-                        <div className="flex flex-col lg:flex-row items-stretch gap-4 sm:gap-6 w-full max-w-6xl">
-                            {/* Search Form */}
-                            <div className="bg-white rounded-b-2xl rounded-tr-2xl shadow-lg p-4 sm:p-6 flex-1 flex flex-col justify-center">
-                                {/* Tabs - Mobile only */}
-                                <div className="flex lg:hidden gap-2 mb-4">
+                        {/* Only show search form if not in simplified mode */}
+                        {!isSimplifiedMode && (
+                            <>
+                                {/* Tabs - Desktop only */}
+                                <div className="hidden lg:flex gap-2 mb-0 w-full max-w-6xl items-end">
                                     <button
                                         onClick={() => setSearchTab("buy")}
-                                        className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
+                                        className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
                                             searchTab === "buy"
                                                 ? "bg-secondary text-neutral-900 border-b-4 border-accent"
                                                 : "bg-white text-neutral-900 hover:bg-secondary"
@@ -394,7 +468,7 @@ export default function RealEstate() {
                                     </button>
                                     <button
                                         onClick={() => setSearchTab("rent")}
-                                        className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
+                                        className={`flex-1 max-w-[280px] px-4 rounded-t-lg font-medium text-sm sm:text-base transition-all h-[48px] sm:h-[56px] flex items-center justify-center ${
                                             searchTab === "rent"
                                                 ? "bg-secondary text-neutral-900 border-b-4 border-accent"
                                                 : "bg-white text-neutral-900 hover:bg-secondary"
@@ -403,8 +477,36 @@ export default function RealEstate() {
                                         Para arrendar
                                     </button>
                                 </div>
-                                {/* Form Fields with Labels */}
-                                <form onSubmit={handleSearch}>
+
+                                {/* Search Form and CTA Card Container */}
+                                <div className="flex flex-col lg:flex-row items-stretch gap-4 sm:gap-6 w-full max-w-6xl">
+                                    {/* Search Form */}
+                                    <div className="bg-white rounded-b-2xl rounded-tr-2xl shadow-lg p-4 sm:p-6 flex-1 flex flex-col justify-center">
+                                        {/* Tabs - Mobile only */}
+                                        <div className="flex lg:hidden gap-2 mb-4">
+                                            <button
+                                                onClick={() => setSearchTab("buy")}
+                                                className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
+                                                    searchTab === "buy"
+                                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                                        : "bg-white text-neutral-900 hover:bg-secondary"
+                                                }`}
+                                            >
+                                                Para comprar
+                                            </button>
+                                            <button
+                                                onClick={() => setSearchTab("rent")}
+                                                className={`flex-1 px-4 py-2.5 rounded-lg font-medium text-sm transition-all ${
+                                                    searchTab === "rent"
+                                                        ? "bg-secondary text-neutral-900 border-b-4 border-accent"
+                                                        : "bg-white text-neutral-900 hover:bg-secondary"
+                                                }`}
+                                            >
+                                                Para arrendar
+                                            </button>
+                                        </div>
+                                        {/* Form Fields with Labels */}
+                                        <form onSubmit={handleSearch}>
                                     <div className="flex flex-col lg:flex-row gap-4 items-end">
                                         {/* Localidade */}
                                         <div className="flex flex-col flex-1 w-full lg:w-auto">
@@ -493,78 +595,94 @@ export default function RealEstate() {
                                 </form>
                             </div>
 
-                            {/* Call to Action Card - Ao lado direito */}
-                            <a
-                                href="mailto:geral@lfimovida.pt?subject=Contacto sobre imobiliário&body=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
-                                className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
-                            >
-                                <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
-                                    <FaPhone className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                    {/* Call to Action Card - Ao lado direito */}
+                                    <a
+                                        href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                    >
+                                        <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
+                                            <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                        </div>
+                                        <div className="flex flex-col">
+                                            <p className="text-neutral-600 text-sm sm:text-base mb-1">
+                                                Muita burocracia?
+                                            </p>
+                                            <p className="text-neutral-900 font-bold text-base sm:text-lg">
+                                                Fala connosco
+                                            </p>
+                                        </div>
+                                    </a>
                                 </div>
-                                <div className="flex flex-col">
-                                    <p className="text-neutral-600 text-sm sm:text-base mb-1">
-                                        Muita burocracia?
-                                    </p>
-                                    <p className="text-neutral-900 font-bold text-base sm:text-lg">
-                                        Fala connosco
-                                    </p>
-                                </div>
-                            </a>
-                        </div>
+                            </>
+                        )}
+
+                        {/* Simplified mode: Show only CTA card */}
+                        {isSimplifiedMode && (
+                            <div className="flex flex-col lg:flex-row items-stretch gap-4 sm:gap-6 w-full max-w-6xl">
+                                <a
+                                    href="https://wa.me/351912653866?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis."
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                >
+                                    <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
+                                        <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                    </div>
+                                    <div className="flex flex-col">
+                                        <p className="text-neutral-600 text-sm sm:text-base mb-1">
+                                            Muita burocracia?
+                                        </p>
+                                        <p className="text-neutral-900 font-bold text-base sm:text-lg">
+                                            Fala connosco
+                                        </p>
+                                    </div>
+                                </a>
+                            </div>
+                        )}
                     </div>
                 </section>
 
                 {/* Statistics Section */}
-                <section className="py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
-                    <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
-                        {/* Card 1 */}
-                        <div
-                            className="relative rounded-2xl overflow-hidden h-48 sm:h-56 lg:h-64 flex items-center justify-center"
-                            style={{
-                                backgroundImage: "url(img/house/house-2.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                            }}
-                        >
-                            <div className="absolute inset-0 bg-accent opacity-80"></div>
-                            <div className="relative z-10 text-center px-4">
-                                <h3 className="text-white text-2xl sm:text-3xl lg:text-4xl font-bold">
-                                    10.000 Clientes Satisfeitos
-                                </h3>
-                            </div>
+                {statistics && statistics.length > 0 && (
+                    <section className="py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
+                        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+                            {statistics.map((stat, index) => (
+                                <div
+                                    key={stat.id || index}
+                                    className={`relative rounded-2xl overflow-hidden h-48 sm:h-56 lg:h-64 flex items-center justify-center ${
+                                        !stat.image_path ? 'bg-secondary' : ''
+                                    }`}
+                                    style={stat.image_path ? {
+                                        backgroundImage: `url(${stat.image_path})`,
+                                        backgroundSize: "cover",
+                                        backgroundPosition: "center",
+                                        filter: index === 1 ? "grayscale(100%)" : "none",
+                                    } : {}}
+                                >
+                                    {stat.image_path && (
+                                        <div className={`absolute inset-0 ${
+                                            index === 0 ? 'bg-accent' : 'bg-primary'
+                                        } opacity-80`}></div>
+                                    )}
+                                    <div className={`relative z-10 text-center px-4 ${
+                                        !stat.image_path ? 'text-neutral-900' : 'text-white'
+                                    }`}>
+                                        <h3 className={`text-2xl sm:text-3xl lg:text-4xl font-bold ${
+                                            !stat.image_path ? 'text-neutral-900' : 'text-white'
+                                        }`}>
+                                            {stat.text}
+                                        </h3>
+                                    </div>
+                                </div>
+                            ))}
                         </div>
+                    </section>
+                )}
 
-                        {/* Card 2 */}
-                        <div
-                            className="relative rounded-2xl overflow-hidden h-48 sm:h-56 lg:h-64 flex items-center justify-center"
-                            style={{
-                                backgroundImage: "url(img/house/house-3.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                                filter: "grayscale(100%)",
-                            }}
-                        >
-                            <div className="absolute inset-0 bg-primary opacity-80"></div>
-                            <div className="relative z-10 text-center px-4">
-                                <h3 className="text-white text-2xl sm:text-3xl lg:text-4xl font-bold">
-                                    + 5.000 Propriedades de Luxo
-                                </h3>
-                            </div>
-                        </div>
-
-                        {/* Card 3 */}
-                        <div className="bg-secondary rounded-2xl h-48 sm:h-56 lg:h-64 flex items-center justify-center">
-                            <div className="text-center px-4">
-                                <h3 className="text-neutral-900 text-2xl sm:text-3xl lg:text-4xl font-bold">
-                                    7 anos de experiência
-                                </h3>
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                {/* Search Results Section */}
-                {searchActive && (
+                {/* Search Results Section - Only show in complete mode */}
+                {!isSimplifiedMode && searchActive && (
                     <section ref={resultsSectionRef} className="py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12 bg-white">
                         <div className="max-w-7xl mx-auto">
                             <div className="mb-6 sm:mb-8">
@@ -831,7 +949,7 @@ export default function RealEstate() {
                                                             <div className="h-48 sm:h-56 lg:h-64 relative">
                                                                 <img
                                                                     src={getCurrentImage(property)}
-                                                                    alt={property.type}
+                                                                    alt={property.property_type || property.type}
                                                                     className="w-full h-full object-cover transition-opacity duration-300"
                                                                 />
                                                                 {/* Heart Icon */}
@@ -877,7 +995,7 @@ export default function RealEstate() {
                                                             <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                                                 <div className="flex-1">
                                                                     <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                                        {property.price}
+                                                                        {property.formatted_price || property.price}
                                                                     </h3>
                                                                     <p className="text-neutral-900 text-sm sm:text-base">
                                                                         {property.location}
@@ -886,7 +1004,7 @@ export default function RealEstate() {
                                                                 {/* Agent Photo - Mobile/Tablet only */}
                                                                 <div className="lg:hidden flex-shrink-0">
                                                                     <img
-                                                                        src={property.agent}
+                                                                        src={property.agent_photo || property.agent}
                                                                         alt="Agent"
                                                                         className="w-16 h-16 rounded-full border-2 border-white shadow-lg object-contain"
                                                                     />
@@ -896,7 +1014,7 @@ export default function RealEstate() {
                                                             {/* Agent Photo - Desktop only (>=lg) */}
                                                             <div className="hidden lg:block absolute bottom-0 right-4 z-20">
                                                                 <img
-                                                                    src={property.agent}
+                                                                    src={property.agent_photo || property.agent}
                                                                     alt="Agent"
                                                                     className="w-32 h-auto object-cover drop-shadow-2xl"
                                                                 />
@@ -905,20 +1023,20 @@ export default function RealEstate() {
 
                                                         {/* Colored Section - Type, Badge and Icons */}
                                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
-                                                            property.priceDrop ? "justify-between" : "justify-start gap-4"
-                                                        } ${property.priceDrop ? "bg-accent" : "bg-primary"}`}>
+                                                            property.is_highlighted ? "justify-between" : "justify-start gap-4"
+                                                        } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
                                                             {/* Top section: Type and Icons (when badge exists) */}
                                                             <div className="flex items-center justify-between">
                                                                 <p className="text-white font-bold text-base sm:text-lg">
-                                                                    {property.type}
+                                                                    {property.property_type || property.type}
                                                                 </p>
 
                                                                 {/* Property Features Icons - Top right when badge exists */}
-                                                                {property.priceDrop && (
+                                                                {property.is_highlighted && (
                                                                     <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
                                                                         <div className="flex items-center gap-1.5 sm:gap-2">
                                                                             <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                            <span>{property.area}</span>
+                                                                            <span>{property.formatted_area || property.area}</span>
                                                                         </div>
                                                                         <div className="flex items-center gap-1.5 sm:gap-2">
                                                                             <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -933,11 +1051,11 @@ export default function RealEstate() {
                                                             </div>
 
                                                             {/* Bottom section: Icons (when no badge) or Badge (when badge exists) */}
-                                                            {property.priceDrop ? (
+                                                            {property.is_highlighted ? (
                                                                 /* Badge at the bottom when present */
                                                                 <div className="mt-3">
                                                                     <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
-                                                                        Descida de Preço
+                                                                        {property.highlight_message || "Destaque"}
                                                                     </span>
                                                                 </div>
                                                             ) : (
@@ -945,7 +1063,7 @@ export default function RealEstate() {
                                                                 <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
                                                                     <div className="flex items-center gap-1.5 sm:gap-2">
                                                                         <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                                        <span>{property.area}</span>
+                                                                        <span>{property.formatted_area || property.area}</span>
                                                                     </div>
                                                                     <div className="flex items-center gap-1.5 sm:gap-2">
                                                                         <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1003,7 +1121,7 @@ export default function RealEstate() {
                                         <div className="h-48 sm:h-56 lg:h-64 relative">
                                             <img
                                                 src={getCurrentImage(property)}
-                                                alt={property.type}
+                                                alt={property.property_type || property.type}
                                                 className="w-full h-full object-cover transition-opacity duration-300"
                                             />
                                             {/* Heart Icon */}
@@ -1049,7 +1167,7 @@ export default function RealEstate() {
                                         <div className="bg-white p-4 xl:pr-40 relative z-0 flex items-start justify-between gap-4">
                                             <div className="flex-1">
                                                 <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-2">
-                                                    {property.price}
+                                                    {property.formatted_price || property.price}
                                                 </h3>
                                                 <p className="text-neutral-900 text-sm sm:text-base">
                                                     {property.location}
@@ -1058,7 +1176,7 @@ export default function RealEstate() {
                                             {/* Agent Photo - Mobile/Tablet only */}
                                             <div className="lg:hidden flex-shrink-0">
                                                 <img
-                                                    src={property.agent}
+                                                    src={property.agent_photo || property.agent}
                                                     alt="Agent"
                                                     className="w-16 h-16 rounded-full border-2 border-white shadow-lg object-contain"
                                                 />
@@ -1068,7 +1186,7 @@ export default function RealEstate() {
                                         {/* Agent Photo - Desktop only (>=lg) */}
                                         <div className="hidden lg:block absolute bottom-0 right-4 z-20">
                                             <img
-                                                src={property.agent}
+                                                src={property.agent_photo || property.agent}
                                                 alt="Agent"
                                                 className="w-32 h-auto object-cover drop-shadow-2xl"
                                             />
@@ -1077,20 +1195,20 @@ export default function RealEstate() {
 
                                     {/* Colored Section - Type, Badge and Icons */}
                                     <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
-                                        property.priceDrop ? "justify-between" : "justify-start gap-4"
-                                    } ${property.priceDrop ? "bg-accent" : "bg-primary"}`}>
+                                        property.is_highlighted ? "justify-between" : "justify-start gap-4"
+                                    } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
                                         {/* Top section: Type and Icons (when badge exists) */}
                                         <div className="flex items-center justify-between">
                                             <p className="text-white font-bold text-base sm:text-lg">
-                                                {property.type}
+                                                {property.property_type || property.type}
                                             </p>
 
                                             {/* Property Features Icons - Top right when badge exists */}
-                                            {property.priceDrop && (
+                                            {property.is_highlighted && (
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.area}</span>
+                                                    <span>{property.formatted_area || property.area}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1105,11 +1223,11 @@ export default function RealEstate() {
                                         </div>
 
                                         {/* Bottom section: Icons (when no badge) or Badge (when badge exists) */}
-                                        {property.priceDrop ? (
+                                        {property.is_highlighted ? (
                                             /* Badge at the bottom when present */
                                             <div className="mt-3">
                                                 <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
-                                                    Descida de Preço
+                                                    {property.highlight_message || "Destaque"}
                                                 </span>
                                             </div>
                                         ) : (
@@ -1117,7 +1235,7 @@ export default function RealEstate() {
                                             <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base mt-auto">
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
-                                                    <span>{property.area}</span>
+                                                    <span>{property.formatted_area || property.area}</span>
                                                 </div>
                                                 <div className="flex items-center gap-1.5 sm:gap-2">
                                                     <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />

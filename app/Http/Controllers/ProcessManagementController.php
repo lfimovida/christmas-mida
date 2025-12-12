@@ -25,9 +25,112 @@ class ProcessManagementController extends Controller
     private function checkAccess(): void
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        if (!in_array($user_role, ['CreditManager', 'CEO'])) {
+        $allowedRoles = [
+            'CreditManager',
+            'CEO',
+            'Consultant',
+            'TeamDirector',
+            'JuniorDistrictDirector',
+            'Coordinator',
+            'NationalCoordinator',
+        ];
+        
+        if (!in_array($user_role, $allowedRoles)) {
             abort(404);
         }
+    }
+
+    /**
+     * Get proposals query filtered by user role and team visibility
+     */
+    private function getFilteredProposalsQuery()
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        $baseQuery = Proposal::where('business_sector_id', 2);
+        
+        // CreditManager and CEO see everything
+        if (in_array($user_role, ['CreditManager', 'CEO'])) {
+            return $baseQuery;
+        }
+        
+        // Consultant sees only their own processos
+        if ($user_role === 'Consultant') {
+            return $baseQuery->where('creator_id', $user->id);
+        }
+        
+        // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos
+        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamMemberIds[] = $user->id; // Include themselves
+        
+        return $baseQuery->whereIn('creator_id', $teamMemberIds);
+    }
+
+    /**
+     * Check if user can edit a specific proposal
+     */
+    private function canEditProposal($proposal, $action = null): bool
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // CreditManager and CEO can edit everything
+        if (in_array($user_role, ['CreditManager', 'CEO'])) {
+            return true;
+        }
+        
+        // Consultant can only edit their own processos
+        if ($user_role === 'Consultant') {
+            if ($proposal->creator_id !== $user->id) {
+                return false;
+            }
+            
+            // Consultants have limited edit permissions
+            $restrictedActions = ['stage', 'priority', 'pending_side', 'simulation_map'];
+            if (in_array($action, $restrictedActions)) {
+                return false;
+            }
+            
+            return true;
+        }
+        
+        // Team roles can edit their own + team's processos
+        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamMemberIds[] = $user->id;
+        
+        if (!in_array($proposal->creator_id, $teamMemberIds)) {
+            return false;
+        }
+        
+        // Team roles have some restrictions
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
+            // Can't mark as final states (only CreditManager/CEO can)
+            if ($action === 'stage') {
+                // This will be checked in the update method itself
+            }
+            return true;
+        }
+        
+        return false;
+    }
+
+    /**
+     * Check if user can change stage to final states
+     */
+    private function canSetFinalStage(): bool
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        return in_array($user_role, ['CreditManager', 'CEO']);
+    }
+
+    /**
+     * Check if user can use drag and drop (only CreditManager and CEO)
+     */
+    private function canUseDragAndDrop(): bool
+    {
+        $user_role = Auth::user()->getRoleNames()->first();
+        return in_array($user_role, ['CreditManager', 'CEO']);
     }
 
     /**
@@ -38,8 +141,11 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         
-        // Only funding proposals (business_sector_id = 2)
-        $baseQuery = Proposal::where('business_sector_id', 2);
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Get filtered query based on user role
+        $baseQuery = $this->getFilteredProposalsQuery();
 
         // Active stages
         $activeStages = [
@@ -67,29 +173,35 @@ class ProcessManagementController extends Controller
         ];
 
         // Issuers (creators) with pending processes (not completed)
-        $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
-        $issuers = Proposal::where('business_sector_id', 2)
-            ->whereNotIn('stage', $completedStages)
-            ->whereNotNull('creator_id') // Only include proposals with creators
-            ->with('creator')
-            ->get()
-            ->groupBy('creator_id')
-            ->map(function ($proposals, $creatorId) {
-                $creator = $proposals->first()->creator;
-                if (!$creator) {
-                    return null;
-                }
-                return [
-                    'id' => $creator->id,
-                    'name' => $creator->name,
-                    'count' => $proposals->count(),
-                ];
-            })
-            ->filter() // Remove null entries (proposals without creators)
-            ->values()
-            ->sortByDesc('count')
-            ->take(10) // Top 10 issuers
-            ->values();
+        // Hide for Consultants since they only see their own processos
+        $issuers = [];
+        if ($user_role !== 'Consultant') {
+            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+            $issuersQuery = (clone $baseQuery)
+                ->whereNotIn('stage', $completedStages)
+                ->whereNotNull('creator_id'); // Only include proposals with creators
+            
+            $issuers = $issuersQuery
+                ->with('creator')
+                ->get()
+                ->groupBy('creator_id')
+                ->map(function ($proposals, $creatorId) {
+                    $creator = $proposals->first()->creator;
+                    if (!$creator) {
+                        return null;
+                    }
+                    return [
+                        'id' => $creator->id,
+                        'name' => $creator->name,
+                        'count' => $proposals->count(),
+                    ];
+                })
+                ->filter() // Remove null entries (proposals without creators)
+                ->values()
+                ->sortByDesc('count')
+                ->take(10) // Top 10 issuers
+                ->values();
+        }
 
         // Completed status counts
         $completed = [
@@ -103,6 +215,8 @@ class ProcessManagementController extends Controller
             'priorities' => $priorities,
             'issuers' => $issuers,
             'completed' => $completed,
+            'userRole' => $user_role,
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO']),
         ]);
     }
 
@@ -140,7 +254,9 @@ class ProcessManagementController extends Controller
      */
     private function getSideMenuData()
     {
-        $baseQuery = Proposal::where('business_sector_id', 2);
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        $baseQuery = $this->getFilteredProposalsQuery();
         
         $activeStages = [
             'Novo',
@@ -159,34 +275,42 @@ class ProcessManagementController extends Controller
             ];
         });
 
-        $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
-        $issuers = Proposal::where('business_sector_id', 2)
-            ->whereNotIn('stage', $completedStages)
-            ->whereNotNull('creator_id') // Only include proposals with creators
-            ->with('creator')
-            ->get()
-            ->groupBy('creator_id')
-            ->map(function ($proposals, $creatorId) {
-                $creator = $proposals->first()->creator;
-                if (!$creator) {
-                    return null;
-                }
-                return $creator->name;
-            })
-            ->filter() // Remove null entries (proposals without creators)
-            ->values()
-            ->sort()
-            ->values()
-            ->toArray();
+        // Hide issuers for Consultants since they only see their own processos
+        $issuers = [];
+        if ($user_role !== 'Consultant') {
+            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+            $issuersQuery = (clone $baseQuery)
+                ->whereNotIn('stage', $completedStages)
+                ->whereNotNull('creator_id'); // Only include proposals with creators
+            
+            $issuers = $issuersQuery
+                ->with('creator')
+                ->get()
+                ->groupBy('creator_id')
+                ->map(function ($proposals, $creatorId) {
+                    $creator = $proposals->first()->creator;
+                    if (!$creator) {
+                        return null;
+                    }
+                    return $creator->name;
+                })
+                ->filter() // Remove null entries (proposals without creators)
+                ->values()
+                ->sort()
+                ->values()
+                ->toArray();
+        }
 
         return [
             'stages' => $stages,
             'issuers' => $issuers,
+            'showIssuers' => $user_role !== 'Consultant',
         ];
     }
 
     /**
      * Get proposals with search filter
+     * Note: The query passed should already be filtered by getFilteredProposalsQuery()
      */
     private function getProposalsWithSearch($query, Request $request)
     {
@@ -229,10 +353,8 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $proposals = $this->getProposalsWithSearch(
-            Proposal::where('business_sector_id', 2)->where('priority', $priority),
-            $request
-        );
+        $baseQuery = $this->getFilteredProposalsQuery()->where('priority', $priority);
+        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
 
@@ -241,6 +363,8 @@ class ProcessManagementController extends Controller
             'proposals' => $proposals,
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
 
@@ -253,11 +377,8 @@ class ProcessManagementController extends Controller
         
         $decodedStage = urldecode($stage);
 
-        $proposals = $this->getProposalsWithSearch(
-            Proposal::where('business_sector_id', 2)
-                ->where('stage', $decodedStage),
-            $request
-        );
+        $baseQuery = $this->getFilteredProposalsQuery()->where('stage', $decodedStage);
+        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
 
@@ -266,6 +387,8 @@ class ProcessManagementController extends Controller
             'proposals' => $proposals,
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
 
@@ -276,31 +399,48 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Consultants shouldn't access this route
+        if ($user_role === 'Consultant') {
+            abort(404);
+        }
+        
         $decodedIssuer = urldecode($issuer);
         
         // Find user by name
-        $user = \App\Models\User::where('name', $decodedIssuer)->first();
+        $issuerUser = \App\Models\User::where('name', $decodedIssuer)->first();
         
-        if (!$user) {
+        if (!$issuerUser) {
             abort(404, 'Issuer not found');
         }
 
-        $proposals = $this->getProposalsWithSearch(
-            Proposal::where('business_sector_id', 2)
-                ->where('creator_id', $user->id),
-            $request
-        );
+        // Verify the issuer is in the user's team (for team roles)
+        if (!in_array($user_role, ['CreditManager', 'CEO'])) {
+            $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+            
+            if (!in_array($issuerUser->id, $teamMemberIds)) {
+                abort(403, 'You can only view processos from your team');
+            }
+        }
+
+        $baseQuery = $this->getFilteredProposalsQuery()->where('creator_id', $issuerUser->id);
+        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
 
         return Inertia::render('ProcessManagement/Issuer', [
             'issuer' => [
-                'id' => $user->id,
-                'name' => $user->name,
+                'id' => $issuerUser->id,
+                'name' => $issuerUser->name,
             ],
             'proposals' => $proposals,
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
 
@@ -323,11 +463,8 @@ class ProcessManagementController extends Controller
 
         $stageValue = $statusMap[$status];
 
-        $proposals = $this->getProposalsWithSearch(
-            Proposal::where('business_sector_id', 2)
-                ->where('stage', $stageValue),
-            $request
-        );
+        $baseQuery = $this->getFilteredProposalsQuery()->where('stage', $stageValue);
+        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
 
@@ -336,6 +473,8 @@ class ProcessManagementController extends Controller
             'proposals' => $proposals,
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
 
@@ -346,8 +485,12 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         
-        // Find by number first, then by id
-        $proposal = Proposal::where('business_sector_id', 2)
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Find by number first, then by id - use filtered query
+        $baseQuery = $this->getFilteredProposalsQuery();
+        $proposal = (clone $baseQuery)
             ->where(function ($query) use ($processId) {
                 $query->where('number', $processId)
                     ->orWhere('id', $processId);
@@ -474,6 +617,18 @@ class ProcessManagementController extends Controller
 
         $sideMenuData = $this->getSideMenuData();
 
+        // Calculate permissions
+        $permissions = [
+            'canEditStage' => $this->canEditProposal($proposal, 'stage'),
+            'canEditPriority' => $this->canEditProposal($proposal, 'priority'),
+            'canEditPendingSide' => $this->canEditProposal($proposal, 'pending_side'),
+            'canEditSimulationMap' => $this->canEditProposal($proposal, 'simulation_map'),
+            'canSetFinalStage' => $this->canSetFinalStage(),
+            'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
+            'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
+            'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
+        ];
+
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
@@ -481,6 +636,8 @@ class ProcessManagementController extends Controller
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'permissions' => $permissions,
         ]);
     }
 
@@ -517,6 +674,12 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit priority
+        if (!$this->canEditProposal($proposal, 'priority')) {
+            abort(403, 'You do not have permission to change priority');
+        }
+        
         $proposal->priority = $validated['priority'];
         $proposal->save();
 
@@ -557,8 +720,20 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit stage
+        if (!$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'You do not have permission to change stage');
+        }
+        
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
+        
+        // Check if trying to set final stage (only CreditManager/CEO can)
+        $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+        if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
+            abort(403, 'Only Credit Manager and CEO can set final stages');
+        }
 
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
@@ -567,6 +742,18 @@ class ProcessManagementController extends Controller
 
         $proposal->stage = $newStage;
         $proposal->save();
+
+        // Send email notification
+        try {
+            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+                'old_stage' => $oldStage,
+                'new_stage' => $newStage,
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+            ], $proposal);
+        } catch (\Exception $e) {
+            Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -607,8 +794,20 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit stage
+        if (!$this->canEditProposal($proposal, 'stage')) {
+            abort(403, 'You do not have permission to change stage');
+        }
+        
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
+        
+        // Check if trying to set final stage (only CreditManager/CEO can)
+        $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
+        if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
+            abort(403, 'Only Credit Manager and CEO can set final stages');
+        }
 
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
@@ -637,6 +836,12 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        
+        // Check if user can edit account holder
+        if (!$this->canEditProposal($proposal, 'account_holder')) {
+            abort(403, 'You do not have permission to edit account holder information');
+        }
+        
         $proposal->loadProposalDetails();
 
         $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
@@ -709,6 +914,16 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
         
         $document = Document::findOrFail($documentId);
+        
+        // Get the proposal to check permissions
+        $proposal = Proposal::where('business_sector_id', 2)
+            ->where('id', $document->proposal_id)
+            ->firstOrFail();
+        
+        // Check if user can delete documents (Consultants cannot delete)
+        if (!$this->canEditProposal($proposal, 'delete_document')) {
+            abort(403, 'You do not have permission to delete documents');
+        }
         
         // Delete file from storage
         if (Storage::disk('public')->exists($document->path)) {
@@ -787,6 +1002,12 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit funding details
+        if (!$this->canEditProposal($proposal, 'funding_details')) {
+            abort(403, 'You do not have permission to edit funding details');
+        }
+        
         $proposal->loadProposalDetails();
 
         if (!$proposal->proposalDetails) {
@@ -833,6 +1054,11 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit simulation map
+        if (!$this->canEditProposal($proposal, 'simulation_map')) {
+            abort(403, 'You do not have permission to edit simulation maps');
+        }
 
         // Delete existing simulation maps
         FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
@@ -878,6 +1104,12 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        
+        // Check if user can edit pending side
+        if (!$this->canEditProposal($proposal, 'pending_side')) {
+            abort(403, 'You do not have permission to change pending side');
+        }
+        
         $proposal->pending_side = $validated['pending_side'];
         $proposal->save();
 
@@ -945,6 +1177,20 @@ class ProcessManagementController extends Controller
             $fundingProposal->accountHolders()->save($accountHolder);
 
             DB::commit();
+
+            // Send email notification
+            try {
+                \App\Services\EmailNotificationService::send('new_funding_proposal', [
+                    'client_name' => $validated['client_name'],
+                    'client_email' => $validated['client_email'],
+                    'client_phone' => $validated['client_phone'],
+                    'requested_capital' => $validated['requested_capital'],
+                    'priority' => $validated['priority'] ?? 'media',
+                    'proposal_id' => $proposal->id,
+                ], $proposal);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
 
             // Redirect to the detail page
             return redirect()->route('process.detail', ['processId' => $proposal->id])

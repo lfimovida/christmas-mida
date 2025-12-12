@@ -9,6 +9,7 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import CandidatesCard from "../ResponsibilityCards/Candidates";
 import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 
 export default function CoordinatorResponsibilities() {
     return (
@@ -16,6 +17,7 @@ export default function CoordinatorResponsibilities() {
             <DashboardCard invertColors />
             <NationalRankingCard invertColors />
             <SimulateCard invertColors />
+            <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
             <CandidatesCard invertColors />

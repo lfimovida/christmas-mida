@@ -287,10 +287,12 @@ class ProposalsController extends Controller
 
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
 
+        $oldStatus = $proposal->status;
+        $policy = null;
         if ($newStatus->slug == 'insurance-approved') {
             $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
 
-            Policy::create([
+            $policy = Policy::create([
                 'number' => $policyNumber,
                 'start_date' => Carbon::now(),
                 'base_api' => $validatedData['base_api'],
@@ -302,6 +304,18 @@ class ProposalsController extends Controller
                 'proposal_id'  => $proposal->id,
                 'taxpayer_number' => $proposal->proposalDetails->policyholder->taxpayer_number
             ]);
+
+            // Send policy created notification
+            try {
+                \App\Services\EmailNotificationService::send('policy_created', [
+                    'policy_number' => $policyNumber,
+                    'base_api' => $validatedData['base_api'],
+                    'complementary_api' => $validatedData['complementary_api'],
+                    'proposal_id' => $proposal->id,
+                ], $policy);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
+            }
         }
         $proposal->proposal_status_id = $newStatus->id;
         $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
@@ -312,6 +326,18 @@ class ProposalsController extends Controller
 
         $proposal->save();
 
+        // Send email notification
+        try {
+            \App\Services\EmailNotificationService::send('proposal_status_changed', [
+                'old_status' => $oldStatus ? $oldStatus->name : null,
+                'new_status' => $newStatus->name,
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+                'notes' => $validatedData['notes'] ?? null,
+            ], $proposal);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
+        }
 
         return redirect()->intended(route('proposal.review'));
     }
@@ -413,6 +439,7 @@ class ProposalsController extends Controller
             'bank' => [$this->validateApprovedStatus($request->input('new_status'), 'string')],
         ]);
 
+        $oldStatus = $proposal->status;
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
         if (!empty($validatedData['number'])) {
             $proposal->number = $validatedData['number'];
@@ -425,14 +452,40 @@ class ProposalsController extends Controller
         ]));
         $proposal->save();
 
+        $funding = null;
         if ($newStatus->slug == 'funding-deeded') {
-            Funding::create([
+            $funding = Funding::create([
                 'number' => $validatedData['number'],
                 'user_id' => $proposal->creator_id,
                 'deed_date' => Carbon::parse($validatedData['deed_date']),
                 'deed_amount' => $validatedData['deed_amount'],
                 'proposal_id'  => $proposal->id,
             ]);
+
+            // Send funding created notification
+            try {
+                \App\Services\EmailNotificationService::send('funding_created', [
+                    'funding_number' => $validatedData['number'],
+                    'deed_date' => $validatedData['deed_date'],
+                    'deed_amount' => $validatedData['deed_amount'],
+                    'proposal_id' => $proposal->id,
+                ], $funding);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send funding created notification: ' . $e->getMessage());
+            }
+        }
+
+        // Send proposal status changed notification
+        try {
+            \App\Services\EmailNotificationService::send('proposal_status_changed', [
+                'old_status' => $oldStatus ? $oldStatus->name : null,
+                'new_status' => $newStatus->name,
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+                'notes' => $validatedData['notes'] ?? null,
+            ], $proposal);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
 
         return redirect()->intended(route('proposal.review'));

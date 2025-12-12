@@ -87,7 +87,7 @@ function CanceladosIconMenu({ className = "" }) {
 }
 
 // Consultant Card Component
-function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZones = [] }) {
+function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZones = [], canDrag = false }) {
     const [isDraggingLocal, setIsDraggingLocal] = useState(false);
     const [showMobileMenu, setShowMobileMenu] = useState(false);
     const [isMobile, setIsMobile] = useState(false);
@@ -299,7 +299,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                     >
                                         <FaEllipsisV className="w-6 h-6 text-accent" />
                                     </button>
-                                    {showMobileMenu && menuReady && availableZones.length > 0 && (
+                                    {showMobileMenu && menuReady && canDrag && availableZones.length > 0 && (
                                         <div
                                             ref={menuRef}
                                             className="mobile-menu-dropdown fixed bg-white rounded-lg shadow-lg border border-gray-200 z-[9999] min-w-[200px] max-h-[300px] overflow-y-auto"
@@ -330,7 +330,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                         </div>
                                     )}
                                 </>
-                            ) : (
+                            ) : canDrag ? (
                                 <div
                                     draggable
                                     onDragStart={handleDragStart}
@@ -340,7 +340,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                                 >
                                     <FaArrowsAlt className="w-6 h-6 text-accent" />
                                 </div>
-                            )}
+                            ) : null}
                         </div>
                     </div>
                 </div>
@@ -385,7 +385,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [] }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -542,6 +542,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                         currentCompleted={status}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
+                        showIssuers={showIssuers}
                     />
 
                     {/* Main Content */}
@@ -613,6 +614,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                                 onDragEnd={handleDragEnd}
                                                 onMove={handleMove}
                                                 availableZones={availableZones}
+                                                canDrag={canUseDragAndDrop}
                                             />
                                         ))}
                                     </div>
@@ -643,14 +645,16 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                         </section>
 
                         {/* Drag and Drop Instructions - Hidden on mobile (< md), using mobile menu instead */}
-                        <div className="hidden lg:block">
-                            <DropZone
-                                onDrop={handleDrop}
-                                draggedOverZone={draggedOverZone}
-                                setDraggedOverZone={setDraggedOverZone}
-                                excludeType={status}
-                            />
-                        </div>
+                        {canUseDragAndDrop && (
+                            <div className="hidden lg:block">
+                                <DropZone
+                                    onDrop={handleDrop}
+                                    draggedOverZone={draggedOverZone}
+                                    setDraggedOverZone={setDraggedOverZone}
+                                    excludeType={status}
+                                />
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

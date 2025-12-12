@@ -13,6 +13,7 @@ export default forwardRef(function NumberInput(
         optional = false,
         errorPositionBottom = false,
         disabled = false,
+        allowNegative = false,
         ...props
     },
     ref
@@ -27,10 +28,21 @@ export default forwardRef(function NumberInput(
 
     const handleInputChange = (e) => {
         const newValue = e.target.value;
-        // Allow only digits
-        if (/^\d*$/.test(newValue)) {
+        // Allow digits, negative sign at start, and decimal point
+        // Check if this is a coordinate field (allows negative numbers)
+        
+        let regex;
+        if (allowNegative) {
+            // Allow negative numbers: optional minus sign, digits, optional decimal point and digits
+            regex = /^-?\d*\.?\d*$/;
+        } else {
+            // Allow only positive digits
+            regex = /^\d*\.?\d*$/;
+        }
+        
+        if (regex.test(newValue) || newValue === '' || newValue === '-') {
             // If min and max are specified, validate the value
-            if (props.min !== undefined && props.max !== undefined && newValue !== '') {
+            if (props.min !== undefined && props.max !== undefined && newValue !== '' && newValue !== '-') {
                 const numValue = parseFloat(newValue);
                 if (!isNaN(numValue)) {
                     // Clamp value to min/max range

@@ -1,0 +1,553 @@
+import { Head, useForm, router, usePage } from "@inertiajs/react";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
+import { useState, useEffect } from "react";
+import { handleToast } from "@/Components/toast";
+
+export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories }) {
+    const { flash } = usePage().props;
+    const [expandedCategories, setExpandedCategories] = useState({});
+    const [searchTerm, setSearchTerm] = useState("");
+    const [selectedCategory, setSelectedCategory] = useState("all");
+    const [settings, setSettings] = useState({});
+    const [originalSettings, setOriginalSettings] = useState({});
+    const [hasChanges, setHasChanges] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [sendingTest, setSendingTest] = useState({});
+
+    // Initialize settings state from props
+    useEffect(() => {
+        const initialSettings = {};
+        const original = {};
+        notificationTypes.forEach((type) => {
+            const settingData = {
+                is_enabled: type.setting?.is_enabled ?? false,
+                recipient_type: type.setting?.recipient_type ?? "roles",
+                recipient_roles: type.setting?.recipient_roles ?? [],
+                recipient_emails: type.setting?.recipient_emails ?? [],
+                user_related_field: type.setting?.user_related_field ?? null,
+            };
+            initialSettings[type.id] = settingData;
+            original[type.id] = JSON.parse(JSON.stringify(settingData)); // Deep copy
+        });
+        setSettings(initialSettings);
+        setOriginalSettings(original);
+    }, [notificationTypes]);
+
+    // Check for changes whenever settings update
+    useEffect(() => {
+        const changed = Object.keys(settings).some((typeId) => {
+            const current = settings[typeId];
+            const original = originalSettings[typeId];
+            if (!original) return false;
+            
+            return (
+                current.is_enabled !== original.is_enabled ||
+                current.recipient_type !== original.recipient_type ||
+                JSON.stringify(current.recipient_roles?.sort()) !== JSON.stringify(original.recipient_roles?.sort()) ||
+                JSON.stringify(current.recipient_emails?.sort()) !== JSON.stringify(original.recipient_emails?.sort()) ||
+                current.user_related_field !== original.user_related_field
+            );
+        });
+        setHasChanges(changed);
+    }, [settings, originalSettings]);
+
+    // Show flash messages for test emails
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({
+                type: "success",
+                message: "Email de teste enviado",
+                description: flash.success,
+            });
+        }
+        if (flash?.error) {
+            handleToast({
+                type: "error",
+                message: "Erro ao enviar email de teste",
+                description: flash.error,
+            });
+        }
+    }, [flash]);
+
+    // Expand all categories by default
+    useEffect(() => {
+        const expanded = {};
+        categories.forEach((cat) => {
+            expanded[cat] = true;
+        });
+        setExpandedCategories(expanded);
+    }, [categories]);
+
+    const toggleCategory = (category) => {
+        setExpandedCategories((prev) => ({
+            ...prev,
+            [category]: !prev[category],
+        }));
+    };
+
+    const updateSetting = (typeId, field, value) => {
+        setSettings((prev) => ({
+            ...prev,
+            [typeId]: {
+                ...prev[typeId],
+                [field]: value,
+            },
+        }));
+        // Don't auto-save anymore - user will use the bottom button
+    };
+
+    const addRecipientEmail = (typeId) => {
+        const email = prompt("Introduza o endereço de email:");
+        if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            const currentEmails = settings[typeId]?.recipient_emails || [];
+            if (!currentEmails.includes(email)) {
+                updateSetting(typeId, "recipient_emails", [...currentEmails, email]);
+            } else {
+                alert("Este email já está adicionado.");
+            }
+        } else if (email) {
+            alert("Por favor, introduza um endereço de email válido.");
+        }
+    };
+
+    const removeRecipientEmail = (typeId, email) => {
+        const currentEmails = settings[typeId]?.recipient_emails || [];
+        updateSetting(typeId, "recipient_emails", currentEmails.filter((e) => e !== email));
+    };
+
+    const toggleRecipientRole = (typeId, roleName) => {
+        const currentRoles = settings[typeId]?.recipient_roles || [];
+        if (currentRoles.includes(roleName)) {
+            updateSetting(typeId, "recipient_roles", currentRoles.filter((r) => r !== roleName));
+        } else {
+            updateSetting(typeId, "recipient_roles", [...currentRoles, roleName]);
+        }
+    };
+
+    const saveAllChanges = () => {
+        if (!hasChanges) return;
+        
+        setSaving(true);
+        const settingsToSave = Object.keys(settings).map((typeId) => ({
+            id: parseInt(typeId),
+            is_enabled: settings[typeId].is_enabled,
+            recipient_type: settings[typeId].recipient_type,
+            recipient_roles: settings[typeId].recipient_roles,
+            recipient_emails: settings[typeId].recipient_emails,
+            user_related_field: settings[typeId].user_related_field,
+        }));
+
+        router.post(
+            route("admin.email-settings.bulk-update"),
+            { settings: settingsToSave },
+            {
+                preserveScroll: true,
+                onSuccess: () => {
+                    // Update original settings to match current
+                    setOriginalSettings(JSON.parse(JSON.stringify(settings)));
+                    setHasChanges(false);
+                    handleToast({
+                        type: "success",
+                        message: "Configurações atualizadas",
+                        description: "Todas as configurações foram guardadas com sucesso.",
+                    });
+                },
+                onError: (errors) => {
+                    handleToast({
+                        type: "error",
+                        message: "Erro ao guardar",
+                        description: Object.values(errors).flat().join(", "),
+                    });
+                },
+                onFinish: () => {
+                    setSaving(false);
+                },
+            }
+        );
+    };
+
+    const sendTestEmail = (typeId) => {
+        setSendingTest((prev) => ({ ...prev, [typeId]: true }));
+
+        router.post(
+            route("admin.email-settings.test", typeId),
+            {},
+            {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    setSendingTest((prev) => ({ ...prev, [typeId]: false }));
+                    // Flash messages are handled by useEffect above
+                },
+                onError: (errors) => {
+                    setSendingTest((prev) => ({ ...prev, [typeId]: false }));
+                    handleToast({
+                        type: "error",
+                        message: "Erro ao enviar teste",
+                        description: Object.values(errors).flat().join(", ") || "Ocorreu um erro ao enviar o email de teste.",
+                    });
+                },
+            }
+        );
+    };
+
+    const sendTestEmailCustom = (typeId) => {
+        const email = prompt("Para onde deseja enviar o email de teste?\n\nIntroduza o endereço de email:");
+        
+        if (!email) {
+            return; // User cancelled
+        }
+
+        // Basic email validation
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            handleToast({
+                type: "error",
+                message: "Email inválido",
+                description: "Por favor, introduza um endereço de email válido.",
+            });
+            return;
+        }
+
+        setSendingTest((prev) => ({ ...prev, [typeId]: true }));
+
+        router.post(
+            route("admin.email-settings.test-custom", typeId),
+            { email: email },
+            {
+                preserveScroll: true,
+                onSuccess: (page) => {
+                    setSendingTest((prev) => ({ ...prev, [typeId]: false }));
+                    // Flash messages are handled by useEffect above
+                },
+                onError: (errors) => {
+                    setSendingTest((prev) => ({ ...prev, [typeId]: false }));
+                    handleToast({
+                        type: "error",
+                        message: "Erro ao enviar teste",
+                        description: Object.values(errors).flat().join(", ") || "Ocorreu um erro ao enviar o email de teste.",
+                    });
+                },
+            }
+        );
+    };
+
+    const filteredTypes = notificationTypes.filter((type) => {
+        const matchesSearch =
+            type.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            type.description?.toLowerCase().includes(searchTerm.toLowerCase());
+        const matchesCategory = selectedCategory === "all" || type.category === selectedCategory;
+        return matchesSearch && matchesCategory;
+    });
+
+    const groupedTypes = filteredTypes.reduce((acc, type) => {
+        if (!acc[type.category]) {
+            acc[type.category] = [];
+        }
+        acc[type.category].push(type);
+        return acc;
+    }, {});
+
+    const getCategoryLabel = (category) => {
+        const labels = {
+            leads: "Leads e Simulações",
+            proposals: "Propostas",
+            financing: "Financiamentos",
+            policies: "Apólices",
+            commissions: "Comissões",
+            system: "Sistema",
+            general: "Geral",
+        };
+        return labels[category] || category;
+    };
+
+    return (
+        <>
+            <Head title="Configurações de Email" />
+            <AuthenticatedLayout
+                user={auth.user}
+                news={false}
+                header={
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Configurações de Email e Notificações
+                    </h2>
+                }
+            >
+                <div className="py-12">
+                    <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
+                        <div className="mb-6">
+                            <h1 className="text-3xl font-bold text-primary mb-4">
+                                Configurações de Email e Notificações
+                            </h1>
+                            <p className="text-gray-600">
+                                Configure quais emails são enviados e para quem. Pode configurar por funções, emails
+                                específicos ou utilizadores relacionados (ex: criador da proposta).
+                            </p>
+                        </div>
+
+                        {/* Search and Filter */}
+                        <div className="bg-white rounded-lg shadow-sm p-4 mb-6">
+                            <div className="flex flex-col md:flex-row gap-4">
+                                <div className="flex-1">
+                                    <input
+                                        type="text"
+                                        placeholder="Pesquisar emails..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                    />
+                                </div>
+                                <select
+                                    value={selectedCategory}
+                                    onChange={(e) => setSelectedCategory(e.target.value)}
+                                    className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                >
+                                    <option value="all">Todas as Categorias</option>
+                                    {categories.map((cat) => (
+                                        <option key={cat} value={cat}>
+                                            {getCategoryLabel(cat)}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+
+                        {/* Email Settings List */}
+                        <div className="space-y-4">
+                            {Object.keys(groupedTypes).map((category) => (
+                                <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
+                                    <button
+                                        onClick={() => toggleCategory(category)}
+                                        className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
+                                    >
+                                        <span>{getCategoryLabel(category)}</span>
+                                        <span>{expandedCategories[category] ? "−" : "+"}</span>
+                                    </button>
+
+                                    {expandedCategories[category] && (
+                                        <div className="p-6 space-y-6">
+                                            {groupedTypes[category].map((type) => {
+                                                const setting = settings[type.id] || {};
+                                                return (
+                                                    <div
+                                                        key={type.id}
+                                                        className="border-2 border-gray-200 rounded-lg p-6 hover:border-primary transition-colors"
+                                                    >
+                                                        <div className="flex items-start justify-between mb-4">
+                                                            <div className="flex-1">
+                                                                <div className="flex items-center gap-3 mb-2">
+                                                                    <h3 className="text-xl font-bold text-primary">
+                                                                        {type.name}
+                                                                    </h3>
+                                                                    <label className="relative inline-flex items-center cursor-pointer">
+                                                                        <input
+                                                                            type="checkbox"
+                                                                            checked={setting.is_enabled || false}
+                                                                            onChange={(e) => {
+                                                                                updateSetting(
+                                                                                    type.id,
+                                                                                    "is_enabled",
+                                                                                    e.target.checked
+                                                                                );
+                                                                            }}
+                                                                            className="sr-only peer"
+                                                                        />
+                                                                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                                                                        <span className="ml-3 text-sm font-medium text-gray-700">
+                                                                            {setting.is_enabled ? "Ativo" : "Inativo"}
+                                                                        </span>
+                                                                    </label>
+                                                                </div>
+                                                                <p className="text-gray-600 text-sm">{type.description}</p>
+                                                            </div>
+                                                            <div className="flex gap-2 ml-4">
+                                                                <SecondaryButton
+                                                                    onClick={() => sendTestEmail(type.id)}
+                                                                    disabled={sendingTest[type.id]}
+                                                                >
+                                                                    {sendingTest[type.id] ? "A enviar..." : "Testar Email"}
+                                                                </SecondaryButton>
+                                                                <SecondaryButton
+                                                                    onClick={() => sendTestEmailCustom(type.id)}
+                                                                    disabled={sendingTest[type.id]}
+                                                                    className="text-xs"
+                                                                >
+                                                                    {sendingTest[type.id] ? "A enviar..." : "Testar Email (customizado)"}
+                                                                </SecondaryButton>
+                                                            </div>
+                                                        </div>
+
+                                                        {setting.is_enabled && (
+                                                            <div className="mt-4 space-y-4 border-t pt-4">
+                                                                {/* Recipient Type */}
+                                                                <div>
+                                                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        Tipo de Destinatário
+                                                                    </label>
+                                                                    <select
+                                                                        value={setting.recipient_type || "roles"}
+                                                                        onChange={(e) => {
+                                                                            updateSetting(
+                                                                                type.id,
+                                                                                "recipient_type",
+                                                                                e.target.value
+                                                                            );
+                                                                        }}
+                                                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                    >
+                                                                        <option value="roles">Por Funções</option>
+                                                                        <option value="emails">Por Emails Específicos</option>
+                                                                        <option value="user_related">Por Utilizador Relacionado</option>
+                                                                        <option value="mixed">Misto (Funções + Emails + Utilizador)</option>
+                                                                    </select>
+                                                                </div>
+
+                                                                {/* Roles Selection */}
+                                                                {(setting.recipient_type === "roles" ||
+                                                                    setting.recipient_type === "mixed") && (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Funções
+                                                                        </label>
+                                                                        <div className="flex flex-wrap gap-2">
+                                                                            {roles.map((role) => (
+                                                                                <label
+                                                                                    key={role.name}
+                                                                                    className="flex items-center px-3 py-1 border rounded-lg cursor-pointer hover:bg-gray-50"
+                                                                                >
+                                                                                    <input
+                                                                                        type="checkbox"
+                                                                                        checked={
+                                                                                            (setting.recipient_roles || []).includes(
+                                                                                                role.name
+                                                                                            )
+                                                                                        }
+                                                                                        onChange={() => toggleRecipientRole(type.id, role.name)}
+                                                                                        className="mr-2"
+                                                                                    />
+                                                                                    <span className="text-sm">{role.display_name}</span>
+                                                                                </label>
+                                                                            ))}
+                                                                        </div>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Email Addresses */}
+                                                                {(setting.recipient_type === "emails" ||
+                                                                    setting.recipient_type === "mixed") && (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Emails Específicos
+                                                                        </label>
+                                                                        <div className="flex flex-wrap gap-2 mb-2">
+                                                                            {(setting.recipient_emails || []).map((email) => (
+                                                                                <span
+                                                                                    key={email}
+                                                                                    className="inline-flex items-center px-3 py-1 bg-primary text-white rounded-lg text-sm"
+                                                                                >
+                                                                                    {email}
+                                                                                    <button
+                                                                                        onClick={() => removeRecipientEmail(type.id, email)}
+                                                                                        className="ml-2 hover:text-red-200"
+                                                                                    >
+                                                                                        ×
+                                                                                    </button>
+                                                                                </span>
+                                                                            ))}
+                                                                        </div>
+                                                                        <button
+                                                                            onClick={() => addRecipientEmail(type.id)}
+                                                                            className="text-primary hover:text-accent text-sm font-medium"
+                                                                        >
+                                                                            + Adicionar Email
+                                                                        </button>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* User Related Field */}
+                                                                {(setting.recipient_type === "user_related" ||
+                                                                    setting.recipient_type === "mixed") && (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Campo do Utilizador Relacionado
+                                                                        </label>
+                                                                        <select
+                                                                            value={setting.user_related_field || ""}
+                                                                            onChange={(e) => {
+                                                                                updateSetting(
+                                                                                    type.id,
+                                                                                    "user_related_field",
+                                                                                    e.target.value || null
+                                                                                );
+                                                                            }}
+                                                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                        >
+                                                                            <option value="">Selecione um campo...</option>
+                                                                            {Object.entries(userRelatedFields).map(([key, label]) => (
+                                                                                <option key={key} value={key}>
+                                                                                    {label}
+                                                                                </option>
+                                                                            ))}
+                                                                        </select>
+                                                                    </div>
+                                                                )}
+
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+
+                        {Object.keys(groupedTypes).length === 0 && (
+                            <div className="bg-white rounded-lg shadow-sm p-12 text-center">
+                                <p className="text-gray-500 text-lg">
+                                    Nenhum tipo de email encontrado com os filtros selecionados.
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {/* Fixed Save Button at Bottom */}
+                {hasChanges && (
+                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50">
+                        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+                            <div>
+                                <p className="text-sm font-medium text-gray-700">
+                                    Tem alterações não guardadas
+                                </p>
+                                <p className="text-xs text-gray-500">
+                                    Não se esqueça de guardar as suas alterações
+                                </p>
+                            </div>
+                            <div className="flex gap-3">
+                                <SecondaryButton
+                                    onClick={() => {
+                                        // Reset to original settings
+                                        setSettings(JSON.parse(JSON.stringify(originalSettings)));
+                                        setHasChanges(false);
+                                    }}
+                                    disabled={saving}
+                                >
+                                    Cancelar
+                                </SecondaryButton>
+                                <PrimaryButton
+                                    onClick={saveAllChanges}
+                                    disabled={saving}
+                                >
+                                    {saving ? "A guardar..." : "Guardar Todas as Configurações"}
+                                </PrimaryButton>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </AuthenticatedLayout>
+        </>
+    );
+}
+

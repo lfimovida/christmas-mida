@@ -30,11 +30,11 @@ export default function Create({ auth }) {
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Criar Novo Processo
+                    Criar Novo Processo de Crédito
                 </h2>
             }
         >
-            <Head title="Criar Novo Processo" />
+            <Head title="Criar Novo Processo de Crédito" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
                 {/* Header Section */}
                 <section className="mb-6">
@@ -46,7 +46,7 @@ export default function Create({ auth }) {
                         <span>Voltar</span>
                     </button>
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                        CRIAR NOVO PROCESSO
+                        CRIAR NOVO PROCESSO DE CRÉDITO
                     </span>
                 </section>
 

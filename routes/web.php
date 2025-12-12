@@ -16,24 +16,25 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\FinanciamentoController;
 use App\Http\Controllers\RecrutamentoController;
 use App\Http\Controllers\SimulateController;
+use App\Http\Controllers\RealEstateController;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
-    return Auth::check() ? redirect('homepage') : redirect('welcome');
+    return Auth::check() ? redirect('pagina-inicial') : redirect('inicio');
 })->name('home');
 
-Route::get('/welcome', function () {
-    return Auth::check() ? redirect('homepage') : Inertia::render('Welcome');
+Route::get('/inicio', function () {
+    return Auth::check() ? redirect('pagina-inicial') : Inertia::render('Welcome');
 })->name('welcome');
 
-Route::get('/about', function () {
+Route::get('/sobre', function () {
     return Inertia::render('About');
 })->name('about');
 
-Route::post('/about', [ContactController::class, 'store'])->name('contact.store');
+Route::post('/sobre', [ContactController::class, 'store'])->name('contact.store');
 
 Route::get('/condicoes-gerais', function () {
     return Inertia::render('TermsOfUse');
@@ -47,13 +48,13 @@ Route::get('/cookies', function () {
     return Inertia::render('Cookies');
 })->name('cookies');
 
-Route::get('/imobiliario', function () {
-    return Inertia::render('RealEstate');
-})->name('real-estate');
+Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
+Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
+Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->name('property-details');
+Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favorites');
 
-Route::get('/imobiliario/{propertyId}', function ($propertyId) {
-    return Inertia::render('PropertyDetails', ['propertyId' => $propertyId]);
-})->name('property-details');
+// API routes for real estate leads (public, no auth required)
+Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
 Route::get('/financiamento', function () {
     return Inertia::render('Financiamento');
@@ -68,63 +69,68 @@ Route::get('/recrutamento', function () {
 Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('recrutamento.store');
 
 // Simulate routes (public and authenticated)
-Route::group(['prefix' => 'simulate'], function () {
+Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
     Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
     Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
     Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
     Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
-    Route::get('/acidentes-pessoais/professions', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
-    Route::get('/acidentes-pessoais/questions/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
+    Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
+    Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
     Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
     Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
     Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
     Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
 });
 
-Route::get('/homepage', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
+Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
 
 // Public simulator routes (no auth required)
-Route::group(['prefix' => 'public'], function () {
-    Route::get('/simulate/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
-    Route::get('/simulate/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
-    Route::get('/simulate/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
-    Route::get('/simulate/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
-    Route::post('/simulate/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
-    Route::post('/simulate/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
-    Route::post('/simulate/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
-    Route::post('/simulate/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+Route::group(['prefix' => 'publico'], function () {
+    Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
+    Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
+    Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
+    Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
+    Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
+    Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
+    Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
+    Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
     
     // Public view to check simulations
-    Route::match(['get', 'post'], '/simulations', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
-    Route::get('/simulations/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
-    Route::post('/simulations/{id}/update-contact', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
+    Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    Route::get('/simulacoes/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
+    Route::post('/simulacoes/{id}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
 });
 
 Route::middleware('auth')->group(function () {
-    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
+    Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
+    Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
-    Route::group(['prefix' => 'dashboard'], function () {
+    // Notifications routes
+    Route::get('/notificacoes', [\App\Http\Controllers\NotificationsController::class, 'index'])->name('notifications.index');
+    Route::post('/notificacoes/marcar-todas', [\App\Http\Controllers\NotificationsController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
+    Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
+
+    Route::group(['prefix' => 'painel'], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
-        Route::get('/analyse', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
+        Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
         Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
-        Route::get('/contracts', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
-        Route::get('/team', [DashboardController::class, 'team'])->name('dashboard.team');
+        Route::get('/contratos', [DashboardController::class, 'contracts'])->name('dashboard.contracts');
+        Route::get('/equipa', [DashboardController::class, 'team'])->name('dashboard.team');
         Route::get('/ddjs', [DashboardController::class, 'ddjs'])->name('dashboard.ddjs');
         Route::get('/des', [DashboardController::class, 'des'])->name('dashboard.des');
         Route::get('/cs', [DashboardController::class, 'cs'])->name('dashboard.cs');
-        Route::get('/payments', [DashboardController::class, 'payments'])->name('dashboard.payments');
-        Route::get('/expenses', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
+        Route::get('/pagamentos', [DashboardController::class, 'payments'])->name('dashboard.payments');
+        Route::get('/despesas', [DashboardController::class, 'expenses'])->name('dashboard.expenses');
         Route::get('/total', [DashboardController::class, 'total'])->name('dashboard.total');
-        Route::get('/charges', [DashboardController::class, 'charges'])->name('dashboard.charges');
-        Route::get('/credit', [DashboardController::class, 'credit'])->name('dashboard.credit');
+        Route::get('/cobrancas', [DashboardController::class, 'charges'])->name('dashboard.charges');
+        Route::get('/credito', [DashboardController::class, 'credit'])->name('dashboard.credit');
     });
 
-    Route::group(['prefix' => 'commissions'], function () {
-        Route::get('/generate', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
-        Route::post('/generate-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
+    Route::group(['prefix' => 'comissoes'], function () {
+        Route::get('/gerar', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
+        Route::post('/gerar-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
     });
 
 
@@ -132,15 +138,15 @@ Route::middleware('auth')->group(function () {
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
-    Route::get('/documentos/{id}/download', [DocumentsController::class, 'download'])->name('documents.download');
+    Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
 
     // Vouchers routes (accessible to all authenticated users)
-    Route::get('/vouchers', [VouchersController::class, 'index'])->name('vouchers');
-    Route::get('/vouchers/{id}/download', [VouchersController::class, 'download'])->name('vouchers.download');
+    Route::get('/vales', [VouchersController::class, 'index'])->name('vouchers');
+    Route::get('/vales/{id}/descarregar', [VouchersController::class, 'download'])->name('vouchers.download');
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/simulations', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
+    Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
@@ -201,39 +207,39 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
 
         // Tab-specific routes
-        Route::get('/team', [PerformanceAnalysisController::class, 'team'])->name('performance.analysis.team');
-        Route::get('/personal', [PerformanceAnalysisController::class, 'personal'])->name('performance.analysis.personal');
+        Route::get('/equipa', [PerformanceAnalysisController::class, 'team'])->name('performance.analysis.team');
+        Route::get('/pessoal', [PerformanceAnalysisController::class, 'personal'])->name('performance.analysis.personal');
 
         // Historical analysis route
-        Route::get('/historical/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
+        Route::get('/historico/{year}/{month}', [PerformanceAnalysisController::class, 'historicalAnalysis'])->name('performance.analysis-historical');
 
-        Route::post('/personal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
+        Route::post('/pessoal/post', [ PerformanceAnalysisController::class, 'personalPerformanceAnalysisPost'])->name('performance.personal-analysis-post');
     });
 
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
-    Route::get('/comissoes/last', [ComissoesController::class, 'last'])->name('comissoes.last');
+    Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
 
-    Route::group(['prefix' => 'payments'], function () {
-        Route::get('/internal', [PaymentsController::class, 'internal'])->name('payments.internal');
-        Route::get('/consultant', [PaymentsController::class, 'consultant'])->name('payments.consultant');
+    Route::group(['prefix' => 'pagamentos'], function () {
+        Route::get('/interno', [PaymentsController::class, 'internal'])->name('payments.internal');
+        Route::get('/consultor', [PaymentsController::class, 'consultant'])->name('payments.consultant');
     });
 
-    Route::get('/coming-soon', function () {
+    Route::get('/em-breve', function () {
         return Inertia::render('ComingSoon', [
             'feature' => request()->query('feature')
         ]);
     })->name('coming-soon');
 
     // News management routes (protected by NewsManagementAccess middleware)
-    Route::group(['prefix' => 'news', 'middleware' => [\App\Http\Middleware\NewsManagementAccess::class]], function () {
+    Route::group(['prefix' => 'admin/noticias', 'middleware' => [\App\Http\Middleware\NewsManagementAccess::class]], function () {
         Route::get('/', [NewsController::class, 'index'])->name('news.index');
-        Route::get('/create', [NewsController::class, 'create'])->name('news.create');
+        Route::get('/criar', [NewsController::class, 'create'])->name('news.create');
         Route::post('/', [NewsController::class, 'store'])->name('news.store');
-        Route::get('/{id}/edit', [NewsController::class, 'edit'])->name('news.edit');
+        Route::get('/{id}/editar', [NewsController::class, 'edit'])->name('news.edit');
         Route::patch('/{id}', [NewsController::class, 'update'])->name('news.update');
         Route::delete('/{id}', [NewsController::class, 'destroy'])->name('news.destroy');
-        Route::patch('/{id}/toggle-publish', [NewsController::class, 'togglePublish'])->name('news.toggle-publish');
+        Route::patch('/{id}/alternar-publicacao', [NewsController::class, 'togglePublish'])->name('news.toggle-publish');
     });
 
     // Public news detail route (accessible to all authenticated users)
@@ -242,22 +248,58 @@ Route::middleware('auth')->group(function () {
     // Documents management routes (protected by DocumentsManagementAccess middleware)
     Route::group(['prefix' => 'admin/documentos', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {
         Route::get('/', [DocumentsController::class, 'manage'])->name('documents.manage');
-        Route::get('/create', [DocumentsController::class, 'create'])->name('documents.create');
+        Route::get('/criar', [DocumentsController::class, 'create'])->name('documents.create');
         Route::post('/', [DocumentsController::class, 'store'])->name('documents.store');
-        Route::get('/{id}/edit', [DocumentsController::class, 'edit'])->name('documents.edit');
+        Route::get('/{id}/editar', [DocumentsController::class, 'edit'])->name('documents.edit');
         Route::patch('/{id}', [DocumentsController::class, 'update'])->name('documents.update');
         Route::delete('/{id}', [DocumentsController::class, 'destroy'])->name('documents.destroy');
-        Route::post('/{id}/assign', [DocumentsController::class, 'assignUsers'])->name('documents.assign');
+        Route::post('/{id}/atribuir', [DocumentsController::class, 'assignUsers'])->name('documents.assign');
     });
 
     // Vouchers management routes (protected by DocumentsManagementAccess middleware)
-    Route::group(['prefix' => 'admin/vouchers', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {
+    Route::group(['prefix' => 'admin/vales', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {
         Route::get('/', [VouchersController::class, 'manage'])->name('vouchers.manage');
-        Route::get('/create', [VouchersController::class, 'create'])->name('vouchers.create');
+        Route::get('/criar', [VouchersController::class, 'create'])->name('vouchers.create');
         Route::post('/', [VouchersController::class, 'store'])->name('vouchers.store');
-        Route::get('/{id}/edit', [VouchersController::class, 'edit'])->name('vouchers.edit');
+        Route::get('/{id}/editar', [VouchersController::class, 'edit'])->name('vouchers.edit');
         Route::patch('/{id}', [VouchersController::class, 'update'])->name('vouchers.update');
         Route::delete('/{id}', [VouchersController::class, 'destroy'])->name('vouchers.destroy');
+    });
+
+    // Real Estate management routes (protected by HousingManagementAccess middleware)
+    Route::group(['prefix' => 'admin/imoveis', 'middleware' => [\App\Http\Middleware\HousingManagementAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\HouseController::class, 'index'])->name('admin.houses.index');
+        Route::get('/criar', [\App\Http\Controllers\Admin\HouseController::class, 'create'])->name('admin.houses.create');
+        Route::post('/', [\App\Http\Controllers\Admin\HouseController::class, 'store'])->name('admin.houses.store');
+        Route::get('/{id}/editar', [\App\Http\Controllers\Admin\HouseController::class, 'edit'])->name('admin.houses.edit');
+        Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'update'])->name('admin.houses.update');
+        Route::delete('/{id}', [\App\Http\Controllers\Admin\HouseController::class, 'destroy'])->name('admin.houses.destroy');
+        Route::patch('/{id}/alternar-ativo', [\App\Http\Controllers\Admin\HouseController::class, 'toggleActive'])->name('admin.houses.toggle-active');
+    });
+
+    // Real Estate settings routes (protected by HousingManagementAccess middleware)
+    Route::group(['prefix' => 'admin/imobiliario', 'middleware' => [\App\Http\Middleware\HousingManagementAccess::class]], function () {
+        Route::get('/definicoes', [\App\Http\Controllers\Admin\RealEstateSettingsController::class, 'index'])->name('admin.real-estate.settings');
+        Route::put('/definicoes', [\App\Http\Controllers\Admin\RealEstateSettingsController::class, 'update'])->name('admin.real-estate.settings.update');
+        Route::post('/estatisticas', [\App\Http\Controllers\Admin\RealEstateSettingsController::class, 'storeStatistic'])->name('admin.real-estate.statistics.store');
+        Route::put('/estatisticas/{id}', [\App\Http\Controllers\Admin\RealEstateSettingsController::class, 'updateStatistic'])->name('admin.real-estate.statistics.update');
+        Route::delete('/estatisticas/{id}', [\App\Http\Controllers\Admin\RealEstateSettingsController::class, 'destroyStatistic'])->name('admin.real-estate.statistics.destroy');
+        Route::get('/estatisticas', [\App\Http\Controllers\Admin\RealEstateAnalyticsController::class, 'index'])->name('admin.real-estate.analytics');
+    });
+});
+
+// API routes for real estate leads (public, no auth required)
+Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+
+Route::middleware('auth')->group(function () {
+
+    // Email settings routes (CEO only)
+    Route::group(['prefix' => 'admin/definicoes-email', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'index'])->name('admin.email-settings.index');
+        Route::put('/{id}', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'update'])->name('admin.email-settings.update');
+        Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
+        Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
+        Route::post('/{id}/testar-customizado', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTestCustom'])->name('admin.email-settings.test-custom');
     });
 });
 

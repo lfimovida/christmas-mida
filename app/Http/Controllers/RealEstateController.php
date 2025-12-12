@@ -1,0 +1,235 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\House;
+use App\Models\RealEstateSetting;
+use App\Models\RealEstateStatistic;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class RealEstateController extends Controller
+{
+    /**
+     * Display the real estate listing page
+     */
+    public function index()
+    {
+        $settings = RealEstateSetting::getSettings();
+        $statistics = RealEstateStatistic::active()->get()->map(function ($stat) {
+            return [
+                'id' => $stat->id,
+                'image_path' => $stat->image_path,
+                'text' => $stat->text,
+            ];
+        });
+
+        // Get newest houses for "Novidades" section
+        $houses = House::active()
+            ->with(['images', 'agent'])
+            ->orderBy('created_at', 'desc')
+            ->take(12)
+            ->get()
+            ->map(function ($house) {
+                return $this->formatHouse($house);
+            });
+
+        return Inertia::render('RealEstate', [
+            'settings' => [
+                'is_simplified_mode' => $settings->is_simplified_mode,
+                'hero_text' => $settings->hero_text,
+            ],
+            'statistics' => $statistics,
+            'houses' => $houses,
+        ]);
+    }
+
+    /**
+     * Display property details
+     */
+    public function show($id)
+    {
+        $house = House::active()
+            ->with(['images', 'agent'])
+            ->findOrFail($id);
+
+        // If request wants JSON (for API calls), return JSON
+        if (request()->wantsJson()) {
+            return response()->json([
+                'property' => $this->formatHouse($house, true),
+            ]);
+        }
+
+        return Inertia::render('PropertyDetails', [
+            'property' => $this->formatHouse($house, true),
+        ]);
+    }
+
+    /**
+     * Search/filter properties (only available in complete mode)
+     */
+    public function search(Request $request)
+    {
+        $settings = RealEstateSetting::getSettings();
+        
+        if ($settings->is_simplified_mode) {
+            return response()->json(['error' => 'Search not available in simplified mode'], 403);
+        }
+
+        $query = House::active()->with(['images', 'agent']);
+
+        // Apply filters
+        if ($request->has('listing_type')) {
+            $query->where('listing_type', $request->listing_type);
+        }
+
+        if ($request->has('city') && $request->city) {
+            $query->where('city', 'like', '%' . $request->city . '%');
+        }
+
+        if ($request->has('property_type') && $request->property_type) {
+            $query->where('property_type', $request->property_type);
+        }
+
+        if ($request->has('min_price')) {
+            $query->where('price', '>=', $request->min_price);
+        }
+
+        if ($request->has('max_price')) {
+            $query->where('price', '<=', $request->max_price);
+        }
+
+        if ($request->has('min_bedrooms')) {
+            $query->where('bedrooms', '>=', $request->min_bedrooms);
+        }
+
+        if ($request->has('max_bedrooms')) {
+            $query->where('bedrooms', '<=', $request->max_bedrooms);
+        }
+
+        if ($request->has('min_bathrooms')) {
+            $query->where('bathrooms', '>=', $request->min_bathrooms);
+        }
+
+        if ($request->has('max_bathrooms')) {
+            $query->where('bathrooms', '<=', $request->max_bathrooms);
+        }
+
+        if ($request->has('min_area')) {
+            $query->where('area', '>=', $request->min_area);
+        }
+
+        if ($request->has('max_area')) {
+            $query->where('area', '<=', $request->max_area);
+        }
+
+        if ($request->has('price_drop') && $request->price_drop !== null) {
+            $query->where('is_highlighted', $request->price_drop);
+        }
+
+        $houses = $query->orderBy('created_at', 'desc')
+            ->get()
+            ->map(function ($house) {
+                return $this->formatHouse($house);
+            });
+
+        return response()->json([
+            'data' => $houses,
+            'total' => $houses->count(),
+        ]);
+    }
+
+    /**
+     * Display favorites page
+     */
+    public function favorites(Request $request)
+    {
+        // If IDs are provided via query string (for API call), return JSON
+        if ($request->has('ids')) {
+            $favoriteIds = is_array($request->ids) ? $request->ids : explode(',', $request->ids);
+            $favoriteIds = array_filter(array_map('intval', $favoriteIds));
+            
+            $houses = [];
+            if (!empty($favoriteIds)) {
+                $houses = House::active()
+                    ->with(['images', 'agent'])
+                    ->whereIn('id', $favoriteIds)
+                    ->get()
+                    ->map(function ($house) {
+                        return $this->formatHouse($house);
+                    });
+            }
+
+            return response()->json(['houses' => $houses]);
+        }
+
+        // Otherwise render Inertia page (will load favorites client-side)
+        return Inertia::render('Favorites');
+    }
+
+    /**
+     * Format house data for frontend
+     */
+    private function formatHouse($house, $fullDetails = false)
+    {
+        // Get agent name: use house agent_name if specified, otherwise use agent's profile name
+        $agentName = $house->agent_name;
+        if (empty($agentName) && $house->agent) {
+            $agentName = $house->agent->name;
+        }
+        
+        // Get agent rating from profile only (not from house)
+        $agentRating = null;
+        $agentMaxRating = null;
+        if ($house->agent) {
+            // Check if agent has rating fields (we'll add these if they don't exist)
+            $agentRating = $house->agent->rating ?? null;
+            $agentMaxRating = $house->agent->max_rating ?? null;
+        }
+        
+        $data = [
+            'id' => $house->id,
+            'listing_type' => $house->listing_type,
+            'location' => $house->location,
+            'city' => $house->city,
+            'property_type' => $house->property_type,
+            'price' => $house->price,
+            'formatted_price' => $house->formatted_price,
+            'bedrooms' => $house->bedrooms,
+            'bathrooms' => $house->bathrooms,
+            'area' => $house->area,
+            'formatted_area' => $house->formatted_area,
+            'images' => $house->images->map(function ($image) {
+                return $image->image_path;
+            })->toArray(),
+            'is_highlighted' => $house->is_highlighted,
+            'highlight_message' => $house->highlight_message,
+            'agent_photo' => $house->agent_photo,
+            'agent_name' => $agentName,
+            'agent_rating' => $agentRating,
+            'agent_max_rating' => $agentMaxRating,
+            'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+        ];
+
+        if ($fullDetails) {
+            $data = array_merge($data, [
+                'title' => $house->title,
+                'district' => $house->district,
+                'lot_size' => $house->lot_size,
+                'formatted_lot_size' => $house->formatted_lot_size,
+                'year_built' => $house->year_built,
+                'energy_rating' => $house->energy_rating,
+                'description' => $house->description,
+                'location_description' => $house->location_description,
+                'coordinates' => [
+                    'lat' => $house->latitude,
+                    'lng' => $house->longitude,
+                ],
+                'agent_id' => $house->agent_id,
+                'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+            ]);
+        }
+
+        return $data;
+    }
+}

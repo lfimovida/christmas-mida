@@ -1,17 +1,20 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { FaUser, FaChevronLeft, FaChevronRight } from "react-icons/fa";
+import { FaUser, FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
+import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
-import { realEstateProperties } from "@/data/realEstateProperties";
 
-export default function PropertyDetails({ propertyId }) {
-    // Find property by ID - in real scenario this would come from API
-    const property = realEstateProperties.find(p => p.id === parseInt(propertyId)) || realEstateProperties[0];
+export default function PropertyDetails({ property }) {
+    // Load favorites from localStorage
+    const [favorites, setFavorites] = useState(() => {
+        const saved = localStorage.getItem('realEstateFavorites');
+        return saved ? new Set(JSON.parse(saved)) : new Set();
+    });
 
     const [currentImageIndex, setCurrentImageIndex] = useState(0);
     const [selectedThumbnailIndex, setSelectedThumbnailIndex] = useState(0);
@@ -60,33 +63,48 @@ export default function PropertyDetails({ propertyId }) {
         }
     };
 
+    const toggleFavorite = () => {
+        setFavorites((prev) => {
+            const newFavorites = new Set(prev);
+            if (newFavorites.has(property.id)) {
+                newFavorites.delete(property.id);
+            } else {
+                newFavorites.add(property.id);
+            }
+            // Save to localStorage
+            localStorage.setItem('realEstateFavorites', JSON.stringify(Array.from(newFavorites)));
+            return newFavorites;
+        });
+    };
+
     const currentImage = property.images && property.images.length > 0
         ? property.images[currentImageIndex]
-        : "img/house/house-2.png";
+        : property.images?.[0] || "/img/house/house-2.png";
 
     // Agent data from property object
     const agent = {
-        name: property.agentName || "Manuel Tão",
-        photo: property.agent || "img/house/PAULO REIS.png",
-        rating: property.agentRating || 5.6,
-        maxRating: property.agentMaxRating || 6,
+        name: property.agent_name || "Agente",
+        photo: property.agent_photo || "/img/house/PAULO REIS.png",
+        rating: property.agent_rating ?? null, // Only show if exists
+        maxRating: property.agent_max_rating ?? null, // Only show if exists
+        phone: property.agent_phone || "351912653866", // Default fallback phone
     };
 
     // Property details from property object
     const propertyDetails = {
-        grossArea: property.area || "108 m²",
-        lotSize: property.lotSize || "220 m²",
+        grossArea: property.formatted_area || property.area || "108 m²",
+        lotSize: property.formatted_lot_size || property.lot_size || "220 m²",
         bedrooms: property.bedrooms || 3,
         bathrooms: property.bathrooms || 2,
-        yearBuilt: property.yearBuilt || 2012,
-        energyRating: property.energyRating || "B",
-        description: property.description || `Esta moradia T3 com ${property.area || "108 m²"} de área privada oferece uma distribuição prática e harmoniosa, ideal para quem procura conforto, funcionalidade e bom gosto.`,
-        locationDescription: property.locationDescription || `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.`,
+        yearBuilt: property.year_built || 2012,
+        energyRating: property.energy_rating || "B",
+        description: property.description || `Esta moradia T3 com ${property.formatted_area || property.area || "108 m²"} de área privada oferece uma distribuição prática e harmoniosa, ideal para quem procura conforto, funcionalidade e bom gosto.`,
+        locationDescription: property.location_description || `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.`,
     };
 
     return (
         <>
-            <Head title={`${property.type} - ${property.location}`} />
+            <Head title={`${property.property_type || property.type} - ${property.location}`} />
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}
                 <header className="z-20 flex justify-between items-center px-4 sm:px-6 lg:px-8 xl:px-[50px] pt-6 sm:pt-8 lg:pt-10 pb-4">
@@ -105,7 +123,7 @@ export default function PropertyDetails({ propertyId }) {
                 <main className="flex-1 px-4 sm:px-6 lg:px-8 xl:px-12 pb-8 lg:pb-12">
                     <div className="max-w-7xl mx-auto">
                         {/* Top Section: Image and Details */}
-                        <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4 sm:gap-6 lg:gap-8 lg:min-h-[calc(100dvh-136px)]">
+                        <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.8fr] gap-4 sm:gap-6 lg:gap-8">
                             {/* Left: Property Images */}
                             <div className="space-y-3 sm:space-y-4 order-1 lg:order-1">
                                 {/* Main Image */}
@@ -115,17 +133,29 @@ export default function PropertyDetails({ propertyId }) {
                                 >
                                     <img
                                         src={currentImage}
-                                        alt={property.type}
+                                        alt={property.property_type || property.type}
                                         className="w-full h-full object-cover transition-transform group-hover:scale-105 pointer-events-none"
                                     />
-                                    {/* Price Drop Banner */}
-                                    {property.priceDrop && (
+                                    {/* Highlight Banner */}
+                                    {property.is_highlighted && (
                                         <div className="absolute bottom-0 left-0 bg-accent px-6 py-3 shadow-lg z-10 pointer-events-none">
                                             <span className="text-white font-bold text-sm sm:text-base">
-                                                Descida de Preço
+                                                {property.highlight_message || "Destaque"}
                                             </span>
                                         </div>
                                     )}
+                                    {/* Favorite Button */}
+                                    <button
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            toggleFavorite();
+                                        }}
+                                        className="absolute top-4 right-4 bg-white rounded-full p-3 hover:bg-primary-light transition-colors z-10"
+                                    >
+                                        <FaHeart className={`w-5 h-5 sm:w-6 sm:h-6 transition-colors ${
+                                            favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                        }`} />
+                                    </button>
                                     {/* Click indicator overlay */}
                                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors flex items-center justify-center pointer-events-none">
                                         <span className="opacity-0 group-hover:opacity-100 text-white text-sm font-medium bg-black/50 px-4 py-2 rounded-lg transition-opacity">
@@ -157,7 +187,7 @@ export default function PropertyDetails({ propertyId }) {
                                                 >
                                                     <img
                                                         src={image}
-                                                        alt={`${property.type} - Imagem ${index + 1}`}
+                                                        alt={`${property.property_type || property.type} - Imagem ${index + 1}`}
                                                         className="w-full h-full object-cover"
                                                     />
                                                 </button>
@@ -191,10 +221,10 @@ export default function PropertyDetails({ propertyId }) {
                                     {/* Price and Type */}
                                     <div>
                                         <h1 className="text-3xl sm:text-4xl lg:text-5xl xl:text-6xl font-bold text-accent mb-2">
-                                            {property.price}
+                                            {property.formatted_price || property.price}
                                         </h1>
                                         <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-neutral-900 mb-2">
-                                            {property.type}
+                                            {property.property_type || property.type}
                                         </h2>
                                         <p className="text-neutral-700 text-base sm:text-lg lg:text-xl font-bold mb-4">
                                             {property.location}
@@ -236,12 +266,53 @@ export default function PropertyDetails({ propertyId }) {
                                         <h3 className="font-bold text-neutral-900 text-base sm:text-lg mb-1">
                                             {agent.name}
                                         </h3>
-                                        <p className="text-neutral-600 text-xs sm:text-sm mb-3">
-                                            Avaliação de {agent.rating}/{agent.maxRating}
-                                        </p>
+                                        {agent.rating !== null && agent.maxRating !== null && (
+                                            <p className="text-neutral-600 text-xs sm:text-sm mb-3">
+                                                Avaliação de {agent.rating}/{agent.maxRating}
+                                            </p>
+                                        )}
                                         <a
-                                            href="mailto:geral@lfimovida.pt?subject=Contacto sobre propriedade&body=Olá, gostaria de obter mais informações sobre esta propriedade."
+                                            href={`https://wa.me/${agent.phone}?text=Olá, gostaria de obter mais informações sobre esta propriedade: ${property.property_type || property.type} em ${property.location}`}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
                                             className="inline-block"
+                                            onClick={() => {
+                                                // Track lead generation
+                                                if (property.id && property.agent_id) {
+                                                    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                                                    if (csrfToken) {
+                                                        fetch('/api/real-estate/leads', {
+                                                            method: 'POST',
+                                                            headers: {
+                                                                'Content-Type': 'application/json',
+                                                                'X-CSRF-TOKEN': csrfToken,
+                                                                'Accept': 'application/json',
+                                                            },
+                                                            body: JSON.stringify({
+                                                                house_id: property.id,
+                                                                agent_id: property.agent_id,
+                                                                source: 'whatsapp_contact',
+                                                            }),
+                                                        })
+                                                        .then(response => {
+                                                            if (!response.ok) {
+                                                                console.error('Failed to track lead:', response.status, response.statusText);
+                                                            }
+                                                            return response.json();
+                                                        })
+                                                        .then(data => {
+                                                            console.log('Lead tracked successfully:', data);
+                                                        })
+                                                        .catch(error => {
+                                                            console.error('Error tracking lead:', error);
+                                                        });
+                                                    } else {
+                                                        console.error('CSRF token not found');
+                                                    }
+                                                } else {
+                                                    console.warn('Missing property.id or property.agent_id:', { id: property.id, agent_id: property.agent_id });
+                                                }
+                                            }}
                                         >
                                             <PrimaryButton className="mt-3 text-sm py-2 w-full">
                                                 Contacta-me
@@ -255,72 +326,72 @@ export default function PropertyDetails({ propertyId }) {
                 </main>
 
                 {/* Bottom Section: Details and Location */}
-                <section className="bg-primary-light py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
-                    <div className="max-w-7xl mx-auto">
-                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
-                            {/* Left: Property Details and Location Text */}
-                            <div className="space-y-12">
-                                {/* Property Details Section */}
-                                <div>
-                                    <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-6">
-                                        Detalhes da Moradia
-                                    </h3>
+                {(property.description || property.location_description) && (
+                    <section className="bg-primary-light py-8 sm:py-12 lg:py-16 px-4 sm:px-6 lg:px-8 xl:px-12">
+                        <div className="max-w-7xl mx-auto">
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12">
+                                {/* Left: Property Details and Location Text */}
+                                <div className="space-y-12">
+                                    {/* Property Details Section */}
+                                    {property.description && (
+                                        <div>
+                                            <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-6">
+                                                Detalhes da Moradia
+                                            </h3>
 
-                                    {/* Stats Icons */}
-                                    <div className="flex items-center gap-6 sm:gap-8 mb-6">
-                                        <div className="flex items-center gap-2">
-                                            <HouseIcon className="w-6 h-6 text-neutral-700" />
-                                            <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <BedIcon className="w-6 h-6 text-neutral-700" />
-                                            <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <ShowerIcon className="w-6 h-6 text-neutral-700" />
-                                            <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
-                                        </div>
-                                    </div>
+                                            {/* Stats Icons */}
+                                            <div className="flex items-center gap-6 sm:gap-8 mb-6">
+                                                <div className="flex items-center gap-2">
+                                                    <HouseIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.grossArea}</span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <BedIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bedrooms}</span>
+                                                </div>
+                                                <div className="flex items-center gap-2">
+                                                    <ShowerIcon className="w-6 h-6 text-neutral-700" />
+                                                    <span className="text-neutral-700 font-medium">{propertyDetails.bathrooms}</span>
+                                                </div>
+                                            </div>
 
-                                    {/* Description Text */}
-                                    <div className="prose max-w-none space-y-4">
-                                        <p className="text-neutral-700 text-sm sm:text-base leading-relaxed">
-                                            Esta moradia T3 com {propertyDetails.grossArea} de área privada e {propertyDetails.lotSize} de terreno, oferece uma distribuição prática e harmoniosa, ideal para quem procura conforto, funcionalidade e bom gosto. As três amplas suites beneficiam de excelente iluminação natural e acabamentos modernos, criando um ambiente acolhedor e tranquilo. As três casas de banho estão totalmente equipadas e apresentam um design funcional e elegante.
-                                        </p>
-                                        <p className="text-neutral-700 text-sm sm:text-base leading-relaxed">
-                                            A moradia foi construída em {propertyDetails.yearBuilt} e encontra-se em excelente estado de conservação, refletindo o cuidado e a qualidade dos materiais utilizados. Possui certificado energético classe {propertyDetails.energyRating}, garantindo conforto térmico e maior poupança energética.
-                                        </p>
-                                        <p className="text-neutral-700 text-sm sm:text-base leading-relaxed">
-                                            Esta é uma casa pensada para quem valoriza o equilíbrio entre qualidade de vida, modernidade e eficiência.
-                                        </p>
-                                    </div>
+                                            {/* Description Text */}
+                                            <div className="prose max-w-none space-y-4">
+                                                <p className="text-neutral-700 text-sm sm:text-base leading-relaxed whitespace-pre-line">
+                                                    {property.description}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Location Section */}
+                                    {property.location_description && (
+                                        <div>
+                                            <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-6">
+                                                Localização
+                                            </h3>
+                                            <div className="prose max-w-none space-y-4">
+                                                <p className="text-neutral-700 text-sm sm:text-base leading-relaxed whitespace-pre-line">
+                                                    {property.location_description}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
 
-                                {/* Location Section */}
-                                <div>
-                                    <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-6">
-                                        Localização
-                                    </h3>
-                                    <div className="prose max-w-none space-y-4">
-                                        <p className="text-neutral-700 text-sm sm:text-base leading-relaxed whitespace-pre-line">
-                                            {propertyDetails.locationDescription}
-                                        </p>
+                                {/* Right: Map */}
+                                <div className="lg:sticky lg:top-4 h-[500px] lg:h-[600px]">
+                                    <div className="w-full h-full bg-secondary rounded-2xl overflow-hidden border border-neutral-200">
+                                        <PropertyMap
+                                            location={property.location}
+                                            coordinates={property.coordinates || (property.latitude && property.longitude ? { lat: property.latitude, lng: property.longitude } : null)}
+                                        />
                                     </div>
-                                </div>
-                            </div>
-
-                            {/* Right: Map */}
-                            <div className="lg:sticky lg:top-4 h-[500px] lg:h-[600px]">
-                                <div className="w-full h-full bg-secondary rounded-2xl overflow-hidden border border-neutral-200">
-                                    <PropertyMap
-                                        location={property.location}
-                                        coordinates={property.coordinates} // Optional: { lat: 41.2953, lng: -7.7453 }
-                                    />
                                 </div>
                             </div>
                         </div>
-                    </div>
-                </section>
+                    </section>
+                )}
 
                 <GuestFooter />
             </div>

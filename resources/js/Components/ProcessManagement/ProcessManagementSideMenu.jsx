@@ -72,7 +72,8 @@ function ProcessManagementSideMenu({
     currentIssuer = null,
     onBack,
     isMobileMenuOpen = false,
-    setIsMobileMenuOpen = null
+    setIsMobileMenuOpen = null,
+    showIssuers = true
 }) {
     const [internalMobileMenuOpen, setInternalMobileMenuOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalMobileMenuOpen;
@@ -262,7 +263,7 @@ function ProcessManagementSideMenu({
                 {/* Title - Only show on desktop */}
                 {!isMobile && (
                     <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">
-                        Processos
+                        Processos de Crédito
                     </h2>
                 )}
 
@@ -332,39 +333,41 @@ function ProcessManagementSideMenu({
                     </div>
                 </div>
 
-                {/* Por Emissor */}
-                <div className="mb-6">
-                    <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
-                        Por Emissor
-                    </h3>
-                    <div className="space-y-2">
-                        {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer, index) => (
-                            <button
-                                key={index}
-                                ref={currentIssuer === issuer ? issuerRef : null}
-                                onClick={() => handleIssuerClick(issuer)}
-                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
-                                    currentIssuer === issuer
-                                        ? 'bg-primary/10 border-2 border-primary'
-                                        : 'hover:bg-gray-100'
-                                }`}
-                            >
-                                <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                    <PersonIcon className="w-5 h-5 text-white" />
-                                </div>
-                                <span className="text-black text-sm text-left">{issuer}</span>
-                            </button>
-                        ))}
-                        {!showMoreIssuer && issuersData.length > 7 && (
-                            <button
-                                onClick={() => setShowMoreIssuer(true)}
-                                className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
-                            >
-                                Ver mais
-                            </button>
-                        )}
+                {/* Por Emissor - Hidden for Consultants */}
+                {showIssuers && (
+                    <div className="mb-6">
+                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                            Por Emissor
+                        </h3>
+                        <div className="space-y-2">
+                            {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer, index) => (
+                                <button
+                                    key={index}
+                                    ref={currentIssuer === issuer ? issuerRef : null}
+                                    onClick={() => handleIssuerClick(issuer)}
+                                    className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                        currentIssuer === issuer
+                                            ? 'bg-primary/10 border-2 border-primary'
+                                            : 'hover:bg-gray-100'
+                                    }`}
+                                >
+                                    <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                        <PersonIcon className="w-5 h-5 text-white" />
+                                    </div>
+                                    <span className="text-black text-sm text-left">{issuer}</span>
+                                </button>
+                            ))}
+                            {!showMoreIssuer && issuersData.length > 7 && (
+                                <button
+                                    onClick={() => setShowMoreIssuer(true)}
+                                    className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
+                                >
+                                    Ver mais
+                                </button>
+                            )}
+                        </div>
                     </div>
-                </div>
+                )}
 
                 {/* CONCLUÍDOS */}
                 <div className="mb-6">
@@ -432,7 +435,7 @@ function ProcessManagementSideMenu({
                     onClick={(e) => e.stopPropagation()}
                 >
                     <div className="p-4 flex justify-between items-center border-b flex-shrink-0">
-                        <h2 className="text-primary font-bold text-lg">Processos</h2>
+                        <h2 className="text-primary font-bold text-lg">Processos de Crédito</h2>
                         <button
                             onClick={() => setMenuOpen(false)}
                             className="p-2 hover:bg-gray-100 rounded-lg"

@@ -87,16 +87,23 @@ AVALIAÇAO DE PERFORMANCE
 - Rever cores de quando submete
 
 Rever simulador de acidentes pessoais
+- Migrar links para PT
 
-# IN PROGRESS
 IMOBILIÁRIO
 - Criar backend e backoffice
 - "Fala connosco" leva para o whatsapp
+- Rever textos para substituir no número de clientes/imoveis
 
-- Testar comissões
-    - Comissão em cima do valor anual
-    - Fracionamento NA
-    - Teste rapel
+GERAL
+- Gerar emails para notificacoes (ex novas leads) 
+- Página 404
+
+# IN PROGRESS
+- Ao emitir proposta, tem que carregar CC
+
+FINANCIMENTOS
+Consultor tem que ter a visão das propostas de FINANCIMENTO
+
 - Visão de todas as comissões geradas
 - Rever layout
 - Repor comissões com ficheiro
@@ -104,18 +111,19 @@ IMOBILIÁRIO
 - Fix versao em prod
 - Upload do recibo
 - Evidenciar o consultor nos recibos do DE e DDJ
+- Financeira envia para pagamento financiamentos escriturados
 
 # TO DO
+- Testar comissões
+    - Comissão em cima do valor anual
+    - Fracionamento NA
+    - Teste rapel
+    - Cancelados
+    - Cancelados Com rapel
+    - Financiamentos
+    - Superiores hierarquicos
 
-GERAL
-- Migrar links para PT
-
-FINANCIMENTOS
-Consultor tem que ter a visão das propostas de FINANCIMENTO
-Financeira envia para pagamento financiamentos escriturados
-
-IMOBILIÁRIO
-- Rever textos para substituir no número de clientes/imoveis
+Google Analytics
 
 DASHBOARD
 - Rever opcoes de acesso rapido
@@ -128,7 +136,6 @@ DASHBOARD
 PROPOSTAS
 - Faltam validaçoes
 - Possibilidade de nao ter API complementar
-- Ao emitir proposta, tem que carregar CC
 
 PAGAMENTOS
 - Páginas de pagamentos
@@ -155,9 +162,6 @@ STAFF
 
 SIMULADORES
 - Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
-
-GERAL
-- Gerar emails para notificacoes (ex novas leads)
 
 # TO DO (low)
 HOMEPAGE

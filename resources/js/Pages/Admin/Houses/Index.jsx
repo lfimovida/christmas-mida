@@ -1,0 +1,282 @@
+import { Head, Link, router } from "@inertiajs/react";
+import { useState } from "react";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import PrimaryButton from "@/Components/PrimaryButton";
+import TextInput from "@/Components/TextInput";
+import SelectInput from "@/Components/SelectInput";
+
+export default function HousesIndex({ auth, houses: initialHouses, agents }) {
+    const [activeTab, setActiveTab] = useState("ativas"); // "ativas" or "inativas"
+    const [searchTerm, setSearchTerm] = useState("");
+    const [filterListingType, setFilterListingType] = useState("");
+    const [filterCity, setFilterCity] = useState("");
+    const [filterPropertyType, setFilterPropertyType] = useState("");
+    const formatDate = (dateString) => {
+        if (!dateString) return "N/A";
+        try {
+            return new Date(dateString).toLocaleDateString("pt-PT", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+            });
+        } catch {
+            return dateString;
+        }
+    };
+
+    const handleDelete = (id, location) => {
+        if (confirm(`Tem certeza que deseja eliminar a casa "${location}"?`)) {
+            router.delete(route("admin.houses.destroy", id));
+        }
+    };
+
+    const handleToggleActive = (id) => {
+        router.patch(route("admin.houses.toggle-active", id), {}, {
+            preserveScroll: true,
+        });
+    };
+
+    const getListingTypeLabel = (type) => {
+        return type === 'buy' ? 'Para Comprar' : 'Para Arrendar';
+    };
+
+    // Filter houses based on tab and filters
+    const filteredHouses = initialHouses.filter(house => {
+        // Tab filter
+        if (activeTab === "ativas" && !house.is_active) return false;
+        if (activeTab === "inativas" && house.is_active) return false;
+
+        // Search filter
+        if (searchTerm) {
+            const searchLower = searchTerm.toLowerCase();
+            const matchesSearch = 
+                house.location?.toLowerCase().includes(searchLower) ||
+                house.title?.toLowerCase().includes(searchLower) ||
+                house.property_type?.toLowerCase().includes(searchLower) ||
+                house.city?.toLowerCase().includes(searchLower) ||
+                house.agent_name?.toLowerCase().includes(searchLower);
+            if (!matchesSearch) return false;
+        }
+
+        // Listing type filter
+        if (filterListingType && house.listing_type !== filterListingType) return false;
+
+        // City filter
+        if (filterCity && house.city !== filterCity) return false;
+
+        // Property type filter
+        if (filterPropertyType && house.property_type !== filterPropertyType) return false;
+
+        return true;
+    });
+
+    // Get unique values for filters
+    const cities = [...new Set(initialHouses.map(h => h.city).filter(Boolean))].sort();
+    const propertyTypes = [...new Set(initialHouses.map(h => h.property_type).filter(Boolean))].sort();
+
+    const listingTypeOptions = [
+        { id: "", name: "Todos" },
+        { id: "buy", name: "Para Comprar" },
+        { id: "rent", name: "Para Arrendar" },
+    ];
+
+    const cityOptions = [
+        { id: "", name: "Todas" },
+        ...cities.map(city => ({ id: city, name: city })),
+    ];
+
+    const propertyTypeOptions = [
+        { id: "", name: "Todas" },
+        ...propertyTypes.map(type => ({ id: type, name: type })),
+    ];
+
+    return (
+        <>
+            <Head title="Gerir Casas" />
+            <AuthenticatedLayout
+                user={auth.user}
+                news={false}
+                header={
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Gerir Casas
+                    </h2>
+                }
+            >
+                <div className="py-12">
+                    <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
+                        <div className="mb-6 flex justify-between items-center">
+                            <h1 className="text-3xl font-bold text-primary">Casas</h1>
+                            <Link href={route("admin.houses.create")}>
+                                <PrimaryButton>Criar Nova Casa</PrimaryButton>
+                            </Link>
+                        </div>
+
+                        {/* Tabs */}
+                        <div className="mb-6 flex gap-2 border-b border-gray-200">
+                            <button
+                                onClick={() => setActiveTab("ativas")}
+                                className={`px-4 py-2 font-medium transition-colors ${
+                                    activeTab === "ativas"
+                                        ? "border-b-2 border-primary text-primary"
+                                        : "text-gray-600 hover:text-gray-900"
+                                }`}
+                            >
+                                Ativas ({initialHouses.filter(h => h.is_active).length})
+                            </button>
+                            <button
+                                onClick={() => setActiveTab("inativas")}
+                                className={`px-4 py-2 font-medium transition-colors ${
+                                    activeTab === "inativas"
+                                        ? "border-b-2 border-primary text-primary"
+                                        : "text-gray-600 hover:text-gray-900"
+                                }`}
+                            >
+                                Inativas ({initialHouses.filter(h => !h.is_active).length})
+                            </button>
+                        </div>
+
+                        {/* Filters */}
+                        <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
+                            <h3 className="text-lg font-bold text-primary mb-4">Filtros</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                <TextInput
+                                    title="Pesquisar"
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    placeholder="Localização, título, tipo..."
+                                />
+                                <SelectInput
+                                    title="Tipo de Anúncio"
+                                    options={listingTypeOptions}
+                                    value={filterListingType}
+                                    onChange={setFilterListingType}
+                                    optional
+                                />
+                                <SelectInput
+                                    title="Cidade"
+                                    options={cityOptions}
+                                    value={filterCity}
+                                    onChange={setFilterCity}
+                                    optional
+                                />
+                                <SelectInput
+                                    title="Tipologia"
+                                    options={propertyTypeOptions}
+                                    value={filterPropertyType}
+                                    onChange={setFilterPropertyType}
+                                    optional
+                                />
+                            </div>
+                        </div>
+
+                        <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
+                            <div className="p-6">
+                                {filteredHouses && filteredHouses.length > 0 ? (
+                                    <div className="space-y-4">
+                                        {filteredHouses.map((house) => (
+                                            <div
+                                                key={house.id}
+                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                            >
+                                                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+                                                    <Link
+                                                        href={route("admin.houses.edit", house.id)}
+                                                        className="flex-1 cursor-pointer"
+                                                    >
+                                                        <div className="flex items-center gap-3 mb-2 flex-wrap">
+                                                            {house.main_image && (
+                                                                <img
+                                                                    src={house.main_image}
+                                                                    alt={house.location}
+                                                                    className="w-20 h-20 object-cover rounded"
+                                                                />
+                                                            )}
+                                                            <div className="flex-1">
+                                                                <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                                    {house.location}
+                                                                </h3>
+                                                                {house.title && (
+                                                                    <p className="text-sm text-gray-600">{house.title}</p>
+                                                                )}
+                                                            </div>
+                                                            <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                                {getListingTypeLabel(house.listing_type)}
+                                                            </span>
+                                                            {house.is_highlighted && (
+                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-white">
+                                                                    {house.highlight_message || "Destaque"}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
+                                                            <span>{house.property_type}</span>
+                                                            <span className="font-bold text-primary">{house.formatted_price}</span>
+                                                            <span>{house.bedrooms} quartos</span>
+                                                            <span>{house.bathrooms} casas de banho</span>
+                                                        </div>
+                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                            {house.agent_name && (
+                                                                <span>Agente: {house.agent_name}</span>
+                                                            )}
+                                                            <span>Criada em: {formatDate(house.created_at)}</span>
+                                                        </div>
+                                                    </Link>
+                                                    <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
+                                                        <Link
+                                                            href={route("admin.houses.edit", house.id)}
+                                                            className="bg-lf-blue hover:bg-lf-orange text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                        >
+                                                            Editar
+                                                        </Link>
+                                                        <button
+                                                            onClick={() => handleToggleActive(house.id)}
+                                                            className={`px-4 py-2 rounded-full font-bold transition-colors text-center text-sm ${
+                                                                house.is_active
+                                                                    ? "bg-yellow-500 hover:bg-yellow-600 text-white"
+                                                                    : "bg-green-500 hover:bg-green-600 text-white"
+                                                            }`}
+                                                        >
+                                                            {house.is_active ? "Desativar" : "Ativar"}
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDelete(house.id, house.location)}
+                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                        >
+                                                            Eliminar
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="text-center py-12">
+                                        <p className="text-gray-500 text-lg">
+                                            {activeTab === "ativas" 
+                                                ? "Não há casas ativas com os filtros selecionados."
+                                                : "Não há casas inativas com os filtros selecionados."}
+                                        </p>
+                                        {(searchTerm || filterListingType || filterCity || filterPropertyType) && (
+                                            <button
+                                                onClick={() => {
+                                                    setSearchTerm("");
+                                                    setFilterListingType("");
+                                                    setFilterCity("");
+                                                    setFilterPropertyType("");
+                                                }}
+                                                className="mt-4 text-primary hover:underline"
+                                            >
+                                                Limpar filtros
+                                            </button>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </AuthenticatedLayout>
+        </>
+    );
+}
+

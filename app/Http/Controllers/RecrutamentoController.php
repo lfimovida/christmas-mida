@@ -2,11 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Mail\RecrutamentoMail;
+use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Validator;
 
 class RecrutamentoController extends Controller
 {
@@ -43,7 +41,8 @@ class RecrutamentoController extends Controller
         }
 
         try {
-            Mail::to($recruitmentEmail)->send(new RecrutamentoMail($validated));
+            // Use the new notification service
+            EmailNotificationService::send('recruitment_form_submitted', $validated);
             Log::info('Recruitment email sent successfully');
             
             return redirect()->route('recrutamento')->with('success', 'A sua candidatura foi enviada com sucesso! Entraremos em contacto em breve.');

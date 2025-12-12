@@ -24,6 +24,9 @@ import { IoReceiptSharp } from "react-icons/io5";
 import { IoNewspaper } from "react-icons/io5";
 import { SiBookstack } from "react-icons/si";
 import { SiTodoist } from "react-icons/si";
+import { FaHome } from "react-icons/fa";
+import { FaBell } from "react-icons/fa";
+import { MdEmail } from "react-icons/md";
 
 
 export function SimulationIcon({ ...props }) {
@@ -144,4 +147,16 @@ export function CreditCardIcon({ ...props }) {
 
 export function NewsIcon({ ...props }) {
     return <IoNewspaper {...props} />;
+}
+
+export function HouseIcon({ ...props }) {
+    return <FaHome {...props} />;
+}
+
+export function BellIcon({ ...props }) {
+    return <FaBell {...props} />;
+}
+
+export function EmailIcon({ ...props }) {
+    return <MdEmail {...props} />;
 }
