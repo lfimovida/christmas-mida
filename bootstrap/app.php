@@ -19,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         $middleware->group('api', [
+            \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
             \Illuminate\Routing\Middleware\SubstituteBindings::class, // Model binding

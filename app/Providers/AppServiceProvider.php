@@ -35,5 +35,21 @@ class AppServiceProvider extends ServiceProvider
         Gate::before(function ($user, $ability) {
             return $user->hasRole('SuperAdmin') ? true : null;
         });
+
+        // Configure Sanctum stateful domains for API authentication
+        // This allows session-based auth to work on the server
+        $appUrl = config('app.url');
+        if ($appUrl) {
+            $domain = parse_url($appUrl, PHP_URL_HOST);
+            if ($domain) {
+                // Set Sanctum stateful domains
+                config(['sanctum.stateful' => [
+                    $domain,
+                    'localhost',
+                    '127.0.0.1',
+                    '::1',
+                ]]);
+            }
+        }
     }
 }
