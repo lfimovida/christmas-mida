@@ -4,7 +4,7 @@ import ConsultantCommissionList from "./ConsultantCommissionList";
 import { X } from "lucide-react";
 import UserAvatar from "../UserAvatar";
 
-export default function PaymentsConsultant({ resultados }) {
+export default function PaymentsConsultant({ resultados = { groups: {} } }) {
     const [selectedGroup, setSelectedGroup] = useState('internos');
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedUser, setSelectedUser] = useState(null);
