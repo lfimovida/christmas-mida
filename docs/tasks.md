@@ -127,8 +127,7 @@ PROPOSTAS
 - Rever seletores das datas
 
 # IN PROGRESS
-- Deploy (fix versao em prod comissoes)
-
+- Fix comissões em prod
 - Testar comissões
     - Comissão em cima do valor anual
     - Teste rapel
@@ -138,6 +137,7 @@ PROPOSTAS
     - Superiores hierarquicos
 
 # TO DO
+Rever url feito (retirar app/public)
 - Repor comissões com ficheiro
 
 RECRUTAMENTO
