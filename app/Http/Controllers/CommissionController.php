@@ -273,12 +273,15 @@ class CommissionController extends Controller
         $user = Auth::guard('web')->user();
         
         // Log authentication attempt for debugging
+        $hasSession = $request->hasSession();
         Log::info('Commission summary auth check', [
             'has_user' => $user ? true : false,
             'user_id' => $user ? $user->id : null,
-            'session_id' => $request->session()->getId(),
-            'has_session' => $request->hasSession(),
+            'session_id' => $hasSession ? $request->session()->getId() : null,
+            'has_session' => $hasSession,
             'cookies' => $request->cookies->all(),
+            'referer' => $request->header('referer'),
+            'origin' => $request->header('origin'),
         ]);
         
         if (!$user) {
@@ -286,8 +289,10 @@ class CommissionController extends Controller
                 'success' => false,
                 'error' => 'User not authenticated',
                 'debug' => [
-                    'has_session' => $request->hasSession(),
-                    'session_id' => $request->hasSession() ? $request->session()->getId() : null,
+                    'has_session' => $hasSession,
+                    'session_id' => $hasSession ? $request->session()->getId() : null,
+                    'referer' => $request->header('referer'),
+                    'origin' => $request->header('origin'),
                 ]
             ], 401);
         }
