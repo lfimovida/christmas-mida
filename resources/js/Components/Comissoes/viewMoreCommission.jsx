@@ -306,6 +306,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   net_amount: commissionSummary.net_amount,
                   publication_date: commissionSummary.created_at,
                   insurance_totals: commissionSummary.insurance_totals,
+                  user: commissionSummary.user, // Add user info for consultant name
                 }}
                 commissions={commissionSummary.policies || []}
               />

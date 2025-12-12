@@ -284,7 +284,8 @@ class CommissionController extends Controller
             'commissionFundingTotals',
             'policies', 
             'commissionStatus',
-            'receipt.document'
+            'receipt.document',
+            'user' // Add user relationship to get consultant name
         ]);
 
         // Financial users can view any commission, others only their own
@@ -369,6 +370,11 @@ class CommissionController extends Controller
             'month' => $commission->month,
             'year' => $commission->year,
             'user_id' => $commission->user_id,
+            'user' => $commission->user ? [
+                'id' => $commission->user->id,
+                'name' => $commission->user->name,
+                'email' => $commission->user->email,
+            ] : null,
             'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
             'total_api' => (float) $commission->total_api,
             'gross_commission' => (float) $commission->gross_commission,
