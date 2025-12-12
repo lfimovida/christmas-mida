@@ -30,3 +30,5 @@ class RecrutamentoMail extends Mailable
     }
 }
 
+
+
