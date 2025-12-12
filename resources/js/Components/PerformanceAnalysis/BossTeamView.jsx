@@ -4,6 +4,7 @@ import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
 import Carousel from 'react-multi-carousel';
 import 'react-multi-carousel/lib/styles.css';
 import SearchInput from '../SearchInput';
+import UserAvatar from '../UserAvatar';
 
 // Independent arrow components
 const LeftArrow = ({ onClick, disabled = false }) => (
@@ -283,17 +284,11 @@ export default function BossTeamView({
 
                     {/* Avatar */}
                     <div className="mb-4 lg:mb-6 flex justify-center">
-                        {member.photo ? (
-                            <img
-                                src={member.photo}
-                                alt={member.name}
-                                className="w-20 h-20 lg:w-28 lg:h-28 rounded-full object-cover"
-                            />
-                        ) : (
-                            <div className="w-20 h-20 lg:w-28 lg:h-28 rounded-full bg-primary flex items-center justify-center">
-                                <FaUser className="w-10 h-10 lg:w-14 lg:h-14 text-white" />
-                            </div>
-                        )}
+                        <UserAvatar
+                            photo={member.photo}
+                            name={member.name}
+                            size="w-20 h-20 lg:w-28 lg:h-28"
+                        />
                     </div>
 
                     {/* Production Metrics */}
@@ -428,17 +423,11 @@ export default function BossTeamView({
 
                     {/* Avatar */}
                     <div className="mb-6 flex justify-center">
-                        {boss.photo ? (
-                            <img
-                                src={boss.photo}
-                                alt={boss.name}
-                                className="w-20 h-20 rounded-full object-cover"
-                            />
-                        ) : (
-                            <div className="w-40 h-40 rounded-full bg-accent flex items-center justify-center">
-                                <FaUser className="w-20 h-20 text-white" />
-                            </div>
-                        )}
+                        <UserAvatar
+                            photo={boss.photo}
+                            name={boss.name}
+                            size="w-40 h-40"
+                        />
                     </div>
 
                     {/* Personal Production */}

@@ -175,9 +175,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     {canCreateProcesso && (
                         <button
                             onClick={() => router.visit(route('process.create'))}
-                            className="bg-lf-blue text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-medium hover:bg-lf-blue/90 transition-colors flex items-center gap-2"
+                            className="bg-accent text-white px-4 py-2 sm:px-6 sm:py-3 rounded-lg text-sm sm:text-base font-bold hover:bg-accent/90 transition-colors flex items-center gap-2 shadow-lg"
                         >
-                            <span>+</span>
+                            <span className="text-xl">+</span>
                             <span>Criar Novo Processo</span>
                         </button>
                     )}

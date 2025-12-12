@@ -1,5 +1,4 @@
 import MemberDisplay from "./MemberDisplay";
-import Avatar, { genConfig } from "react-nice-avatar";
 
 export default function TeamDisplay({ title, people, currentUser }) {
     return (
@@ -10,12 +9,6 @@ export default function TeamDisplay({ title, people, currentUser }) {
                     {people.map((person, i) => (
                         <div key={i} className="relative z-auto">
                             <MemberDisplay
-                                Avatar={
-                                    <img
-                                        className="w-24 h-24 rounded-full object-cover"
-                                        src="img/default-avatar.png"
-                                    />
-                                }
                                 user={person}
                                 currentUser={currentUser}
                             />

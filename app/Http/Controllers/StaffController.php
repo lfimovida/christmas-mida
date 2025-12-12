@@ -81,7 +81,26 @@ class StaffController extends Controller
         $team_directors = $this->getMembersFromRoles(['TeamDirector']);
         $junior_district_directors = $this->getMembersFromRoles(['JuniorDistrictDirector']);
         $coordinators = $this->getMembersFromRoles(['Coordinator']);
-        $internal_members = $this->getMembersFromRoles(['CEO', 'OperationsDirector', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditManager']);
+        $north_coordinators = $this->getMembersFromRoles(['NorthCoordinator']);
+        $south_coordinators = $this->getMembersFromRoles(['SouthCoordinator']);
+        $ceos = $this->getMembersFromRoles(['CEO']);
+        $operations_directors = $this->getMembersFromRoles(['OperationsDirector']);
+        $national_coordinators = $this->getMembersFromRoles(['NationalCoordinator']);
+        $financial_directors = $this->getMembersFromRoles(['FinancialDirector']);
+        $administrative_coordinators = $this->getMembersFromRoles(['AdministrativeCoordinator']);
+        $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
+        $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
+        $credit_managers = $this->getMembersFromRoles(['CreditManager']);
+        
+        // Internal members based on is_interno field instead of roles
+        $internal_members = User::where('is_interno', true)->with('roles')->get();
+        $internal_members->each(function ($member) {
+            $member->role = $member->roles->pluck('display_name')->first();
+            if (!$member->id) {
+                $member->id = $member->getKey();
+            }
+        });
+        
         $inactive_members = $this->getMembersFromRoles(['Inactive']);
 
         // Get active status for policies
@@ -106,10 +125,37 @@ class StaffController extends Controller
         $team_directors = $calculateWalletValue($team_directors);
         $junior_district_directors = $calculateWalletValue($junior_district_directors);
         $coordinators = $calculateWalletValue($coordinators);
+        $north_coordinators = $calculateWalletValue($north_coordinators);
+        $south_coordinators = $calculateWalletValue($south_coordinators);
+        $ceos = $calculateWalletValue($ceos);
+        $operations_directors = $calculateWalletValue($operations_directors);
+        $national_coordinators = $calculateWalletValue($national_coordinators);
+        $financial_directors = $calculateWalletValue($financial_directors);
+        $administrative_coordinators = $calculateWalletValue($administrative_coordinators);
+        $marketing_directors = $calculateWalletValue($marketing_directors);
+        $academy_directors = $calculateWalletValue($academy_directors);
+        $credit_managers = $calculateWalletValue($credit_managers);
         $internal_members = $calculateWalletValue($internal_members);
         $inactive_members = $calculateWalletValue($inactive_members);
 
-        return Inertia::render('Staff/Display', ['internal_members' =>  $internal_members, 'consultants' => $consultants, 'team_directors' => $team_directors, 'junior_district_directors' => $junior_district_directors, 'coordinators' => $coordinators, 'inactive_members' => $inactive_members]);
+        return Inertia::render('Staff/Display', [
+            'internal_members' => $internal_members,
+            'consultants' => $consultants,
+            'team_directors' => $team_directors,
+            'junior_district_directors' => $junior_district_directors,
+            'coordinators' => $coordinators,
+            'north_coordinators' => $north_coordinators,
+            'south_coordinators' => $south_coordinators,
+            'ceos' => $ceos,
+            'operations_directors' => $operations_directors,
+            'national_coordinators' => $national_coordinators,
+            'financial_directors' => $financial_directors,
+            'administrative_coordinators' => $administrative_coordinators,
+            'marketing_directors' => $marketing_directors,
+            'academy_directors' => $academy_directors,
+            'credit_managers' => $credit_managers,
+            'inactive_members' => $inactive_members
+        ]);
         //
     }
 

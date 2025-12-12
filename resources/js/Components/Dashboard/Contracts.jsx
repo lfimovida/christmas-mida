@@ -1,9 +1,39 @@
 import React from "react";
+import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "./CardSingle";
 
 export default function ContractsDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Map month labels to numbers
+    const monthMap = {
+        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
+        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
+        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
+    };
+    
+    const handleMonthSelect = (section, monthLabel) => {
+        const params = new URLSearchParams(window.location.search);
+        const monthNumber = monthMap[monthLabel];
+        const currentYear = new Date().getFullYear();
+        
+        if (monthNumber) {
+            params.set(`${section}_month`, monthNumber);
+            params.set(`${section}_year`, currentYear);
+        } else {
+            params.delete(`${section}_month`);
+            params.delete(`${section}_year`);
+        }
+        
+        router.get(route('dashboard.contracts'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const porcargo = resultados?.porcargo || [];
     const mediadores = resultados?.mediadores || [];
     const pdeads = resultados?.pdeads || [];
@@ -15,7 +45,7 @@ export default function ContractsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Por cargo</span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_cargo', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {porcargo.map((item, index) => (
@@ -26,7 +56,7 @@ export default function ContractsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Mediadores</span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_mediadores', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {mediadores.map((item, index) => (
@@ -41,7 +71,7 @@ export default function ContractsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('contracts_emissões', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {pdeads.map((item, index) => (

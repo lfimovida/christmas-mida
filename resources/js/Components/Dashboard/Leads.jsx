@@ -1,10 +1,39 @@
 import React from "react";
+import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "@/Components/Dashboard/CardSingle";
 import Maps from "./Maps";
 
 export default function LeadsDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Map month labels to numbers
+    const monthMap = {
+        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
+        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
+        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
+    };
+    
+    const handleMonthSelect = (section, monthLabel) => {
+        const params = new URLSearchParams(window.location.search);
+        const monthNumber = monthMap[monthLabel];
+        const currentYear = new Date().getFullYear();
+        
+        if (monthNumber) {
+            params.set(`${section}_month`, monthNumber);
+            params.set(`${section}_year`, currentYear);
+        } else {
+            params.delete(`${section}_month`);
+            params.delete(`${section}_year`);
+        }
+        
+        router.get(route('dashboard.leads'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
 
     const data = resultados || [];
 
@@ -20,7 +49,7 @@ export default function LeadsDashboard({ resultados }) {
                     {/* Leads - Recrutamento */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('leads_recrutamento', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
                         {data.recrutamento?.map((item, index) => (
@@ -40,7 +69,7 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Leads - Produto</h2>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('leads_produto', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
                         {data.produto?.map((item, index) => (
@@ -62,7 +91,7 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('adesao_recrutamento', month)} />
                     </div>
                     <div className="w-full overflow-x-auto">
                     <Maps params={maps1}></Maps>
@@ -71,7 +100,7 @@ export default function LeadsDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Produto</h2>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('adesao_produto', month)} />
                     </div>
                     <div className="w-full overflow-x-auto">
                     <Maps params={maps2}></Maps>

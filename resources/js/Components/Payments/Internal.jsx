@@ -2,6 +2,7 @@ import { useState } from "react";
 import SearchInput from "./SearchInput";
 import SalaryPaymentList from "./SalaryPaymentList";
 import { X } from "lucide-react";
+import UserAvatar from "../UserAvatar";
 
 export default function PaymentsInternal({ internos = [] }) {
     const [searchQuery, setSearchQuery] = useState('');
@@ -63,19 +64,14 @@ export default function PaymentsInternal({ internos = [] }) {
                             onClick={() => setSelectedUser(user)}
                         >
                             <div className="bg-white p-3 sm:p-4 rounded-lg pl-16 sm:pl-20 relative hover:shadow-lg transition-shadow">
-                                {user.photo ? (
-                                    <img
-                                        src={`/storage/${user.photo}`}
-                                        alt={user.name}
-                                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover absolute left-3 sm:left-4 border-2 border-primary"
+                                <div className="absolute left-3 sm:left-4">
+                                    <UserAvatar
+                                        photo={user.photo}
+                                        name={user.name}
+                                        size="sm"
+                                        className="border-2 border-primary"
                                     />
-                                ) : (
-                                    <img
-                                        src="img/default-avatar.png"
-                                        alt={user.name}
-                                        className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover absolute left-3 sm:left-4 border-2 border-primary"
-                                    />
-                                )}
+                                </div>
                                 <b className="text-sm sm:text-base block mb-1">{user.name || 'N/A'}</b>
                                 <span className="text-xs sm:text-sm text-gray-600">{user.role || 'N/A'}</span>
                             </div>

@@ -1,6 +1,4 @@
 import React, { useEffect, useRef } from "react";
-import MonthSelect from "@/Components/Dashboard/MonthSelect";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "./CardSingle";
 import { IoCaretUpOutline } from "react-icons/io5";
 import { Bar } from "react-chartjs-2";

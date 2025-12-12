@@ -1,9 +1,38 @@
 import React from "react";
+import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "./CardSingle";
 
 export default function ChargesPanel({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Map month labels to numbers
+    const monthMap = {
+        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
+        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
+        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
+    };
+    
+    const handleMonthSelect = (section, monthLabel) => {
+        const params = new URLSearchParams(window.location.search);
+        const monthNumber = monthMap[monthLabel];
+        const currentYear = new Date().getFullYear();
+        
+        if (monthNumber) {
+            params.set(`${section}_month`, monthNumber);
+            params.set(`${section}_year`, currentYear);
+        } else {
+            params.delete(`${section}_month`);
+            params.delete(`${section}_year`);
+        }
+        
+        router.get(route('dashboard.charges'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const apolices_recibo_cobranca = resultados?.apolices_recibo_cobranca || [];
     const apolices_anulacao = resultados?.apolices_anulacao || [];
     const recibos_cobrados = resultados?.recibos_cobrados || [];
@@ -18,7 +47,7 @@ export default function ChargesPanel({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">
                             Apólices com recibos em cobranças
                         </span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('charges_apolices_cobranca', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {apolices_recibo_cobranca.map((item, index) => (
@@ -35,7 +64,7 @@ export default function ChargesPanel({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">
                             Apólices em processo de anulação
                         </span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('charges_apolices_anulacao', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {apolices_anulacao.map((item, index) => (
@@ -56,7 +85,7 @@ export default function ChargesPanel({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-accent">
                             Recibos cobrados
                         </span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('charges_recibos_cobrados', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {recibos_cobrados.map((item, index) => (
@@ -76,7 +105,7 @@ export default function ChargesPanel({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-accent">
                             Recibos Anulados
                         </span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('charges_recibos_anulados', month)} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {recibos_anulados.map((item, index) => (

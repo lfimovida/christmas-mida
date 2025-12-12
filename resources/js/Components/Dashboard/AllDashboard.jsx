@@ -1,11 +1,37 @@
+import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
 import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
+import { format } from "date-fns";
 
 export default function AllDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    const handleDateRangeChange = (range) => {
+        const params = new URLSearchParams(window.location.search);
+        
+        if (range && range.startDate && range.endDate) {
+            const startDate = format(range.startDate, 'yyyy-MM-dd');
+            const endDate = format(range.endDate, 'yyyy-MM-dd');
+            
+            params.set('all_policies_start_date', startDate);
+            params.set('all_policies_end_date', endDate);
+        } else {
+            params.delete('all_policies_start_date');
+            params.delete('all_policies_end_date');
+        }
+        
+        // Reload the dashboard with new parameters
+        router.get(route('dashboard'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const currentValueAPI = resultados?.api?.current ?? 0;
     const maxValueAPI = resultados?.api?.max ?? 20000;
     const percentageAPI = maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0;
@@ -72,7 +98,11 @@ export default function AllDashboard({ resultados }) {
                         <span className="text-primary font-black text-lg sm:text-xl">
                             Apólices
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={handleDateRangeChange}
+                            initialStartDate={urlParams.get('all_policies_start_date')}
+                            initialEndDate={urlParams.get('all_policies_end_date')}
+                        />
                     </div>
                     <div className="mt-5">
                         <PoliciesStatusCounter resultados={resultados} />

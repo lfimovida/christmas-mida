@@ -1,4 +1,5 @@
 import { FaUser, FaPlus, FaHome, FaFileAlt, FaUsers } from 'react-icons/fa';
+import UserAvatar from '../UserAvatar';
 
 export default function TeamCard({
     member,
@@ -8,22 +9,13 @@ export default function TeamCard({
     userRole
 }) {
     const renderAvatar = () => {
-        // Check if backend provides avatar image
-        if (member.photo) {
-            return (
-                <img
-                    src={member.photo}
-                    alt={member.name}
-                    className="w-20 h-20 rounded-full object-cover mx-auto"
-                />
-            );
-        }
-
-        // Fallback to icon avatar
         return (
-            <div className="w-40 h-40 rounded-full bg-primary flex items-center justify-center mx-auto">
-                <FaUser className="w-20 h-20 text-white" />
-            </div>
+            <UserAvatar
+                photo={member.photo}
+                name={member.name}
+                size="md"
+                className="mx-auto"
+            />
         );
     };
 

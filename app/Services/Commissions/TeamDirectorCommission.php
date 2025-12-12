@@ -403,6 +403,91 @@ class TeamDirectorCommission implements CommissionInterface
     }
 
 
+    /**
+     * Calculate total API eligible for rapel in a given month (for rapel recalculation)
+     * This handles both payment-based and policy-based scenarios for team policies
+     * 
+     * @param int $month The month to calculate for
+     * @param int $year The year to calculate for
+     * @param Policy|null $excludePolicy Policy to exclude from calculation (for "new" total)
+     * @param bool $includeCancelled Whether to include policies that were cancelled later (for "original" total)
+     */
+    private function calculateTotalAPIForRappelInMonth(int $month, int $year, ?Policy $excludePolicy = null, bool $includeCancelled = false): float
+    {
+        $targetDate = GenericCommissionMethods::getDateForLastDayOfMonth($month, $year);
+        $allowedRappelSlugs = config("commissions.insurances.rappel.TeamDirector.insurance_types_slugs") ?? [];
+        
+        // Get all subordinate user IDs for the team director
+        $subordinateIds = $this->teamDirector->subordinates()->pluck('id')->toArray();
+        $subordinateIds[] = $this->teamDirector->id; // Include the director's own policies
+        
+        // Try payment-based calculation first
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIds, $excludePolicy) {
+                $query->whereIn('user_id', $subordinateIds);
+                if ($excludePolicy) {
+                    $query->where('id', '!=', $excludePolicy->id);
+                }
+            })
+            ->with(['policy', 'policy.insuranceType'])
+            ->where('payment_status', 'paid')
+            ->whereYear('payment_date', $targetDate->year)
+            ->whereMonth('payment_date', $targetDate->month)
+            ->get();
+
+        if (!$paidPayments->isEmpty()) {
+            $totalAPIForRappel = 0;
+            $paymentsByPolicy = $paidPayments->groupBy('policy_id');
+            
+            foreach ($paymentsByPolicy as $policyId => $payments) {
+                $policy = $payments->first()->policy;
+                if (!$policy || !$policy->insuranceType) {
+                    continue;
+                }
+                
+                $insuranceSlug = $policy->insuranceType->slug;
+                if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                    $totalAPIForRappel += $payments->sum('premium_commercial');
+                }
+            }
+            
+            return $totalAPIForRappel;
+        }
+        
+        // Fallback to policy-based calculation
+        $query = Policy::whereIn('user_id', $subordinateIds)
+            ->whereYear('start_date', $targetDate->year)
+            ->whereMonth('start_date', $targetDate->month);
+        
+        // If including cancelled policies (for original calculation), don't filter by cancel_date
+        // Otherwise, only include policies that were active at the target date
+        if (!$includeCancelled) {
+            $query->where(function ($q) use ($targetDate) {
+                $q->whereNull('cancel_date')
+                    ->orWhere('cancel_date', '>', $targetDate);
+            });
+        }
+        
+        $policies = $query->with(['insuranceType'])->get();
+        
+        if ($excludePolicy) {
+            $policies = $policies->reject(fn($p) => $p->id === $excludePolicy->id);
+        }
+        
+        $totalAPIForRappel = 0;
+        foreach ($policies as $policy) {
+            if (!$policy->insuranceType) {
+                continue;
+            }
+            
+            $insuranceSlug = $policy->insuranceType->slug;
+            if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                $totalAPIForRappel += $policy->totalAPI();
+            }
+        }
+        
+        return $totalAPIForRappel;
+    }
+
     public function calculateTotalCancelledInMonth()
     {
         $policies = $this->teamPolicies()
@@ -420,6 +505,8 @@ class TeamDirectorCommission implements CommissionInterface
         $totalCommissionToReturn = 0;
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
+        $totalBonusRefund = 0;
+        $allowedRappelSlugs = config("commissions.insurances.rappel.TeamDirector.insurance_types_slugs") ?? [];
 
         foreach ($policies as $policy) {
             $cancelledApi = $policy->totalAPI();
@@ -432,6 +519,36 @@ class TeamDirectorCommission implements CommissionInterface
             $totalCommissionToReturn += $commissionToReturn;
 
             $totalCancelledCharged += $policy->getTotalChargedAmount();
+
+            // Calculate rapel refund if this policy was eligible for rapel in its original month
+            if ($policy->insuranceType) {
+                $insuranceSlug = $policy->insuranceType->slug;
+                $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
+                
+                if ($eligibleForRappel && $policy->start_date) {
+                    // Get the original month when the policy was created
+                    $originalMonth = Carbon::parse($policy->start_date)->month;
+                    $originalYear = Carbon::parse($policy->start_date)->year;
+                    
+                    // Calculate what the total API for rapel was in the original month (WITH this policy, including cancelled)
+                    $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
+                    
+                    // Calculate what it would be WITHOUT this cancelled policy
+                    $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
+                    
+                    // Calculate original rapel and new rapel
+                    $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
+                    $newRappel = $this->calculateRappel($newTotalAPIForRappel);
+                    
+                    // The difference is what needs to be refunded
+                    $rappelRefund = $originalRappel - $newRappel;
+                    
+                    if ($rappelRefund > 0) {
+                        $totalBonusRefund += $rappelRefund;
+                        Log::info("Team Policy {$policy->number} -> Original month: {$originalMonth}/{$originalYear}, Original API for rapel: €{$originalTotalAPIForRappel}, New API for rapel: €{$newTotalAPIForRappel}, Original rappel: €{$originalRappel}, New rappel: €{$newRappel}, Rappel refund: €{$rappelRefund}");
+                    }
+                }
+            }
 
             $policySummary = [
                 'policy' => $policy,
@@ -453,6 +570,11 @@ class TeamDirectorCommission implements CommissionInterface
         $teamMonth->cancelled_api = $totalAPICancelled;
         $teamMonth->cancelled_charged = $totalCancelledCharged;
         $teamMonth->commission_refund = $totalCommissionToReturn;
+        $teamMonth->bonus_refund = $totalBonusRefund;
+
+        if ($totalBonusRefund > 0) {
+            Log::info("Total rapel refund for cancelled team policies: €{$totalBonusRefund}");
+        }
 
         return [$policies->count(), $totalAPICancelled, $totalCommissionToReturn];
     }
@@ -594,6 +716,7 @@ class TeamDirectorCommission implements CommissionInterface
         Log::info("Total a receber de equipa no mês atual: {$teamMonth->commission_receivable}");
         Log::info("Total cancelados em API de equipa no mês atual: {$teamMonth->cancelled_api}");
         Log::info("Total a devolver em API de equipa no mês atual: {$teamMonth->commission_refund}");
+        Log::info("Total rapel a devolver em API de equipa no mês atual: {$teamMonth->bonus_refund}");
         Log::info("Total da carteira global em API de pessoal {$teamWallet->active_api}");
         Log::info("Total de carteira a receber da equipa no mês atual: {$teamWallet->commission_receivable}");
 
@@ -605,6 +728,7 @@ class TeamDirectorCommission implements CommissionInterface
         Log::info("Total a receber de pessoal no mês atual: {$personalMonth->commission_receivable}");
         Log::info("Total cancelados em API de pessoal no mês atual: {$personalMonth->cancelled_api}");
         Log::info("Total a devolver em API de pessoal no mês atual: {$personalMonth->commission_refund}");
+        Log::info("Total rapel a devolver em API de pessoal no mês atual: {$personalMonth->bonus_refund}");
         Log::info("Total da carteira global em API de pessoal {$personalWallet->active_api}");
         Log::info("Total de carteira a receber da pessoal no mês atual: {$personalWallet->commission_receivable}");
 
@@ -614,9 +738,9 @@ class TeamDirectorCommission implements CommissionInterface
 
         $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
 
-        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
+        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
 
-        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund + $teamWallet->commission_receivable +  $teamFunding->commission_receivable;
+        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund + $teamWallet->commission_receivable +  $teamFunding->commission_receivable;
         $grossCommission = $grossPersonalCommission + $grossTeamCommission;
 
 

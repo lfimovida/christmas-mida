@@ -165,10 +165,9 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
             <CheckboxInput
                 id="is_interno"
                 name="is_interno"
-                title="Interno (com salário)"
-                checked={data.is_interno}
+                labelName="Interno (pagamento de salário)"
+                checked={data.is_interno || false}
                 onChange={(e) => setData("is_interno", e.target.checked)}
-                optional={true}
             />
         </div>
     );

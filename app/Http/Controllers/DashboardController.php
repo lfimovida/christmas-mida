@@ -27,6 +27,12 @@ class DashboardController extends Controller
         $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
+        
+        // Special case: CreditManager should always redirect to credit dashboard
+        if ($user_role === 'CreditManager') {
+            return redirect()->intended(route('dashboard.credit'));
+        }
+        
         $roles_reference_map = config('lf.role_reference');
 
         $role_reference = $roles_reference_map[$user_role] ?? '';
@@ -1790,42 +1796,20 @@ class DashboardController extends Controller
 
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
         
-        // Get funding proposal statuses
-        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
-        $pendingDeedStatus = ProposalStatus::where('slug', 'funding-pending-deed')->first();
-        $pendingValidationStatus = ProposalStatus::where('slug', 'funding-pending-validation')->first();
-        $pendingAcceptanceStatus = ProposalStatus::where('slug', 'funding-pending-acceptance')->first();
-        $discontinuedStatus = ProposalStatus::where('slug', 'funding-discontinued')->first();
-        $refusedStatus = ProposalStatus::where('slug', 'funding-refused')->first();
-        
-        // Get funding statistics
+        // Get funding statistics - count by stage to match processos page
         $totalFundings = \App\Models\Funding::count();
         $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
         
-        // Get funding proposals by status
-        $deededCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $deededStatus->id ?? 0)
-            ->count();
+        // Get funding proposals by stage (matching processos page stages)
+        $baseQuery = Proposal::where('business_sector_id', $fundingSector->id ?? 0);
         
-        $pendingDeedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
-            ->count();
-        
-        $pendingValidationCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $pendingValidationStatus->id ?? 0)
-            ->count();
-        
-        $pendingAcceptanceCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $pendingAcceptanceStatus->id ?? 0)
-            ->count();
-        
-        $discontinuedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $discontinuedStatus->id ?? 0)
-            ->count();
-        
-        $refusedCount = Proposal::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
+        // Count by stage to match processos workflow
+        $pendingDeedCount = (clone $baseQuery)->where('stage', 'Escrituras Agendada')->count();
+        $pendingValidationCount = (clone $baseQuery)->where('stage', 'Documentos Submetidos')->count();
+        $pendingAcceptanceCount = (clone $baseQuery)->where('stage', 'Crédito Aprovado')->count();
+        $deededCount = (clone $baseQuery)->where('stage', 'Escriturado')->count();
+        $discontinuedCount = (clone $baseQuery)->where('stage', 'Descontinuado')->count();
+        $refusedCount = (clone $baseQuery)->where('stage', 'Cancelado')->count();
         
         // Get monthly funding amounts for current year
         $currentYear = now()->year;
@@ -1840,20 +1824,44 @@ class DashboardController extends Controller
             $monthlyFundingsArray[] = round($monthlyFundings[$i] ?? 0, 2);
         }
         
-        // Get top users by funding amount
-        $topUsersByFunding = User::whereHas('fundings')
-            ->with('fundings')
+        // Get top users by escrituradas (stage = 'Escriturado') proposals amount
+        $topUsersByFunding = User::whereHas('proposals', function($query) use ($fundingSector) {
+                $query->where('business_sector_id', $fundingSector->id ?? 0)
+                      ->where('stage', 'Escriturado');
+            })
+            ->with(['proposals' => function($query) use ($fundingSector) {
+                $query->where('business_sector_id', $fundingSector->id ?? 0)
+                      ->where('stage', 'Escriturado');
+            }])
             ->get()
-            ->map(function($user) {
-                $totalFunding = $user->fundings()->sum('deed_amount');
+            ->map(function($user) use ($fundingSector) {
+                // Get fundings related to escrituradas proposals (stage = 'Escriturado')
+                $deededProposals = $user->proposals()
+                    ->where('business_sector_id', $fundingSector->id ?? 0)
+                    ->where('stage', 'Escriturado')
+                    ->get();
+                
+                $totalFunding = 0;
+                foreach ($deededProposals as $proposal) {
+                    $funding = \App\Models\Funding::where('proposal_id', $proposal->id)->first();
+                    if ($funding) {
+                        $totalFunding += $funding->deed_amount;
+                    }
+                }
+                
+                $avatarPath = $user->photo ? "/storage/{$user->photo}" : null;
+                
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
                     'value' => round($totalFunding, 2),
-                    'avatar' => $user->photo ?? null,
-                    'count' => $user->fundings()->count()
+                    'avatar' => $avatarPath,
+                    'count' => $deededProposals->count()
                 ];
+            })
+            ->filter(function($user) {
+                return $user['value'] > 0; // Only include users with escrituradas proposals
             })
             ->sortByDesc('value')
             ->take(10)
@@ -1872,6 +1880,14 @@ class DashboardController extends Controller
                 'pending_acceptance' => $pendingAcceptanceCount,
                 'discontinued' => $discontinuedCount,
                 'refused' => $refusedCount
+            ],
+            'stages' => [
+                'deeded' => 'Escriturado',
+                'pending_deed' => 'Escrituras Agendada',
+                'pending_validation' => 'Documentos Submetidos',
+                'pending_acceptance' => 'Crédito Aprovado',
+                'discontinued' => 'Descontinuado',
+                'refused' => 'Cancelado',
             ],
             'monthly_fundings' => [
                 'data' => $monthlyFundingsArray,

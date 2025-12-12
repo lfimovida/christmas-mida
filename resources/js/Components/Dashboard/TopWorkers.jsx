@@ -1,5 +1,5 @@
-import Avatar, { genConfig } from "react-nice-avatar";
 import TopWorker from "./TopWorker";
+import UserAvatar from "../UserAvatar";
 
 export default function TopWorkers({ type, resultados }) {
     // Get top workers data based on type
@@ -21,10 +21,10 @@ export default function TopWorkers({ type, resultados }) {
                             name={worker.name || "Nome Apelido"}
                             value={worker.value || 0}
                             Avatar={
-                                <img
-                                    className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 rounded-full object-cover"
-                                    src={worker.avatar || "img/default-avatar.png"}
-                                    alt={worker.name || "Worker"}
+                                <UserAvatar
+                                    photo={worker.avatar}
+                                    name={worker.name}
+                                    size="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24"
                                 />
                             }
                         />
@@ -35,10 +35,10 @@ export default function TopWorkers({ type, resultados }) {
                         <TopWorker
                             key={index}
                             Avatar={
-                                <img
-                                    className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24 rounded-full object-cover"
-                                    src="img/default-avatar.png"
-                                    alt="Placeholder"
+                                <UserAvatar
+                                    photo={null}
+                                    name=""
+                                    size="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24"
                                 />
                             }
                         />

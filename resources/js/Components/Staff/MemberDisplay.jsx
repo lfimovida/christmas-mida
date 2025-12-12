@@ -1,7 +1,8 @@
 import { Link, router } from "@inertiajs/react";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
+import UserAvatar from "../UserAvatar";
 
-export default function MemberDisplay({ user, Avatar, currentUser }) {
+export default function MemberDisplay({ user, currentUser }) {
     const handleEditClick = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -24,15 +25,12 @@ export default function MemberDisplay({ user, Avatar, currentUser }) {
     return (
         <div className="relative">
             <div className="flex flex-col items-center">
-                {user.photo ? (
-                    <img
-                        className="w-24 h-24 rounded-full object-cover border-2 border-primary"
-                        src={`/storage/${user.photo}`}
-                        alt={user.name}
-                    />
-                ) : (
-                    Avatar
-                )}
+                <UserAvatar
+                    photo={user.photo}
+                    name={user.name}
+                    size="lg"
+                    className="border-2 border-primary"
+                />
                 <span className="text-xs text-center text-wrap font-bold">{user.role}</span>
                 <span className="text-xs">{user.name}</span>
                 {user.agent_code && (

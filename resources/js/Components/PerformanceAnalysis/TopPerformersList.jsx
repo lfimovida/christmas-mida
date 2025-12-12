@@ -1,4 +1,5 @@
 import { FaUser, FaCalendarAlt, FaExclamationTriangle, FaPlus, FaHome } from 'react-icons/fa';
+import UserAvatar from '../UserAvatar';
 
 export default function TopPerformersList({ topPerformers, title = "TOP 3", subtitle = "Melhores performances da equipa", currentMonth, currentYear, reference = null }) {
     // Function to get month name in Portuguese
@@ -78,17 +79,12 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                     const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-accent flex items-center justify-center overflow-hidden">
-                                {performer.user?.photo ? (
-                                    <img
-                                        src={performer.user.photo}
-                                        alt={name}
-                                        className="w-full h-full object-cover rounded-full"
-                                    />
-                                ) : (
-                                    <FaUser className="text-white text-6xl" />
-                                )}
-                            </div>
+                            <UserAvatar
+                                photo={performer.user?.photo}
+                                name={name}
+                                size="w-36 h-36"
+                                className="bg-accent"
+                            />
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
                             <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />
@@ -111,17 +107,12 @@ export default function TopPerformersList({ topPerformers, title = "TOP 3", subt
                     const individualCreditsValue = parseFloat(performer.individualCreditsValue || 0);
                     return (
                         <div key={performer.id} className="flex flex-col items-center text-center w-40 sm:w-44 md:w-48">
-                            <div className="w-36 h-36 rounded-full bg-accent flex items-center justify-center overflow-hidden">
-                                {performer.user?.photo ? (
-                                    <img
-                                        src={performer.user.photo}
-                                        alt={name}
-                                        className="w-full h-full object-cover rounded-full"
-                                    />
-                                ) : (
-                                    <FaUser className="text-white text-6xl" />
-                                )}
-                            </div>
+                            <UserAvatar
+                                photo={performer.user?.photo}
+                                name={name}
+                                size="w-36 h-36"
+                                className="bg-accent"
+                            />
                             <div className="mt-3 text-base font-bold text-gray-900 w-full truncate">{name}</div>
                             <div className="mt-1 flex items-center justify-center gap-1 text-primary font-medium text-sm md:text-base">
                                 <FaPlus className="w-3 h-3" />

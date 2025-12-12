@@ -1,8 +1,6 @@
 import React from "react";
 import Chart2 from "@/Components/Chart2";
 import WeeklyDoughnutChart from "@/Components/WeeklyDoughnutChart";
-import MonthSelect from "@/Components/Dashboard/MonthSelect";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardBigNumbers from "@/Components/Dashboard/Card";
 import { IoCaretUpOutline } from "react-icons/io5";
 import { Bar } from "react-chartjs-2";

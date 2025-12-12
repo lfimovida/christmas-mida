@@ -227,12 +227,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const totalComissao = groupData?.gross_commission || commissions.reduce((sum, item) => sum + item.total_commission, 0);
 
   // Get values from groupData or calculate
-  // Note: gross_commission from backend already has refunds subtracted, so we use it as-is
+  // Note: gross_commission from backend already has refunds (commission_refund and bonus_refund) subtracted, so we use it as-is
   const grossCommission = groupData?.gross_commission || totalComissao;
   const retentionFund = groupData?.retention_fund || (grossCommission * 0.05);
   const commissionRefundTotal = groupData?.commission_refund_total || 0;
   // Net amount = gross - retention - cancelled (as per user requirement)
   // If net_amount is provided, use it; otherwise calculate: gross - retention - refund
+  // Note: bonus_refund is already subtracted from gross_commission in backend, so we don't subtract it again here
   const netAmount = groupData?.net_amount ?? (grossCommission - retentionFund - commissionRefundTotal);
 
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
@@ -392,6 +393,20 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
+          {/* Linha de Rappel a Devolver (se aplicável) */}
+          {bonusRefund > 0 && (
+            <View style={[styles.tableRow, { backgroundColor: '#444' }]}>
+              <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel a Devolver</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(-bonusRefund)}</Text>
+            </View>
+          )}
+
           {/* Linha de comissão individual */}
           <View style={styles.summaryRow}>
             <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
@@ -510,10 +525,12 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Comissão a devolver:</Text>
+              {bonusRefund > 0 && <Text style={styles.totalLabel}>Rappel a devolver:</Text>}
               <Text style={styles.totalLabel}>Fundo de retenção:</Text>
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(commissionRefundTotal)}</Text>
+              {bonusRefund > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>}
               <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
             </View>
           </View>

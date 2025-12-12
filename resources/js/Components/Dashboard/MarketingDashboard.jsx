@@ -1,15 +1,12 @@
-import { FaLeftRight, FaRightFromBracket, FaRightLong } from "react-icons/fa6";
 import AllDashboard from "./AllDashboard";
 import MonthSelect from "./MonthSelect";
 import {
-    BiBox,
     BiChevronRight,
     BiChevronsRight,
     BiSolidBox,
 } from "react-icons/bi";
 import { Bar, Doughnut } from "react-chartjs-2";
-import { FaArrowLeft, FaArrowRight, FaBox } from "react-icons/fa";
-import { IoMdListBox } from "react-icons/io";
+import { FaArrowRight } from "react-icons/fa";
 import WeeklyDoughnutChart from "../WeeklyDoughnutChart";
 import Chart2 from "../Chart2";
 import IconLFFormatura from "../IconLF/IconLFFormatura";
@@ -17,13 +14,42 @@ import IconLFFormacao from "../IconLF/IconLFFormacao";
 import IconLFCalendario from "../IconLF/IconLFCalendario";
 import NavigatePerObjective from "./NavigatePerObjective";
 import Calendar from "../CalendarBox";
+import { router } from "@inertiajs/react";
 
 export default function MarketingDashboard({ role, reference, resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Map month labels to numbers
+    const monthMap = {
+        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
+        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
+        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
+    };
+    
+    const handleMonthSelect = (monthLabel) => {
+        const params = new URLSearchParams(window.location.search);
+        const monthNumber = monthMap[monthLabel];
+        const currentYear = new Date().getFullYear();
+        
+        if (monthNumber) {
+            params.set('marketing_month', monthNumber);
+            params.set('marketing_year', currentYear);
+        } else {
+            params.delete('marketing_month');
+            params.delete('marketing_year');
+        }
+        
+        router.get(route('dashboard'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20">
             <section className="relative">
                 <div className="absolute z-10 top-0 right-0 -translate-y-8 sm:-translate-y-12">
-                    <MonthSelect />
+                    <MonthSelect onRangeSelect={handleMonthSelect} />
                 </div>
                 <div className="relative mt-8 sm:mt-12 flex flex-col xl:grid xl:grid-cols-2 gap-4 sm:gap-6">
                     <div className="xl:pr-4 min-w-0">

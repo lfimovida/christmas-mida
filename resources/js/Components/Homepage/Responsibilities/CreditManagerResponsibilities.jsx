@@ -3,7 +3,7 @@ import DashboardCard from "../ResponsibilityCards/Dashboard";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 // import ClientsCard from "../ResponsibilityCards/Clients";
-import SimulationComparisonCard from "../ResponsibilityCards/SimulationComparison";
+// import SimulationComparisonCard from "../ResponsibilityCards/SimulationComparison";
 import CreditIntermediationCard from "../ResponsibilityCards/CreditIntermediation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 
@@ -13,7 +13,7 @@ export default function CreditManagerResponsibilities() {
             <DashboardCard invertColors />
             {/* <ClientsCard invertColors /> */}
             <ProcessManagementCard invertColors />
-            <SimulationComparisonCard invertColors />
+            {/* <SimulationComparisonCard invertColors /> */}
             <DocumentsCard invertColors />
             <CalendarCard invertColors />
         </ResponsibilityContainer>

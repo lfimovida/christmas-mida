@@ -1,4 +1,5 @@
 import { FaUser } from 'react-icons/fa';
+import UserAvatar from '../UserAvatar';
 
 export default function SubmissionCards({ selectedMember, teamMembers, auth, userRole, currentAnalysis, currentMonth, currentYear }) {
     // Check if the current user is the supervisor of the selected member
@@ -41,22 +42,13 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     const renderAvatar = (member) => {
         if (!member) return null;
 
-        // Check if backend provides avatar image
-        if (member.photo) {
-            return (
-                <img
-                    src={member.photo}
-                    alt={member.name}
-                    className="w-16 h-16 rounded-full object-cover flex-shrink-0"
-                />
-            );
-        }
-
-        // Fallback to icon avatar
         return (
-            <div className="w-20 h-20 rounded-full bg-accent flex items-center justify-center flex-shrink-0">
-                <FaUser className="w-10 h-10 text-white" />
-            </div>
+            <UserAvatar
+                photo={member.photo}
+                name={member.name}
+                size="w-16 h-16"
+                className="flex-shrink-0"
+            />
         );
     };
 

@@ -3,6 +3,7 @@ import { Link } from "@inertiajs/react";
 import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
+import UserAvatar from "../UserAvatar";
 
 export default function WalletsDashboard({ resultados }) {
     const selectedUserIdFromUrl = resultados?.selected_user_id;
@@ -242,17 +243,11 @@ export default function WalletsDashboard({ resultados }) {
                             className="bg-accent-light rounded-2xl p-4 sm:p-6 cursor-pointer hover:shadow-lg transition-shadow"
                         >
                             <div className="flex items-center gap-3 mb-4">
-                                {user.avatar ? (
-                                    <img
-                                        src={user.avatar}
-                                        alt={user.name}
-                                        className="w-12 h-12 rounded-full object-cover"
-                                    />
-                                ) : (
-                                    <div className="w-12 h-12 rounded-full bg-primary flex items-center justify-center text-white font-bold">
-                                        {user.name.charAt(0).toUpperCase()}
-                                    </div>
-                                )}
+                                <UserAvatar
+                                    photo={user.avatar}
+                                    name={user.name}
+                                    size="w-12 h-12"
+                                />
                                 <div>
                                     <p className="font-bold text-primary">{user.name}</p>
                                     {user.email && (

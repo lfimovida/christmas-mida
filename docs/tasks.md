@@ -114,11 +114,21 @@ PROPOSTAS
 - DE e DDJ devem ter acesso as comissoes
 - Evidenciar o consultor nos recibos do DE e DDJ
 - Fracionamento NA
+- Carteiras page
+- Cancelled effect on rapel
+
+- Dashboard de crédito
+- Dashboard de crédito deve ter a tab logo selecionada
+- Falta atualizar valores do dasbhoard de crédito
+- Opcoes de financiamentos devem enviar para a lista de financiamentos
+
+- Avatares unificados
+
+- Rever seletores das datas
 
 # IN PROGRESS
-- Carteiras page
 
-# TO DO
+
 - Deploy (fix versao em prod comissoes)
 
 - Testar comissões
@@ -129,18 +139,8 @@ PROPOSTAS
     - Financiamentos
     - Superiores hierarquicos
 
+# TO DO
 - Repor comissões com ficheiro
-
-DASHBOARD
-- Rever seletores das datas
-- Opcoes de financiamentos devem enviar para a lista de financiamentos
-- Dashboard de crédito deve ter a tab logo selecionada
-- Falta atualizar valores do dasbhoard de crédito
-- Dashboard de crédito
-
-PAGAMENTOS
-RECIBOS
-- Integrar com os recibos associados às comissoes
 
 RECRUTAMENTO
 - Onboarding do colaborador adiciona o user para se dar seguimento na academia

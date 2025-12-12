@@ -1,4 +1,5 @@
 import React from "react";
+import { router } from "@inertiajs/react";
 import Chart2 from "@/Components/Chart2";
 import WeeklyDoughnutChart from "@/Components/WeeklyDoughnutChart";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
@@ -6,6 +7,35 @@ import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardBigNumbers from "@/Components/Dashboard/Card";
 
 export default function AnalyseDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    // Map month labels to numbers
+    const monthMap = {
+        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
+        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
+        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
+    };
+    
+    const handleMonthSelect = (monthLabel) => {
+        const params = new URLSearchParams(window.location.search);
+        const monthNumber = monthMap[monthLabel];
+        const currentYear = new Date().getFullYear();
+        
+        if (monthNumber) {
+            params.set('analyse_month', monthNumber);
+            params.set('analyse_year', currentYear);
+        } else {
+            params.delete('analyse_month');
+            params.delete('analyse_year');
+        }
+        
+        router.get(route('dashboard.analyse'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const canceladosData = resultados?.dash?.cancelados || [];
     const recuperadosData = resultados?.dash?.recuperados || [];
     const labels = resultados?.dash?.labels || [];
@@ -63,7 +93,7 @@ export default function AnalyseDashboard({ resultados }) {
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
-                        <MonthSelect />
+                        <MonthSelect onRangeSelect={handleMonthSelect} />
                     </div>
                     <div className="flex flex-col sm:flex-row items-stretch w-full gap-3 sm:gap-4">
                         {bigNumbers.map((item, index) => (

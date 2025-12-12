@@ -48,9 +48,13 @@ const MonthSelect = ({ onRangeSelect, className }) => {
     // Handle date range change
     const handleSelect = (m) => {
         if (m) {
-            setMonth(m)
+            setMonth(m);
+            // Call onRangeSelect callback if provided
+            if (onRangeSelect && typeof onRangeSelect === 'function') {
+                onRangeSelect(m);
+            }
         }
-        setShow(!show)
+        setShow(!show);
     };
 
     return (

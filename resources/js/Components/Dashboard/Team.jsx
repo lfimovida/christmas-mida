@@ -1,3 +1,4 @@
+import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
@@ -5,8 +6,51 @@ import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 import RankingTeam from "./RankingTeam";
+import { format } from "date-fns";
 
 export default function TeamDashboard({ resultados }) {
+    const urlParams = new URLSearchParams(window.location.search);
+    
+    const handleDateRangeChange = (type, range) => {
+        const params = new URLSearchParams(window.location.search);
+        
+        if (range && range.startDate && range.endDate) {
+            const startDate = format(range.startDate, 'yyyy-MM-dd');
+            const endDate = format(range.endDate, 'yyyy-MM-dd');
+            
+            // Set the appropriate parameter based on the type
+            switch(type) {
+                case 'policies':
+                    params.set('team_policies_start_date', startDate);
+                    params.set('team_policies_end_date', endDate);
+                    break;
+                case 'ranking':
+                    params.set('team_ranking_start_date', startDate);
+                    params.set('team_ranking_end_date', endDate);
+                    break;
+            }
+        } else {
+            // Remove parameters if range is cleared
+            switch(type) {
+                case 'policies':
+                    params.delete('team_policies_start_date');
+                    params.delete('team_policies_end_date');
+                    break;
+                case 'ranking':
+                    params.delete('team_ranking_start_date');
+                    params.delete('team_ranking_end_date');
+                    break;
+            }
+        }
+        
+        // Reload the dashboard with new parameters
+        router.get(route('dashboard.team'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const currentValueAPI = resultados?.api?.current ?? 0;
     const maxValueAPI = resultados?.api?.max ?? 32000;
     const percentageAPI = Math.min(maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0, 100);
@@ -73,7 +117,11 @@ export default function TeamDashboard({ resultados }) {
                         <span className="text-primary font-black text-lg sm:text-xl">
                             Apólices
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('policies', range)}
+                            initialStartDate={urlParams.get('team_policies_start_date')}
+                            initialEndDate={urlParams.get('team_policies_end_date')}
+                        />
                     </div>
                     <div className="mt-5">
                         <PoliciesStatusCounter resultados={resultados} />
@@ -93,7 +141,11 @@ export default function TeamDashboard({ resultados }) {
                         <span className="text-primary font-black text-lg sm:text-xl">
                             Ranking das equipes
                         </span>
-                        <DateRangePicker />
+                        <DateRangePicker 
+                            onRangeSelect={(range) => handleDateRangeChange('ranking', range)}
+                            initialStartDate={urlParams.get('team_ranking_start_date')}
+                            initialEndDate={urlParams.get('team_ranking_end_date')}
+                        />
                     </div>
                     <RankingTeam itens={resultados?.team?.ranking || []} />
                     <NavigatePerObjective />

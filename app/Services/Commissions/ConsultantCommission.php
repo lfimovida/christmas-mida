@@ -411,11 +411,93 @@ class ConsultantCommission implements CommissionInterface
         return $this->calculateTotalAPIInMonth($startDate);
     }
 
+    /**
+     * Calculate total API eligible for rapel in a given month (for rapel recalculation)
+     * This handles both payment-based and policy-based scenarios
+     * 
+     * @param int $month The month to calculate for
+     * @param int $year The year to calculate for
+     * @param Policy|null $excludePolicy Policy to exclude from calculation (for "new" total)
+     * @param bool $includeCancelled Whether to include policies that were cancelled later (for "original" total)
+     */
+    private function calculateTotalAPIForRappelInMonth(int $month, int $year, ?Policy $excludePolicy = null, bool $includeCancelled = false): float
+    {
+        $targetDate = GenericCommissionMethods::getDateForLastDayOfMonth($month, $year);
+        $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
+        
+        // Try payment-based calculation first
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($excludePolicy) {
+                $query->where('user_id', $this->consultant->id);
+                if ($excludePolicy) {
+                    $query->where('id', '!=', $excludePolicy->id);
+                }
+            })
+            ->with(['policy', 'policy.insuranceType'])
+            ->where('payment_status', 'paid')
+            ->whereYear('payment_date', $targetDate->year)
+            ->whereMonth('payment_date', $targetDate->month)
+            ->get();
+
+        if (!$paidPayments->isEmpty()) {
+            $totalAPIForRappel = 0;
+            $paymentsByPolicy = $paidPayments->groupBy('policy_id');
+            
+            foreach ($paymentsByPolicy as $policyId => $payments) {
+                $policy = $payments->first()->policy;
+                if (!$policy || !$policy->insuranceType) {
+                    continue;
+                }
+                
+                $insuranceSlug = $policy->insuranceType->slug;
+                if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                    $totalAPIForRappel += $payments->sum('premium_commercial');
+                }
+            }
+            
+            return $totalAPIForRappel;
+        }
+        
+        // Fallback to policy-based calculation
+        $query = $this->consultant->policies()
+            ->whereYear('start_date', $targetDate->year)
+            ->whereMonth('start_date', $targetDate->month);
+        
+        // If including cancelled policies (for original calculation), don't filter by cancel_date
+        // Otherwise, only include policies that were active at the target date
+        if (!$includeCancelled) {
+            $query->where(function ($q) use ($targetDate) {
+                $q->whereNull('cancel_date')
+                    ->orWhere('cancel_date', '>', $targetDate);
+            });
+        }
+        
+        $policies = $query->with(['insuranceType'])->get();
+        
+        if ($excludePolicy) {
+            $policies = $policies->reject(fn($p) => $p->id === $excludePolicy->id);
+        }
+        
+        $totalAPIForRappel = 0;
+        foreach ($policies as $policy) {
+            if (!$policy->insuranceType) {
+                continue;
+            }
+            
+            $insuranceSlug = $policy->insuranceType->slug;
+            if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                $totalAPIForRappel += $policy->totalAPI();
+            }
+        }
+        
+        return $totalAPIForRappel;
+    }
+
     public function calculateTotalCancelledInMonth()
     {
         $totalCommissionToReturn = 0;
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
+        $totalBonusRefund = 0;
 
         $personalMonth = $this->commissionsSummary->getPersonal();
 
@@ -438,6 +520,7 @@ class ConsultantCommission implements CommissionInterface
 
         // Group cancelled payments by policy
         $paymentsByPolicy = $cancelledPayments->groupBy('policy_id');
+        $allowedRappelSlugs = config("commissions.insurances.rappel.Consultant.insurance_types_slugs") ?? [];
 
         foreach ($paymentsByPolicy as $policyId => $payments) {
             $policy = $payments->first()->policy;
@@ -455,6 +538,34 @@ class ConsultantCommission implements CommissionInterface
             $totalCommissionToReturn += abs($policyCommissionToReturn); // Store as positive (amount to return)
             $totalAPICancelled += $policyPremiumCancelled;
             $totalCancelledCharged += $policyPremiumCancelled;
+
+            // Calculate rapel refund if this policy was eligible for rapel in its original month
+            $insuranceSlug = $policy->insuranceType->slug;
+            $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
+            
+                if ($eligibleForRappel && $policy->start_date) {
+                    // Get the original month when the policy was created
+                    $originalMonth = Carbon::parse($policy->start_date)->month;
+                    $originalYear = Carbon::parse($policy->start_date)->year;
+                    
+                    // Calculate what the total API for rapel was in the original month (WITH this policy, including cancelled)
+                    $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
+                    
+                    // Calculate what it would be WITHOUT this cancelled policy
+                    $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
+                    
+                    // Calculate original rapel and new rapel
+                    $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
+                    $newRappel = $this->calculateRappel($newTotalAPIForRappel);
+                    
+                    // The difference is what needs to be refunded
+                    $rappelRefund = $originalRappel - $newRappel;
+                    
+                    if ($rappelRefund > 0) {
+                        $totalBonusRefund += $rappelRefund;
+                        Log::info("Policy {$policy->number} -> Original month: {$originalMonth}/{$originalYear}, Original API for rapel: €{$originalTotalAPIForRappel}, New API for rapel: €{$newTotalAPIForRappel}, Original rappel: €{$originalRappel}, New rappel: €{$newRappel}, Rappel refund: €{$rappelRefund}");
+                    }
+                }
 
             Log::info("Policy {$policy->number} -> Cancelled Premium: €{$policyPremiumCancelled}, Commission to return: €" . abs($policyCommissionToReturn));
 
@@ -475,12 +586,14 @@ class ConsultantCommission implements CommissionInterface
             $personalMonth->addCancelledPolicy($policySummary);
         }
 
-        // For Real Vida imports, we use actual commission amounts from cancelled payments
-        // No need for complex rappel recalculation based on historical data
         $personalMonth->cancelled_api = $totalAPICancelled;
         $personalMonth->cancelled_charged = $totalCancelledCharged;
         $personalMonth->commission_refund = $totalCommissionToReturn;
-        $personalMonth->bonus_refund = 0; // Rappel refunds not calculated for Real Vida imports
+        $personalMonth->bonus_refund = $totalBonusRefund;
+
+        if ($totalBonusRefund > 0) {
+            Log::info("Total rapel refund for cancelled policies: €{$totalBonusRefund}");
+        }
 
         return [$totalAPICancelled, $totalCommissionToReturn, $totalCancelledCharged];
     }
@@ -586,6 +699,7 @@ class ConsultantCommission implements CommissionInterface
         Log::info("Total API cancelado mês: {$personalMonth->cancelled_api}");
         Log::info("Total cobrado de cancelados: {$personalMonth->cancelled_charged}");
         Log::info("Total comissão a devolver no mês: {$personalMonth->commission_refund}");
+        Log::info("Total rapel a devolver no mês: {$personalMonth->bonus_refund}");
 
 
         $personalWallet = $this->commissionsSummary->getPersonalWallet();
@@ -609,7 +723,7 @@ class ConsultantCommission implements CommissionInterface
 
         $personalFunding = $this->commissionsSummary->getPersonalFunding();
 
-        $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
+        $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund + $personalWallet->commission_receivable + $personalFunding->commission_receivable;
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
