@@ -5,6 +5,8 @@ use App\Models\User;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 return new class extends Migration
 {
@@ -49,6 +51,24 @@ return new class extends Migration
             $table->index(['year', 'month']);
             $table->index('is_paid');
         });
+        
+        // Ensure table uses InnoDB engine (required for foreign keys)
+        // Some MySQL configurations default to MyISAM
+        try {
+            $databaseName = DB::getDatabaseName();
+            $engine = DB::selectOne(
+                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'salary_payments'",
+                [$databaseName]
+            );
+            
+            if ($engine && $engine->ENGINE !== 'InnoDB') {
+                DB::statement('ALTER TABLE `salary_payments` ENGINE=InnoDB');
+            }
+        } catch (\Exception $e) {
+            // If we can't check/fix engine, log and continue
+            // The foreign keys will fail with a clear error if engine is wrong
+            Log::warning('Could not verify/convert salary_payments table engine: ' . $e->getMessage());
+        }
     }
 
     /**
