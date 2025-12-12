@@ -20,11 +20,19 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [selectedProfession, setSelectedProfession] = useState(null);
     const [questions, setQuestions] = useState([]);
     const [questionAnswers, setQuestionAnswers] = useState({});
-    const [email, setEmail] = useState("");
-    const [phone, setPhone] = useState("");
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
+        email: "",
+        phone: "",
     });
+
+    const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setFormData(prev => ({
+            ...prev,
+            [name]: value
+        }));
+    };
 
     const printRef = useRef(null);
 
@@ -171,7 +179,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
         // Validate email and phone for public simulators
         if (isPublic) {
-            if (!email || !phone) {
+            if (!formData.email || !formData.phone) {
                 handleToast({
                     type: 'warning',
                     message: 'Campos obrigatórios',
@@ -209,8 +217,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             professionRisk: selectedProfession.risk,
             quoteQuestions: quoteQuestions,
             policyHolderNIF: formData.policyHolderNIF || undefined,
-            email: isPublic ? email : undefined,
-            phone: isPublic ? phone : undefined,
+            email: isPublic ? formData.email : undefined,
+            phone: isPublic ? formData.phone : undefined,
         };
 
         setLoading(true);
@@ -292,7 +300,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             title="NIF DO TOMADOR"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.policyHolderNIF}
-                                            onChange={(e) => setFormData(prev => ({ ...prev, policyHolderNIF: e.target.value }))}
+                                            onChange={handleInputChange}
                                             maxLength={9}
                                         />
                                     </div>
@@ -301,8 +309,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             name="email"
                                             title="EMAIL"
                                             className={`bg-white text-primary p-4`}
-                                            value={email}
-                                            onChange={(e) => setEmail(e.target.value)}
+                                            value={formData.email}
+                                            onChange={handleInputChange}
                                             type="email"
                                             required
                                         />
@@ -312,8 +320,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             name="phone"
                                             title="TELEFONE"
                                             className={`bg-white text-primary p-4`}
-                                            value={phone}
-                                            onChange={(e) => setPhone(e.target.value)}
+                                            value={formData.phone}
+                                            onChange={handleInputChange}
                                             type="tel"
                                             required
                                         />
