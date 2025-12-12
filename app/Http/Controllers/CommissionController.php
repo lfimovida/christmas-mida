@@ -269,31 +269,12 @@ class CommissionController extends Controller
 
     public function getCommissionSummary(Request $request, $commissionId)
     {
-        // Try explicit web guard first
         $user = Auth::guard('web')->user();
-        
-        // Log authentication attempt for debugging
-        $hasSession = $request->hasSession();
-        Log::info('Commission summary auth check', [
-            'has_user' => $user ? true : false,
-            'user_id' => $user ? $user->id : null,
-            'session_id' => $hasSession ? $request->session()->getId() : null,
-            'has_session' => $hasSession,
-            'cookies' => $request->cookies->all(),
-            'referer' => $request->header('referer'),
-            'origin' => $request->header('origin'),
-        ]);
         
         if (!$user) {
             return response()->json([
                 'success' => false,
                 'error' => 'User not authenticated',
-                'debug' => [
-                    'has_session' => $hasSession,
-                    'session_id' => $hasSession ? $request->session()->getId() : null,
-                    'referer' => $request->header('referer'),
-                    'origin' => $request->header('origin'),
-                ]
             ], 401);
         }
 
