@@ -503,12 +503,21 @@ class ProcessManagementController extends Controller
         // Load documents for the proposal and account holders
         $proposalDocuments = Document::where('proposal_id', $proposal->id)
             ->whereNull('account_holder_id')
+            ->whereNull('policyholder_id')
+            ->whereNull('insured_person_id')
             ->get();
         
         $holderDocuments = [];
+        $ccDocuments = [];
+        
         if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
+                // Regular documents
                 $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
+                    ->where(function($q) {
+                        $q->where('document_type', '!=', 'cc')
+                          ->orWhereNull('document_type');
+                    })
                     ->get()
                     ->map(function ($doc) {
                         return [
@@ -519,6 +528,29 @@ class ProcessManagementController extends Controller
                         ];
                     })
                     ->toArray();
+                
+                // CC documents
+                $holderCCs = Document::where('account_holder_id', $holder->id)
+                    ->where('document_type', 'cc')
+                    ->where('is_sensitive', true)
+                    ->get()
+                    ->map(function ($doc) {
+                        return [
+                            'id' => $doc->id,
+                            'name' => $doc->name,
+                            'size' => $doc->size,
+                            'cc_side' => $doc->cc_side,
+                        ];
+                    });
+                
+                if ($holderCCs->isNotEmpty()) {
+                    $ccDocuments[] = [
+                        'titular_name' => $holder->name,
+                        'titular_type' => 'account_holder',
+                        'titular_id' => $holder->id,
+                        'documents' => $holderCCs,
+                    ];
+                }
             }
         }
 
@@ -638,6 +670,7 @@ class ProcessManagementController extends Controller
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
             'permissions' => $permissions,
+            'ccDocuments' => $ccDocuments,
         ]);
     }
 

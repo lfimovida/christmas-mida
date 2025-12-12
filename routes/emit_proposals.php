@@ -3,6 +3,7 @@
 use App\Http\Controllers\ProposalEmissionController;
 use App\Http\Controllers\InsuranceProposalEmissionController;
 use App\Http\Controllers\FundingProposalEmissionController;
+use App\Http\Controllers\CCDocumentController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'proposal'])->group(function () {
@@ -26,6 +27,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::get('/segundo-titular', [FundingProposalEmissionController::class, 'secondHolder'])->name('proposal.second-holder');
 
             Route::post('/segundo-titular-post', [FundingProposalEmissionController::class, 'secondHolderPost'])->name('proposal.second-holder-post');
+
+            Route::get('/carregar-cc', [FundingProposalEmissionController::class, 'fundingCCUpload'])->name('proposal.funding-cc-upload');
 
             Route::get('/emitir', [FundingProposalEmissionController::class, 'emit'])->name('proposal.funding-emit');
 
@@ -85,6 +88,13 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::get('/seguro-de-vida-pleno-step-1', [InsuranceProposalEmissionController::class, 'fullLifeInsuranceStep1'])->name('proposal.full-life-insurance-step-1');
 
             Route::post('/seguro-de-vida-pleno-step-1-post', [InsuranceProposalEmissionController::class, 'fullLifeInsuranceStep1Post'])->name('proposal.full-life-insurance-step-1-post');
+
+            Route::get('/carregar-cc', [InsuranceProposalEmissionController::class, 'insuranceCCUpload'])->name('proposal.insurance-cc-upload');
+
+            Route::post('/submeter', [InsuranceProposalEmissionController::class, 'insuranceSubmit'])->name('proposal.insurance-submit');
         });
+
+        // CC Document upload routes
+        Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
     });
 });

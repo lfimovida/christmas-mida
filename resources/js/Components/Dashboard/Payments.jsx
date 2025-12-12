@@ -265,12 +265,12 @@ export default function PaymentsDashboard({ resultados }) {
                     </div>
                 </div>
                 {/* Navegar por Objetivo */}
-                <div className="w-full pt-4 sm:pt-6">
+                {/* TODO: Commented out for now - will be re-enabled in the future */}
+                {/* <div className="w-full pt-4 sm:pt-6">
                     <div className="text-primary mb-4 sm:mb-6 font-black text-lg sm:text-xl">
                         Navegar por objetivo
                     </div>
                     <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
-                        {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
                                 title="Calendário"
@@ -302,7 +302,6 @@ export default function PaymentsDashboard({ resultados }) {
                             />
                         </div>
 
-                        {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-center min-h-[7rem]">
                             <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
@@ -337,7 +336,7 @@ export default function PaymentsDashboard({ resultados }) {
                             </div>
                         </div>
                     </div>
-                </div>
+                </div> */}
             </div>
         </section>
     );

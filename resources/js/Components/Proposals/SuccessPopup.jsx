@@ -5,8 +5,12 @@ const SuccessPopup = ({ isOpen, onClose }) => {
     if (!isOpen) return null;
 
     const handleClose = () => {
-        // Navigate to reset route which will clear session and redirect to first step
-        router.get(route("proposal.reset-and-redirect"));
+        // Navigate to dashboard or business sector page
+        // The session is already cleared by the backend
+        router.get(route("dashboard"), {}, {
+            preserveState: false,
+            preserveScroll: false,
+        });
     };
 
     return (

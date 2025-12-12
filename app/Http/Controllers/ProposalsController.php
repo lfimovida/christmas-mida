@@ -73,13 +73,12 @@ class ProposalsController extends Controller
             $proposalsQuery->where('proposal_status_id', $request->status_id);
         }
         
-        // Filter by date range
-        if ($request->has('start_date') && $request->start_date) {
-            $proposalsQuery->whereDate('created_at', '>=', $request->start_date);
-        }
-        if ($request->has('end_date') && $request->end_date) {
-            $proposalsQuery->whereDate('created_at', '<=', $request->end_date);
-        }
+        // Filter by date range - default to last 30 days if not provided
+        $startDate = $request->start_date ?? now()->subDays(30)->format('Y-m-d');
+        $endDate = $request->end_date ?? now()->format('Y-m-d');
+        
+        $proposalsQuery->whereDate('created_at', '>=', $startDate);
+        $proposalsQuery->whereDate('created_at', '<=', $endDate);
         
         $proposals = $proposalsQuery->orderBy('created_at', 'desc')->get();
         
@@ -104,13 +103,9 @@ class ProposalsController extends Controller
             $policiesQuery->where('user_id', $user->id);
         }
         
-        // Filter policies by date range
-        if ($request->has('start_date') && $request->start_date) {
-            $policiesQuery->whereDate('start_date', '>=', $request->start_date);
-        }
-        if ($request->has('end_date') && $request->end_date) {
-            $policiesQuery->whereDate('start_date', '<=', $request->end_date);
-        }
+        // Use the same date range for policies
+        $policiesQuery->whereDate('start_date', '>=', $startDate);
+        $policiesQuery->whereDate('start_date', '<=', $endDate);
         
         // Filter policies by status (map proposal status to policy status if needed)
         if ($request->has('policy_status_id') && $request->policy_status_id) {
@@ -137,8 +132,8 @@ class ProposalsController extends Controller
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
             'selectedPolicyStatusId' => $request->policy_status_id,
-            'startDate' => $request->start_date,
-            'endDate' => $request->end_date,
+            'startDate' => $startDate,
+            'endDate' => $endDate,
             'userRole' => $user_role,
         ]);
     }
@@ -205,13 +200,179 @@ class ProposalsController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
+        // Load CC documents
+        $ccDocuments = [];
+        $insuranceProposal = $proposal->proposalDetails;
+        
+        // Ensure policyholder relationship is loaded
+        if ($insuranceProposal) {
+            $insuranceProposal->load('policyHolder');
+        }
+        
+        // Policyholder CC documents
+        if ($insuranceProposal && $insuranceProposal->policyHolder) {
+            $policyholderId = $insuranceProposal->policyHolder->id;
+            $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                ->where('policyholder_id', $policyholderId)
+                ->where('document_type', 'cc')
+                ->where('is_sensitive', true)
+                ->get()
+                ->map(function ($doc) {
+                    return [
+                        'id' => $doc->id,
+                        'name' => $doc->name,
+                        'size' => $doc->size,
+                        'cc_side' => $doc->cc_side,
+                        'view_url' => route('documents.cc.view', $doc->id),
+                        'download_url' => route('documents.cc.download', $doc->id),
+                    ];
+                });
+            
+            if ($policyholderCCs->isNotEmpty()) {
+                $ccDocuments[] = [
+                    'titular_name' => $insuranceProposal->policyHolder->name,
+                    'titular_type' => 'policyholder',
+                    'documents' => $policyholderCCs,
+                ];
+            }
+        }
+        
+        // Insured people CC documents
+        if ($insuranceProposal) {
+            $insuranceProposal->load('insuredPeople');
+            if ($insuranceProposal->insuredPeople) {
+                foreach ($insuranceProposal->insuredPeople as $insuredPerson) {
+                    $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                        ->where('insured_person_id', $insuredPerson->id)
+                        ->where('document_type', 'cc')
+                        ->where('is_sensitive', true)
+                        ->get()
+                        ->map(function ($doc) {
+                            return [
+                                'id' => $doc->id,
+                                'name' => $doc->name,
+                                'size' => $doc->size,
+                                'cc_side' => $doc->cc_side,
+                                'view_url' => route('documents.cc.view', $doc->id),
+                                'download_url' => route('documents.cc.download', $doc->id),
+                            ];
+                        });
+                    
+                    if ($insuredCCs->isNotEmpty()) {
+                        $ccDocuments[] = [
+                            'titular_id' => $insuredPerson->id,
+                            'titular_name' => $insuredPerson->name,
+                            'titular_type' => 'insured_person',
+                            'documents' => $insuredCCs,
+                        ];
+                    }
+                }
+            }
+        }
+
+        // Prepare titulars data for CC upload (if user can edit)
+        $canEditCC = ($user_role == 'AdministrativeCoordinator' || $proposal->creator_id == $user->id) && !$policy;
+        $titularsForCC = [];
+        
+        if ($canEditCC && $insuranceProposal) {
+            // Check if policyholder is also the first insured person
+            // We do this by checking if the policyholder's taxpayer_number matches the first insured person's taxpayer_number
+            $policyholderTaxpayerNumber = null;
+            $firstInsuredPersonTaxpayerNumber = null;
+            
+            if ($insuranceProposal->policyHolder) {
+                $policyholderTaxpayerNumber = $insuranceProposal->policyHolder->taxpayer_number;
+            }
+            
+            if ($insuranceProposal->insuredPeople && $insuranceProposal->insuredPeople->count() > 0) {
+                $firstInsuredPersonTaxpayerNumber = $insuranceProposal->insuredPeople->first()->taxpayer_number;
+            }
+            
+            $isPolicyholderFirstInsured = ($policyholderTaxpayerNumber && $firstInsuredPersonTaxpayerNumber && 
+                                          $policyholderTaxpayerNumber === $firstInsuredPersonTaxpayerNumber);
+            
+            // Policyholder
+            if ($insuranceProposal->policyHolder) {
+                $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                    ->where('policyholder_id', $insuranceProposal->policyHolder->id)
+                    ->where('document_type', 'cc')
+                    ->where('is_sensitive', true)
+                    ->get();
+                
+                $frontDoc = $policyholderCCs->where('cc_side', 'front')->first();
+                $backDoc = $policyholderCCs->where('cc_side', 'back')->first();
+                
+                $titularsForCC[] = [
+                    'id' => $insuranceProposal->policyHolder->id,
+                    'name' => $insuranceProposal->policyHolder->name,
+                    'type' => 'policyholder',
+                    'front' => $frontDoc ? [
+                        'id' => $frontDoc->id,
+                        'name' => $frontDoc->name,
+                        'size' => $frontDoc->size,
+                        'view_url' => route('documents.cc.view', $frontDoc->id),
+                        'download_url' => route('documents.cc.download', $frontDoc->id),
+                    ] : null,
+                    'back' => $backDoc ? [
+                        'id' => $backDoc->id,
+                        'name' => $backDoc->name,
+                        'size' => $backDoc->size,
+                        'view_url' => route('documents.cc.view', $backDoc->id),
+                        'download_url' => route('documents.cc.download', $backDoc->id),
+                    ] : null,
+                ];
+            }
+            
+            // Insured people - skip first one if policyholder is also first insured
+            if ($insuranceProposal->insuredPeople) {
+                $insuredPeople = $insuranceProposal->insuredPeople;
+                
+                // If policyholder is first insured, skip the first insured person
+                $startIndex = $isPolicyholderFirstInsured ? 1 : 0;
+                
+                foreach ($insuredPeople->slice($startIndex) as $insuredPerson) {
+                    $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                        ->where('insured_person_id', $insuredPerson->id)
+                        ->where('document_type', 'cc')
+                        ->where('is_sensitive', true)
+                        ->get();
+                    
+                    $frontDoc = $insuredCCs->where('cc_side', 'front')->first();
+                    $backDoc = $insuredCCs->where('cc_side', 'back')->first();
+                    
+                    $titularsForCC[] = [
+                        'id' => $insuredPerson->id,
+                        'name' => $insuredPerson->name,
+                        'type' => 'insured_person',
+                        'front' => $frontDoc ? [
+                            'id' => $frontDoc->id,
+                            'name' => $frontDoc->name,
+                            'size' => $frontDoc->size,
+                            'view_url' => route('documents.cc.view', $frontDoc->id),
+                            'download_url' => route('documents.cc.download', $frontDoc->id),
+                        ] : null,
+                        'back' => $backDoc ? [
+                            'id' => $backDoc->id,
+                            'name' => $backDoc->name,
+                            'size' => $backDoc->size,
+                            'view_url' => route('documents.cc.view', $backDoc->id),
+                            'download_url' => route('documents.cc.download', $backDoc->id),
+                        ] : null,
+                    ];
+                }
+            }
+        }
+
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposal,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
             'policy' => $policy,
             'userRole' => $user_role,
-            'canEdit' => $user_role == 'AdministrativeCoordinator' && !$policy
+            'canEdit' => $user_role == 'AdministrativeCoordinator' && !$policy,
+            'canEditCC' => $canEditCC,
+            'ccDocuments' => $ccDocuments,
+            'titularsForCC' => $titularsForCC,
         ]);
     }
 
@@ -224,6 +385,11 @@ class ProposalsController extends Controller
                 str_contains($status->slug, 'approved') ||
                 str_contains($status->slug, 'deeded')
             );
+
+            // For complementary_api, allow zero or empty string
+            if ($attribute === 'complementary_api' && ($value === '0' || $value === 0 || $value === '')) {
+                return; // Allow zero for complementary_api
+            }
 
             if ($isApproved && empty($value)) {
                 return $fail("The $attribute field is required when the status is approved.");
@@ -396,13 +562,42 @@ class ProposalsController extends Controller
         // Both CreditManager and AdministrativeCoordinator can edit funding proposals (if no funding exists)
         $canEdit = in_array($user_role, ['CreditManager', 'AdministrativeCoordinator']) && !$funding;
         
+        // Load CC documents for funding proposal
+        $ccDocuments = [];
+        if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
+            foreach ($proposal->proposalDetails->accountHolders as $holder) {
+                $holderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->where('document_type', 'cc')
+                    ->where('is_sensitive', true)
+                    ->get()
+                    ->map(function ($doc) {
+                        return [
+                            'id' => $doc->id,
+                            'name' => $doc->name,
+                            'size' => $doc->size,
+                            'cc_side' => $doc->cc_side,
+                        ];
+                    });
+                
+                if ($holderCCs->isNotEmpty()) {
+                    $ccDocuments[] = [
+                        'titular_name' => $holder->name,
+                        'titular_type' => 'account_holder',
+                        'documents' => $holderCCs,
+                    ];
+                }
+            }
+        }
+
         return Inertia::render("Proposal/ReviewFundingProposal", [
             'proposal' => $proposal,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
             'banks' => Bank::all(),
             'userRole' => $user_role,
-            'canEdit' => $canEdit
+            'canEdit' => $canEdit,
+            'ccDocuments' => $ccDocuments,
         ]);
     }
 

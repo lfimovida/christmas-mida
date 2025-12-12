@@ -1,0 +1,261 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Document;
+use App\Models\Proposal;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Str;
+use Exception;
+
+class DocumentStorageService
+{
+    /**
+     * Store a CC document with encryption
+     *
+     * @param UploadedFile $file The uploaded file
+     * @param Proposal $proposal The proposal this document belongs to
+     * @param object $titular The titular (AccountHolder, Policyholder, or InsuredPerson)
+     * @param string $titularType The type of titular ('account_holder', 'policyholder', 'insured_person')
+     * @param string $side The side of the CC ('front' or 'back')
+     * @return Document The created document record
+     * @throws Exception
+     */
+    public static function storeCCDocument(
+        UploadedFile $file,
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $side
+    ): Document {
+        // Validate side
+        if (!in_array($side, ['front', 'back'])) {
+            throw new \InvalidArgumentException('CC side must be "front" or "back"');
+        }
+
+        // Generate file path
+        $path = self::generateCCDocumentPath($proposal, $titular, $titularType, $side, $file->getClientOriginalExtension());
+
+        // Read file contents
+        $fileContents = file_get_contents($file->getRealPath());
+
+        // Encrypt the file contents
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Store encrypted file
+        Storage::disk('private')->put($path, $encryptedContents);
+
+        // Set proper permissions (600 = read/write for owner only)
+        $fullPath = Storage::disk('private')->path($path);
+        chmod($fullPath, 0600);
+
+        // Create document record
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => null, // Private documents don't have public URLs
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $titularType === 'account_holder' ? $titular->id : null,
+            'policyholder_id' => $titularType === 'policyholder' ? $titular->id : null,
+            'insured_person_id' => $titularType === 'insured_person' ? $titular->id : null,
+            'document_type' => 'cc',
+            'is_sensitive' => true,
+            'encrypted' => true,
+            'cc_side' => $side,
+            'created_by' => auth()->id(),
+        ]);
+
+        return $document;
+    }
+
+    /**
+     * Generate the file path for a CC document
+     *
+     * @param Proposal $proposal
+     * @param object $titular
+     * @param string $titularType
+     * @param string $side
+     * @param string $extension
+     * @return string
+     */
+    private static function generateCCDocumentPath(
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $side,
+        string $extension
+    ): string {
+        $timestamp = now()->format('YmdHis');
+        $filename = "cc_{$side}_{$timestamp}." . strtolower($extension);
+        
+        return "proposals/{$proposal->id}/titulars/{$titularType}/{$titular->id}/cc/{$filename}";
+    }
+
+    /**
+     * Get decrypted file contents for a document
+     *
+     * @param Document $document
+     * @return string Decrypted file contents
+     * @throws Exception
+     */
+    public static function getDecryptedContents(Document $document): string
+    {
+        if (!Storage::disk('private')->exists($document->path)) {
+            throw new Exception("File not found: {$document->path}");
+        }
+
+        $encryptedContents = Storage::disk('private')->get($document->path);
+
+        if ($document->encrypted) {
+            try {
+                return Crypt::decrypt($encryptedContents);
+            } catch (Exception $e) {
+                throw new Exception("Failed to decrypt file: " . $e->getMessage());
+            }
+        }
+
+        return $encryptedContents;
+    }
+
+    /**
+     * Get file stream for download/viewing
+     *
+     * @param Document $document
+     * @return array ['contents' => string, 'mime_type' => string]
+     * @throws Exception
+     */
+    public static function getFileStream(Document $document): array
+    {
+        $contents = self::getDecryptedContents($document);
+        $mimeType = self::getMimeType($document->path);
+
+        return [
+            'contents' => $contents,
+            'mime_type' => $mimeType,
+        ];
+    }
+
+    /**
+     * Get MIME type from file path
+     *
+     * @param string $path
+     * @return string
+     */
+    private static function getMimeType(string $path): string
+    {
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        $mimeTypes = [
+            'pdf' => 'application/pdf',
+            'jpg' => 'image/jpeg',
+            'jpeg' => 'image/jpeg',
+            'png' => 'image/png',
+        ];
+
+        return $mimeTypes[$extension] ?? 'application/octet-stream';
+    }
+
+    /**
+     * Delete a document and its file
+     *
+     * @param Document $document
+     * @return bool
+     */
+    public static function deleteDocument(Document $document): bool
+    {
+        // Delete file if it exists
+        if (Storage::disk('private')->exists($document->path)) {
+            Storage::disk('private')->delete($document->path);
+        }
+
+        // Delete document record
+        return $document->delete();
+    }
+
+    /**
+     * Replace an existing CC document
+     *
+     * @param Document $existingDocument The document to replace
+     * @param UploadedFile $newFile The new file
+     * @return Document The updated document record
+     * @throws Exception
+     */
+    public static function replaceCCDocument(Document $existingDocument, UploadedFile $newFile): Document
+    {
+        // Delete old file
+        if (Storage::disk('private')->exists($existingDocument->path)) {
+            Storage::disk('private')->delete($existingDocument->path);
+        }
+
+        // Get proposal and titular from existing document
+        $proposal = $existingDocument->proposal;
+        $titular = $existingDocument->getTitular();
+        $titularType = $existingDocument->getTitularType();
+
+        if (!$proposal || !$titular || !$titularType) {
+            throw new Exception('Cannot replace document: missing proposal or titular information');
+        }
+
+        // Read and encrypt new file contents
+        $fileContents = file_get_contents($newFile->getRealPath());
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Use same path or generate new one? Let's generate new one to avoid conflicts
+        $newPath = self::generateCCDocumentPath(
+            $proposal,
+            $titular,
+            $titularType,
+            $existingDocument->cc_side,
+            $newFile->getClientOriginalExtension()
+        );
+
+        // Store new encrypted file
+        Storage::disk('private')->put($newPath, $encryptedContents);
+        chmod(Storage::disk('private')->path($newPath), 0600);
+
+        // Update document record
+        $existingDocument->update([
+            'name' => $newFile->getClientOriginalName(),
+            'path' => $newPath,
+            'size' => $newFile->getSize(),
+        ]);
+
+        return $existingDocument->fresh();
+    }
+
+    /**
+     * Check if a titular already has a CC document for a given side
+     *
+     * @param Proposal $proposal
+     * @param object $titular
+     * @param string $titularType
+     * @param string $side
+     * @return Document|null
+     */
+    public static function getExistingCCDocument(
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $side
+    ): ?Document {
+        $query = Document::where('proposal_id', $proposal->id)
+            ->where('document_type', 'cc')
+            ->where('cc_side', $side)
+            ->where('is_sensitive', true);
+
+        switch ($titularType) {
+            case 'account_holder':
+                return $query->where('account_holder_id', $titular->id)->first();
+            case 'policyholder':
+                return $query->where('policyholder_id', $titular->id)->first();
+            case 'insured_person':
+                return $query->where('insured_person_id', $titular->id)->first();
+        }
+
+        return null;
+    }
+}
+

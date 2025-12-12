@@ -1,6 +1,6 @@
 import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import { Head, router } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
 import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
@@ -10,6 +10,8 @@ import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
 import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
+import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
+import CCUploader from "@/Components/Proposals/CCUploader";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -19,6 +21,9 @@ export default function ReviewInsuranceProposal({
     policy,
     userRole,
     canEdit = true,
+    canEditCC = false,
+    ccDocuments = [],
+    titularsForCC = [],
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -76,9 +81,59 @@ export default function ReviewInsuranceProposal({
                     <div className="w-1/2 pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} />
                         
-                        {/* Policy Information Section */}
+                        {/* CC Documents Section */}
+                        <div className="bg-white p-8 rounded-3xl">
+                            <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                Cartões de Cidadão
+                            </h2>
+                            
+                            {/* Show upload interface - it will display existing files with view/download buttons */}
+                            {canEditCC && titularsForCC.length > 0 ? (
+                                <div className="space-y-4">
+                                    {titularsForCC.map((titular, index) => (
+                                        <CCUploader
+                                            key={`${titular.type}_${titular.id}`}
+                                            titularName={titular.name}
+                                            titularType={titular.type}
+                                            titularIndex={index}
+                                            proposalId={proposal.id}
+                                            titularId={titular.id}
+                                            existingFront={titular.front || null}
+                                            existingBack={titular.back || null}
+                                            canDelete={canEditCC && !policy}
+                                            onUploadSuccess={() => {
+                                                router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                            }}
+                                            onRemove={() => {
+                                                router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                            }}
+                                        />
+                                    ))}
+                                </div>
+                            ) : ccDocuments && ccDocuments.length > 0 ? (
+                                // Show display only if user can't edit
+                                <div className="space-y-4">
+                                    {ccDocuments.map((ccDocGroup, index) => (
+                                        <CCDocumentDisplay
+                                            key={index}
+                                            documents={ccDocGroup.documents}
+                                            titularName={ccDocGroup.titular_name}
+                                            titularType={ccDocGroup.titular_type}
+                                            canDelete={false}
+                                            proposalId={proposal.id}
+                                        />
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
+                        {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
-                            <div className="bg-white p-8 rounded-3xl">
+                            <div className="mb-6">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Informações da Apólice
                                 </h2>
@@ -164,9 +219,7 @@ export default function ReviewInsuranceProposal({
                                 </div>
                             </div>
                         )}
-                    </div>
 
-                    <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
                         <form onSubmit={submit}>
                             <div className="flex flex-col">
                                 <button
@@ -177,141 +230,168 @@ export default function ReviewInsuranceProposal({
                                     Ver atualizações de estado
                                 </button>
 
-                                <div className="space-y-6">
-                                    <SingleSelectionInput
-                                        title="Atribuir estado"
-                                        value={data.new_status}
-                                        options={statuses}
-                                        onChange={onStatusChanged}
-                                        eloquent
-                                        disabled={isReadOnly}
-                                        errorMessage={
-                                            errors.new_status &&
-                                                "Insira um estado"
-                                        }
-                                    />
+                                {/* Hide form fields when policy exists, only show notes */}
+                                {!policy ? (
+                                    <>
+                                        <div className="space-y-6">
+                                            <SingleSelectionInput
+                                                title="Atribuir estado"
+                                                value={data.new_status}
+                                                options={statuses}
+                                                onChange={onStatusChanged}
+                                                eloquent
+                                                disabled={isReadOnly}
+                                                errorMessage={
+                                                    errors.new_status &&
+                                                        "Insira um estado"
+                                                }
+                                            />
 
-                                    <TextAreaInput
-                                        title="Notas"
-                                        optional
-                                        placeholder={
-                                            statusHistory[0]?.description ??
-                                            "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
-                                        }
-                                        className="mt-2 rounded-lg bg-gray-100 "
-                                        onChange={(e) =>
-                                            setData("notes", e.target.value)
-                                        }
-                                        disabled={isReadOnly}
-                                        errorMessage={
-                                            errors.notes &&
-                                                "Insira uma descrição para o estado"
-                                        }
-                                    />
-                                </div>
+                                            <TextAreaInput
+                                                title="Notas"
+                                                optional
+                                                placeholder={
+                                                    statusHistory[0]?.description ??
+                                                    "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                                }
+                                                className="mt-2 rounded-lg bg-gray-100 "
+                                                onChange={(e) =>
+                                                    setData("notes", e.target.value)
+                                                }
+                                                disabled={isReadOnly}
+                                                errorMessage={
+                                                    errors.notes &&
+                                                        "Insira uma descrição para o estado"
+                                                }
+                                            />
+                                        </div>
 
-                                <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
-                                    Preencher em caso de aprovação
-                                </span>
+                                        <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
+                                            Preencher em caso de aprovação
+                                        </span>
 
-                                <div className="space-y-6">
-                                    <MonetaryInput
-                                        title="Atribuir API Base"
-                                        className="mt-2 rounded-lg"
-                                        onChange={(e) =>
-                                            setData("base_api", e.target.value)
-                                        }
-                                        errorMessage={
-                                            errors.base_api &&
-                                                "Insira o API base"
-                                        }
-                                        disabled={isReadOnly || !statusIsApproved()}
-                                        optional={!statusIsApproved()}
-                                        value={data.base_api}
-                                    />
-
-                                    <MonetaryInput
-                                        title="Atribuir API Complementar"
-                                        className="mt-2 rounded-lg"
-                                        onChange={(e) =>
-                                            setData(
-                                                "complementary_api",
-                                                e.target.value
-                                            )
-                                        }
-                                        errorMessage={
-                                            errors.complementary_api &&
-                                                "Insira o API complementar"
-                                        }
-                                        value={data.complementary_api}
-                                        optional={!statusIsApproved()}
-                                        disabled={isReadOnly || !statusIsApproved()}
-                                    />
-
-                                    <div className="w-full">
-                                        <TitleWithErrorInput
-                                            title="Atribuir Número de Apólice"
-                                            optional={!statusIsApproved()}
-                                            disabled={!statusIsApproved()}
-                                            errorMessage={
-                                                errors.number &&
-                                                "Insira o número da apólice"
-                                            }
-                                        />
-                                        <div className="flex space-x-2 w-full">
-                                            <input
-                                                value={
-                                                    proposal.proposal_details
-                                                        .insurance_type.rv_code
+                                        <div className="space-y-6">
+                                            <MonetaryInput
+                                                title="Atribuir API Base"
+                                                className="mt-2 rounded-lg"
+                                                onChange={(e) =>
+                                                    setData("base_api", e.target.value)
+                                                }
+                                                errorMessage={
+                                                    errors.base_api &&
+                                                        "Insira o API base"
                                                 }
                                                 disabled={isReadOnly || !statusIsApproved()}
-                                                className={`mt-2 rounded-lg bg-primary-light text-center w-1/3 ${
-                                                    errors.number
-                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                        : "border-none focus:border-none focus:ring-0"
-                                                }`}
-                                                readOnly
+                                                optional={!statusIsApproved()}
+                                                value={data.base_api}
                                             />
-                                            <input
-                                                type="text"
-                                                className={`mt-2 rounded-lg bg-primary-light w-full ${
-                                                    errors.number
-                                                        ? "border border-red-500 focus:border-red-500 focus:ring-0"
-                                                        : "border-none focus:border-none focus:ring-0"
-                                                }`}
+
+                                            <MonetaryInput
+                                                title="Atribuir API Complementar"
+                                                className="mt-2 rounded-lg"
                                                 onChange={(e) =>
                                                     setData(
-                                                        "number",
+                                                        "complementary_api",
                                                         e.target.value
                                                     )
                                                 }
+                                                errorMessage={
+                                                    errors.complementary_api &&
+                                                        "Insira o API complementar"
+                                                }
+                                                value={data.complementary_api}
+                                                optional={!statusIsApproved()}
                                                 disabled={isReadOnly || !statusIsApproved()}
                                             />
-                                        </div>
-                                    </div>
 
-                                    <div className="flex justify-end p-4">
-                                        <Link href={route("proposal.review")}>
-                                            <button className="px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
-                                                Voltar
-                                            </button>
-                                        </Link>
-
-                                        {!isReadOnly && (
-                                            <button
-                                                type="submit"
-                                                disabled={processing}
-                                                className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >
-                                                CONFIRMAR
-                                            </button>
-                                        )}
-                                        {isReadOnly && (
-                                            <div className="ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed">
-                                                {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
+                                            <div className="w-full">
+                                                <TitleWithErrorInput
+                                                    title="Atribuir Número de Apólice"
+                                                    optional={!statusIsApproved()}
+                                                    disabled={!statusIsApproved()}
+                                                    errorMessage={
+                                                        errors.number &&
+                                                        "Insira o número da apólice"
+                                                    }
+                                                />
+                                                <div className="flex space-x-2 w-full">
+                                                    <input
+                                                        value={
+                                                            proposal.proposal_details
+                                                                .insurance_type.rv_code
+                                                        }
+                                                        disabled={isReadOnly || !statusIsApproved()}
+                                                        className={`mt-2 rounded-lg bg-primary-light text-center w-1/3 ${
+                                                            errors.number
+                                                                ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                : "border-none focus:border-none focus:ring-0"
+                                                        }`}
+                                                        readOnly
+                                                    />
+                                                    <input
+                                                        type="text"
+                                                        className={`mt-2 rounded-lg bg-primary-light w-full ${
+                                                            errors.number
+                                                                ? "border border-red-500 focus:border-red-500 focus:ring-0"
+                                                                : "border-none focus:border-none focus:ring-0"
+                                                        }`}
+                                                        onChange={(e) =>
+                                                            setData(
+                                                                "number",
+                                                                e.target.value
+                                                            )
+                                                        }
+                                                        disabled={isReadOnly || !statusIsApproved()}
+                                                    />
+                                                </div>
                                             </div>
-                                        )}
+
+                                            <div className="flex justify-end p-4">
+                                                <Link href={route("proposal.review")}>
+                                                    <button className="px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                                        Voltar
+                                                    </button>
+                                                </Link>
+
+                                                {!isReadOnly && (
+                                                    <button
+                                                        type="submit"
+                                                        disabled={processing}
+                                                        className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                                    >
+                                                        CONFIRMAR
+                                                    </button>
+                                                )}
+                                                {isReadOnly && (
+                                                    <div className="ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed">
+                                                        {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                ) : (
+                                    /* When policy exists, only show notes */
+                                    <div className="space-y-6 mt-4">
+                                        <TextAreaInput
+                                            title="Notas"
+                                            optional
+                                            placeholder={
+                                                statusHistory[0]?.description ??
+                                                "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
+                                            }
+                                            className="mt-2 rounded-lg bg-gray-100 "
+                                            onChange={(e) =>
+                                                setData("notes", e.target.value)
+                                            }
+                                            disabled={isReadOnly}
+                                            errorMessage={
+                                                errors.notes &&
+                                                    "Insira uma descrição para o estado"
+                                            }
+                                        />
                                     </div>
+                                )}
                                     {false && (
                                         <>
                                             <div>
@@ -356,7 +436,6 @@ export default function ReviewInsuranceProposal({
                                             </div>
                                         </>
                                     )}
-                                </div>
                             </div>
                         </form>
                     </div>

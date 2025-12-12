@@ -28,6 +28,38 @@ class Document extends Model
     }
 
     /**
+     * Get the proposal this document belongs to
+     */
+    public function proposal()
+    {
+        return $this->belongsTo(Proposal::class);
+    }
+
+    /**
+     * Get the account holder this document belongs to (for funding proposals)
+     */
+    public function accountHolder()
+    {
+        return $this->belongsTo(AccountHolder::class);
+    }
+
+    /**
+     * Get the policyholder this document belongs to (for insurance proposals)
+     */
+    public function policyholder()
+    {
+        return $this->belongsTo(Policyholder::class);
+    }
+
+    /**
+     * Get the insured person this document belongs to (for insurance proposals)
+     */
+    public function insuredPerson()
+    {
+        return $this->belongsTo(InsuredPerson::class);
+    }
+
+    /**
      * Scope a query to only include public documents
      */
     public function scopePublic($query)
@@ -64,6 +96,69 @@ class Document extends Model
               ->orWhereHas('assignedUsers', function ($subQ) use ($userId) {
                   $subQ->where('users.id', $userId);
               });
+        });
+    }
+
+    /**
+     * Scope a query to only include sensitive documents
+     */
+    public function scopeSensitive($query)
+    {
+        return $query->where('is_sensitive', true);
+    }
+
+    /**
+     * Get the titular (holder) associated with this document
+     * Returns the appropriate model based on which titular field is set
+     */
+    public function getTitular()
+    {
+        if ($this->account_holder_id) {
+            return $this->accountHolder;
+        }
+        if ($this->policyholder_id) {
+            return $this->policyholder;
+        }
+        if ($this->insured_person_id) {
+            return $this->insuredPerson;
+        }
+        return null;
+    }
+
+    /**
+     * Get the titular type (account_holder, policyholder, or insured_person)
+     */
+    public function getTitularType()
+    {
+        if ($this->account_holder_id) {
+            return 'account_holder';
+        }
+        if ($this->policyholder_id) {
+            return 'policyholder';
+        }
+        if ($this->insured_person_id) {
+            return 'insured_person';
+        }
+        return null;
+    }
+
+    /**
+     * Boot the model and add validation
+     */
+    protected static function boot()
+    {
+        parent::boot();
+
+        static::saving(function ($document) {
+            // Ensure only one titular type is set
+            $titularCount = 0;
+            if ($document->account_holder_id) $titularCount++;
+            if ($document->policyholder_id) $titularCount++;
+            if ($document->insured_person_id) $titularCount++;
+
+            if ($titularCount > 1) {
+                throw new \InvalidArgumentException('A document can only be associated with one titular type.');
+            }
         });
     }
 }

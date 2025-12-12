@@ -157,13 +157,13 @@ export default function ExpensesDashboard({ resultados }) {
                         </div>
                     </div>
 
-                    <div className="p-2 sm:p-4">
+                    {/* TODO: Commented out for now - will be re-enabled in the future */}
+                    {/* <div className="p-2 sm:p-4">
                         <p className="font-black text-lg sm:text-xl pb-2 sm:pb-4 text-primary">
                             Navegar por objetivo
                         </p>
                     </div>
                     <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
-                        {/* Mobile: Grid layout */}
                         <div className="grid grid-cols-2 sm:hidden gap-2">
                             <CardObjective
                                 title="Calendário"
@@ -183,7 +183,6 @@ export default function ExpensesDashboard({ resultados }) {
                             />
                         </div>
 
-                        {/* Desktop: Horizontal scroll layout */}
                         <div className="hidden sm:flex items-center min-h-[7rem]">
                             <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
                             <div className="flex space-x-2 overflow-x-auto flex-1">
@@ -205,7 +204,7 @@ export default function ExpensesDashboard({ resultados }) {
                                 />
                             </div>
                         </div>
-                    </div>
+                    </div> */}
                 </div>
             </div>
         </div>

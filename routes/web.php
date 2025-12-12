@@ -183,6 +183,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
 
+        // CC Document routes for existing proposals
+        Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
+        Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->name('proposals.cc-documents.delete');
+        
         Route::post('/{proposalId}/documents', [\App\Http\Controllers\ProcessManagementController::class, 'uploadDocument'])
             ->name('process.upload-document');
 
@@ -255,6 +259,10 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{id}', [DocumentsController::class, 'destroy'])->name('documents.destroy');
         Route::post('/{id}/atribuir', [DocumentsController::class, 'assignUsers'])->name('documents.assign');
     });
+
+    // Secure CC document view/download routes (authenticated users with proposal access)
+    Route::get('/documentos/{id}/visualizar', [\App\Http\Controllers\CCDocumentController::class, 'view'])->name('documents.cc.view');
+    Route::get('/documentos/{id}/descarregar', [\App\Http\Controllers\CCDocumentController::class, 'download'])->name('documents.cc.download');
 
     // Vouchers management routes (protected by DocumentsManagementAccess middleware)
     Route::group(['prefix' => 'admin/vales', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {

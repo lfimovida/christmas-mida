@@ -1008,7 +1008,9 @@ function DetailsCard({ details, onEdit, proposalId }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {} }) {
+import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [] }) {
     // Use real data from backend
     const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
@@ -1329,6 +1331,29 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 )}
                             </div>
                         </section>
+
+                        {/* CC Documents Section */}
+                        {ccDocuments && ccDocuments.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+                                    <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
+                                        Cartões de Cidadão
+                                    </h3>
+                                    <div className="space-y-4">
+                                        {ccDocuments.map((ccDocGroup, index) => (
+                                            <CCDocumentDisplay
+                                                key={index}
+                                                documents={ccDocGroup.documents}
+                                                titularName={ccDocGroup.titular_name}
+                                                titularType={ccDocGroup.titular_type}
+                                                canDelete={effectivePermissions.canDeleteDocuments}
+                                                proposalId={proposal?.id}
+                                            />
+                                        ))}
+                                    </div>
+                                </div>
+                            </section>
+                        )}
 
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">

@@ -10,6 +10,7 @@ export default forwardRef(function DateInput(
         titleColor = "text-primary",
         optional = false,
         disabled = null,
+        maxDate = null, // Add maxDate prop for birth dates
         ...props
     },
     ref
@@ -21,6 +22,9 @@ export default forwardRef(function DateInput(
             input.current.focus();
         }
     }, [isFocused]);
+
+    // Set max date attribute if provided (for birth dates)
+    const maxDateValue = maxDate || (title?.toLowerCase().includes('nascimento') ? new Date().toISOString().split('T')[0] : null);
 
     return (
         <div className="flex flex-col">
@@ -34,6 +38,7 @@ export default forwardRef(function DateInput(
             <input
                 {...props}
                 type="date"
+                max={maxDateValue || props.max}
                 className={
                     "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage

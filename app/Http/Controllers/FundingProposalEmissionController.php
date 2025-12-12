@@ -14,6 +14,8 @@ use Inertia\Response;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
+use App\Services\DocumentStorageService;
 
 
 
@@ -97,12 +99,29 @@ class FundingProposalEmissionController extends Controller
     public function firstHolderPost(Request $request)
     {
         $validated = $request->validate([
-            "name" => 'required',
-            "birth_date" => 'required|date|before:today',
-            "email" => 'required|email',
-            "phone_number" => ['required', 'regex:/^[0-9+\\s-]{7,20}$/'],
-            "requested_capital" => 'required|numeric|min:0.01',
+            "name" => 'required|string|max:255',
+            "birth_date" => ['required', 'date', 'before_or_equal:today'],
+            "email" => 'required|email|max:255',
+            "phone_number" => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
+            "requested_capital" => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
             "add_next_holder" => 'required|boolean',
+        ], [
+            'name.required' => 'O nome é obrigatório.',
+            'name.max' => 'O nome não pode ter mais de 255 caracteres.',
+            'birth_date.required' => 'A data de nascimento é obrigatória.',
+            'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
+            'birth_date.before_or_equal' => 'A data de nascimento deve ser no passado ou hoje.',
+            'email.required' => 'O email é obrigatório.',
+            'email.email' => 'O email deve ser um endereço de email válido.',
+            'email.max' => 'O email não pode ter mais de 255 caracteres.',
+            'phone_number.required' => 'O número de telefone é obrigatório.',
+            'phone_number.regex' => 'O número de telefone deve ter entre 7 e 20 caracteres e conter apenas números, espaços, hífens e o símbolo +.',
+            'requested_capital.required' => 'O capital solicitado é obrigatório.',
+            'requested_capital.numeric' => 'O capital solicitado deve ser um número.',
+            'requested_capital.min' => 'O capital solicitado deve ser pelo menos 0,01.',
+            'requested_capital.max' => 'O capital solicitado não pode exceder 999.999.999.999,99.',
+            'add_next_holder.required' => 'É necessário indicar se deseja adicionar outro titular.',
+            'add_next_holder.boolean' => 'O valor para adicionar outro titular é inválido.',
         ]);
 
         $proposal = session()->get('proposal');
@@ -114,7 +133,8 @@ class FundingProposalEmissionController extends Controller
         }
 
         $this->cleanupSecondHolderIfExists();
-        return redirect()->intended(route('proposal.funding-emit'));
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.funding-cc-upload'));
     }
 
     public function secondHolder(): Response
@@ -129,11 +149,12 @@ class FundingProposalEmissionController extends Controller
     public function secondHolderPost(Request $request)
     {
         $validated = $request->validate([
-            "name" => 'required',
-            "birth_date" => 'required|date|before:today',
+            "name" => 'required|string|max:255',
+            "birth_date" => ['required', 'date', 'before_or_equal:today'],
             "email" => [
                 'required',
                 'email',
+                'max:255',
                 function ($attribute, $value, $fail) {
                     $firstHolderEmail = data_get(session()->get('proposal'), 'steps.proposal.first-holder.email');
                     if ($firstHolderEmail && strcasecmp($firstHolderEmail, $value) === 0) {
@@ -141,14 +162,32 @@ class FundingProposalEmissionController extends Controller
                     }
                 }
             ],
-            "phone_number" => ['required', 'regex:/^[0-9+\\s-]{7,20}$/'],
+            "phone_number" => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
+        ], [
+            'name.required' => 'O nome é obrigatório.',
+            'name.max' => 'O nome não pode ter mais de 255 caracteres.',
+            'birth_date.required' => 'A data de nascimento é obrigatória.',
+            'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
+            'birth_date.before_or_equal' => 'A data de nascimento deve ser no passado ou hoje.',
+            'email.required' => 'O email é obrigatório.',
+            'email.email' => 'O email deve ser um endereço de email válido.',
+            'email.max' => 'O email não pode ter mais de 255 caracteres.',
+            'phone_number.required' => 'O número de telefone é obrigatório.',
+            'phone_number.regex' => 'O número de telefone deve ter entre 7 e 20 caracteres e conter apenas números, espaços, hífens e o símbolo +.',
         ]);
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        
+        // Convert POST route to GET route for back button (if applicable)
+        $currentRoute = $proposal['current_route'];
+        $previousRoute = str_replace('-post', '', $currentRoute);
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return redirect()->intended(route('proposal.funding-emit'));
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.funding-cc-upload'));
     }
 
     public function emit(): Response
@@ -166,10 +205,16 @@ class FundingProposalEmissionController extends Controller
     public function emitPost(Request $request)
     {
         $proposal = session()->get('proposal');
-        $steps = $proposal['steps'];
-        if (!isset($steps)) {
+        if (!$proposal || !isset($proposal['steps'])) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors([
+                    'general' => 'Sessão de proposta não encontrada. Por favor, recomece o processo.'
+                ]);
+            }
             abort(404);
         }
+
+        $steps = $proposal['steps'];
 
         try {
             DB::beginTransaction();
@@ -205,13 +250,150 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->proposalDetails()->save($fundingProposal);
             $proposalDB->save();
 
+            // Process CC documents from session
+            $this->processCCDocumentsFromSession($proposalDB, $proposal);
+
             DB::commit();
+            
+            // Clear session after successful submission
+            session()->forget('proposal');
+            
+            // For Inertia requests, return back() with flash data
+            // Frontend uses only: [] to prevent navigation, so popup stays visible
+            if ($request->header('X-Inertia')) {
+                // Store flash data in session
+                session()->flash('proposal_submitted', true);
+                session()->flash('proposal_id', $proposalDB->id);
+                session()->flash('success', 'Proposta de financiamento emitida com sucesso!');
+                
+                // Return back() - frontend uses only: [] to prevent navigation
+                // This keeps all existing props intact
+                return back();
+            }
+            
+            // For non-Inertia requests, redirect normally
+            return redirect()->route('proposal.business-sector')->with('success', 'Proposta de financiamento emitida com sucesso!');
         } catch (\Exception $e) {
             // Rollback the transaction on failure
             DB::rollBack();
 
-            // Handle the exception (e.g., log the error, rethrow, etc.)
+            \Log::error('Funding proposal submission error: ' . $e->getMessage());
+            
+            // Handle the exception with proper error response
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors([
+                    'general' => 'Erro ao submeter proposta: ' . $e->getMessage()
+                ]);
+            }
+            
             throw $e;
+        }
+    }
+
+    /**
+     * Show CC upload page for funding proposals
+     */
+    public function fundingCCUpload(): Response
+    {
+        $proposal = session()->get('proposal');
+        if (!$proposal || !isset($proposal['steps'])) {
+            abort(404);
+        }
+
+        // Convert POST route to GET route for back button (if applicable)
+        $currentRoute = $proposal['current_route'] ?? null;
+        $previousRoute = $currentRoute ? str_replace('-post', '', $currentRoute) : null;
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
+        session()->put('proposal', $proposal);
+
+        // Extract titulars information for display
+        $titulars = [];
+        $steps = $proposal['steps'] ?? [];
+        
+        if (isset($steps['proposal.first-holder'])) {
+            $titulars[] = [
+                'name' => $steps['proposal.first-holder']['name'] ?? 'Titular 1',
+                'type' => 'account_holder',
+                'index' => 0,
+            ];
+        }
+
+        if (isset($steps['proposal.second-holder'])) {
+            $titulars[] = [
+                'name' => $steps['proposal.second-holder']['name'] ?? 'Titular 2',
+                'type' => 'account_holder',
+                'index' => 1,
+            ];
+        }
+
+        return Inertia::render('Proposal/Funding/CCUpload', [
+            'previousRoute' => $proposal['previous_route'],
+            'titulars' => $titulars,
+        ]);
+    }
+
+    /**
+     * Process CC documents from session and store them properly
+     */
+    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
+    {
+        if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
+            return;
+        }
+
+        $fundingProposal = $proposalDB->proposalDetails;
+
+        foreach ($proposalSession['cc_documents'] as $key => $ccData) {
+            try {
+                // Parse key: titular_type_index_side
+                $parts = explode('_', $key);
+                if (count($parts) < 3) continue;
+
+                $titularType = $parts[0];
+                $titularIndex = (int)$parts[1];
+                $side = $parts[2];
+
+                // Get account holder from database
+                $accountHolders = $fundingProposal->accountHolders;
+                $titular = $accountHolders->get($titularIndex);
+                
+                if (!$titular) {
+                    continue; // Skip if titular not found
+                }
+
+                // Get file from temp storage
+                $tempPath = $ccData['temp_path'];
+                if (!Storage::disk('local')->exists($tempPath)) {
+                    continue; // Skip if file not found
+                }
+
+                // Create UploadedFile instance from stored file
+                $filePath = Storage::disk('local')->path($tempPath);
+                $uploadedFile = new \Illuminate\Http\UploadedFile(
+                    $filePath,
+                    $ccData['original_name'],
+                    $ccData['mime_type'],
+                    null,
+                    true
+                );
+
+                // Store CC document using service
+                DocumentStorageService::storeCCDocument(
+                    $uploadedFile,
+                    $proposalDB,
+                    $titular,
+                    'account_holder',
+                    $side
+                );
+
+                // Delete temp file
+                Storage::disk('local')->delete($tempPath);
+
+            } catch (\Exception $e) {
+                // Log error but don't fail the entire proposal creation
+                \Illuminate\Support\Facades\Log::error('Failed to process CC document: ' . $e->getMessage());
+            }
         }
     }
 }

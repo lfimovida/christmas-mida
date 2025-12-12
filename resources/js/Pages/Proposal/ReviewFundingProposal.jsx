@@ -12,6 +12,7 @@ import DateInput from "@/Components/DateInput";
 import FundingDetailsProposal from "@/Components/Proposals/Review/FundingDetails";
 import PrimaryButton from "@/Components/PrimaryButton";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 
 export default function ReviewFundingProposal({
     auth,
@@ -21,6 +22,7 @@ export default function ReviewFundingProposal({
     banks,
     userRole,
     canEdit = true,
+    ccDocuments = [],
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -91,8 +93,29 @@ export default function ReviewFundingProposal({
                     />
 
                     {/* Coluna Esquerda */}
-                    <div className="w-1/2 pr-8 rounded-lg">
+                    <div className="w-1/2 pr-8 rounded-lg space-y-4">
                         <FundingDetailsProposal proposal={proposal} />
+                        
+                        {/* CC Documents Section */}
+                        {ccDocuments && ccDocuments.length > 0 && (
+                            <div className="bg-white p-8 rounded-3xl">
+                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                    Cartões de Cidadão
+                                </h2>
+                                <div className="space-y-4">
+                                    {ccDocuments.map((ccDocGroup, index) => (
+                                        <CCDocumentDisplay
+                                            key={index}
+                                            documents={ccDocGroup.documents}
+                                            titularName={ccDocGroup.titular_name}
+                                            titularType={ccDocGroup.titular_type}
+                                            canDelete={canEdit}
+                                            proposalId={proposal.id}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">

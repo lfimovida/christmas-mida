@@ -98,12 +98,15 @@ GERAL
 - Gerar emails para notificacoes (ex novas leads) 
 - Página 404
 
-# IN PROGRESS
+FINANCIAMENTO
+Consultor tem que ter a visão das propostas de Financiamento
+
+PROPOSTAS
 - Ao emitir proposta, tem que carregar CC
+- Faltam validaçoes
+- Possibilidade de nao ter API complementar
 
-FINANCIMENTOS
-Consultor tem que ter a visão das propostas de FINANCIMENTO
-
+# IN PROGRESS
 - Visão de todas as comissões geradas
 - Rever layout
 - Repor comissões com ficheiro
@@ -112,6 +115,7 @@ Consultor tem que ter a visão das propostas de FINANCIMENTO
 - Upload do recibo
 - Evidenciar o consultor nos recibos do DE e DDJ
 - Financeira envia para pagamento financiamentos escriturados
+- Páginas de pagamentos
 
 # TO DO
 - Testar comissões
@@ -126,19 +130,13 @@ Consultor tem que ter a visão das propostas de FINANCIMENTO
 Google Analytics
 
 DASHBOARD
-- Rever opcoes de acesso rapido
 - Rever seletores das datas
 - Opcoes de financiamentos devem enviar para a lista de financiamentos
 - Dashboard de crédito deve ter a tab logo selecionada
 - Falta atualizar valores do dasbhoard de crédito
 - Dashboard de crédito
 
-PROPOSTAS
-- Faltam validaçoes
-- Possibilidade de nao ter API complementar
-
 PAGAMENTOS
-- Páginas de pagamentos
 
 AVALICACAO DOS INTERNOS
 - Colocar comissao
@@ -181,6 +179,9 @@ GERAL
 - Pesquisar deve pesquisar por todas as opçöes e conteúdos (incluindo apolices) 
 - Secçao "ja estavamos com saudades tuas" deve ter conteudo revisto (e no futuro ter backoffice)
 - Botao de dar feedback/pedir ajuda/contactar suporte
+
+DASHBOARD
+- Rever opcoes de acesso rapido
 
 WELCOME
 - Ativar newsletter

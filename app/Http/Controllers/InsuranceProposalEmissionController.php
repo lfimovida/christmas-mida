@@ -26,6 +26,8 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use App\Services\DocumentStorageService;
 
 
 class InsuranceProposalEmissionController extends Controller
@@ -377,9 +379,16 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        
+        // Convert POST route to GET route for back button
+        $currentRoute = $proposal['current_route'];
+        $previousRoute = str_replace('-post', '', $currentRoute);
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-
-        $this->storeProposalInformationOnDatabase();
+        
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
 
     public function homeLifeInsuranceStep1()
@@ -413,8 +422,16 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        
+        // Convert POST route to GET route for back button
+        $currentRoute = $proposal['current_route'];
+        $previousRoute = str_replace('-post', '', $currentRoute);
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        $this->storeProposalInformationOnDatabase();
+        
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
 
     public function personalAccidentsInsuranceStep1()
@@ -449,8 +466,16 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        
+        // Convert POST route to GET route for back button
+        $currentRoute = $proposal['current_route'];
+        $previousRoute = str_replace('-post', '', $currentRoute);
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        $this->storeProposalInformationOnDatabase();
+        
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
 
     public function fullLifeInsuranceStep1()
@@ -479,9 +504,16 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        
+        // Convert POST route to GET route for back button
+        $currentRoute = $proposal['current_route'];
+        $previousRoute = str_replace('-post', '', $currentRoute);
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-
-        $this->storeProposalInformationOnDatabase();
+        
+        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
 
     private function storeGenericInsuranceInformation($proposalDB, $steps)
@@ -622,14 +654,242 @@ class InsuranceProposalEmissionController extends Controller
 
             $this->storeInformationBasedOnInsurance($proposalDB, $steps);
 
+            // Process CC documents from session
+            $this->processCCDocumentsFromSession($proposalDB, $proposal);
+
             // Commit the transaction
             DB::commit();
+            
+            // Return the proposal so we can use its ID
+            return $proposalDB->fresh();
         } catch (\Exception $e) {
             // Rollback the transaction on failure
             DB::rollBack();
 
             // Handle the exception (e.g., log the error, rethrow, etc.)
             throw $e;
+        }
+    }
+
+    /**
+     * Show CC upload page for insurance proposals
+     */
+    public function insuranceCCUpload(): Response
+    {
+        $proposal = session()->get('proposal');
+        
+        // If session is cleared but we have flash data indicating successful submission,
+        // allow access to show the success popup
+        if (!$proposal || !isset($proposal['steps'])) {
+            // Check if this is a redirect after successful submission
+            if (session()->has('proposal_submitted') || session()->has('success')) {
+                // Return empty page with flash data - frontend will show popup
+                return Inertia::render('Proposal/Insurances/CCUpload', [
+                    'auth' => Auth::user(),
+                    'previousRoute' => null,
+                    'titulars' => [],
+                    'proposal_submitted' => session()->get('proposal_submitted', false),
+                ]);
+            }
+            abort(404);
+        }
+
+        // Convert POST route to GET route for back button (if applicable)
+        $currentRoute = $proposal['current_route'] ?? null;
+        $previousRoute = $currentRoute ? str_replace('-post', '', $currentRoute) : null;
+        $proposal['previous_route'] = $previousRoute;
+        $proposal['current_route'] = Route::currentRouteName();
+        session()->put('proposal', $proposal);
+
+        // Extract titulars information for display
+        $titulars = [];
+        $steps = $proposal['steps'] ?? [];
+        
+        // Policyholder
+        $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
+        
+        if ($isPolicyholderFirstInsured) {
+            // Policyholder is the first insured person
+            if (isset($steps['proposal.first-insured-person'])) {
+                $titulars[] = [
+                    'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
+                    'type' => 'policyholder',
+                    'index' => 0,
+                ];
+            }
+            
+            // Add other insured people (skip first-insured-person as it's already added as policyholder)
+            $insuredPersonIndex = 1;
+            foreach ($steps as $key => $step) {
+                if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
+                    $titulars[] = [
+                        'name' => $step['name'] ?? 'Pessoa Segura',
+                        'type' => 'insured_person',
+                        'index' => $insuredPersonIndex,
+                    ];
+                    $insuredPersonIndex++;
+                }
+            }
+        } else {
+            // Policyholder is separate from insured people
+            if (isset($steps['proposal.policyholder'])) {
+                $titulars[] = [
+                    'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
+                    'type' => 'policyholder',
+                    'index' => 0,
+                ];
+            }
+            
+            // Add all insured people
+            $insuredPersonIndex = 0;
+            foreach ($steps as $key => $step) {
+                if (strpos($key, 'insured-person') !== false) {
+                    $titulars[] = [
+                        'name' => $step['name'] ?? 'Pessoa Segura',
+                        'type' => 'insured_person',
+                        'index' => $insuredPersonIndex,
+                    ];
+                    $insuredPersonIndex++;
+                }
+            }
+        }
+
+        return Inertia::render('Proposal/Insurances/CCUpload', [
+            'previousRoute' => $proposal['previous_route'],
+            'titulars' => $titulars,
+        ]);
+    }
+
+    /**
+     * Submit insurance proposal after CC upload
+     */
+    public function insuranceSubmit(Request $request)
+    {
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal || !isset($proposal['steps'])) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'general' => 'Sessão de proposta não encontrada. Por favor, recomece o processo.'
+                    ]);
+                }
+                abort(404);
+            }
+
+            $proposalDB = $this->storeProposalInformationOnDatabase();
+            
+            // Clear session after successful submission
+            session()->forget('proposal');
+            
+            // For Inertia requests, return back() with flash data
+            // Frontend uses only: [] to prevent navigation, so popup stays visible
+            if ($request->header('X-Inertia')) {
+                // Store flash data in session
+                session()->flash('proposal_submitted', true);
+                session()->flash('proposal_id', $proposalDB->id);
+                session()->flash('success', 'Proposta de seguro emitida com sucesso!');
+                
+                // Return back() - frontend uses only: [] to prevent navigation
+                // This keeps all existing props intact
+                return back();
+            }
+            
+            // For non-Inertia requests, redirect normally
+            return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro emitida com sucesso!');
+        } catch (\Exception $e) {
+            \Log::error('Insurance proposal submission error: ' . $e->getMessage());
+            
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors([
+                    'general' => 'Erro ao submeter proposta: ' . $e->getMessage()
+                ]);
+            }
+            
+            throw $e;
+        }
+    }
+
+    /**
+     * Process CC documents from session and store them properly
+     */
+    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
+    {
+        if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
+            return;
+        }
+
+        $insuranceProposal = $proposalDB->proposalDetails;
+
+        foreach ($proposalSession['cc_documents'] as $key => $ccData) {
+            try {
+                // Parse key: titular_type_index_side
+                $parts = explode('_', $key);
+                if (count($parts) < 3) continue;
+
+                $titularType = $parts[0];
+                $titularIndex = (int)$parts[1];
+                $side = $parts[2];
+
+                $titular = null;
+                
+                // Get titular based on type
+                if ($titularType === 'policyholder') {
+                    $titular = $insuranceProposal->policyHolder;
+                } elseif ($titularType === 'insured_person') {
+                    // Check if policyholder is first insured (if so, adjust index)
+                    $isPolicyholderFirstInsured = $proposalSession['steps']['proposal.policyholder-question']['is_first_insured'] ?? false;
+                    
+                    if ($isPolicyholderFirstInsured) {
+                        // When policyholder is first insured:
+                        // - insuredPeople[0] is the policyholder
+                        // - insuredPeople[1] is the second insured person
+                        // - In session, insured_person index starts at 1 (not 0)
+                        // So insured_person index 1 maps to insuredPeople[1]
+                        $insuredPeople = $insuranceProposal->insuredPeople;
+                        $titular = $insuredPeople->get($titularIndex); // titularIndex is already 1-based
+                    } else {
+                        // All insured people are separate from policyholder
+                        // In session, insured_person index starts at 0
+                        $titular = $insuranceProposal->insuredPeople->get($titularIndex);
+                    }
+                }
+
+                if (!$titular) {
+                    continue; // Skip if titular not found
+                }
+
+                // Get file from temp storage
+                $tempPath = $ccData['temp_path'];
+                if (!Storage::disk('local')->exists($tempPath)) {
+                    continue; // Skip if file not found
+                }
+
+                // Create UploadedFile instance from stored file
+                $filePath = Storage::disk('local')->path($tempPath);
+                $uploadedFile = new \Illuminate\Http\UploadedFile(
+                    $filePath,
+                    $ccData['original_name'],
+                    $ccData['mime_type'],
+                    null,
+                    true
+                );
+
+                // Store CC document using service
+                DocumentStorageService::storeCCDocument(
+                    $uploadedFile,
+                    $proposalDB,
+                    $titular,
+                    $titularType,
+                    $side
+                );
+
+                // Delete temp file
+                Storage::disk('local')->delete($tempPath);
+
+            } catch (\Exception $e) {
+                // Log error but don't fail the entire proposal creation
+                \Illuminate\Support\Facades\Log::error("Failed to process CC document from session for proposal {$proposalDB->id}: " . $e->getMessage());
+            }
         }
     }
 }
