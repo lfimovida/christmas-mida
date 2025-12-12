@@ -15,10 +15,12 @@ return new class extends Migration
     {
         Schema::table('documents', function (Blueprint $table) {
             // Link commission receipts
-            $table->foreignIdFor(Commission::class)->nullable()->after('proposal_id')->constrained()->onDelete('cascade');
+            $table->unsignedBigInteger('commission_id')->nullable()->after('proposal_id');
+            $table->foreign('commission_id')->references('id')->on('commissions')->onDelete('cascade');
             
             // Link salary receipts
-            $table->foreignIdFor(SalaryPayment::class)->nullable()->after('commission_id')->constrained()->onDelete('cascade');
+            $table->unsignedBigInteger('salary_payment_id')->nullable()->after('commission_id');
+            $table->foreign('salary_payment_id')->references('id')->on('salary_payments')->onDelete('cascade');
             
             // Add index for performance
             $table->index('commission_id');
