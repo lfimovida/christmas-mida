@@ -31,6 +31,8 @@ Additional testing DB data:
 - Build the frontend: `npm run build`
 - Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
 - Pull the code on the server using `git pull origin main` on the path **/public_html/app**
+- Run migrations: `php artisan migrate`
+- Run seeders: `php artisan db:seed`
 
 ### After updating .env on cPanel (IMPORTANT!)
 If you update the `.env` file and changes aren't being reflected, you need to clear Laravel caches:
