@@ -37,6 +37,13 @@ export default function Person({
         add_new_insured_person: null,
     });
 
+    // Map stored boolean/null to the string options used by the UI
+    const addNewInsuredPersonDisplayValue = () => {
+        if (data.add_new_insured_person === true) return "Sim";
+        if (data.add_new_insured_person === false) return "Não";
+        return "";
+    };
+
     const handleNewInsuredPersonChoice = (data) => {
         if (data == "Sim") {
             setData("add_new_insured_person", true);
@@ -263,7 +270,7 @@ export default function Person({
                                 currentInsuredPerson + 1
                             }ª pessoa segura`}
                             onChange={handleNewInsuredPersonChoice}
-                            value={data.add_new_insured_person}
+                            value={addNewInsuredPersonDisplayValue()}
                         />
                     </div>
                 )}

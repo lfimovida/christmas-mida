@@ -43,12 +43,12 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
     // Build table rows from API data
     const buildPremiumTableRows = () => {
         if (!resultData) return [];
-        
+
         const rows = [];
         const numAno = resultData.numAno || 1;
         const capital = resultData.capital || 0;
         const premioTotalFrac = resultData.premioTotalFrac || 0;
-        
+
         // Generate rows for each year up to numAno
         for (let i = 1; i <= numAno; i++) {
             rows.push([
@@ -57,7 +57,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 formatCurrency(premioTotalFrac),
             ]);
         }
-        
+
         return rows;
     };
 
@@ -83,7 +83,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
             </section>
 
             <section className="mb-8 md:mb-18">
-                <span className="uppercase text-lg md:text-xl lg:text-1xl text-white">
+                <span className="uppercase text-lg md:text-xl lg:text-1xl text-primary">
                     SEGURO DE VIDA PLENO
                 </span>
             </section>
@@ -188,7 +188,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         )}
                     </div>
                     <div className="mt-8 md:mt-44 text-center md:text-end">
-                        <Button className="bg-lf-orange hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                        <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                             PRÊMIO POR MÊS: {resultData ? formatCurrency(resultData.premioTotalFrac) + " €" : "N/A"}
                         </Button>
                     </div>
@@ -203,7 +203,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <>
                     <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center">
                         <div className="w-full flex justify-between items-center">
-                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-white">
+                            <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
                                 DETALHES DO PRÉMIO
                             </span>
                         </div>
@@ -211,8 +211,8 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
 
                     <section className="mt-4 w-full uppercase">
                         <div className="grid mb-4 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold">
-                            <div className="bg-lf-orange p-3">CONCEITO</div>
-                            <div className="bg-lf-orange p-3">VALOR</div>
+                            <div className="bg-accent p-3">CONCEITO</div>
+                            <div className="bg-accent p-3">VALOR</div>
                         </div>
                         <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
                             <div className="bg-white p-3">Prémio Comercial Anual</div>
@@ -251,7 +251,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <Button
                     type="button"
                     onClick={props.onPrint}
-                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     IMPRIMIR SIMULAÇÃO
                 </Button>
@@ -263,9 +263,9 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         }
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
-                    Nova Simulação
+                    NOVA SIMULAÇÃO
                 </Button>
             </div>
         </div>

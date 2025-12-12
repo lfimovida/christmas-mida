@@ -13,6 +13,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::post('/sector-de-negocio-post', [ProposalEmissionController::class, 'businessSectorPost'])->name('proposal.business-sector-post');
 
+        Route::get('/resetar-e-redirecionar', [ProposalEmissionController::class, 'resetProposalAndRedirect'])->name('proposal.reset-and-redirect');
+
         Route::group(['prefix' => 'financiamentos'], function () {
 
             Route::get('/info-financiamentos', [FundingProposalEmissionController::class, 'fundingInformation'])->name('proposal.funding-information');

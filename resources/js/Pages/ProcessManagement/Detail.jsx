@@ -56,7 +56,7 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
 
     const handleSideClick = async (newSide) => {
         if (newSide === pendingSide || !proposalId) return;
-        
+
         try {
             await router.patch(route('process.update-pending-side', { id: proposalId }), {
                 pending_side: newSide
@@ -80,22 +80,22 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId }) {
             <div className="flex flex-col items-center flex-1">
                 {/* Active side on top */}
                 <div
-                    className="bg-lf-orange rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
+                    className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 cursor-pointer hover:scale-105 transition-transform"
                     onClick={() => handleSideClick(activeSide.id)}
                 >
                     <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
                 </div>
                 <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.label}</p>
-                
+
                 {/* Other sides on bottom */}
                 <div className="flex gap-3 sm:gap-4">
                     {otherSides.map((side) => (
-                        <div 
-                            key={side.id} 
+                        <div
+                            key={side.id}
                             className="flex flex-col items-center cursor-pointer"
                             onClick={() => handleSideClick(side.id)}
                         >
-                            <div className="bg-lf-blue rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-lf-blue/80 transition-colors">
+                            <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-accent/80 transition-colors">
                                 <side.icon className="w-6 h-6 text-black" />
                             </div>
                             <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
@@ -143,7 +143,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
                                     : 'border-gray-300'
                             } flex items-center justify-center`}>
                                 {currentStage === stage && (
-                                    <FaCheck className="w-3 h-3 text-black" />
+                                    <FaCheck className="w-3 h-3 text-white" />
                                 )}
                             </div>
                         </div>
@@ -154,7 +154,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
             <button
                 onClick={onSave}
                 disabled={isSaving}
-                className="w-full lg:w-auto lg:self-start lg:px-8 bg-lf-blue text-black text-sm py-3 rounded-lg font-medium hover:bg-lf-blue/90 transition-colors mt-auto disabled:opacity-50"
+                className="w-full lg:w-auto lg:self-start lg:px-8 bg-accent text-black text-sm py-3 rounded-lg font-medium hover:bg-accent/90 transition-colors mt-auto disabled:opacity-50"
             >
                 {isSaving ? "A guardar..." : "Guardar"}
             </button>
@@ -217,7 +217,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
     if (isAddNew) {
         return (
             <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28">
-                <label className="bg-white border-2 border-lf-blue rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-lf-blue/5 transition-colors relative">
+                <label className="bg-white border-2 border-accent rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-accent/5 transition-colors relative">
                     <input
                         type="file"
                         ref={fileInputRef}
@@ -246,7 +246,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 href={document.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-lf-blue transition-colors cursor-pointer"
+                className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-accent transition-colors cursor-pointer"
             >
                 <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-black transition-colors" />
             </a>
@@ -341,7 +341,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
 
     const handleSave = async () => {
         if (!holderId || !proposalId) return;
-        
+
         setIsSaving(true);
         try {
             await router.patch(route('process.update-holder', { proposalId, holderId }), {
@@ -381,7 +381,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                         }
                     }}
                     disabled={isSaving}
-                    className="bg-lf-orange text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
+                    className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
                 >
                     {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
@@ -438,7 +438,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                             isUploading={isUploading}
                         />
                     ))}
-                    <DocumentItem 
+                    <DocumentItem
                         isAddNew={true}
                         onUpload={handleDocumentUpload}
                         isUploading={isUploading}
@@ -462,7 +462,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
 
     const handleAddNote = async () => {
         if (!proposalId || !newNote.trim()) return;
-        
+
         setIsSaving(true);
         try {
             await router.post(route('process.add-note', { id: proposalId }), {
@@ -513,10 +513,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                     </p>
                 ) : (
                     notes.map((note) => (
-                        <div key={note.id} className="border-l-4 border-lf-blue pl-4 py-2">
+                        <div key={note.id} className="border-l-4 border-accent pl-4 py-2">
                             <div className="flex justify-between items-start mb-2">
                                 <div className="flex items-center gap-2">
-                                    <div className="bg-lf-blue text-black text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
+                                    <div className="bg-accent text-black text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
                                         {note.user.name.charAt(0).toUpperCase()}
                                     </div>
                                     <span className="text-sm font-semibold text-gray-800">
@@ -542,7 +542,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                         value={newNote}
                         onChange={(e) => setNewNote(e.target.value)}
                         placeholder="Adiciona uma nova nota..."
-                        className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-lf-blue focus:border-transparent"
+                        className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
                         rows={4}
                     />
                 </div>
@@ -550,7 +550,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                     <button
                         onClick={handleAddNote}
                         disabled={!newNote.trim() || isSaving}
-                        className="bg-lf-blue text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                         {isSaving ? (
                             <>
@@ -752,7 +752,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                     newExpenses.despesasTotais[bankIndex] = e.target.value;
                                     setExpenses(newExpenses);
                                 }}
-                                className="bg-lf-blue rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-black text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60"
+                                className="bg-accent rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-black text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60"
                                 placeholder="0,00 €"
                             />
                         ))}
@@ -795,7 +795,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                     <button
                         onClick={handleSave}
                         disabled={isSaving}
-                        className="bg-lf-orange text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                     >
                         {isSaving ? (
                             <>
@@ -810,7 +810,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                 <button
                     onClick={handleDownloadPdf}
                     disabled={isGenerating}
-                    className="bg-lf-blue text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-lf-blue/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    className="bg-primary text-white px-6 py-2 rounded-lg text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                 >
                     {isGenerating ? (
                         <>
@@ -843,7 +843,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
 
     const handleSave = async () => {
         if (!proposalId) return;
-        
+
         setIsSaving(true);
         try {
             // Format numbers to max 2 decimal places
@@ -884,7 +884,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                 <button
                     onClick={isEditing ? handleSave : handleEdit}
                     disabled={isSaving}
-                    className="bg-lf-orange text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-lf-orange/90 transition-colors disabled:opacity-50"
+                    className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
                 >
                     {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
                 </button>
@@ -949,7 +949,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                                     }
                                     setFormData({ ...formData, downPayment: value });
                                 }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                             />
                         ) : (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
@@ -979,7 +979,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                                     }
                                     setFormData({ ...formData, loanCapital: value });
                                 }}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-lf-blue"
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
                             />
                         ) : (
                             <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
@@ -1043,7 +1043,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         phone: "",
         documents: []
     };
-    
+
     // Add documents to holders if they exist
     if (holder1Data.id && holder1Data.documents) {
         holder1Data.documents = holder1Data.documents;
@@ -1053,7 +1053,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     }
 
     // Process notes
-    const [processNotes, setProcessNotes] = useState(proposal?.process_notes || "");
+    const [processNotes, setProcessNotes] = useState(
+        typeof proposal?.process_notes === 'string' ? proposal.process_notes : ""
+    );
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
@@ -1065,12 +1067,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const handleSave = async () => {
         if (!proposal?.id) return;
-        
+
         setIsSaving(true);
         try {
             await router.patch(route('process.update-stage-detail', { id: proposal.id }), {
                 stage: currentStage,
-                notes: processNotes
+                notes: processNotes || ""
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -1294,7 +1296,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">
-                            <ProcessNotesCard 
+                            <ProcessNotesCard
                                 proposalId={proposal?.id}
                                 initialNotes={proposal?.process_notes || []}
                                 auth={auth}
@@ -1303,7 +1305,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* Simulation Map Section */}
                         <section>
-                            <SimulationMapCard 
+                            <SimulationMapCard
                                 processId={processId}
                                 proposalId={proposal?.id}
                                 initialSimulationMaps={proposal?.simulationMaps || []}

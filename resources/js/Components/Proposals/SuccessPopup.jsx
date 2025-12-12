@@ -1,12 +1,31 @@
 import PrimaryButton from "../PrimaryButton";
-import { Link } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 
-const SuccessPopup = ({ isOpen }) => {
+const SuccessPopup = ({ isOpen, onClose }) => {
     if (!isOpen) return null;
 
+    const handleClose = () => {
+        // Navigate to reset route which will clear session and redirect to first step
+        router.get(route("proposal.reset-and-redirect"));
+    };
+
     return (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
-            <div className="bg-white w-1/2 rounded-lg shadow-lg overflow-hidden">
+        <div
+            className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50"
+            onClick={handleClose}
+        >
+            <div
+                className="bg-white w-1/2 rounded-lg shadow-lg overflow-hidden relative"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <button
+                    type="button"
+                    aria-label="Fechar"
+                    className="absolute top-4 right-4 text-gray-500 hover:text-gray-700 transition"
+                    onClick={handleClose}
+                >
+                    &#10005;
+                </button>
                 <div className="flex flex-col md:flex-row">
                     <div className="flex-[1.5] py-12 pl-12 flex flex-col justify-center">
                         <p className="uppercase font-black text-5xl text-primary">

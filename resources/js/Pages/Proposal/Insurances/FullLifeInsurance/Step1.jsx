@@ -38,7 +38,10 @@ export default function FullLifeInsuranceStep1Form({
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle="SEGURO DE VIDA PLENO">
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
