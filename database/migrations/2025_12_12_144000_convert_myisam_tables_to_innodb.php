@@ -10,6 +10,9 @@ return new class extends Migration
      * Run the migrations.
      * Converts all MyISAM tables to InnoDB engine.
      * This is required for foreign key constraints to work properly.
+     * 
+     * This migration should run early to ensure all tables use InnoDB
+     * before any foreign keys are created.
      */
     public function up(): void
     {
@@ -67,3 +70,4 @@ return new class extends Migration
         // If you really need to rollback, you would need to drop all foreign keys first
     }
 };
+
