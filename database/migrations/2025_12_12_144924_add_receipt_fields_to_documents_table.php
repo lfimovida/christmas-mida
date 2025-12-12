@@ -14,31 +14,70 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('documents', function (Blueprint $table) {
-            // Link commission receipts - only add if column doesn't exist
-            if (!Schema::hasColumn('documents', 'commission_id')) {
+        // Ensure commission_id column exists with correct type
+        if (!Schema::hasColumn('documents', 'commission_id')) {
+            Schema::table('documents', function (Blueprint $table) {
                 $table->unsignedBigInteger('commission_id')->nullable()->after('proposal_id');
-            }
-            
-            // Link salary receipts - only add if column doesn't exist
-            if (!Schema::hasColumn('documents', 'salary_payment_id')) {
+            });
+        } else {
+            // Column exists, ensure it's the correct type
+            DB::statement('ALTER TABLE `documents` MODIFY `commission_id` BIGINT UNSIGNED NULL');
+        }
+        
+        // Ensure salary_payment_id column exists with correct type
+        if (!Schema::hasColumn('documents', 'salary_payment_id')) {
+            Schema::table('documents', function (Blueprint $table) {
                 $table->unsignedBigInteger('salary_payment_id')->nullable()->after('commission_id');
-            }
-        });
+            });
+        } else {
+            // Column exists, ensure it's the correct type
+            DB::statement('ALTER TABLE `documents` MODIFY `salary_payment_id` BIGINT UNSIGNED NULL');
+        }
         
         // Add foreign keys separately if they don't exist
         $foreignKeys = $this->getForeignKeys('documents');
         
         if (!in_array('documents_commission_id_foreign', $foreignKeys)) {
-            Schema::table('documents', function (Blueprint $table) {
-                $table->foreign('commission_id')->references('id')->on('commissions')->onDelete('cascade');
-            });
+            // Check if commissions table exists
+            if (Schema::hasTable('commissions')) {
+                // First, ensure there are no orphaned records
+                DB::statement('UPDATE `documents` SET `commission_id` = NULL WHERE `commission_id` IS NOT NULL AND `commission_id` NOT IN (SELECT `id` FROM `commissions`)');
+                
+                // Use raw SQL to add foreign key for better control
+                try {
+                    DB::statement('ALTER TABLE `documents` ADD CONSTRAINT `documents_commission_id_foreign` FOREIGN KEY (`commission_id`) REFERENCES `commissions` (`id`) ON DELETE CASCADE');
+                } catch (\Exception $e) {
+                    // If it fails, try without the constraint name (let MySQL generate it)
+                    DB::statement('ALTER TABLE `documents` ADD FOREIGN KEY (`commission_id`) REFERENCES `commissions` (`id`) ON DELETE CASCADE');
+                }
+            }
         }
         
         if (!in_array('documents_salary_payment_id_foreign', $foreignKeys)) {
-            Schema::table('documents', function (Blueprint $table) {
-                $table->foreign('salary_payment_id')->references('id')->on('salary_payments')->onDelete('cascade');
-            });
+            // Check if salary_payments table exists
+            if (Schema::hasTable('salary_payments')) {
+                // Verify the referenced column exists and is the correct type
+                $refColumn = DB::select("
+                    SELECT COLUMN_TYPE 
+                    FROM information_schema.COLUMNS 
+                    WHERE TABLE_SCHEMA = ? 
+                    AND TABLE_NAME = 'salary_payments' 
+                    AND COLUMN_NAME = 'id'
+                ", [DB::getDatabaseName()]);
+                
+                if (!empty($refColumn) && strpos($refColumn[0]->COLUMN_TYPE, 'bigint') !== false) {
+                    // First, ensure there are no orphaned records
+                    DB::statement('UPDATE `documents` SET `salary_payment_id` = NULL WHERE `salary_payment_id` IS NOT NULL AND `salary_payment_id` NOT IN (SELECT `id` FROM `salary_payments`)');
+                    
+                    // Use raw SQL to add foreign key for better control
+                    try {
+                        DB::statement('ALTER TABLE `documents` ADD CONSTRAINT `documents_salary_payment_id_foreign` FOREIGN KEY (`salary_payment_id`) REFERENCES `salary_payments` (`id`) ON DELETE CASCADE');
+                    } catch (\Exception $e) {
+                        // If it fails, try without the constraint name (let MySQL generate it)
+                        DB::statement('ALTER TABLE `documents` ADD FOREIGN KEY (`salary_payment_id`) REFERENCES `salary_payments` (`id`) ON DELETE CASCADE');
+                    }
+                }
+            }
         }
         
         // Add indexes if they don't exist
