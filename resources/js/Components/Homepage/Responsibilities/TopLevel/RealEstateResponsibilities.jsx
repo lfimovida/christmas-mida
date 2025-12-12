@@ -17,3 +17,4 @@ export default function RealEstateResponsibilities({ isOpen, user }) {
 }
 
 
+

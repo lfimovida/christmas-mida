@@ -127,8 +127,6 @@ PROPOSTAS
 - Rever seletores das datas
 
 # IN PROGRESS
-
-
 - Deploy (fix versao em prod comissoes)
 
 - Testar comissões

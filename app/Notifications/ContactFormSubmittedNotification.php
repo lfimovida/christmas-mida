@@ -21,3 +21,4 @@ class ContactFormSubmittedNotification extends BaseNotification
 }
 
 
+
