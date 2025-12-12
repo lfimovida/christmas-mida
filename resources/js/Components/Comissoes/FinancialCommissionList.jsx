@@ -119,7 +119,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         setFilters(updatedFilters);
         
         // Update URL and reload
-        router.get('/comissoes/financeira', updatedFilters, {
+        router.get(route('commissions.financial'), updatedFilters, {
             preserveState: true,
             preserveScroll: true,
         });

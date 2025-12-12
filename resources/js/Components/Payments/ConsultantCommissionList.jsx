@@ -64,7 +64,8 @@ export default function ConsultantCommissionList({ userId, userName }) {
 
             // Use Inertia get to fetch commissions data
             // Include 'users' and 'filters' to ensure dropdown works correctly
-            router.get('/comissoes/financeira', Object.fromEntries(params), {
+            // Use route helper to ensure correct base path handling
+            router.get(route('commissions.financial'), Object.fromEntries(params), {
                 preserveState: true,
                 preserveScroll: true,
                 only: ['commissions', 'users', 'filters'],
