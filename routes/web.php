@@ -149,6 +149,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
     Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
+    Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
