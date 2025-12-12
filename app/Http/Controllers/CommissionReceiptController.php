@@ -20,25 +20,58 @@ class CommissionReceiptController extends Controller
      */
     private function canAccessCommission(Commission $commission): bool
     {
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
+        $user = Auth::guard('web')->user();
+        
+        if (!$user) {
+            Log::warning('canAccessCommission: No authenticated user');
+            return false;
+        }
+        
+        // Ensure commission has user_id
+        if (!$commission->user_id) {
+            Log::warning('canAccessCommission: Commission has no user_id', [
+                'commission_id' => $commission->id,
+            ]);
+            return false;
+        }
+
+        // Log for debugging
+        Log::info('canAccessCommission check', [
+            'user_id' => $user->id,
+            'commission_id' => $commission->id,
+            'commission_user_id' => $commission->user_id,
+            'user_id_type' => gettype($user->id),
+            'commission_user_id_type' => gettype($commission->user_id),
+            'ids_match' => (int)$commission->user_id === (int)$user->id,
+        ]);
 
         // Financial role can access all commissions
-        if ($userRole === 'FinancialDirector') {
+        if ($user->hasRole('FinancialDirector')) {
+            Log::info('canAccessCommission: FinancialDirector access granted');
             return true;
         }
 
-        // User can access their own commissions
-        if ($commission->user_id === $user->id) {
+        // User can access their own commissions (use loose comparison to handle type differences)
+        if ((int)$commission->user_id === (int)$user->id) {
+            Log::info('canAccessCommission: Own commission access granted');
             return true;
         }
 
         // Team directors can see their team's commissions
-        if (in_array($userRole, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CEO'])) {
+        if ($user->hasAnyRole(['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CEO'])) {
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
-            return in_array($commission->user_id, $teamMemberIds);
+            $hasAccess = in_array((int)$commission->user_id, array_map('intval', $teamMemberIds));
+            Log::info('canAccessCommission: Team director check', [
+                'team_member_ids' => $teamMemberIds,
+                'has_access' => $hasAccess,
+            ]);
+            return $hasAccess;
         }
 
+        Log::warning('canAccessCommission: Access denied', [
+            'user_id' => $user->id,
+            'commission_user_id' => $commission->user_id,
+        ]);
         return false;
     }
 
@@ -47,16 +80,26 @@ class CommissionReceiptController extends Controller
      */
     public function upload(Request $request, Commission $commission)
     {
+        // Ensure commission is fresh from database
+        $commission->refresh();
+        
+        // Log for debugging
+        Log::info('Commission receipt upload attempt', [
+            'commission_id' => $commission->id,
+            'commission_user_id' => $commission->user_id,
+            'authenticated_user_id' => Auth::id(),
+            'commission_exists' => $commission->exists,
+        ]);
+        
         // Check access
         if (!$this->canAccessCommission($commission)) {
             abort(403, 'Unauthorized access to this commission');
         }
 
         // Only consultant can upload their own, financial can upload any
-        $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
+        $user = Auth::guard('web')->user();
         
-        if ($userRole !== 'FinancialDirector' && $commission->user_id !== $user->id) {
+        if (!$user->hasRole('FinancialDirector') && (int)$commission->user_id !== (int)$user->id) {
             abort(403, 'You can only upload receipts for your own commissions');
         }
 
@@ -241,7 +284,7 @@ class CommissionReceiptController extends Controller
     public function markPaid(Request $request, Commission $commission)
     {
         // Only financial role can mark as paid
-        $user = Auth::user();
+        $user = Auth::guard('web')->user();
         if (!$user->hasRole('FinancialDirector')) {
             abort(403, 'Only financial role can mark commissions as paid');
         }
