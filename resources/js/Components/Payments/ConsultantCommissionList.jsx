@@ -7,6 +7,7 @@ import ReceiptUploader from '@/Components/Comissoes/ReceiptUploader';
 import { formatarCurrency } from '@/lib/format-currency';
 import { Calendar, Download, X } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
+import { apiUrl } from '@/utils/apiUrl';
 
 const getMonthName = (month) => {
     const months = [
@@ -91,7 +92,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
             if (filters.start_date) params.append('start_date', filters.start_date);
             if (filters.end_date) params.append('end_date', filters.end_date);
 
-            const url = `/api/commissions/export-receipts?${params.toString()}`;
+            const url = apiUrl(`/api/commissions/export-receipts?${params.toString()}`);
             window.open(url, '_blank');
             
             handleToast({

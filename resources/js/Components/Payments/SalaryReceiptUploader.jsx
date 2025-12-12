@@ -4,6 +4,7 @@ import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
+import { apiUrl } from '@/utils/apiUrl';
 
 export default function SalaryReceiptUploader({
     salaryPaymentId,
@@ -28,7 +29,7 @@ export default function SalaryReceiptUploader({
             formData.append('file', file);
             formData.append('amount', uploadAmount || receiptAmount || amount || '');
 
-            const response = await fetch(`/api/salaries/${salaryPaymentId}/receipt`, {
+            const response = await fetch(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`), {
                 method: 'POST',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -71,7 +72,7 @@ export default function SalaryReceiptUploader({
         setIsDeleting(true);
 
         try {
-            const response = await fetch(`/api/salaries/${salaryPaymentId}/receipt`, {
+            const response = await fetch(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`), {
                 method: 'DELETE',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -104,11 +105,11 @@ export default function SalaryReceiptUploader({
     }, [salaryPaymentId, onDeleteSuccess]);
 
     const viewReceipt = () => {
-        window.open(`/api/salaries/${salaryPaymentId}/receipt/view`, '_blank');
+        window.open(apiUrl(`/api/salaries/${salaryPaymentId}/receipt/view`), '_blank');
     };
 
     const downloadReceipt = () => {
-        window.open(`/api/salaries/${salaryPaymentId}/receipt/download`, '_blank');
+        window.open(apiUrl(`/api/salaries/${salaryPaymentId}/receipt/download`), '_blank');
     };
 
     const onDrop = useCallback((acceptedFiles) => {

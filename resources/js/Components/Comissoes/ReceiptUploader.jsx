@@ -5,6 +5,7 @@ import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/Components/ui/dialog';
+import { apiUrl } from '@/utils/apiUrl';
 
 export default function ReceiptUploader({
     commissionId,
@@ -26,7 +27,7 @@ export default function ReceiptUploader({
             const formData = new FormData();
             formData.append('file', file);
 
-            const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+            const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
                 method: 'POST',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -73,7 +74,7 @@ export default function ReceiptUploader({
         setIsDeleting(true);
 
         try {
-            const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+            const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
                 method: 'DELETE',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -111,11 +112,11 @@ export default function ReceiptUploader({
     }, [commissionId, onDeleteSuccess]);
 
     const viewReceipt = () => {
-        window.open(`/api/commissions/${commissionId}/receipt/view`, '_blank');
+        window.open(apiUrl(`/api/commissions/${commissionId}/receipt/view`), '_blank');
     };
 
     const downloadReceipt = () => {
-        window.open(`/api/commissions/${commissionId}/receipt/download`, '_blank');
+        window.open(apiUrl(`/api/commissions/${commissionId}/receipt/download`), '_blank');
     };
 
     const onDrop = useCallback((acceptedFiles) => {

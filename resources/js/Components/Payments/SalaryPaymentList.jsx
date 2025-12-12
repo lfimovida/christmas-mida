@@ -7,6 +7,7 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { Calendar, Download, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
+import { apiUrl } from '@/utils/apiUrl';
 
 const getMonthName = (month) => {
     const months = [
@@ -90,7 +91,7 @@ export default function SalaryPaymentList({ userId, userName }) {
             if (filters.end_date) params.append('end_date', filters.end_date);
             if (filters.is_paid !== '') params.append('is_paid', filters.is_paid);
 
-            const response = await fetch(`/api/salaries?${params.toString()}`, {
+            const response = await fetch(apiUrl(`/api/salaries?${params.toString()}`), {
                 headers: {
                     'X-Requested-With': 'XMLHttpRequest',
                     'Accept': 'application/json',
@@ -124,7 +125,7 @@ export default function SalaryPaymentList({ userId, userName }) {
         }
 
         try {
-            const response = await fetch('/api/salaries', {
+            const response = await fetch(apiUrl('/api/salaries'), {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -176,7 +177,7 @@ export default function SalaryPaymentList({ userId, userName }) {
             if (filters.is_paid !== '') params.append('is_paid', filters.is_paid);
 
             // Use GET request for export
-            const url = `/api/salaries/export-receipts?${params.toString()}`;
+            const url = apiUrl(`/api/salaries/export-receipts?${params.toString()}`);
             window.open(url, '_blank');
             
             handleToast({
@@ -202,7 +203,7 @@ export default function SalaryPaymentList({ userId, userName }) {
         if (!paymentToMarkPaid) return;
 
         try {
-            const response = await fetch(`/api/salaries/${paymentToMarkPaid.id}/mark-paid`, {
+            const response = await fetch(apiUrl(`/api/salaries/${paymentToMarkPaid.id}/mark-paid`), {
                 method: 'POST',
                 headers: {
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -344,7 +345,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                 value={payment.notes}
                                                 onChange={async (e) => {
                                                     try {
-                                                        const response = await fetch(`/api/salaries/${payment.id}`, {
+                                                        const response = await fetch(apiUrl(`/api/salaries/${payment.id}`), {
                                                             method: 'PUT',
                                                             headers: {
                                                                 'Content-Type': 'application/json',
@@ -381,7 +382,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                             value={payment.notes || ''}
                                             onChange={async (e) => {
                                                 try {
-                                                    const response = await fetch(`/api/salaries/${payment.id}`, {
+                                                    const response = await fetch(apiUrl(`/api/salaries/${payment.id}`), {
                                                         method: 'PUT',
                                                         headers: {
                                                             'Content-Type': 'application/json',

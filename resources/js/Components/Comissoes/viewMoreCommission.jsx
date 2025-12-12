@@ -14,6 +14,7 @@ import { useDropzone } from 'react-dropzone';
 import { useState, useCallback } from 'react';
 import ComissionPdfGenerator from "./pdfGenerator";
 import { router } from "@inertiajs/react";
+import { apiUrl } from '@/utils/apiUrl';
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
   const [previewFile, setPreviewFile] = useState(null);
@@ -23,50 +24,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     queryKey: ["commission-summary", commissionId],
     queryFn: async () => {
       try {
-        // Construct the API URL - handle base path if app is in subdirectory
-        let url;
-        const currentPath = window.location.pathname;
-        const baseTag = document.querySelector('base');
-        const baseHref = baseTag ? baseTag.getAttribute('href') : '/';
-
-        console.log('Current pathname:', currentPath);
-        console.log('Base href from tag:', baseHref);
-
-        // Determine base path - prioritize base tag, then pathname detection
-        let basePath = '';
-
-        // Method 1: Use base tag if it's set and not just '/'
-        if (baseHref && baseHref !== '/' && baseHref !== '') {
-          basePath = baseHref.replace(/\/$/, ''); // Remove trailing slash
-        }
-        // Method 2: Check if pathname contains /app/public/
-        else if (currentPath.includes('/app/public/')) {
-          basePath = '/app/public';
-        }
-        // Method 3: Check if pathname starts with /app/public
-        else if (currentPath.startsWith('/app/public')) {
-          basePath = '/app/public';
-        }
-
-        // Construct URL with base path
-        if (basePath) {
-          url = `${basePath}/api/commission-summary/${commissionId}`;
-        } else if (typeof route !== 'undefined') {
-          // Try Ziggy route helper as fallback
-          try {
-            url = route('commission-summary', commissionId);
-            console.log('Using Ziggy route helper, URL:', url);
-          } catch (e) {
-            console.log('Route helper failed:', e);
-            url = `/api/commission-summary/${commissionId}`;
-          }
-        } else {
-          url = `/api/commission-summary/${commissionId}`;
-        }
-
-        console.log('Base path detected:', basePath || 'none (using root)');
-        console.log('Final API URL:', url);
-        console.log('Full URL will be:', window.location.origin + url);
+        // Construct the API URL using the utility function
+        const url = apiUrl(`/api/commission-summary/${commissionId}`);
 
         // Use window.axios to get default headers from bootstrap.js
         const response = await window.axios.get(url);
@@ -97,7 +56,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+      const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
         method: 'POST',
         headers: {
           'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
@@ -395,7 +354,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => window.open(`/api/commissions/${commissionId}/receipt/view`, '_blank')}
+                      onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/view`), '_blank')}
                       className="flex items-center justify-center gap-2 w-full"
                     >
                       <FileCheck size={16} />
@@ -404,7 +363,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => window.open(`/api/commissions/${commissionId}/receipt/download`, '_blank')}
+                      onClick={() => window.open(apiUrl(`/api/commissions/${commissionId}/receipt/download`), '_blank')}
                       className="flex items-center justify-center gap-2 w-full"
                     >
                       <Download size={16} />
@@ -418,7 +377,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           return;
                         }
                         try {
-                          const response = await fetch(`/api/commissions/${commissionId}/receipt`, {
+                          const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
                             method: 'DELETE',
                             headers: {
                               'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),

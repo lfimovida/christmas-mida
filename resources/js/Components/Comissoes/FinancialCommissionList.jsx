@@ -20,6 +20,7 @@ import {
     X
 } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
+import { apiUrl } from '@/utils/apiUrl';
 
 const getMonthName = (month) => {
     const months = [
@@ -181,7 +182,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
             if (filters.receipt_status === 'with_receipt') params.append('receipt_status', 'with_receipt');
             if (filters.payment_status) params.append('payment_status', filters.payment_status);
 
-            const url = `/api/commissions/export-receipts?${params.toString()}`;
+            const url = apiUrl(`/api/commissions/export-receipts?${params.toString()}`);
             window.open(url, '_blank');
             
             handleToast({
@@ -470,7 +471,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
-                                                        onClick={() => window.open(`/api/commissions/${commission.id}/receipt/view`, '_blank')}
+                                                        onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/view`), '_blank')}
                                                     >
                                                         <FileCheck size={14} className="mr-1" />
                                                         Recibo
@@ -478,7 +479,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                     <Button
                                                         variant="outline"
                                                         size="sm"
-                                                        onClick={() => window.open(`/api/commissions/${commission.id}/receipt/download`, '_blank')}
+                                                        onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/download`), '_blank')}
                                                     >
                                                         <Download size={14} className="mr-1" />
                                                         Descarregar Recibo
@@ -495,7 +496,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                             return;
                                                         }
                                                         try {
-                                                            const response = await fetch(`/api/commissions/${commission.id}/mark-paid`, {
+                                                            const response = await fetch(apiUrl(`/api/commissions/${commission.id}/mark-paid`), {
                                                                 method: 'POST',
                                                                 headers: {
                                                                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
