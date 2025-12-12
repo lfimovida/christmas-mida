@@ -14,14 +14,14 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [loading, setLoading] = useState(false);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
-    
+
     const [professions, setProfessions] = useState([]);
     const [selectedProfession, setSelectedProfession] = useState(null);
     const [questions, setQuestions] = useState([]);
     const [questionAnswers, setQuestionAnswers] = useState({});
     const [email, setEmail] = useState("");
     const [phone, setPhone] = useState("");
-    
+
     const printRef = useRef(null);
 
     const handlePrint = useReactToPrint({
@@ -92,7 +92,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         setSelectedProfession(profession);
         setQuestions([]);
         setQuestionAnswers({});
-        
+
         if (profession && profession.code) {
             await fetchQuestions(profession.code);
         }
@@ -149,7 +149,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        
+
         // Validate email and phone for public simulators
         if (isPublic) {
             if (!email || !phone) {
@@ -169,7 +169,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 return;
             }
         }
-        
+
         if (!selectedProfession) {
             handleToast({
                 type: 'warning',
@@ -320,7 +320,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                     const professionCode = profession.code || profession.Code;
                                                     const professionName = profession.name || profession.Name;
                                                     const professionRisk = profession.risk || profession.Risk;
-                                                    
+
                                                     return (
                                                         <button
                                                             key={professionCode}
@@ -453,8 +453,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                             <Button
                                 type="button"
                                 onClick={handlePrint}
-                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
-                            >
+                                className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                >
                                 IMPRIMIR SIMULAÇÃO
                             </Button>
                             <Button
@@ -464,9 +464,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     setResultData(null);
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
-                                className="m-2 md:m-8 bg-accent hover:bg-white hover:text-primary text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                                className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
-                                Nova Simulação
+                                NOVA SIMULAÇÃO
                             </Button>
                         </div>
                     </div>

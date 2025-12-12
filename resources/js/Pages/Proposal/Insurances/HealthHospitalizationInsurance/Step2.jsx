@@ -34,7 +34,10 @@ export default function HealthHospitalizationInsuranceStep2Form({
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle={coverage_plan}>
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">

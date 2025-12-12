@@ -57,7 +57,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         }
                         errorMessage={
                             errors.birth_date &&
-                            "Insira a data de nascimento"
+                            "Insira uma data de nascimento válida"
                         }
                     />
 
@@ -68,7 +68,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         value={data.email}
                         title="E-mail"
                         onChange={(e) => setData("email", e.target.value)}
-                        errorMessage={errors.email && "Insira o e-mail"}
+                        errorMessage={errors.email && "Insira um e-mail válido"}
                     />
 
                     <PhoneNumberInput
@@ -79,7 +79,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         onChange={(e) => setData("phone_number", e.target.value)}
                         errorMessage={
                             errors.phone_number &&
-                            "Insira o seu número de telemóvel"
+                            "Insira um número de telemóvel válido"
                         }
                     />
 

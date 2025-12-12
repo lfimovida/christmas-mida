@@ -413,7 +413,7 @@ export default function BossTeamView({
         const submissionStatus = hasZeroIndividualApi || hasNotSubmitted ? 'bg-warning' : 'bg-success';
 
         return (
-            <div className="bg-accent rounded-2xl flex flex-col p-6 relative w-full h-full">
+            <div className="bg-primary rounded-2xl flex flex-col p-6 relative w-full h-full">
                 {/* Status Circle - Top Right */}
                 <div className="absolute top-4 right-4">
                     <div className={`w-3 h-3 rounded-full ${submissionStatus}`}></div>
@@ -435,7 +435,7 @@ export default function BossTeamView({
                                 className="w-20 h-20 rounded-full object-cover"
                             />
                         ) : (
-                            <div className="w-40 h-40 rounded-full bg-primary flex items-center justify-center">
+                            <div className="w-40 h-40 rounded-full bg-accent flex items-center justify-center">
                                 <FaUser className="w-20 h-20 text-white" />
                             </div>
                         )}
@@ -480,7 +480,7 @@ export default function BossTeamView({
                 <div className="mt-auto">
                     <button
                         onClick={() => onViewPersonalAnalysis(boss.id)}
-                        className="w-full bg-primary text-white py-2 px-3 rounded-lg font-medium hover:bg-primary-hover transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
+                        className="w-full bg-accent text-white py-2 px-3 rounded-lg font-medium hover:bg-accent-hover transition-colors duration-200 flex items-center justify-center gap-2 text-sm"
                     >
                         <FaFileAlt className="w-3 h-3" />
                         <span>Ver análise</span>

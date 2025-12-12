@@ -32,7 +32,10 @@ export default function HealthHospitalizationInsuranceStep1Form({
             auth={auth}
             formTitle="Seguro de Saúde e Hospitalização"
         >
-            <SuccessPopup isOpen={showSuccessPopup} />
+            <SuccessPopup
+                isOpen={showSuccessPopup}
+                onClose={() => setShowSuccessPopup(false)}
+            />
 
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">

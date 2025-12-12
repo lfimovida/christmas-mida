@@ -258,9 +258,9 @@ export default function PersonalAnalysis({
             )}
 
             {/* Personal Analysis Status Alert */}
-            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-primary/10 border-primary/30' : 'bg-success/10 border-success/30') : 'bg-warning/10 border-warning/30'}`}>
+            <div className={`my-6 p-4 rounded-lg border ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-accent/10 border-accent/30' : 'bg-success/10 border-success/30') : 'bg-warning/10 border-warning/30'}`}>
                 <div className="flex items-center gap-3">
-                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-primary' : 'bg-success') : 'bg-warning'}`}></div>
+                    <div className={`w-4 h-4 rounded-full ${currentAnalysis ? (isWithinEditingPeriod() ? 'bg-accent' : 'bg-success') : 'bg-warning'}`}></div>
                     <div className="flex-1">
                         <p className={`text-sm font-semibold text-gray-900`}>
                             {currentAnalysis
@@ -487,13 +487,12 @@ export default function PersonalAnalysis({
                     )}
 
                     <div className="flex justify-end gap-3">
-                        <button
+                        <SecondaryButton
                             type="button"
                             onClick={() => setShowConfirmModal(false)}
-                            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors"
                         >
                             Cancelar
-                        </button>
+                        </SecondaryButton>
                         <PrimaryButton
                             onClick={confirmSubmit}
                             disabled={processing}
