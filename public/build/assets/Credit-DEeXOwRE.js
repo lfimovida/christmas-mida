@@ -1,1 +1,0 @@
-import{j as o}from"./app-DUy4ionh.js";import{z as t}from"./AuthenticatedLayout-DHwZR0yX.js";import{R as e}from"./Calendar-Dc9JFq20.js";function m({...i}){return o.jsx(e,{Icon:t,title:"Comissões",onClick:i.specificRoute?route(i.specificRoute):route("comissoes"),...i})}export{m as C};

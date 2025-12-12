@@ -1,1 +1,0 @@
-import{j as r}from"./app-DUy4ionh.js";import{l as s}from"./AuthenticatedLayout-DHwZR0yX.js";import{R as e}from"./Calendar-Dc9JFq20.js";function a({...o}){return r.jsx(e,{Icon:s,title:"Processos de Crédito",onClick:route("processes"),...o})}export{a as P};
