@@ -872,15 +872,6 @@ class SimulateController extends Controller
 
     public function getPersonalAccidentsProfessions()
     {
-        // Check if not on localhost - return error
-        $host = request()->getHost();
-        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
-            return response()->json([
-                'success' => false,
-                'error' => 'Esta funcionalidade estará disponível em breve.',
-            ], 503);
-        }
-
         try {
             $token = $this->getRVToken('personal-accidents');
             
@@ -970,15 +961,6 @@ class SimulateController extends Controller
 
     public function getPersonalAccidentsQuestions($professionId)
     {
-        // Check if not on localhost - return error
-        $host = request()->getHost();
-        if (!in_array($host, ['localhost', '127.0.0.1']) && !str_contains($host, 'localhost')) {
-            return response()->json([
-                'success' => false,
-                'error' => 'Esta funcionalidade estará disponível em breve.',
-            ], 503);
-        }
-
         try {
             $token = $this->getRVToken('personal-accidents');
             
