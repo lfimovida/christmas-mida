@@ -1,1 +1,0 @@
-import{j as t}from"./app-B0qQQCLc.js";import{v as r}from"./AuthenticatedLayout-B-_laPIL.js";import{R as i}from"./Calendar-gnsX9FcS.js";function e({...o}){return t.jsx(i,{Icon:r,title:"Candidatos",...o})}export{e as C};

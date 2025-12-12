@@ -1,1 +1,0 @@
-import{j as o}from"./app-B0qQQCLc.js";import{q as t}from"./AuthenticatedLayout-B-_laPIL.js";import{R as r}from"./Calendar-gnsX9FcS.js";function n({...i}){return o.jsx(r,{Icon:t,title:"Simular",onClick:route("simulate"),...i})}export{n as S};

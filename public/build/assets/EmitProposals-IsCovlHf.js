@@ -1,1 +1,0 @@
-import{j as s}from"./app-B0qQQCLc.js";import{s as r}from"./AuthenticatedLayout-B-_laPIL.js";import{R as t}from"./Calendar-gnsX9FcS.js";function m({...o}){return s.jsx(t,{Icon:r,title:"Emitir Propostas",onClick:route("proposal.business-sector"),...o})}export{m as E};

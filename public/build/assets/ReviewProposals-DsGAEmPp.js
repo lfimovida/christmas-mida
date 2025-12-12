@@ -1,0 +1,1 @@
+import{j as r}from"./app-DUy4ionh.js";import{R as t}from"./AuthenticatedLayout-DHwZR0yX.js";import{R as e}from"./Calendar-Dc9JFq20.js";function l({...o}){return r.jsx(e,{Icon:t,title:o.title?o.title:"Rever Propostas",onClick:route("proposal.review"),...o})}export{l as R};
