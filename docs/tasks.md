@@ -86,7 +86,12 @@ AVALIAÇAO DE PERFORMANCE
 - Rever layout to botao do pop up
 - Rever cores de quando submete
 
+Rever simulador de acidentes pessoais
+
 # IN PROGRESS
+IMOBILIÁRIO
+- Criar backend e backoffice
+- "Fala connosco" leva para o whatsapp
 
 - Testar comissões
     - Comissão em cima do valor anual
@@ -110,8 +115,6 @@ Consultor tem que ter a visão das propostas de FINANCIMENTO
 Financeira envia para pagamento financiamentos escriturados
 
 IMOBILIÁRIO
-- Criar backend e backoffice
-- "Fala connosco" leva para o whatsapp
 - Rever textos para substituir no número de clientes/imoveis
 
 DASHBOARD

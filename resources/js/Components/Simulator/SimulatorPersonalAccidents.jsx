@@ -7,6 +7,7 @@ import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
+import ProfessionAutocomplete from "./ProfessionAutocomplete";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -21,6 +22,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [questionAnswers, setQuestionAnswers] = useState({});
     const [email, setEmail] = useState("");
     const [phone, setPhone] = useState("");
+    const [formData, setFormData] = useState({
+        policyHolderNIF: "",
+    });
 
     const printRef = useRef(null);
 
@@ -28,12 +32,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         contentRef: printRef,
     });
 
-    // Fetch professions on component mount (only for authenticated users)
+    // Fetch professions on component mount (both public and authenticated users need professions)
     useEffect(() => {
-        // Only fetch if not in public mode (public mode doesn't need professions)
-        if (!isPublic) {
-            fetchProfessions();
-        }
+        fetchProfessions();
     }, [isPublic]);
 
     const fetchProfessions = async () => {
@@ -89,37 +90,55 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     };
 
     const handleProfessionChange = async (profession) => {
+        console.log("Profession selected:", profession);
         setSelectedProfession(profession);
         setQuestions([]);
         setQuestionAnswers({});
 
-        if (profession && profession.code) {
-            await fetchQuestions(profession.code);
+        if (profession) {
+            const professionCode = profession.code || profession.Code;
+            console.log("Extracted profession code:", professionCode);
+            if (professionCode) {
+                await fetchQuestions(professionCode);
+            } else {
+                console.warn("No profession code found in profession object:", profession);
+            }
         }
     };
 
     const fetchQuestions = async (professionCode) => {
+        if (!professionCode) {
+            console.warn("No profession code provided to fetchQuestions");
+            return;
+        }
+
         setLoadingQuestions(true);
         try {
             const csrfToken = document
                 .querySelector('meta[name="csrf-token"]')
                 .getAttribute("content");
 
-            const response = await fetch(
-                route("simulate-personal-accidents-questions", { professionId: professionCode }),
-                {
-                    method: "GET",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRF-TOKEN": csrfToken,
-                    },
-                }
-            );
+            const url = route("simulate-personal-accidents-questions", { professionId: professionCode });
+            console.log("Fetching questions for profession:", professionCode, "URL:", url);
+
+            const response = await fetch(url, {
+                method: "GET",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-TOKEN": csrfToken,
+                },
+            });
 
             const result = await response.json();
+            console.log("Questions response:", result);
 
             if (response.ok && result.success) {
-                setQuestions(result.data || []);
+                const questionsData = result.data || [];
+                console.log("Questions received:", questionsData.length, "questions");
+                setQuestions(questionsData);
+                
+                // Note: Empty array is valid - some professions may not have questions
+                // According to documentation, only Risk 5 (R5) professions always have questions
             } else {
                 console.error("Failed to fetch questions:", result.error);
                 handleToast({
@@ -189,7 +208,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             professionCode: selectedProfession.code,
             professionRisk: selectedProfession.risk,
             quoteQuestions: quoteQuestions,
-            policyHolderNIF: isPublic ? formData.policyHolderNIF : formData.policyHolderNIF,
+            policyHolderNIF: formData.policyHolderNIF || undefined,
             email: isPublic ? email : undefined,
             phone: isPublic ? phone : undefined,
         };
@@ -305,122 +324,90 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         {/* Profession Selection */}
                         <section className="mb-6 md:mb-8">
                             <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                <div className="w-full pb-4 uppercase text-primary">
-                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">PROFISSÃO</div>
-                                    {loadingProfessions ? (
-                                        <div className="text-center py-4">A carregar profissões...</div>
-                                    ) : (
-                                        <div className="grid grid-cols-1 gap-4">
-                                            {professions.length === 0 ? (
-                                                <div className="text-center py-4 text-gray-500">
-                                                    Nenhuma profissão disponível
-                                                </div>
-                                            ) : (
-                                                professions.map((profession) => {
-                                                    const professionCode = profession.code || profession.Code;
-                                                    const professionName = profession.name || profession.Name;
-                                                    const professionRisk = profession.risk || profession.Risk;
-
-                                                    return (
-                                                        <button
-                                                            key={professionCode}
-                                                            type="button"
-                                                            onClick={() => handleProfessionChange(profession)}
-                                                            className={`p-3 md:p-4 text-left rounded-lg border-2 transition-all ${
-                                                                selectedProfession?.code === professionCode ||
-                                                                selectedProfession?.Code === professionCode
-                                                                    ? "border-lf-orange bg-lf-orange bg-opacity-10"
-                                                                    : "border-gray-200 hover:border-lf-blue"
-                                                            }`}
-                                                        >
-                                                            <div className="font-semibold text-primary">
-                                                                {professionName}
-                                                            </div>
-                                                            <div className="text-sm text-gray-600 mt-1">
-                                                                Código: {professionCode} | Risco: {professionRisk}
-                                                            </div>
-                                                        </button>
-                                                    );
-                                                })
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
+                                <ProfessionAutocomplete
+                                    options={professions}
+                                    value={selectedProfession}
+                                    onChange={handleProfessionChange}
+                                    title="PROFISSÃO"
+                                    placeholder="Selecione ou pesquise uma profissão..."
+                                    loading={loadingProfessions}
+                                    optional={false}
+                                />
                             </div>
                         </section>
 
-                        {/* Questions Section */}
-                        {selectedProfession && (
+                        {/* Questions Section - Only show if there are questions */}
+                        {selectedProfession && questions.length > 0 && !loadingQuestions && (
                             <section className="mb-6 md:mb-8">
                                 <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
                                     <div className="w-full pb-4 uppercase text-primary">
                                         <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
-                                        {loadingQuestions ? (
-                                            <div className="text-center py-4">A carregar questões...</div>
-                                        ) : questions.length === 0 ? (
-                                            <div className="text-center py-4 text-gray-500">
-                                                Nenhuma questão disponível para esta profissão
-                                            </div>
-                                        ) : (
-                                            <div className="space-y-6">
-                                                {questions.map((question) => {
-                                                    const questionNumber =
-                                                        question.questionNumber || question.QuestionNumber;
-                                                    const questionText =
-                                                        question.question || question.Question;
-                                                    const questionYes =
-                                                        question.questionYes || question.QuestionYes;
-                                                    const questionNo =
-                                                        question.questionNo || question.QuestionNo;
-                                                    const currentAnswer = questionAnswers[questionNumber];
+                                        <div className="space-y-6">
+                                            {questions.map((question) => {
+                                                const questionNumber =
+                                                    question.questionNumber || question.QuestionNumber;
+                                                const questionText =
+                                                    question.question || question.Question;
+                                                const currentAnswer = questionAnswers[questionNumber];
 
-                                                    return (
-                                                        <div
-                                                            key={questionNumber}
-                                                            className="p-3 md:p-4 border border-gray-200 rounded-lg"
-                                                        >
-                                                            <div className="font-semibold text-primary mb-2 md:mb-3 text-sm md:text-base">
-                                                                {questionNumber}: {questionText}
-                                                            </div>
-                                                            <div className="flex flex-col sm:flex-row gap-2 md:gap-4">
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        handleQuestionAnswer(
-                                                                            questionNumber,
-                                                                            true
-                                                                        )
-                                                                    }
-                                                                    className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
-                                                                        currentAnswer === true
-                                                                            ? "bg-lf-orange text-white"
-                                                                            : "bg-gray-200 text-primary hover:bg-gray-300"
-                                                                    }`}
-                                                                >
-                                                                    {questionYes || "Sim"}
-                                                                </button>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() =>
-                                                                        handleQuestionAnswer(
-                                                                            questionNumber,
-                                                                            false
-                                                                        )
-                                                                    }
-                                                                    className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base ${
-                                                                        currentAnswer === false
-                                                                            ? "bg-lf-orange text-white"
-                                                                            : "bg-gray-200 text-primary hover:bg-gray-300"
-                                                                    }`}
-                                                                >
-                                                                    {questionNo || "Não"}
-                                                                </button>
-                                                            </div>
+                                                return (
+                                                    <div
+                                                        key={questionNumber}
+                                                        className="p-3 md:p-4 border border-gray-200 rounded-lg"
+                                                    >
+                                                        <div className="font-semibold text-primary mb-2 md:mb-3 text-sm md:text-base">
+                                                            {questionNumber}: {questionText}
                                                         </div>
-                                                    );
-                                                })}
-                                            </div>
-                                        )}
+                                                        <div className="flex flex-col sm:flex-row gap-2 md:gap-4">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    handleQuestionAnswer(
+                                                                        questionNumber,
+                                                                        true
+                                                                    )
+                                                                }
+                                                                className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base border-2 ${
+                                                                    currentAnswer === true
+                                                                        ? "bg-primary text-white border-primary shadow-md"
+                                                                        : "bg-white text-primary border-gray-300 hover:border-primary hover:bg-gray-50"
+                                                                }`}
+                                                            >
+                                                                Sim
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() =>
+                                                                    handleQuestionAnswer(
+                                                                        questionNumber,
+                                                                        false
+                                                                    )
+                                                                }
+                                                                className={`px-4 md:px-6 py-2 rounded-lg font-semibold transition-all text-sm md:text-base border-2 ${
+                                                                    currentAnswer === false
+                                                                        ? "bg-primary text-white border-primary shadow-md"
+                                                                        : "bg-white text-primary border-gray-300 hover:border-primary hover:bg-gray-50"
+                                                                }`}
+                                                            >
+                                                                Não
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
+                        {/* Loading indicator for questions */}
+                        {selectedProfession && loadingQuestions && (
+                            <section className="mb-6 md:mb-8">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                    <div className="w-full pb-4 uppercase text-primary">
+                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
+                                        <div className="text-center py-4">A carregar questões...</div>
                                     </div>
                                 </div>
                             </section>
@@ -440,14 +427,66 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 {isResult && resultData && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
-                            <h2 className="text-xl md:text-2xl font-bold text-primary mb-4">
+                            <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
                                 Resultado da Simulação - Acidentes Pessoais
                             </h2>
-                            <div className="text-primary text-sm md:text-base">
-                                <pre className="whitespace-pre-wrap overflow-x-auto">
-                                    {JSON.stringify(resultData, null, 2)}
-                                </pre>
-                            </div>
+                            
+                            {/* Risk Level Display */}
+                            {resultData.risk && (
+                                <div className="mb-6">
+                                    <div className="flex items-center gap-3 mb-2">
+                                        <span className="text-sm md:text-base font-semibold text-primary uppercase">
+                                            Nível de Risco:
+                                        </span>
+                                        <span className={`px-4 py-2 rounded-full font-bold text-white text-sm md:text-base ${
+                                            resultData.risk === 'R1' ? 'bg-green-600' :
+                                            resultData.risk === 'R2' ? 'bg-yellow-500' :
+                                            resultData.risk === 'R3' ? 'bg-orange-500' :
+                                            resultData.risk === 'R4' ? 'bg-orange-600' :
+                                            resultData.risk === 'R5' ? 'bg-red-600' :
+                                            'bg-gray-500'
+                                        }`}>
+                                            {resultData.risk}
+                                        </span>
+                                    </div>
+                                    <div className="text-sm text-gray-600 mb-4">
+                                        {resultData.risk === 'R1' && 'Risco Mínimo - Cobertura completa disponível'}
+                                        {resultData.risk === 'R2' && 'Risco Baixo - Cobertura disponível com algumas condições'}
+                                        {resultData.risk === 'R3' && 'Risco Médio - Cobertura disponível com condições específicas'}
+                                        {resultData.risk === 'R4' && 'Risco Elevado - Cobertura disponível com exclusões'}
+                                        {resultData.risk === 'R5' && 'Risco Muito Elevado - Cobertura limitada disponível'}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Message Display */}
+                            {resultData.message && (
+                                <div className="mb-6 p-4 bg-blue-50 border-l-4 border-blue-500 rounded-r-lg">
+                                    <p className="text-primary text-sm md:text-base leading-relaxed">
+                                        {resultData.message}
+                                    </p>
+                                </div>
+                            )}
+
+                            {/* Additional Information */}
+                            {resultData.professionCode && (
+                                <div className="mt-6 pt-6 border-t border-gray-200">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                        {resultData.professionCode && (
+                                            <div>
+                                                <span className="font-semibold text-primary">Código da Profissão:</span>
+                                                <span className="ml-2 text-gray-700">{resultData.professionCode}</span>
+                                            </div>
+                                        )}
+                                        {selectedProfession && (
+                                            <div>
+                                                <span className="font-semibold text-primary">Profissão:</span>
+                                                <span className="ml-2 text-gray-700">{selectedProfession.name || selectedProfession.Name}</span>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">
                             <Button

@@ -32,3 +32,4 @@ class RecrutamentoMail extends Mailable
 
 
 
+
