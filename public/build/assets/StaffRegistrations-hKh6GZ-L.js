@@ -1,1 +1,0 @@
-import{j as t}from"./app-Bdb_tDf6.js";import{l as r}from"./AuthenticatedLayout-BIG2KzyT.js";import{R as s}from"./Calendar-D2TMmn2c.js";function a({...o}){return t.jsx(s,{Icon:r,title:"Registos Internos",onClick:route("staff"),...o})}export{a as S};
