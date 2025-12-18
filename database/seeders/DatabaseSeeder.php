@@ -39,7 +39,6 @@ class DatabaseSeeder extends Seeder
             CommissionStatusSeeder::class,
             BankSeeder::class,
             EmailNotificationTypesSeeder::class,
-            AcademyRoleSeeder::class,
         ]);
     }
 }
