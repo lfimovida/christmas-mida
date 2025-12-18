@@ -76,11 +76,51 @@ class Document extends Model
     }
 
     /**
+     * Get the academy candidate this document belongs to
+     */
+    public function academyCandidate()
+    {
+        return $this->belongsTo(AcademyCandidate::class, 'candidate_id');
+    }
+
+    /**
+     * Get the academy trainee this document belongs to
+     */
+    public function academyTrainee()
+    {
+        return $this->belongsTo(AcademyTrainee::class, 'trainee_id');
+    }
+
+    /**
      * Scope a query to only include public documents
      */
     public function scopePublic($query)
     {
         return $query->where('is_public', true);
+    }
+
+    /**
+     * Scope a query to only include academy-specific documents
+     */
+    public function scopeAcademy($query)
+    {
+        return $query->where('academy_specific', true);
+    }
+
+    /**
+     * Scope a query to filter by category
+     */
+    public function scopeCategory($query, $category)
+    {
+        return $query->where('category', $category);
+    }
+
+    /**
+     * Scope a query to filter by assigned role
+     */
+    public function scopeAssignedRole($query, $role)
+    {
+        return $query->where('assigned_role', $role);
     }
 
     /**

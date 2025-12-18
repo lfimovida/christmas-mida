@@ -46,9 +46,7 @@ export default function AdministrativeCoordinatorDashboard({
                 <AnalyseDashboard resultados={resultados} />
             )}
             {reference === "team" && <TeamDashboard resultados={resultados} />}
-            {reference === "leads" && (
-                <LeadsDashboard resultados={resultados} />
-            )}
+            {reference === "leads" && <LeadsDashboard resultados={resultados} />}
             {reference === "contracts" && (
                 <ContractsDashboard resultados={resultados} />
             )}

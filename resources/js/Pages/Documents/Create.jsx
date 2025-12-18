@@ -5,13 +5,19 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SearchableMultiSelect from "@/Components/SearchableMultiSelect";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import SelectInput from "@/Components/SelectInput";
 import { handleToast } from "@/Components/toast";
+import { useState } from "react";
 
-export default function DocumentsCreate({ auth, users }) {
+export default function DocumentsCreate({ auth, users, roles = [] }) {
+    const [filePreview, setFilePreview] = useState(null);
+    const [isPdf, setIsPdf] = useState(false);
+    
     const { data, setData, post, processing, errors } = useForm({
         file: null,
         name: "",
         is_public: false,
+        assigned_role: "",
         assigned_user_ids: [],
     });
 
@@ -35,6 +41,10 @@ export default function DocumentsCreate({ auth, users }) {
         formData.append('file', file);
         formData.append('name', data.name || file.name);
         formData.append('is_public', data.is_public ? '1' : '0');
+        
+        if (data.assigned_role) {
+            formData.append('assigned_role', data.assigned_role);
+        }
         
         if (Array.isArray(data.assigned_user_ids) && data.assigned_user_ids.length > 0) {
             data.assigned_user_ids.forEach((id, index) => {
@@ -76,9 +86,23 @@ export default function DocumentsCreate({ auth, users }) {
                 const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
                 setData("name", fileNameWithoutExtension);
             }
+            
+            // Create preview for images
+            if (file.type.startsWith('image/')) {
+                setFilePreview(URL.createObjectURL(file));
+                setIsPdf(false);
+            } else if (file.type === 'application/pdf') {
+                setFilePreview(null);
+                setIsPdf(true);
+            } else {
+                setFilePreview(null);
+                setIsPdf(false);
+            }
         } else {
             // Clear file if removed
             setData("file", null);
+            setFilePreview(null);
+            setIsPdf(false);
         }
     };
 
@@ -121,6 +145,24 @@ export default function DocumentsCreate({ auth, users }) {
                                         <p className="text-sm text-gray-600">
                                             Ficheiro selecionado: {data.file.name}
                                         </p>
+                                        {/* File Preview */}
+                                        {filePreview && (
+                                            <img
+                                                src={filePreview}
+                                                alt="Preview"
+                                                className="mt-2 max-w-xs h-32 object-contain rounded border border-gray-200"
+                                            />
+                                        )}
+                                        {isPdf && (
+                                            <div className="mt-2 w-32 h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                                <div className="text-center">
+                                                    <svg className="mx-auto h-10 w-10 text-red-500" fill="currentColor" viewBox="0 0 24 24">
+                                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zm-1 7v6h-2v-6h2zm4 0v6h-2v-6h2z"/>
+                                                    </svg>
+                                                    <p className="text-xs text-gray-600 mt-1">PDF</p>
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -140,21 +182,45 @@ export default function DocumentsCreate({ auth, users }) {
                             />
 
                             {!data.is_public && (
-                                <SearchableMultiSelect
-                                    title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
-                                    options={userOptions}
-                                    value={data.assigned_user_ids}
-                                    onChange={(value) => {
-                                        // Convert to integers
-                                        const intValues = Array.isArray(value) 
-                                            ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
-                                            : [];
-                                        setData("assigned_user_ids", intValues);
-                                    }}
-                                    errorMessage={errors.assigned_user_ids}
-                                    optional
-                                    placeholder="Pesquisar e selecionar utilizadores..."
-                                />
+                                <>
+                                    <SelectInput
+                                        title="Atribuir a função (opcional)"
+                                        value={data.assigned_role}
+                                        onChange={(e) => {
+                                            setData("assigned_role", e.target.value);
+                                            // Clear user selection when role is selected
+                                            if (e.target.value) {
+                                                setData("assigned_user_ids", []);
+                                            }
+                                        }}
+                                        optional
+                                    >
+                                        <option value="">Sem função específica</option>
+                                        {roles.map((role) => (
+                                            <option key={role.id} value={role.name}>
+                                                {role.display_name || role.name}
+                                            </option>
+                                        ))}
+                                    </SelectInput>
+                                    
+                                    {!data.assigned_role && (
+                                        <SearchableMultiSelect
+                                            title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
+                                            options={userOptions}
+                                            value={data.assigned_user_ids}
+                                            onChange={(value) => {
+                                                // Convert to integers
+                                                const intValues = Array.isArray(value) 
+                                                    ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
+                                                    : [];
+                                                setData("assigned_user_ids", intValues);
+                                            }}
+                                            errorMessage={errors.assigned_user_ids}
+                                            optional
+                                            placeholder="Pesquisar e selecionar utilizadores..."
+                                        />
+                                    )}
+                                </>
                             )}
 
                             <div className="flex gap-4 justify-end">

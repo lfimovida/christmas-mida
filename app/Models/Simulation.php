@@ -16,6 +16,7 @@ class Simulation extends Model
         'email',
         'phone',
         'user_id',
+        'assigned_id',
         'form_data',
         'api_response',
         'premium_total',
@@ -49,5 +50,13 @@ class Simulation extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * Get the user this simulation is assigned to.
+     */
+    public function assignedTo()
+    {
+        return $this->belongsTo(User::class, 'assigned_id');
     }
 }

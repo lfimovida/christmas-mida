@@ -38,6 +38,8 @@ class DatabaseSeeder extends Seeder
             APITokenSeeder::class,
             CommissionStatusSeeder::class,
             BankSeeder::class,
+            EmailNotificationTypesSeeder::class,
+            AcademyRoleSeeder::class,
         ]);
     }
 }

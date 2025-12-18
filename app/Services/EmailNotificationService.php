@@ -18,9 +18,10 @@ class EmailNotificationService
      * @param string $typeKey The key of the notification type (e.g., 'new_lead')
      * @param array $data Data to pass to the notification
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
+     * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
      * @return bool Success status
      */
-    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null): bool
+    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null): bool
     {
         try {
             // Get notification type
@@ -47,7 +48,7 @@ class EmailNotificationService
             }
 
             // Determine recipients
-            $recipients = self::getRecipients($setting, $relatedModel);
+            $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail);
 
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
@@ -94,9 +95,10 @@ class EmailNotificationService
      *
      * @param EmailNotificationSetting $setting
      * @param Model|null $relatedModel
+     * @param string|null $dynamicEmail Dynamic email for 'form_email' type
      * @return array Array of User models or email addresses
      */
-    public static function getRecipients(EmailNotificationSetting $setting, ?Model $relatedModel = null): array
+    public static function getRecipients(EmailNotificationSetting $setting, ?Model $relatedModel = null, ?string $dynamicEmail = null): array
     {
         $recipients = [];
 
@@ -127,6 +129,13 @@ class EmailNotificationService
                 }
                 break;
 
+            case 'form_email':
+                // Dynamic email from form submission (e.g., candidate's email)
+                if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
+                    $recipients[] = $dynamicEmail;
+                }
+                break;
+
             case 'mixed':
                 // Get users by roles
                 if ($setting->recipient_roles) {
@@ -148,6 +157,11 @@ class EmailNotificationService
                             $recipients[] = $user;
                         }
                     }
+                }
+
+                // Also include dynamic email if provided
+                if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
+                    $recipients[] = $dynamicEmail;
                 }
                 break;
         }

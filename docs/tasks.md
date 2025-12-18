@@ -127,6 +127,23 @@ PROPOSTAS
 - Rever seletores das datas
 
 # IN PROGRESS
+ACADEMIA
+- Turmas
+- Módulos
+- Aulas
+- Quizzes
+- Integrar roles (candidate, trainee, trainer)
+- Documentos
+RECRUTAMENTO
+- Onboarding do colaborador adiciona o user para se dar seguimento na academia
+STAFF
+- Rever quem tem acesso e que opçao existe no menu
+DOCUMENTOS
+- Adicionar com base no role (e nao so com base no user especifico)
+- Colocar um preview documento
+
+# TO DO
+COMISSÕES
 - Fix comissões em prod
 - Testar comissões
     - Comissão em cima do valor anual
@@ -136,26 +153,19 @@ PROPOSTAS
     - Financiamentos
     - Superiores hierarquicos
 
-# TO DO
 Rever url feito (retirar app/public)
 - Repor comissões com ficheiro
 
-RECRUTAMENTO
-- Onboarding do colaborador adiciona o user para se dar seguimento na academia
-
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
-
-STAFF
-- Rever quem tem acesso e que opçao existe no menu
-- Permissões especiais DO
-- CEO deve ver tudo
 
 SIMULADORES
 - Mostrar valores acidentes pessoais
 - Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO (low)
+2FA
+
 Google Analytics
 
 HOMEPAGE
@@ -165,15 +175,11 @@ HOMEPAGE
 COMISSOES
 - Rever layout
 
-DOCUMENTOS
-- Adicionar com base no role (e nao so com base no user especifico)
-- Colocar um preview documento
-
 SIMULADORES
 - Rever diferença de campos entre a versao publica e privada
 
 GERAL
-- Migrar linha de design para a nova
+- Migrar linha de design para a nova (incluindo recrutamento)
 - Rever conteúdo das páginas estáticas
 - Pesquisar deve pesquisar por todas as opçöes e conteúdos (incluindo apolices) 
 - Secçao "ja estavamos com saudades tuas" deve ter conteudo revisto (e no futuro ter backoffice)
@@ -185,9 +191,6 @@ DASHBOARD
 WELCOME
 - Ativar newsletter
 
-RECRUTAMENTO
-- Usar página de rebranding bom (gera email) -> Acabar o layout de acordo com o adobexd
-
 FINANCIMENTOS
 - Mapa de simuladores automáticos
 - Rever texto de acordo com o adobe xd
@@ -196,7 +199,7 @@ SOBRE NÓS
 - Texto para as FAQs
 
 IMOBILIÁRIO
-- Página de favoritos a ser criada no futuro
+- Página de favoritos com info na BD
 
 CALENDÁRIO
 - Depois é no fundo ser o calendário pessoal

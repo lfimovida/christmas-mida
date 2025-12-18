@@ -1,0 +1,258 @@
+import React, { useState } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link, useForm, router } from '@inertiajs/react';
+import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import TextInput from '@/Components/TextInput';
+import InputError from '@/Components/InputError';
+
+export default function Create({ auth, categories, academyUsers, isTrainer = false }) {
+    const [selectedUsers, setSelectedUsers] = useState([]);
+    const [filePreview, setFilePreview] = useState(null);
+    const [isPdf, setIsPdf] = useState(false);
+    
+    const { data, setData, post, processing, errors, progress } = useForm({
+        file: null,
+        name: '',
+        category: '',
+        assigned_role: '',
+        assigned_user_ids: [],
+        document_type: '',
+    });
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        
+        // Build form data with current values including selectedUsers
+        const formData = new FormData();
+        if (data.file) {
+            formData.append('file', data.file);
+        }
+        formData.append('name', data.name || '');
+        formData.append('category', data.category || '');
+        formData.append('assigned_role', data.assigned_role || '');
+        formData.append('document_type', data.document_type || '');
+        selectedUsers.forEach(id => formData.append('assigned_user_ids[]', id));
+
+        router.post(isTrainer ? route('academy.trainer.documents.store') : route('academy.documents.store'), formData, {
+            forceFormData: true,
+        });
+    };
+
+    const handleFileChange = (e) => {
+        const file = e.target.files[0];
+        if (file) {
+            // Set both file and name together to avoid race condition
+            const newName = !data.name ? file.name.replace(/\.[^/.]+$/, '') : data.name;
+            setData(prevData => ({
+                ...prevData,
+                file: file,
+                name: newName,
+            }));
+            
+            // Create preview for images
+            if (file.type.startsWith('image/')) {
+                setFilePreview(URL.createObjectURL(file));
+                setIsPdf(false);
+            } else if (file.type === 'application/pdf') {
+                setFilePreview(null);
+                setIsPdf(true);
+            } else {
+                setFilePreview(null);
+                setIsPdf(false);
+            }
+        } else {
+            setData('file', null);
+            setFilePreview(null);
+            setIsPdf(false);
+        }
+    };
+
+    const handleUserSelect = (userId) => {
+        if (selectedUsers.includes(userId)) {
+            setSelectedUsers(selectedUsers.filter(id => id !== userId));
+        } else {
+            setSelectedUsers([...selectedUsers, userId]);
+        }
+    };
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title="Carregar Documento" />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Header */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Carregar Documento</h2>
+                        <Link href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>
+                            <SecondaryButton>Voltar</SecondaryButton>
+                        </Link>
+                    </div>
+
+                    {/* Form */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                        <form onSubmit={handleSubmit} className="space-y-6">
+                            {/* File Upload */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Ficheiro *
+                                </label>
+                                <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg hover:border-blue-500 transition-colors relative">
+                                    <div className="space-y-1 text-center">
+                                        {data.file ? (
+                                            <div className="text-sm text-gray-600">
+                                                <p className="font-medium">{data.file.name}</p>
+                                                <p className="text-xs text-gray-500">
+                                                    {(data.file.size / 1024 / 1024).toFixed(2)} MB
+                                                </p>
+                                                {/* File Preview */}
+                                                {filePreview && (
+                                                    <img
+                                                        src={filePreview}
+                                                        alt="Preview"
+                                                        className="mt-2 mx-auto max-w-xs h-32 object-contain rounded border border-gray-200"
+                                                    />
+                                                )}
+                                                {isPdf && (
+                                                    <div className="mt-2 mx-auto w-32 h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                                        <div className="text-center">
+                                                            <svg className="mx-auto h-10 w-10 text-red-500" fill="currentColor" viewBox="0 0 24 24">
+                                                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zm-1 7v6h-2v-6h2zm4 0v6h-2v-6h2z"/>
+                                                            </svg>
+                                                            <p className="text-xs text-gray-600 mt-1">PDF</p>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <svg className="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48">
+                                                    <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                                                </svg>
+                                                <p className="text-sm text-gray-600">
+                                                    Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
+                                                </p>
+                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 10MB</p>
+                                            </>
+                                        )}
+                                        <input
+                                            type="file"
+                                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                            onChange={handleFileChange}
+                                            required
+                                        />
+                                    </div>
+                                </div>
+                                {progress && (
+                                    <div className="mt-2 bg-gray-200 rounded-full h-2">
+                                        <div 
+                                            className="bg-blue-600 h-2 rounded-full transition-all"
+                                            style={{ width: `${progress.percentage}%` }}
+                                        />
+                                    </div>
+                                )}
+                                <InputError message={errors.file} />
+                            </div>
+
+                            {/* Name */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Nome do Documento
+                                </label>
+                                <TextInput
+                                    value={data.name}
+                                    onChange={(e) => setData('name', e.target.value)}
+                                    className="w-full"
+                                    placeholder="Deixe vazio para usar o nome do ficheiro"
+                                />
+                                <InputError message={errors.name} />
+                            </div>
+
+                            {/* Category */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Categoria *
+                                </label>
+                                <select
+                                    value={data.category}
+                                    onChange={(e) => setData('category', e.target.value)}
+                                    required
+                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                >
+                                    <option value="">Selecionar categoria</option>
+                                    {categories?.map((cat) => (
+                                        <option key={cat} value={cat}>{cat}</option>
+                                    ))}
+                                </select>
+                                <InputError message={errors.category} />
+                            </div>
+
+                            {/* Assigned Role */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Visível para
+                                </label>
+                                <select
+                                    value={data.assigned_role}
+                                    onChange={(e) => setData('assigned_role', e.target.value)}
+                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                >
+                                    <option value="">Todos da Academia</option>
+                                    <option value="Trainee">Apenas Formandos</option>
+                                    <option value="Trainer">Apenas Formadores</option>
+                                </select>
+                                <InputError message={errors.assigned_role} />
+                            </div>
+
+                            {/* Assign to specific users */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Atribuir a utilizadores específicos (opcional)
+                                </label>
+                                <div className="border rounded-lg p-4 max-h-48 overflow-y-auto">
+                                    {academyUsers && academyUsers.length > 0 ? (
+                                        <div className="space-y-2">
+                                            {academyUsers.map((user) => (
+                                                <label key={user.id} className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 p-1 rounded">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={selectedUsers.includes(user.id)}
+                                                        onChange={() => handleUserSelect(user.id)}
+                                                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                    />
+                                                    <span className="text-sm">{user.name}</span>
+                                                    <span className={`text-xs px-2 py-0.5 rounded ${
+                                                        user.type === 'trainee' ? 'bg-blue-100 text-blue-800' : 'bg-green-100 text-green-800'
+                                                    }`}>
+                                                        {user.type === 'trainee' ? 'Formando' : 'Formador'}
+                                                    </span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <p className="text-gray-500 text-sm">Nenhum utilizador disponível</p>
+                                    )}
+                                </div>
+                                <p className="text-xs text-gray-500 mt-1">
+                                    Se selecionar utilizadores específicos, apenas eles terão acesso ao documento.
+                                </p>
+                            </div>
+
+                            {/* Submit */}
+                            <div className="flex justify-end gap-4">
+                                <Link href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>
+                                    <SecondaryButton type="button">Cancelar</SecondaryButton>
+                                </Link>
+                                <PrimaryButton type="submit" disabled={processing || !data.file}>
+                                    {processing ? 'A carregar...' : 'Carregar Documento'}
+                                </PrimaryButton>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+

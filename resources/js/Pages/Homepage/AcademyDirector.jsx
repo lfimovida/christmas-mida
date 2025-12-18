@@ -1,21 +1,21 @@
-import PersonalDashboard from "@/Components/Dashboard/Personal";
-import DashboardLayout from "@/Layouts/DashboardLayout";
+import HomepageLayout from "@/Layouts/HomepageLayout";
+import AcademyDirectorResponsibilities from "@/Components/Homepage/Responsibilities/AcademyDirectorResponsibilities";
 
-export default function TeamDirectorDashboard({ auth }) {
+export default function AcademyDirectorHomepage({ auth }) {
     return (
-        <DashboardLayout auth={auth}>
-            <div className="flex justify-end">
-                <div className="flex gap-2">
-                    <div className="bg-white rounded-2xl py-3 px-10 flex justify-center rounded-br-none rounded-bl-none text-center text-primary font-black uppercase">
-                        Equipa
-                    </div>
-                    <div className="bg-white rounded-2xl py-3 px-10 flex justify-center rounded-br-none rounded-bl-none text-center text-primary font-black uppercase">
-                        Pessoal
-                    </div>
-                </div>
-            </div>
+        <HomepageLayout auth={auth}>
+            <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
+                <span className="text-xs font-normal text-accent">
+                    Não percas tempo
+                </span>
+                <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    Navega aqui
+                </span>
 
-            <PersonalDashboard />
-        </DashboardLayout>
+                <div className="mt-10">
+                    <AcademyDirectorResponsibilities />
+                </div>
+            </section>
+        </HomepageLayout>
     );
 }

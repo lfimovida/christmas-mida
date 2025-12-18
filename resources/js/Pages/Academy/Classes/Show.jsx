@@ -1,0 +1,247 @@
+import React, { useState } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import SecondaryButton from '@/Components/SecondaryButton';
+import PrimaryButton from '@/Components/PrimaryButton';
+import DangerButton from '@/Components/DangerButton';
+
+export default function Show({ auth, class: classItem, availableTrainees = [] }) {
+    const [showEnrollForm, setShowEnrollForm] = useState(false);
+    const { data, setData, post, processing, reset } = useForm({
+        trainee_ids: [],
+    });
+
+    const getStatusBadge = (status) => {
+        const colors = {
+            completed: 'bg-green-100 text-green-800',
+            in_progress: 'bg-blue-100 text-blue-800',
+            cancelled: 'bg-red-100 text-red-800',
+            scheduled: 'bg-yellow-100 text-yellow-800',
+            enrolled: 'bg-blue-100 text-blue-800',
+            dropped: 'bg-red-100 text-red-800',
+        };
+        const labels = {
+            completed: 'Concluído',
+            in_progress: 'Em Curso',
+            cancelled: 'Cancelado',
+            scheduled: 'Agendado',
+            enrolled: 'Inscrito',
+            dropped: 'Desistiu',
+        };
+        return (
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+                {labels[status] || status}
+            </span>
+        );
+    };
+
+    const getTipoLabel = (tipo) => {
+        const labels = {
+            consultor: 'Consultor',
+            diretor_equipa: 'Diretor de Equipa',
+            diretor_distrito: 'Diretor de Distrito',
+        };
+        return labels[tipo] || tipo;
+    };
+
+    const handleEnroll = (e) => {
+        e.preventDefault();
+        if (data.trainee_ids.length === 0) {
+            alert('Selecione pelo menos um formando.');
+            return;
+        }
+        post(route('academy.classes.enroll', classItem.id), {
+            onSuccess: () => {
+                reset();
+                setShowEnrollForm(false);
+            },
+        });
+    };
+
+    const handleUnenroll = (enrollmentId) => {
+        if (confirm('Tem certeza que deseja remover este formando da turma?')) {
+            router.delete(route('academy.classes.unenroll', { id: classItem.id, enrollmentId }));
+        }
+    };
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title="Detalhes da Turma" />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Page Header */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
+                        <div className="flex gap-2">
+                            <Link href={route('academy.classes.edit', classItem.id)}>
+                                <SecondaryButton>Editar</SecondaryButton>
+                            </Link>
+                            <Link href={route('academy.classes.index')}>
+                                <SecondaryButton>Voltar</SecondaryButton>
+                            </Link>
+                        </div>
+                    </div>
+
+                    {/* Class Info */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                        <h3 className="text-lg font-semibold mb-4">Informações da Turma</h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div>
+                                <p className="text-sm text-gray-500">Tipo</p>
+                                <p className="font-medium">{getTipoLabel(classItem.tipo)}</p>
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-500">Formador</p>
+                                <p className="font-medium">{classItem.trainer?.user?.name || '-'}</p>
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-500">Status</p>
+                                {getStatusBadge(classItem.status)}
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-500">Data Início</p>
+                                <p className="font-medium">
+                                    {classItem.start_date ? new Date(classItem.start_date).toLocaleDateString('pt-PT') : '-'}
+                                </p>
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-500">Data Fim</p>
+                                <p className="font-medium">
+                                    {classItem.end_date ? new Date(classItem.end_date).toLocaleDateString('pt-PT') : '-'}
+                                </p>
+                            </div>
+                            <div>
+                                <p className="text-sm text-gray-500">Total de Formandos</p>
+                                <p className="font-medium">{classItem.enrollments?.length || 0}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Enrollments */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-lg font-semibold">Formandos Inscritos</h3>
+                            <PrimaryButton onClick={() => setShowEnrollForm(!showEnrollForm)}>
+                                {showEnrollForm ? 'Cancelar' : '+ Adicionar Formandos'}
+                            </PrimaryButton>
+                        </div>
+
+                        {/* Enroll Form */}
+                        {showEnrollForm && (
+                            <div className="mb-6 p-4 bg-gray-50 rounded-lg">
+                                <form onSubmit={handleEnroll}>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Selecionar Formandos para Inscrever
+                                    </label>
+                                    {availableTrainees.length > 0 ? (
+                                        <>
+                                            <select
+                                                multiple
+                                                value={data.trainee_ids}
+                                                onChange={(e) => {
+                                                    const selectedOptions = Array.from(e.target.selectedOptions, option => parseInt(option.value));
+                                                    setData('trainee_ids', selectedOptions);
+                                                }}
+                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 min-h-[120px]"
+                                            >
+                                                {availableTrainees.map((trainee) => (
+                                                    <option key={trainee.id} value={trainee.id}>
+                                                        {trainee.user?.name || trainee.candidate?.nome_completo || 'N/A'} - {trainee.user?.email || trainee.candidate?.email}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            <p className="text-xs text-gray-500 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos</p>
+                                            <PrimaryButton type="submit" disabled={processing} className="mt-3">
+                                                {processing ? 'A inscrever...' : 'Inscrever Selecionados'}
+                                            </PrimaryButton>
+                                        </>
+                                    ) : (
+                                        <p className="text-gray-500">Não há formandos disponíveis para inscrever.</p>
+                                    )}
+                                </form>
+                            </div>
+                        )}
+
+                        {classItem.enrollments && classItem.enrollments.length > 0 ? (
+                            <>
+                                {/* Mobile Cards */}
+                                <div className="block sm:hidden space-y-4">
+                                    {classItem.enrollments.map((enrollment) => (
+                                        <div key={enrollment.id} className="border border-gray-200 rounded-lg p-4">
+                                            <div className="flex justify-between items-start mb-2">
+                                                <h4 className="font-semibold">
+                                                    {enrollment.trainee?.user?.name || enrollment.trainee?.candidate?.nome_completo || 'N/A'}
+                                                </h4>
+                                                {getStatusBadge(enrollment.status)}
+                                            </div>
+                                            <p className="text-sm text-gray-600 mb-1">
+                                                {enrollment.trainee?.user?.email || enrollment.trainee?.candidate?.email}
+                                            </p>
+                                            <p className="text-sm text-gray-600">
+                                                Presenças: {enrollment.attendance_count} | Faltas: {enrollment.absences_count}
+                                            </p>
+                                            <div className="mt-3">
+                                                <DangerButton 
+                                                    className="text-sm w-full" 
+                                                    onClick={() => handleUnenroll(enrollment.id)}
+                                                >
+                                                    Remover
+                                                </DangerButton>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                {/* Desktop Table */}
+                                <div className="hidden sm:block overflow-x-auto">
+                                    <table className="min-w-full divide-y divide-gray-200">
+                                        <thead>
+                                            <tr>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="bg-white divide-y divide-gray-200">
+                                            {classItem.enrollments.map((enrollment) => (
+                                                <tr key={enrollment.id} className="hover:bg-gray-50">
+                                                    <td className="px-4 py-4 whitespace-nowrap">
+                                                        {enrollment.trainee?.user?.name || enrollment.trainee?.candidate?.nome_completo || 'N/A'}
+                                                    </td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">
+                                                        {enrollment.trainee?.user?.email || enrollment.trainee?.candidate?.email}
+                                                    </td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">{enrollment.attendance_count}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">{enrollment.absences_count}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">{getStatusBadge(enrollment.status)}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap">
+                                                        <DangerButton 
+                                                            className="text-sm" 
+                                                            onClick={() => handleUnenroll(enrollment.id)}
+                                                        >
+                                                            Remover
+                                                        </DangerButton>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </>
+                        ) : (
+                            <p className="text-gray-500 text-center py-8">Nenhum formando inscrito nesta turma.</p>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+
+
+
+

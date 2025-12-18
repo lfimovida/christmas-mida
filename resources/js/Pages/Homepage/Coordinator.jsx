@@ -13,7 +13,7 @@ export default function CoordinatorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <CoordinatorResponsibilities />
+                    <CoordinatorResponsibilities user={auth.user} />
                 </div>
             </section>
         </HomepageLayout>

@@ -150,6 +150,7 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
     Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
+    Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
@@ -352,6 +353,7 @@ require __DIR__ . '/auth.php';
 require __DIR__ . '/emit_proposals.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/staff.php';
+require __DIR__ . '/academy.php';
 
 
 

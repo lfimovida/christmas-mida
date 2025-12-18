@@ -1,0 +1,538 @@
+import React, { useState } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import DangerButton from '@/Components/DangerButton';
+import TextInput from '@/Components/TextInput';
+import InputLabel from '@/Components/InputLabel';
+import InputError from '@/Components/InputError';
+import SelectInput from '@/Components/SelectInput';
+import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
+
+const DOCUMENT_TYPES = [
+    { key: 'cc_frente', label: 'CC Frente' },
+    { key: 'cc_verso', label: 'CC Verso' },
+    { key: 'certidao_criminal', label: 'Certidão Criminal' },
+    { key: 'certidao_habilitacoes', label: 'Certidão de Habilitações' },
+    { key: 'foto_3x4', label: 'Foto 3x4' },
+    { key: 'comprovativo_iban', label: 'Comprovativo IBAN' },
+    { key: 'contrato', label: 'Contrato Assinado' },
+    { key: 'comprovativo_morada', label: 'Comprovativo Morada' },
+];
+
+export default function Show({ auth, candidate }) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [uploadingDoc, setUploadingDoc] = useState(null);
+    const [uploadProgress, setUploadProgress] = useState({});
+    
+    const { data, setData, patch, processing, errors, reset } = useForm({
+        nome_completo: candidate.nome_completo || '',
+        email: candidate.email || '',
+        contacto: candidate.contacto || '',
+        data_nascimento: candidate.data_nascimento || '',
+        morada: candidate.morada || '',
+        codigo_postal: candidate.codigo_postal || '',
+        nif: candidate.nif || '',
+        numero_cc: candidate.numero_cc || '',
+        validade_cc: candidate.validade_cc || '',
+        telemovel: candidate.telemovel || '',
+        cargo_pretendido: candidate.cargo_pretendido || '',
+        nome_de: candidate.nome_de || '',
+        nome_ddj: candidate.nome_ddj || '',
+        nome_coordenador: candidate.nome_coordenador || '',
+        localidade: candidate.localidade || '',
+    });
+
+    const handleRegister = () => {
+        if (confirm('Tem certeza que deseja registar este candidato como formando?')) {
+            router.post(route('academy.candidates.register', candidate.id));
+        }
+    };
+
+    const handleReject = () => {
+        if (confirm('Tem certeza que deseja recusar este candidato?')) {
+            router.post(route('academy.candidates.reject', candidate.id));
+        }
+    };
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        patch(route('academy.candidates.update', candidate.id), {
+            onSuccess: () => setIsEditing(false),
+        });
+    };
+
+    const handleFileUpload = (e, docType) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        // Validate file size (max 5MB)
+        const maxSizeInBytes = 5 * 1024 * 1024;
+        if (file.size > maxSizeInBytes) {
+            alert('O ficheiro excede 5MB.');
+            return;
+        }
+
+        // Validate file type
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf'];
+        if (!allowedTypes.includes(file.type)) {
+            alert('Tipo de ficheiro não permitido. Use imagens (JPG, PNG, GIF) ou PDF.');
+            return;
+        }
+
+        setUploadingDoc(docType);
+
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('document_type', docType);
+
+        router.post(route('academy.candidates.upload-document', candidate.id), formData, {
+            forceFormData: true,
+            onSuccess: () => {
+                setUploadingDoc(null);
+            },
+            onError: () => {
+                setUploadingDoc(null);
+                alert('Erro ao carregar o documento.');
+            },
+        });
+    };
+
+    const handleDeleteDocument = (docId) => {
+        if (confirm('Tem certeza que deseja eliminar este documento?')) {
+            router.delete(route('academy.documents.destroy', docId), {
+                preserveScroll: true,
+            });
+        }
+    };
+
+    const getStatusLabel = (status) => {
+        const labels = {
+            pending: 'Pendente',
+            registered: 'Registado',
+            rejected: 'Recusado',
+            in_training: 'Em Formação',
+            completed: 'Completo',
+        };
+        return labels[status] || status;
+    };
+
+    const getDocumentByType = (docType) => {
+        return candidate.documents?.find(doc => doc.document_type === docType);
+    };
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title="Detalhes do Candidato" />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Page Header */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Candidato</h2>
+                        <div className="flex gap-2">
+                            {!isEditing && (
+                                <SecondaryButton onClick={() => setIsEditing(true)}>Editar</SecondaryButton>
+                            )}
+                            <Link href={route('academy.candidates.index')}>
+                                <SecondaryButton>Voltar</SecondaryButton>
+                            </Link>
+                        </div>
+                    </div>
+                    {isEditing ? (
+                        /* Edit Form */
+                        <form onSubmit={handleSubmit}>
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Informações Básicas</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                        <InputLabel htmlFor="nome_completo" value="Nome Completo *" />
+                                        <TextInput
+                                            id="nome_completo"
+                                            value={data.nome_completo}
+                                            onChange={(e) => setData('nome_completo', e.target.value)}
+                                            className="mt-1 block w-full"
+                                            required
+                                        />
+                                        <InputError message={errors.nome_completo} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="email" value="Email *" />
+                                        <TextInput
+                                            id="email"
+                                            type="email"
+                                            value={data.email}
+                                            onChange={(e) => setData('email', e.target.value)}
+                                            className="mt-1 block w-full"
+                                            required
+                                        />
+                                        <InputError message={errors.email} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="contacto" value="Contacto *" />
+                                        <TextInput
+                                            id="contacto"
+                                            value={data.contacto}
+                                            onChange={(e) => setData('contacto', e.target.value)}
+                                            className="mt-1 block w-full"
+                                            required
+                                        />
+                                        <InputError message={errors.contacto} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="telemovel" value="Telemóvel" />
+                                        <TextInput
+                                            id="telemovel"
+                                            value={data.telemovel}
+                                            onChange={(e) => setData('telemovel', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.telemovel} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="data_nascimento" value="Data de Nascimento" />
+                                        <TextInput
+                                            id="data_nascimento"
+                                            type="date"
+                                            value={data.data_nascimento}
+                                            onChange={(e) => setData('data_nascimento', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.data_nascimento} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="nif" value="NIF" />
+                                        <TextInput
+                                            id="nif"
+                                            value={data.nif}
+                                            onChange={(e) => setData('nif', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.nif} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="numero_cc" value="Número CC" />
+                                        <TextInput
+                                            id="numero_cc"
+                                            value={data.numero_cc}
+                                            onChange={(e) => setData('numero_cc', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.numero_cc} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="validade_cc" value="Validade CC" />
+                                        <TextInput
+                                            id="validade_cc"
+                                            type="date"
+                                            value={data.validade_cc}
+                                            onChange={(e) => setData('validade_cc', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.validade_cc} className="mt-2" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Morada</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div className="sm:col-span-2">
+                                        <InputLabel htmlFor="morada" value="Morada" />
+                                        <TextInput
+                                            id="morada"
+                                            value={data.morada}
+                                            onChange={(e) => setData('morada', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.morada} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="codigo_postal" value="Código Postal" />
+                                        <TextInput
+                                            id="codigo_postal"
+                                            value={data.codigo_postal}
+                                            onChange={(e) => setData('codigo_postal', e.target.value)}
+                                            className="mt-1 block w-full"
+                                            placeholder="0000-000"
+                                        />
+                                        <InputError message={errors.codigo_postal} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="localidade" value="Localidade" />
+                                        <TextInput
+                                            id="localidade"
+                                            value={data.localidade}
+                                            onChange={(e) => setData('localidade', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.localidade} className="mt-2" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Informações Profissionais</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                        <InputLabel htmlFor="cargo_pretendido" value="Cargo Pretendido" />
+                                        <SelectInput
+                                            id="cargo_pretendido"
+                                            value={data.cargo_pretendido}
+                                            onChange={(e) => setData('cargo_pretendido', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        >
+                                            <option value="">Selecionar...</option>
+                                            <option value="Consultor">Consultor</option>
+                                            <option value="Diretor de Equipa">Diretor de Equipa</option>
+                                            <option value="Diretor Distrito Júnior">Diretor Distrito Júnior</option>
+                                        </SelectInput>
+                                        <InputError message={errors.cargo_pretendido} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="nome_de" value="Nome do DE (Diretor de Equipa)" />
+                                        <TextInput
+                                            id="nome_de"
+                                            value={data.nome_de}
+                                            onChange={(e) => setData('nome_de', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.nome_de} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="nome_ddj" value="Nome do DDJ (Diretor Distrito Júnior)" />
+                                        <TextInput
+                                            id="nome_ddj"
+                                            value={data.nome_ddj}
+                                            onChange={(e) => setData('nome_ddj', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.nome_ddj} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="nome_coordenador" value="Nome do Coordenador" />
+                                        <TextInput
+                                            id="nome_coordenador"
+                                            value={data.nome_coordenador}
+                                            onChange={(e) => setData('nome_coordenador', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        />
+                                        <InputError message={errors.nome_coordenador} className="mt-2" />
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
+                                <PrimaryButton disabled={processing}>
+                                    {processing ? 'A guardar...' : 'Guardar Alterações'}
+                                </PrimaryButton>
+                                <SecondaryButton type="button" onClick={() => { reset(); setIsEditing(false); }}>
+                                    Cancelar
+                                </SecondaryButton>
+                            </div>
+                        </form>
+                    ) : (
+                        /* View Mode */
+                        <>
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Informações Básicas</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    <div>
+                                        <p className="text-sm text-gray-500">Nome Completo</p>
+                                        <p className="font-medium">{candidate.nome_completo}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Email</p>
+                                        <p className="font-medium">{candidate.email}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Contacto</p>
+                                        <p className="font-medium">{candidate.contacto}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Telemóvel</p>
+                                        <p className="font-medium">{candidate.telemovel || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Status</p>
+                                        <p className="font-medium">{getStatusLabel(candidate.status)}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Data de Nascimento</p>
+                                        <p className="font-medium">
+                                            {candidate.data_nascimento 
+                                                ? new Date(candidate.data_nascimento).toLocaleDateString('pt-PT')
+                                                : '-'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">NIF</p>
+                                        <p className="font-medium">{candidate.nif || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Número CC</p>
+                                        <p className="font-medium">{candidate.numero_cc || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Validade CC</p>
+                                        <p className="font-medium">
+                                            {candidate.validade_cc 
+                                                ? new Date(candidate.validade_cc).toLocaleDateString('pt-PT')
+                                                : '-'}
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Morada</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    <div className="sm:col-span-2 lg:col-span-3">
+                                        <p className="text-sm text-gray-500">Morada</p>
+                                        <p className="font-medium">{candidate.morada || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Código Postal</p>
+                                        <p className="font-medium">{candidate.codigo_postal || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Localidade</p>
+                                        <p className="font-medium">{candidate.localidade || '-'}</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                <h3 className="text-lg font-semibold mb-4">Informações Profissionais</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                    <div>
+                                        <p className="text-sm text-gray-500">Cargo Pretendido</p>
+                                        <p className="font-medium">{candidate.cargo_pretendido || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Nome do DE</p>
+                                        <p className="font-medium">{candidate.nome_de || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Nome do DDJ</p>
+                                        <p className="font-medium">{candidate.nome_ddj || '-'}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Nome do Coordenador</p>
+                                        <p className="font-medium">{candidate.nome_coordenador || '-'}</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Actions */}
+                            {candidate.status === 'pending' && (
+                                <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                    <h3 className="text-lg font-semibold mb-4">Ações</h3>
+                                    <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
+                                        <PrimaryButton onClick={handleRegister}>Registar como Formando</PrimaryButton>
+                                        <DangerButton onClick={handleReject}>Recusar</DangerButton>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Documents Upload Section */}
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
+                                <h3 className="text-lg font-semibold mb-4">Documentos</h3>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    {DOCUMENT_TYPES.map((docType) => {
+                                        const existingDoc = getDocumentByType(docType.key);
+                                        const isUploading = uploadingDoc === docType.key;
+                                        
+                                        return (
+                                            <div 
+                                                key={docType.key} 
+                                                className={`border-2 rounded-lg p-4 transition-colors ${
+                                                    existingDoc 
+                                                        ? 'border-green-300 bg-green-50' 
+                                                        : 'border-gray-200 hover:border-primary'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between mb-2">
+                                                    <span className="text-sm font-medium text-gray-700">{docType.label}</span>
+                                                    {existingDoc && (
+                                                        <MdCheckCircle className="text-green-500" size={20} />
+                                                    )}
+                                                </div>
+                                                
+                                                {existingDoc ? (
+                                                    <div className="flex flex-col gap-2">
+                                                        <a 
+                                                            href={existingDoc.url || `/storage/${existingDoc.path}`} 
+                                                            target="_blank"
+                                                            className="text-xs text-blue-600 hover:underline truncate"
+                                                        >
+                                                            Ver documento
+                                                        </a>
+                                                        <div className="flex gap-2">
+                                                            <label className="cursor-pointer text-xs bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded inline-flex items-center">
+                                                                <input
+                                                                    type="file"
+                                                                    className="hidden"
+                                                                    accept="image/*,.pdf"
+                                                                    onChange={(e) => handleFileUpload(e, docType.key)}
+                                                                    disabled={isUploading}
+                                                                />
+                                                                Substituir
+                                                            </label>
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    <label className="cursor-pointer flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-primary transition-colors">
+                                                        <input
+                                                            type="file"
+                                                            className="hidden"
+                                                            accept="image/*,.pdf"
+                                                            onChange={(e) => handleFileUpload(e, docType.key)}
+                                                            disabled={isUploading}
+                                                        />
+                                                        {isUploading ? (
+                                                            <span className="text-xs text-gray-500">A carregar...</span>
+                                                        ) : (
+                                                            <>
+                                                                <MdOutlineFileUpload className="text-gray-400 mb-1" size={24} />
+                                                                <span className="text-xs text-gray-500">Carregar</span>
+                                                            </>
+                                                        )}
+                                                    </label>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                                
+                                {/* Other documents */}
+                                {candidate.documents?.filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type)).length > 0 && (
+                                    <div className="mt-6">
+                                        <h4 className="text-sm font-semibold text-gray-700 mb-2">Outros Documentos</h4>
+                                        <ul className="space-y-2">
+                                            {candidate.documents
+                                                .filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type))
+                                                .map((doc) => (
+                                                    <li key={doc.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 bg-gray-50 rounded">
+                                                        <span className="text-sm">{doc.name || doc.document_type}</span>
+                                                        <a 
+                                                            href={doc.url || `/storage/${doc.path}`} 
+                                                            target="_blank" 
+                                                            className="text-blue-600 hover:underline text-sm"
+                                                        >
+                                                            Descarregar
+                                                        </a>
+                                                    </li>
+                                                ))}
+                                        </ul>
+                                    </div>
+                                )}
+                            </div>
+                        </>
+                    )}
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}

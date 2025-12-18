@@ -25,6 +25,8 @@ export default function Display({
     academy_directors,
     credit_managers,
     inactive_members,
+    trainees,
+    trainers,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -48,6 +50,8 @@ export default function Display({
                 ...safeArray(marketing_directors),
                 ...safeArray(academy_directors),
                 ...safeArray(credit_managers),
+                ...safeArray(trainers),
+                ...safeArray(trainees),
                 ...safeArray(inactive_members),
             ],
         },
@@ -66,6 +70,8 @@ export default function Display({
         { label: "Diretores de Marketing", members: safeArray(marketing_directors) },
         { label: "Diretores da Academia", members: safeArray(academy_directors) },
         { label: "Gestores de Crédito", members: safeArray(credit_managers) },
+        { label: "Formadores", members: safeArray(trainers) },
+        { label: "Formandos", members: safeArray(trainees) },
         { label: "Inativos", members: safeArray(inactive_members) },
     ];
 
@@ -145,7 +151,9 @@ export default function Display({
                 {shouldShowCategory(13) && renderTeamSection("Diretores de Marketing", safeArray(marketing_directors), 13)}
                 {shouldShowCategory(14) && renderTeamSection("Diretores da Academia", safeArray(academy_directors), 14)}
                 {shouldShowCategory(15) && renderTeamSection("Gestores de Crédito", safeArray(credit_managers), 15)}
-                {shouldShowCategory(16) && renderTeamSection("Inativos", safeArray(inactive_members), 16)}
+                {shouldShowCategory(16) && renderTeamSection("Formadores", safeArray(trainers), 16)}
+                {shouldShowCategory(17) && renderTeamSection("Formandos", safeArray(trainees), 17)}
+                {shouldShowCategory(18) && renderTeamSection("Inativos", safeArray(inactive_members), 18)}
 
                 {/* Show "No users found" if nothing matches the search */}
                 {selectedCategoryIndex !== 0 &&

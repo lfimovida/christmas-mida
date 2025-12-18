@@ -1,0 +1,187 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AcademyCandidate;
+use App\Models\AcademyEmailHistory;
+use App\Models\Document;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Inertia;
+
+class AcademyCandidatesController extends Controller
+{
+    public function index(Request $request)
+    {
+        $query = AcademyCandidate::query();
+
+        // Filter by status
+        if ($request->has('status') && $request->status) {
+            $query->where('status', $request->status);
+        }
+
+        // Search
+        if ($request->has('search') && $request->search) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('nome_completo', 'like', "%{$search}%")
+                  ->orWhere('email', 'like', "%{$search}%")
+                  ->orWhere('contacto', 'like', "%{$search}%");
+            });
+        }
+
+        $candidates = $query->orderBy('created_at', 'desc')
+            ->paginate(15);
+
+        return Inertia::render('Academy/Candidates/Index', [
+            'candidates' => $candidates,
+            'filters' => $request->only(['status', 'search']),
+        ]);
+    }
+
+    public function show($id)
+    {
+        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender'])
+            ->findOrFail($id);
+        
+        // Load documents separately to avoid schema caching issues
+        $documents = Document::where('candidate_id', $id)->get();
+        $candidate->setRelation('documents', $documents);
+
+        return Inertia::render('Academy/Candidates/Show', [
+            'candidate' => $candidate,
+        ]);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        $validated = $request->validate([
+            'nome_completo' => 'required|string|max:255',
+            'email' => 'required|email|max:255',
+            'contacto' => 'required|string|max:255',
+            'data_nascimento' => 'nullable|date',
+            'morada' => 'nullable|string|max:500',
+            'codigo_postal' => 'nullable|string|max:10',
+            'nif' => 'nullable|string|max:20',
+            'numero_cc' => 'nullable|string|max:50',
+            'validade_cc' => 'nullable|date',
+            'telemovel' => 'nullable|string|max:20',
+            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            'nome_de' => 'nullable|string|max:255',
+            'nome_ddj' => 'nullable|string|max:255',
+            'nome_coordenador' => 'nullable|string|max:255',
+            'localidade' => 'nullable|string|max:255',
+        ]);
+
+        $candidate->update($validated);
+
+        return redirect()->back()->with('success', 'Candidato atualizado com sucesso.');
+    }
+
+    public function register($id)
+    {
+        $candidate = AcademyCandidate::with('trainee')->findOrFail($id);
+
+        // Check if already registered
+        if ($candidate->status === 'registered' || $candidate->trainee) {
+            return redirect()->back()->withErrors(['error' => 'Este candidato já foi registado como formando.']);
+        }
+
+        if ($candidate->status === 'rejected') {
+            return redirect()->back()->withErrors(['error' => 'Este candidato foi recusado e não pode ser registado.']);
+        }
+
+        try {
+            $trainee = $candidate->register();
+
+            // Log email history
+            AcademyEmailHistory::create([
+                'candidate_id' => $candidate->id,
+                'email_type' => 'welcome',
+                'sent_at' => now(),
+                'sent_by' => Auth::id(),
+            ]);
+
+            return redirect()->back()->with('success', 'Candidato registado como formando com sucesso.');
+        } catch (\Exception $e) {
+            return redirect()->back()->withErrors(['error' => $e->getMessage()]);
+        }
+    }
+
+    public function reject($id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        if ($candidate->status !== 'pending') {
+            return redirect()->back()->withErrors(['error' => 'Candidato já foi processado.']);
+        }
+
+        $candidate->reject();
+
+        // Log email history
+        AcademyEmailHistory::create([
+            'candidate_id' => $candidate->id,
+            'email_type' => 'refusal',
+            'sent_at' => now(),
+            'sent_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Candidato recusado.');
+    }
+
+    public function sendEmail(Request $request, $id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        $validated = $request->validate([
+            'email_type' => 'required|in:1st_email,2nd_email,refusal,welcome,training_start',
+        ]);
+
+        // TODO: Implement email sending logic
+        // For now, just log it
+        AcademyEmailHistory::create([
+            'candidate_id' => $candidate->id,
+            'email_type' => $validated['email_type'],
+            'sent_at' => now(),
+            'sent_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Email registado no histórico.');
+    }
+
+    public function uploadDocument(Request $request, $id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        $validated = $request->validate([
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:5120',
+            'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_morada,other',
+        ]);
+
+        $file = $request->file('file');
+        $path = $file->store('academy/candidates/' . $candidate->id, 'public');
+        $url = asset('storage/' . $path);
+
+        // Delete existing document of the same type if it exists
+        Document::where('candidate_id', $candidate->id)
+            ->where('document_type', $validated['document_type'])
+            ->delete();
+
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => $url,
+            'is_public' => false,
+            'academy_specific' => true,
+            'document_type' => $validated['document_type'],
+            'candidate_id' => $candidate->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Documento carregado com sucesso.');
+    }
+}

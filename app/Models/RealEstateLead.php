@@ -13,6 +13,7 @@ class RealEstateLead extends Model
     protected $fillable = [
         'house_id',
         'agent_id',
+        'assigned_id',
         'source',
         'ip_address',
         'user_agent',
@@ -27,10 +28,18 @@ class RealEstateLead extends Model
     }
 
     /**
-     * Get the agent that this lead is assigned to.
+     * Get the agent (creator) of this lead.
      */
     public function agent(): BelongsTo
     {
         return $this->belongsTo(User::class, 'agent_id');
+    }
+
+    /**
+     * Get the user this lead is assigned to.
+     */
+    public function assignedTo(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'assigned_id');
     }
 }

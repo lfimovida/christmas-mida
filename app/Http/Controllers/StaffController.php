@@ -15,6 +15,8 @@ use Carbon\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use App\Models\AcademyTrainee;
+use App\Services\UserPasswordService;
 
 class StaffController extends Controller
 {
@@ -102,6 +104,27 @@ class StaffController extends Controller
         });
         
         $inactive_members = $this->getMembersFromRoles(['Inactive']);
+        
+        // Get trainees with their candidate info
+        $trainees = User::role('Trainee')->with(['roles'])->get();
+        $trainees->each(function ($member) {
+            $member->role = $member->roles->pluck('display_name')->first();
+            if (!$member->id) {
+                $member->id = $member->getKey();
+            }
+            // Get associated trainee and candidate info
+            $trainee = AcademyTrainee::where('user_id', $member->id)->first();
+            $member->candidate_id = $trainee?->candidate_id;
+        });
+
+        // Get trainers 
+        $trainers = User::role('Trainer')->with(['roles'])->get();
+        $trainers->each(function ($member) {
+            $member->role = $member->roles->pluck('display_name')->first();
+            if (!$member->id) {
+                $member->id = $member->getKey();
+            }
+        });
 
         // Get active status for policies
         $activeStatus = \App\Models\PolicyStatus::where('slug', 'active')->first();
@@ -137,6 +160,8 @@ class StaffController extends Controller
         $credit_managers = $calculateWalletValue($credit_managers);
         $internal_members = $calculateWalletValue($internal_members);
         $inactive_members = $calculateWalletValue($inactive_members);
+        $trainees = $calculateWalletValue($trainees);
+        $trainers = $calculateWalletValue($trainers);
 
         return Inertia::render('Staff/Display', [
             'internal_members' => $internal_members,
@@ -154,7 +179,9 @@ class StaffController extends Controller
             'marketing_directors' => $marketing_directors,
             'academy_directors' => $academy_directors,
             'credit_managers' => $credit_managers,
-            'inactive_members' => $inactive_members
+            'inactive_members' => $inactive_members,
+            'trainees' => $trainees,
+            'trainers' => $trainers,
         ]);
         //
     }
@@ -207,7 +234,7 @@ class StaffController extends Controller
         $data = [
             'name' => $request->name,
             'email' => $request->email,
-            'password' => Hash::make('lfseguros2025'),
+            'password' => Hash::make(Str::random(32)), // Random password - user will set via email
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,
@@ -244,6 +271,9 @@ class StaffController extends Controller
         $user->assignRole($role_name);
 
         event(new Registered($user));
+
+        // Send set password email to new user
+        UserPasswordService::sendSetPasswordEmail($user, false);
 
         return redirect()->intended(route('staff'));
     }

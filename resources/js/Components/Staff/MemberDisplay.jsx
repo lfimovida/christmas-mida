@@ -45,6 +45,14 @@ export default function MemberDisplay({ user, currentUser }) {
                         Valor em Carteira: {walletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                     </Link>
                 )}
+                {user?.candidate_id && (
+                    <Link
+                        href={route('academy.candidates.show', user.candidate_id)}
+                        className="mt-2 text-xs text-accent hover:text-primary font-semibold cursor-pointer hover:underline"
+                    >
+                        Ver Candidatura
+                    </Link>
+                )}
                 {hasStaffManagementAccess(currentUser) && user?.id && (
                     <button
                         onClick={handleEditClick}

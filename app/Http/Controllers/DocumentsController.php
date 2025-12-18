@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
+use Spatie\Permission\Models\Role;
 
 class DocumentsController extends Controller
 {
@@ -129,6 +130,7 @@ class DocumentsController extends Controller
                 'size' => $doc->size,
                 'url' => $doc->url,
                 'is_public' => $doc->is_public,
+                'assigned_role' => $doc->assigned_role,
                 'created_at' => $doc->created_at->format('Y-m-d H:i:s'),
                 'updated_at' => $doc->updated_at->format('Y-m-d H:i:s'),
                 'creator' => $doc->creator ? $doc->creator->name : null,
@@ -153,9 +155,16 @@ class DocumentsController extends Controller
     public function create()
     {
         $users = User::orderBy('name')->get(['id', 'name']);
+        
+        // Get available roles for assignment (excluding some system roles)
+        $excludedRoles = ['SuperAdmin'];
+        $roles = Role::whereNotIn('name', $excludedRoles)
+            ->orderBy('display_name')
+            ->get(['id', 'name', 'display_name']);
 
         return Inertia::render('Documents/Create', [
             'users' => $users,
+            'roles' => $roles,
         ]);
     }
 
@@ -168,6 +177,7 @@ class DocumentsController extends Controller
             'file' => 'required|file|max:10240', // 10MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
+            'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
         ]);
@@ -182,12 +192,17 @@ class DocumentsController extends Controller
             'size' => $file->getSize(),
             'url' => $url,
             'is_public' => $validated['is_public'] ?? false,
+            'assigned_role' => $validated['assigned_role'] ?? null,
             'created_by' => Auth::id(),
         ]);
 
         // Assign users if provided
         if (isset($validated['assigned_user_ids']) && !empty($validated['assigned_user_ids'])) {
             $document->assignedUsers()->sync($validated['assigned_user_ids']);
+        } elseif (!empty($validated['assigned_role'])) {
+            // Assign to all users with the role
+            $users = User::role($validated['assigned_role'])->get();
+            $document->assignedUsers()->sync($users->pluck('id'));
         }
 
         // Don't redirect immediately - let frontend handle it with toast notification
@@ -201,16 +216,25 @@ class DocumentsController extends Controller
     {
         $document = Document::with('assignedUsers')->findOrFail($id);
         $users = User::orderBy('name')->get(['id', 'name']);
+        
+        // Get available roles for assignment (excluding some system roles)
+        $excludedRoles = ['SuperAdmin'];
+        $roles = Role::whereNotIn('name', $excludedRoles)
+            ->orderBy('display_name')
+            ->get(['id', 'name', 'display_name']);
 
         return Inertia::render('Documents/Edit', [
             'document' => [
                 'id' => $document->id,
                 'name' => $document->name,
                 'is_public' => $document->is_public,
+                'assigned_role' => $document->assigned_role,
                 'assigned_user_ids' => $document->assignedUsers->pluck('id')->toArray(),
                 'url' => $document->url,
+                'path' => $document->path,
             ],
             'users' => $users,
+            'roles' => $roles,
         ]);
     }
 
@@ -224,6 +248,7 @@ class DocumentsController extends Controller
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
+            'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
             'file' => 'nullable|file|max:10240',
@@ -250,12 +275,17 @@ class DocumentsController extends Controller
             $document->name = $validated['name'];
         }
         $document->is_public = $validated['is_public'] ?? false;
+        $document->assigned_role = $validated['assigned_role'] ?? null;
 
         $document->save();
 
         // Update user assignments
-        if (isset($validated['assigned_user_ids'])) {
+        if (isset($validated['assigned_user_ids']) && !empty($validated['assigned_user_ids'])) {
             $document->assignedUsers()->sync($validated['assigned_user_ids']);
+        } elseif (!empty($validated['assigned_role'])) {
+            // Assign to all users with the role
+            $users = User::role($validated['assigned_role'])->get();
+            $document->assignedUsers()->sync($users->pluck('id'));
         } else {
             $document->assignedUsers()->detach();
         }

@@ -1,10 +1,22 @@
-import React from "react";
+import React, { useState } from "react";
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
+import Modal from "@/Components/Modal";
 
 export default function DocumentsIndex({ auth, documents, users }) {
+    const [previewDoc, setPreviewDoc] = useState(null);
+    
+    const isPreviewable = (doc) => {
+        const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
+        return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(ext);
+    };
+    
+    const isPdfFile = (doc) => {
+        const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
+        return ext === 'pdf';
+    };
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
         try {
@@ -109,6 +121,11 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                             {item.creator && (
                                                                 <span>Criado por: {item.creator}</span>
                                                             )}
+                                                            {item.assigned_role && (
+                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded">
+                                                                    Função: {item.assigned_role}
+                                                                </span>
+                                                            )}
                                                             {item.assigned_users && item.assigned_users.length > 0 && (
                                                                 <span>
                                                                     Atribuído a: {item.assigned_users.map(u => u.name).join(", ")}
@@ -119,6 +136,20 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                         </div>
                                                     </div>
                                                     <div className="flex flex-col sm:flex-row gap-2">
+                                                        {isPreviewable(item) && (
+                                                            <button
+                                                                onClick={() => setPreviewDoc(item)}
+                                                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            >
+                                                                Pré-visualizar
+                                                            </button>
+                                                        )}
+                                                        <a
+                                                            href={route("documents.download", item.id)}
+                                                            className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                        >
+                                                            Download
+                                                        </a>
                                                         <Link
                                                             href={route("documents.edit", item.id)}
                                                             className="bg-lf-blue hover:bg-lf-orange text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
@@ -150,6 +181,54 @@ export default function DocumentsIndex({ auth, documents, users }) {
                         </div>
                     </div>
                 </div>
+                
+                {/* Preview Modal */}
+                <Modal show={!!previewDoc} onClose={() => setPreviewDoc(null)} maxWidth="2xl">
+                    {previewDoc && (
+                        <div className="p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-lg font-semibold text-gray-900">{previewDoc.name}</h3>
+                                <button
+                                    onClick={() => setPreviewDoc(null)}
+                                    className="text-gray-400 hover:text-gray-600"
+                                >
+                                    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <div className="flex justify-center">
+                                {isPdfFile(previewDoc) ? (
+                                    <iframe
+                                        src={previewDoc.url}
+                                        className="w-full h-[70vh] border rounded"
+                                        title={previewDoc.name}
+                                    />
+                                ) : (
+                                    <img
+                                        src={previewDoc.url}
+                                        alt={previewDoc.name}
+                                        className="max-w-full max-h-[70vh] object-contain rounded"
+                                    />
+                                )}
+                            </div>
+                            <div className="mt-4 flex justify-end gap-2">
+                                <a
+                                    href={route("documents.download", previewDoc.id)}
+                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                >
+                                    Download
+                                </a>
+                                <button
+                                    onClick={() => setPreviewDoc(null)}
+                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                >
+                                    Fechar
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </Modal>
             </AuthenticatedLayout>
         </>
     );

@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class AcademyQuizAssignment extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'quiz_id',
+        'class_id',
+        'trainee_id',
+        'assigned_by',
+        'available_from',
+        'available_until',
+        'notification_sent',
+    ];
+
+    protected $casts = [
+        'available_from' => 'date',
+        'available_until' => 'date',
+        'notification_sent' => 'boolean',
+    ];
+
+    public function quiz()
+    {
+        return $this->belongsTo(AcademyQuiz::class, 'quiz_id');
+    }
+
+    public function academyClass()
+    {
+        return $this->belongsTo(AcademyClass::class, 'class_id');
+    }
+
+    public function trainee()
+    {
+        return $this->belongsTo(AcademyTrainee::class, 'trainee_id');
+    }
+
+    public function assignedBy()
+    {
+        return $this->belongsTo(User::class, 'assigned_by');
+    }
+
+    /**
+     * Check if the quiz is currently available
+     */
+    public function isAvailable(): bool
+    {
+        $now = now()->startOfDay();
+        
+        if ($this->available_from && $now->lt($this->available_from)) {
+            return false;
+        }
+        
+        if ($this->available_until && $now->gt($this->available_until)) {
+            return false;
+        }
+        
+        return true;
+    }
+
+    /**
+     * Get all trainees this assignment applies to
+     */
+    public function getTargetTrainees()
+    {
+        if ($this->trainee_id) {
+            return collect([$this->trainee]);
+        }
+        
+        if ($this->class_id) {
+            return $this->academyClass->enrollments->map(fn($e) => $e->trainee);
+        }
+        
+        return collect();
+    }
+}
+

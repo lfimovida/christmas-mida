@@ -10,8 +10,10 @@ import CandidatesCard from "../ResponsibilityCards/Candidates";
 import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function CoordinatorResponsibilities() {
+export default function CoordinatorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
             <DashboardCard invertColors />
@@ -24,6 +26,7 @@ export default function CoordinatorResponsibilities() {
             <RecruitmentCard invertColors />
             <OrganizationalChartCard invertColors />
             <PerformanceEvaluationCard invertColors />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
         </ResponsibilityContainer>
     );
 }

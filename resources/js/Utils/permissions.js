@@ -8,8 +8,7 @@ export function hasStaffManagementAccess(user) {
 		'CEO',
 		'OperationsDirector', 
 		'NationalCoordinator',
-		'JuniorDistrictDirector',
-		'TeamDirector'
+		'AdministrativeCoordinator',
 	];
 	
 	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }

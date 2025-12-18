@@ -1,9 +1,10 @@
-import { Head, Link, router } from "@inertiajs/react";
+import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
-export default function SimulationsIndex({ auth, simulations, activeTab = 'my' }) {
+export default function SimulationsIndex({ auth, simulations, activeTab = 'my', canAssign = false, users = [] }) {
     const [currentTab, setCurrentTab] = useState(activeTab);
+    const [assigningId, setAssigningId] = useState(null);
 
     const formatDate = (dateString) => {
         if (!dateString) return "";
@@ -48,6 +49,16 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my' }
         });
     };
 
+    const handleAssign = (simulationId, userId) => {
+        router.post(route("simulations.assign", simulationId), {
+            assigned_id: userId || null,
+        }, {
+            preserveState: true,
+            preserveScroll: true,
+            onSuccess: () => setAssigningId(null),
+        });
+    };
+
     const renderSimulationCard = (simulation) => (
         <div
             key={simulation.id}
@@ -85,6 +96,42 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my' }
                                     <span className="text-gray-500">✗ Não</span>
                                 )}
                             </p>
+                            {simulation.assigned_to && (
+                                <p className="text-sm text-blue-600 font-medium mt-1">
+                                    Atribuído a: {simulation.assigned_to.name}
+                                </p>
+                            )}
+                            {canAssign && (
+                                <div className="mt-2">
+                                    {assigningId === simulation.id ? (
+                                        <div className="flex items-center gap-2">
+                                            <select
+                                                className="text-sm border rounded px-2 py-1"
+                                                defaultValue={simulation.assigned_id || ''}
+                                                onChange={(e) => handleAssign(simulation.id, e.target.value)}
+                                            >
+                                                <option value="">Sem atribuição</option>
+                                                {users.map(user => (
+                                                    <option key={user.id} value={user.id}>{user.name}</option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                onClick={() => setAssigningId(null)}
+                                                className="text-gray-500 hover:text-gray-700 text-sm"
+                                            >
+                                                Cancelar
+                                            </button>
+                                        </div>
+                                    ) : (
+                                        <button
+                                            onClick={() => setAssigningId(simulation.id)}
+                                            className="text-sm text-blue-600 hover:text-blue-800 underline"
+                                        >
+                                            {simulation.assigned_id ? 'Alterar atribuição' : 'Atribuir'}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
                         </>
                     )}
                 </div>

@@ -1389,13 +1389,25 @@ class SimulateController extends Controller
     public function indexSimulations(Request $request)
     {
         $tab = $request->get('tab', 'my'); // 'my' or 'public'
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        
+        // Roles that can see ALL public simulations (unassigned and assigned)
+        $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
+        $canSeeAllPublic = in_array($userRole, $directorRoles);
         
         if ($tab === 'public') {
             // Public simulations: is_public = true and no user_id
-            $simulations = Simulation::where('is_public', true)
+            $query = Simulation::where('is_public', true)
                 ->whereNull('user_id')
-                ->orderBy('created_at', 'desc')
-                ->paginate(20);
+                ->with('assignedTo');
+            
+            if (!$canSeeAllPublic) {
+                // Non-directors only see simulations assigned to them
+                $query->where('assigned_id', $user->id);
+            }
+            
+            $simulations = $query->orderBy('created_at', 'desc')->paginate(20);
         } else {
             // My simulations: linked to authenticated user
             $simulations = Simulation::where('user_id', Auth::id())
@@ -1403,10 +1415,53 @@ class SimulateController extends Controller
                 ->paginate(20);
         }
 
+        // Get users for assignment dropdown (only for directors)
+        $users = [];
+        if ($canSeeAllPublic && $tab === 'public') {
+            $users = \App\Models\User::select('id', 'name')
+                ->whereHas('roles')
+                ->orderBy('name')
+                ->get();
+        }
+
         return Inertia::render('Simulations/Index', [
             'simulations' => $simulations,
             'activeTab' => $tab,
+            'canAssign' => $canSeeAllPublic,
+            'users' => $users,
         ]);
+    }
+
+    /**
+     * Assign a public simulation to a user.
+     * Only CEO, MarketingDirector, and OperationsDirector can assign.
+     */
+    public function assignSimulation(Request $request, $id)
+    {
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        
+        // Check permission
+        $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
+        if (!in_array($userRole, $directorRoles)) {
+            abort(403, 'Não tem permissão para atribuir simulações.');
+        }
+        
+        $validated = $request->validate([
+            'assigned_id' => 'nullable|exists:users,id',
+        ]);
+        
+        $simulation = Simulation::where('is_public', true)
+            ->whereNull('user_id')
+            ->findOrFail($id);
+        
+        $simulation->update([
+            'assigned_id' => $validated['assigned_id'],
+        ]);
+        
+        return back()->with('success', $validated['assigned_id'] 
+            ? 'Simulação atribuída com sucesso.' 
+            : 'Atribuição removida com sucesso.');
     }
 
     public function viewSimulation($id)

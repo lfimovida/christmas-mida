@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AcademyCandidate;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -16,38 +17,53 @@ class RecrutamentoController extends Controller
             'contacto' => 'required|string|max:255',
         ]);
 
-        $recruitmentEmail = config('mail.contact.recruitment');
-        $mailDriver = config('mail.default');
-        
         Log::info('Recruitment form submitted', [
-            'email' => $recruitmentEmail,
-            'mail_driver' => $mailDriver,
             'data' => $validated
         ]);
-        
-        if (!$recruitmentEmail) {
-            Log::warning('Recruitment email not configured');
-            return back()->withErrors([
-                'email' => 'O email de recrutamento não está configurado. Por favor, contacte o administrador.'
-            ])->withInput();
-        }
-
-        // Check if mail is configured to actually send (not just log)
-        if ($mailDriver === 'log') {
-            Log::warning('Mail driver is set to "log" - emails will not be sent, only logged');
-            return back()->withErrors([
-                'email' => 'O sistema de email não está configurado. As mensagens estão a ser registadas nos logs mas não estão a ser enviadas. Por favor, configure SMTP no ficheiro .env.'
-            ])->withInput();
-        }
 
         try {
-            // Use the new notification service
-            EmailNotificationService::send('recruitment_form_submitted', $validated);
-            Log::info('Recruitment email sent successfully');
+            // Create academy candidate
+            $candidate = AcademyCandidate::create([
+                'nome_completo' => $validated['nomeCompleto'],
+                'email' => $validated['email'],
+                'contacto' => $validated['contacto'],
+                'status' => 'pending',
+            ]);
+
+            Log::info('Academy candidate created', [
+                'candidate_id' => $candidate->id,
+                'email' => $candidate->email
+            ]);
+
+            // Add submission timestamp to data
+            $dataWithTimestamp = array_merge($validated, [
+                'submitted_at' => now()->format('d/m/Y H:i'),
+            ]);
+
+            // Send notification email to staff
+            try {
+                EmailNotificationService::send('recruitment_form_submitted', $dataWithTimestamp);
+                Log::info('Recruitment staff notification sent successfully');
+            } catch (\Exception $e) {
+                Log::warning('Failed to send recruitment staff email: ' . $e->getMessage());
+            }
+
+            // Send confirmation email to the candidate (using dynamic email)
+            try {
+                EmailNotificationService::send(
+                    'recruitment_candidate_confirmation',
+                    $dataWithTimestamp,
+                    null,
+                    $validated['email'] // Dynamic email from form
+                );
+                Log::info('Candidate confirmation email sent to: ' . $validated['email']);
+            } catch (\Exception $e) {
+                Log::warning('Failed to send candidate confirmation email: ' . $e->getMessage());
+            }
             
             return redirect()->route('recrutamento')->with('success', 'A sua candidatura foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
-            Log::error('Error sending recruitment email: ' . $e->getMessage(), [
+            Log::error('Error creating academy candidate: ' . $e->getMessage(), [
                 'exception' => $e->getTraceAsString()
             ]);
             return back()->withErrors([

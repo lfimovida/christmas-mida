@@ -53,19 +53,19 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         setHasChanges(changed);
     }, [settings, originalSettings]);
 
-    // Show flash messages for test emails
+    // Show flash messages (only for test emails - save uses its own toast)
     useEffect(() => {
         if (flash?.success) {
             handleToast({
                 type: "success",
-                message: "Email de teste enviado",
+                message: "Sucesso",
                 description: flash.success,
             });
         }
         if (flash?.error) {
             handleToast({
                 type: "error",
-                message: "Erro ao enviar email de teste",
+                message: "Erro",
                 description: flash.error,
             });
         }
@@ -398,6 +398,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         <option value="roles">Por Funções</option>
                                                                         <option value="emails">Por Emails Específicos</option>
                                                                         <option value="user_related">Por Utilizador Relacionado</option>
+                                                                        <option value="form_email">Email do Formulário (dinâmico)</option>
                                                                         <option value="mixed">Misto (Funções + Emails + Utilizador)</option>
                                                                     </select>
                                                                 </div>

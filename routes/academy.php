@@ -1,0 +1,139 @@
+<?php
+
+use App\Http\Controllers\AcademyController;
+use App\Http\Controllers\AcademyCandidatesController;
+use App\Http\Controllers\AcademyModulesController;
+use App\Http\Controllers\AcademyClassesController;
+use App\Http\Controllers\AcademyTraineesController;
+use App\Http\Controllers\AcademyQuizzesController;
+use App\Http\Controllers\AcademyQuizAttemptsController;
+use App\Http\Controllers\AcademyModuleEvaluationsController;
+use App\Http\Controllers\AcademyDocumentsController;
+use App\Http\Controllers\AcademyScheduleController;
+use Illuminate\Support\Facades\Route;
+
+// Academy routes (AcademyDirector and top management access)
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
+    // Dashboard
+    Route::get('/', [AcademyController::class, 'index'])->name('academy.index');
+    Route::get('/dashboard', [AcademyController::class, 'dashboard'])->name('academy.dashboard');
+    
+    // Candidates
+    Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
+    Route::get('/candidatos/{id}', [AcademyCandidatesController::class, 'show'])->name('academy.candidates.show');
+    Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
+    Route::post('/candidatos/{id}/registar', [AcademyCandidatesController::class, 'register'])->name('academy.candidates.register');
+    Route::post('/candidatos/{id}/recusar', [AcademyCandidatesController::class, 'reject'])->name('academy.candidates.reject');
+    Route::post('/candidatos/{id}/enviar-email', [AcademyCandidatesController::class, 'sendEmail'])->name('academy.candidates.send-email');
+    Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
+    
+    // Modules
+    Route::get('/modulos', [AcademyModulesController::class, 'index'])->name('academy.modules.index');
+    Route::get('/modulos/criar', [AcademyModulesController::class, 'create'])->name('academy.modules.create');
+    Route::post('/modulos', [AcademyModulesController::class, 'store'])->name('academy.modules.store');
+    Route::get('/modulos/{id}/editar', [AcademyModulesController::class, 'edit'])->name('academy.modules.edit');
+    Route::patch('/modulos/{id}', [AcademyModulesController::class, 'update'])->name('academy.modules.update');
+    
+    // Classes (Turmas)
+    Route::get('/turmas', [AcademyClassesController::class, 'index'])->name('academy.classes.index');
+    Route::get('/turmas/criar', [AcademyClassesController::class, 'create'])->name('academy.classes.create');
+    Route::post('/turmas', [AcademyClassesController::class, 'store'])->name('academy.classes.store');
+    Route::get('/turmas/{id}', [AcademyClassesController::class, 'show'])->name('academy.classes.show');
+    Route::get('/turmas/{id}/editar', [AcademyClassesController::class, 'edit'])->name('academy.classes.edit');
+    Route::patch('/turmas/{id}', [AcademyClassesController::class, 'update'])->name('academy.classes.update');
+    Route::post('/turmas/{id}/inscrever', [AcademyClassesController::class, 'enroll'])->name('academy.classes.enroll');
+    Route::delete('/turmas/{id}/desinscrever/{enrollmentId}', [AcademyClassesController::class, 'unenroll'])->name('academy.classes.unenroll');
+    
+    // Trainees (Formandos)
+    Route::get('/formandos', [AcademyTraineesController::class, 'index'])->name('academy.trainees.index');
+    Route::get('/formandos/{id}', [AcademyTraineesController::class, 'show'])->name('academy.trainees.show');
+    
+    // Quizzes
+    Route::get('/quizzes', [AcademyQuizzesController::class, 'index'])->name('academy.quizzes.index');
+    Route::get('/quizzes/criar', [AcademyQuizzesController::class, 'create'])->name('academy.quizzes.create');
+    Route::post('/quizzes', [AcademyQuizzesController::class, 'store'])->name('academy.quizzes.store');
+    Route::get('/quizzes/{id}', [AcademyQuizzesController::class, 'show'])->name('academy.quizzes.show');
+    Route::get('/quizzes/{id}/editar', [AcademyQuizzesController::class, 'edit'])->name('academy.quizzes.edit');
+    Route::patch('/quizzes/{id}', [AcademyQuizzesController::class, 'update'])->name('academy.quizzes.update');
+    Route::get('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'showAssignForm'])->name('academy.quizzes.assign-form');
+    Route::post('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'assign'])->name('academy.quizzes.assign');
+    
+    // Quiz Attempts
+    Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.quizzes.start');
+    Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.quiz-attempts.submit');
+    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
+    Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.quiz-attempts.grade');
+    
+    // Module Evaluations
+    Route::post('/avaliacoes', [AcademyModuleEvaluationsController::class, 'store'])->name('academy.evaluations.store');
+    Route::post('/avaliacoes/nota-direta', [AcademyModuleEvaluationsController::class, 'createDirectGrade'])->name('academy.evaluations.direct-grade');
+    Route::patch('/avaliacoes/{id}', [AcademyModuleEvaluationsController::class, 'update'])->name('academy.evaluations.update');
+    
+    // Documents
+    Route::get('/documentos', [AcademyDocumentsController::class, 'index'])->name('academy.documents.index');
+    Route::post('/documentos', [AcademyDocumentsController::class, 'store'])->name('academy.documents.store');
+    Route::get('/documentos/{id}/descarregar', [AcademyDocumentsController::class, 'download'])->name('academy.documents.download');
+    Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.documents.destroy');
+    
+    // Schedule
+    Route::get('/calendario', [AcademyScheduleController::class, 'index'])->name('academy.schedule.index');
+    Route::get('/calendario/criar', [AcademyScheduleController::class, 'create'])->name('academy.schedule.create');
+    Route::post('/calendario', [AcademyScheduleController::class, 'store'])->name('academy.schedule.store');
+    Route::get('/calendario/{id}', [AcademyScheduleController::class, 'show'])->name('academy.schedule.show');
+    Route::patch('/calendario/{id}', [AcademyScheduleController::class, 'update'])->name('academy.schedule.update');
+    Route::patch('/calendario/{id}/estado', [AcademyScheduleController::class, 'updateStatus'])->name('academy.schedule.update-status');
+    Route::post('/calendario/{id}/concluir', [AcademyScheduleController::class, 'markAsComplete'])->name('academy.schedule.complete');
+    Route::delete('/calendario/{id}', [AcademyScheduleController::class, 'destroy'])->name('academy.schedule.destroy');
+    
+    // Documents
+    Route::get('/documentos/criar', [AcademyDocumentsController::class, 'create'])->name('academy.documents.create');
+});
+
+// Trainer routes (same views as AcademyDirector but limited to their own data)
+Route::middleware(['auth', 'role:Trainer'])->prefix('academia/formador')->group(function () {
+    // Dashboard - same as AcademyDirector but filtered
+    Route::get('/', [AcademyController::class, 'trainerDashboard'])->name('academy.trainer.dashboard');
+    
+    // Classes - only their own classes
+    Route::get('/turmas', [AcademyClassesController::class, 'trainerIndex'])->name('academy.trainer.classes.index');
+    Route::get('/turmas/{id}', [AcademyClassesController::class, 'show'])->name('academy.trainer.classes.show');
+    
+    // Trainees in their classes
+    Route::get('/formandos', [AcademyTraineesController::class, 'trainerIndex'])->name('academy.trainer.trainees.index');
+    Route::get('/formandos/{id}', [AcademyTraineesController::class, 'show'])->name('academy.trainer.trainees.show');
+    
+    // Quizzes - create and manage their own
+    Route::get('/quizzes', [AcademyQuizzesController::class, 'index'])->name('academy.trainer.quizzes.index');
+    Route::get('/quizzes/criar', [AcademyQuizzesController::class, 'create'])->name('academy.trainer.quizzes.create');
+    Route::post('/quizzes', [AcademyQuizzesController::class, 'store'])->name('academy.trainer.quizzes.store');
+    Route::get('/quizzes/{id}', [AcademyQuizzesController::class, 'show'])->name('academy.trainer.quizzes.show');
+    Route::get('/quizzes/{id}/editar', [AcademyQuizzesController::class, 'edit'])->name('academy.trainer.quizzes.edit');
+    Route::patch('/quizzes/{id}', [AcademyQuizzesController::class, 'update'])->name('academy.trainer.quizzes.update');
+    Route::get('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'showAssignForm'])->name('academy.trainer.quizzes.assign-form');
+    Route::post('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'assign'])->name('academy.trainer.quizzes.assign');
+    
+    // Schedule - view and create for their classes
+    Route::get('/calendario', [AcademyScheduleController::class, 'trainerIndex'])->name('academy.trainer.schedule.index');
+    Route::get('/calendario/criar', [AcademyScheduleController::class, 'trainerCreate'])->name('academy.trainer.schedule.create');
+    Route::post('/calendario', [AcademyScheduleController::class, 'store'])->name('academy.trainer.schedule.store');
+    Route::get('/calendario/{id}', [AcademyScheduleController::class, 'show'])->name('academy.trainer.schedule.show');
+    Route::patch('/calendario/{id}', [AcademyScheduleController::class, 'update'])->name('academy.trainer.schedule.update');
+    Route::patch('/calendario/{id}/estado', [AcademyScheduleController::class, 'updateStatus'])->name('academy.trainer.schedule.update-status');
+    Route::post('/calendario/{id}/concluir', [AcademyScheduleController::class, 'markAsComplete'])->name('academy.trainer.schedule.complete');
+    
+    // Modules - view only
+    Route::get('/modulos', [AcademyModulesController::class, 'index'])->name('academy.trainer.modules.index');
+    
+    // Documents - view and upload for their classes
+    Route::get('/documentos', [AcademyDocumentsController::class, 'trainerIndex'])->name('academy.trainer.documents.index');
+    Route::get('/documentos/criar', [AcademyDocumentsController::class, 'trainerCreate'])->name('academy.trainer.documents.create');
+    Route::post('/documentos', [AcademyDocumentsController::class, 'store'])->name('academy.trainer.documents.store');
+});
+
+// Trainee routes (Trainee role)
+Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function () {
+    Route::get('/meu-calendario', [AcademyScheduleController::class, 'traineeSchedule'])->name('academy.trainee.schedule');
+    Route::get('/meus-documentos', [AcademyDocumentsController::class, 'traineeDocuments'])->name('academy.trainee.documents');
+    Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
+    Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
+});

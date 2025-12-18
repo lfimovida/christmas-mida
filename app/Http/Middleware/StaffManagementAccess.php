@@ -26,8 +26,7 @@ class StaffManagementAccess
             'CEO',
             'OperationsDirector', 
             'NationalCoordinator',
-            'JuniorDistrictDirector',
-            'TeamDirector'
+            'AdministrativeCoordinator',
         ];
 
         // Check if user has any of the allowed roles

@@ -1,0 +1,109 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use App\Models\User;
+use App\Services\UserPasswordService;
+
+class AcademyCandidate extends Model
+{
+    use HasFactory;
+
+    protected $fillable = [
+        'nome_completo',
+        'email',
+        'contacto',
+        'data_nascimento',
+        'morada',
+        'codigo_postal',
+        'nif',
+        'numero_cc',
+        'validade_cc',
+        'telemovel',
+        'cargo_pretendido',
+        'nome_de',
+        'nome_ddj',
+        'nome_coordenador',
+        'localidade',
+        'status',
+    ];
+
+    protected $casts = [
+        'data_nascimento' => 'date',
+        'validade_cc' => 'date',
+    ];
+
+    public function trainee()
+    {
+        return $this->hasOne(AcademyTrainee::class, 'candidate_id');
+    }
+
+    public function documents()
+    {
+        return $this->hasMany(Document::class, 'candidate_id');
+    }
+
+    public function emailHistory()
+    {
+        return $this->hasMany(AcademyEmailHistory::class, 'candidate_id');
+    }
+
+    public function register()
+    {
+        // Check if already has a trainee record
+        if ($this->trainee) {
+            throw new \Exception('Este candidato já foi registado como formando.');
+        }
+
+        // Check if user with this email already exists
+        $existingUser = User::where('email', $this->email)->first();
+        $isNewUser = false;
+        
+        if ($existingUser) {
+            // User already exists - check if they're already a trainee
+            $existingTrainee = AcademyTrainee::where('user_id', $existingUser->id)->first();
+            if ($existingTrainee) {
+                throw new \Exception('Já existe um formando com este email.');
+            }
+            
+            // Link existing user to this candidate as trainee
+            $user = $existingUser;
+            $user->assignRole('Trainee');
+        } else {
+            // Create new user with random password
+            $user = User::create([
+                'name' => $this->nome_completo,
+                'email' => $this->email,
+                'password' => Hash::make(Str::random(32)),
+                'register_date' => now(),
+            ]);
+            $user->assignRole('Trainee');
+            $isNewUser = true;
+        }
+
+        $trainee = AcademyTrainee::create([
+            'candidate_id' => $this->id,
+            'user_id' => $user->id,
+            'registration_date' => now(),
+            'status' => 'registered',
+        ]);
+
+        $this->update(['status' => 'registered']);
+
+        // Send set password email to new trainee
+        if ($isNewUser) {
+            UserPasswordService::sendSetPasswordEmail($user, true);
+        }
+
+        return $trainee;
+    }
+
+    public function reject()
+    {
+        $this->update(['status' => 'rejected']);
+    }
+}

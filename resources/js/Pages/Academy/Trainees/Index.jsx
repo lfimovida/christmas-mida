@@ -1,0 +1,154 @@
+import React, { useState } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link, router } from '@inertiajs/react';
+import SecondaryButton from '@/Components/SecondaryButton';
+import PrimaryButton from '@/Components/PrimaryButton';
+import TextInput from '@/Components/TextInput';
+
+export default function Index({ auth, trainees, filters }) {
+    const [search, setSearch] = useState(filters?.search || '');
+    const [status, setStatus] = useState(filters?.status || '');
+
+    const handleSearch = (e) => {
+        e.preventDefault();
+        router.get(route('academy.trainees.index'), { search, status }, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const getStatusBadge = (status) => {
+        const colors = {
+            registered: 'bg-blue-100 text-blue-800',
+            in_training: 'bg-yellow-100 text-yellow-800',
+            completed: 'bg-green-100 text-green-800',
+            failed: 'bg-red-100 text-red-800',
+        };
+        const labels = {
+            registered: 'Registado',
+            in_training: 'Em Formação',
+            completed: 'Completo',
+            failed: 'Reprovado',
+        };
+        return (
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+                {labels[status] || status}
+            </span>
+        );
+    };
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title="Formandos" />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Page Header */}
+                    <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-6">
+                        Formandos
+                    </h2>
+
+                    {/* Filters */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                        <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                            <TextInput
+                                type="text"
+                                placeholder="Pesquisar por nome ou email..."
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                className="flex-1"
+                            />
+                            <select
+                                value={status}
+                                onChange={(e) => setStatus(e.target.value)}
+                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                            >
+                                <option value="">Todos os status</option>
+                                <option value="registered">Registado</option>
+                                <option value="in_training">Em Formação</option>
+                                <option value="completed">Completo</option>
+                                <option value="failed">Reprovado</option>
+                            </select>
+                            <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
+                        </form>
+                    </div>
+
+                    {/* Mobile Cards */}
+                    <div className="block sm:hidden space-y-4">
+                        {(!trainees || trainees.length === 0) ? (
+                            <div className="bg-white rounded-lg p-6 text-center text-gray-500">
+                                Nenhum formando encontrado.
+                            </div>
+                        ) : (
+                            trainees.map((trainee) => (
+                                <div key={trainee.id} className="bg-white rounded-lg shadow-sm p-4">
+                                    <div className="flex justify-between items-start mb-2">
+                                        <h3 className="font-semibold text-gray-900">
+                                            {trainee.candidate?.nome_completo || trainee.user?.name}
+                                        </h3>
+                                        {getStatusBadge(trainee.status)}
+                                    </div>
+                                    <div className="text-sm text-gray-600 space-y-1 mb-3">
+                                        <p><span className="font-medium">Email:</span> {trainee.candidate?.email || trainee.user?.email}</p>
+                                        <p><span className="font-medium">Data Registo:</span> {trainee.registration_date ? new Date(trainee.registration_date).toLocaleDateString('pt-PT') : '-'}</p>
+                                    </div>
+                                    <Link href={route('academy.trainees.show', trainee.id)}>
+                                        <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
+                                    </Link>
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    {/* Desktop Table */}
+                    <div className="hidden sm:block bg-white overflow-hidden shadow-sm sm:rounded-lg">
+                        <div className="p-6 overflow-x-auto">
+                            <table className="min-w-full divide-y divide-gray-200">
+                                <thead>
+                                    <tr>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data Registo</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="bg-white divide-y divide-gray-200">
+                                    {(!trainees || trainees.length === 0) ? (
+                                        <tr>
+                                            <td colSpan="5" className="px-6 py-8 text-center text-gray-500">
+                                                Nenhum formando encontrado.
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        trainees.map((trainee) => (
+                                            <tr key={trainee.id} className="hover:bg-gray-50">
+                                                <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                    {trainee.candidate?.nome_completo || trainee.user?.name}
+                                                </td>
+                                                <td className="px-4 lg:px-6 py-4 whitespace-nowrap text-sm">
+                                                    {trainee.candidate?.email || trainee.user?.email}
+                                                </td>
+                                                <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                    {trainee.registration_date ? new Date(trainee.registration_date).toLocaleDateString('pt-PT') : '-'}
+                                                </td>
+                                                <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                    {getStatusBadge(trainee.status)}
+                                                </td>
+                                                <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                    <Link href={route('academy.trainees.show', trainee.id)}>
+                                                        <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
+                                                    </Link>
+                                                </td>
+                                            </tr>
+                                        ))
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
