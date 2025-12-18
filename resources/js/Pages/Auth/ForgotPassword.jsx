@@ -24,7 +24,7 @@ export default function ForgotPassword({ status }) {
 
     return (
         <GuestLayout>
-            <Head title="Forgot Password" />
+            <Head title="Recuperar Password" />
 
             <div className="text-lg text-white sm:mt-20 mt-10 font-semibold text-center">
                 Oops! Esqueceu a senha? Não se preocupe, acontece aos melhores!

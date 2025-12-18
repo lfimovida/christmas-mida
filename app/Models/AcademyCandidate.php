@@ -52,6 +52,11 @@ class AcademyCandidate extends Model
         return $this->hasMany(AcademyEmailHistory::class, 'candidate_id');
     }
 
+    public function notes()
+    {
+        return $this->hasMany(CandidateNote::class, 'candidate_id');
+    }
+
     public function register()
     {
         // Check if already has a trainee record

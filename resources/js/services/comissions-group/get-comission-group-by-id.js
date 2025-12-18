@@ -2,8 +2,8 @@ import { axiosClient } from "@/lib/axios";
 
 export async function getCommissionGroupWithDetails(groupId) {
   try {
-    // Fetch commission summary with insurance totals from the new endpoint
-    const response = await axiosClient.get(`/api/commission-summary/${groupId}`);
+    // Fetch commission summary with insurance totals (using web-api route for session auth)
+    const response = await axiosClient.get(`/web-api/commission-summary/${groupId}`);
     const commissionData = response.data;
 
     // Transform the data to match the expected format

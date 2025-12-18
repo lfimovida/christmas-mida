@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -9,6 +9,7 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import SelectInput from '@/Components/SelectInput';
 import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
+import { handleToast } from '@/Components/toast';
 
 const DOCUMENT_TYPES = [
     { key: 'cc_frente', label: 'CC Frente' },
@@ -21,10 +22,18 @@ const DOCUMENT_TYPES = [
     { key: 'comprovativo_morada', label: 'Comprovativo Morada' },
 ];
 
-export default function Show({ auth, candidate }) {
+export default function Show({ auth, candidate, notes: initialNotes = [] }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
+    const [notes, setNotes] = useState(initialNotes || []);
+    const [newNote, setNewNote] = useState("");
+    const [isSavingNote, setIsSavingNote] = useState(false);
+
+    // Update notes when initialNotes changes (after reload)
+    useEffect(() => {
+        setNotes(initialNotes || []);
+    }, [initialNotes]);
     
     const { data, setData, patch, processing, errors, reset } = useForm({
         nome_completo: candidate.nome_completo || '',
@@ -46,13 +55,37 @@ export default function Show({ auth, candidate }) {
 
     const handleRegister = () => {
         if (confirm('Tem certeza que deseja registar este candidato como formando?')) {
-            router.post(route('academy.candidates.register', candidate.id));
+            router.post(route('academy.candidates.register', candidate.id), {}, {
+                onSuccess: () => {
+                    handleToast({ message: 'Candidato registado como formando com sucesso!', type: 'success' });
+                },
+                onError: (errors) => {
+                    console.error('Registration error:', errors);
+                    handleToast({ 
+                        message: 'Erro ao registar candidato', 
+                        type: 'error', 
+                        description: errors.error || 'Por favor, tente novamente.' 
+                    });
+                },
+            });
         }
     };
 
     const handleReject = () => {
         if (confirm('Tem certeza que deseja recusar este candidato?')) {
-            router.post(route('academy.candidates.reject', candidate.id));
+            router.post(route('academy.candidates.reject', candidate.id), {}, {
+                onSuccess: () => {
+                    handleToast({ message: 'Candidato recusado com sucesso.', type: 'success' });
+                },
+                onError: (errors) => {
+                    console.error('Rejection error:', errors);
+                    handleToast({ 
+                        message: 'Erro ao recusar candidato', 
+                        type: 'error', 
+                        description: errors.error || 'Por favor, tente novamente.' 
+                    });
+                },
+            });
         }
     };
 
@@ -105,6 +138,45 @@ export default function Show({ auth, candidate }) {
                 preserveScroll: true,
             });
         }
+    };
+
+    const handleAddNote = async () => {
+        if (!candidate?.id || !newNote.trim()) return;
+
+        setIsSavingNote(true);
+        try {
+            await router.post(route('academy.candidates.add-note', { id: candidate.id }), {
+                note: newNote
+            }, {
+                preserveScroll: true,
+                preserveState: false, // Reload the page data
+                onSuccess: () => {
+                    setNewNote("");
+                    handleToast({ message: 'Nota adicionada com sucesso!', type: 'success' });
+                },
+                onError: (errors) => {
+                    console.error('Error adding note:', errors);
+                    handleToast({ message: 'Erro ao adicionar nota', type: 'error' });
+                },
+                onFinish: () => {
+                    setIsSavingNote(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error adding note:', error);
+            handleToast({ message: 'Erro ao adicionar nota', type: 'error' });
+            setIsSavingNote(false);
+        }
+    };
+
+    const formatNoteDate = (dateString) => {
+        const date = new Date(dateString);
+        const day = String(date.getDate()).padStart(2, '0');
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const year = date.getFullYear();
+        const hours = String(date.getHours()).padStart(2, '0');
+        const minutes = String(date.getMinutes()).padStart(2, '0');
+        return `${day}-${month}-${year} ${hours}:${minutes}`;
     };
 
     const getStatusLabel = (status) => {
@@ -528,6 +600,60 @@ export default function Show({ auth, candidate }) {
                                         </ul>
                                     </div>
                                 )}
+                            </div>
+
+                            {/* Notes Section */}
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
+                                <h3 className="text-lg font-semibold mb-4">Notas</h3>
+                                
+                                {/* Add Note Form */}
+                                <div className="mb-6">
+                                    <div className="flex flex-col gap-3">
+                                        <textarea
+                                            value={newNote}
+                                            onChange={(e) => setNewNote(e.target.value)}
+                                            placeholder="Escreva uma nota sobre este candidato..."
+                                            className="w-full border border-gray-300 rounded-lg p-3 text-sm resize-none focus:ring-primary focus:border-primary"
+                                            rows={3}
+                                        />
+                                        <div className="flex justify-end">
+                                            <PrimaryButton
+                                                onClick={handleAddNote}
+                                                disabled={isSavingNote || !newNote.trim()}
+                                            >
+                                                {isSavingNote ? 'A adicionar...' : 'Adicionar Nota'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Notes List */}
+                                <div className="space-y-4 max-h-96 overflow-y-auto">
+                                    {notes.length === 0 ? (
+                                        <p className="text-sm text-gray-500 text-center py-4">
+                                            Ainda não existem notas para este candidato.
+                                        </p>
+                                    ) : (
+                                        notes.map((note) => (
+                                            <div 
+                                                key={note.id} 
+                                                className="bg-gray-50 rounded-lg p-4 border border-gray-200"
+                                            >
+                                                <div className="flex justify-between items-start mb-2">
+                                                    <span className="text-sm font-semibold text-primary">
+                                                        {note.user?.name || 'Utilizador'}
+                                                    </span>
+                                                    <span className="text-xs text-gray-500">
+                                                        {note.created_at_formatted || formatNoteDate(note.created_at)}
+                                                    </span>
+                                                </div>
+                                                <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                                                    {note.note}
+                                                </p>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
                             </div>
                         </>
                     )}

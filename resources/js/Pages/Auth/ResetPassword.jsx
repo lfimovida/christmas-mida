@@ -60,7 +60,7 @@ export default function ResetPassword({ token, email }) {
                 </div>
 
                 <div className="mt-4">
-                    <InputLabel className='text-white text-lg' htmlFor="password_confirmation" value="Confirm Password" />
+                    <InputLabel className='text-white text-lg' htmlFor="password_confirmation" value="Confirmar Password" />
 
                     <TextInput
                         type="password"
@@ -77,7 +77,7 @@ export default function ResetPassword({ token, email }) {
 
                 <div className="flex items-center justify-end mt-4">
                     <PrimaryButton className="ms-4 bg-accent" disabled={processing}>
-                        Reset Password
+                        Redefinir Password
                     </PrimaryButton>
                 </div>
             </form>

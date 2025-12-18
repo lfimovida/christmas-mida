@@ -7,7 +7,7 @@ import { router, usePage } from "@inertiajs/react";
 import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 import { handleToast } from "@/Components/toast";
 
-export default function CCUpload({ auth, previousRoute, titulars = [] }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
     const { flash } = usePage().props;
     const [showSuccessPopup, setShowSuccessPopup] = useState(false);
     
@@ -34,8 +34,31 @@ export default function CCUpload({ auth, previousRoute, titulars = [] }) {
         });
     };
 
+    // Check if all required CC documents are uploaded (both front and back for each titular)
+    const areAllCCsUploaded = () => {
+        if (!ccUploadMandatory) return true;
+        
+        for (const titular of titulars) {
+            const frontKey = `${titular.type}_${titular.index}_front`;
+            const backKey = `${titular.type}_${titular.index}_back`;
+            if (!uploadedFiles[frontKey] || !uploadedFiles[backKey]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
     const submit = (e) => {
         e.preventDefault();
+        
+        // Validate CC uploads if mandatory
+        if (ccUploadMandatory && !areAllCCsUploaded()) {
+            handleToast({
+                message: 'Por favor, carregue todos os Cartões de Cidadão (frente e verso) antes de submeter.',
+                type: 'error',
+            });
+            return;
+        }
         
         // Submit proposal (CC documents are already in session)
         router.post(route("proposal.funding-emit-post"), {}, {
@@ -85,7 +108,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [] }) {
                         </h2>
                         <p className="text-sm text-gray-600">
                             Por favor, carregue o Cartão de Cidadão (frente e verso) para cada titular.
-                            Este passo é opcional e pode ser feito mais tarde.
+                            {ccUploadMandatory ? (
+                                <span className="text-red-600 font-medium"> Este passo é obrigatório.</span>
+                            ) : (
+                                <span> Este passo é opcional e pode ser feito mais tarde.</span>
+                            )}
                         </p>
                     </div>
 

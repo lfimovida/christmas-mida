@@ -34,10 +34,10 @@ function NewsContainer() {
     };
 
     useEffect(() => {
-        // Fetch data from the API
-        fetch(route("news"))
-            .then((response) => response.json())
-            .then((data) => setNewsArr(data))
+        // Fetch data from the API using axios (which has proper credentials/headers configured)
+        // Using web.news route which is in web.php and has proper session auth
+        window.axios.get(route("web.news"))
+            .then((response) => setNewsArr(response.data))
             .catch((error) => console.error("Error fetching news:", error));
     }, []);
 

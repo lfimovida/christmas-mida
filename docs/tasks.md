@@ -126,7 +126,6 @@ PROPOSTAS
 
 - Rever seletores das datas
 
-# IN PROGRESS
 ACADEMIA
 - Turmas
 - Módulos
@@ -141,6 +140,15 @@ STAFF
 DOCUMENTOS
 - Adicionar com base no role (e nao so com base no user especifico)
 - Colocar um preview documento
+
+Guardado com sucesso no processo
+Notícias desapareceram
+CC opcional controlar em backoffice
+Rever 401 no recibo
+Candidate notes
+Email automático para gerar password
+
+# IN PROGRESS
 
 # TO DO
 COMISSÕES
@@ -165,6 +173,7 @@ SIMULADORES
 
 # TO DO (low)
 2FA
+Emails automáticos após entrevista
 
 Google Analytics
 

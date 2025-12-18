@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\GeneralSetting;
+use Illuminate\Http\Request;
+use Inertia\Inertia;
+
+class GeneralSettingsController extends Controller
+{
+    /**
+     * Check if user has CEO access
+     */
+    private function checkAccess(): void
+    {
+        $user = auth()->user();
+        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin'])) {
+            abort(403, 'Apenas o CEO tem acesso a esta página.');
+        }
+    }
+
+    /**
+     * Display general settings page
+     */
+    public function index()
+    {
+        $this->checkAccess();
+
+        $settings = GeneralSetting::all()->mapWithKeys(function ($setting) {
+            return [$setting->key => [
+                'value' => $this->castValue($setting->value, $setting->type),
+                'type' => $setting->type,
+                'description' => $setting->description,
+            ]];
+        });
+
+        return Inertia::render('Admin/GeneralSettings', [
+            'settings' => $settings,
+        ]);
+    }
+
+    /**
+     * Update general settings
+     */
+    public function update(Request $request)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'cc_upload_mandatory' => 'required|boolean',
+        ]);
+
+        GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
+
+        return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');
+    }
+
+    /**
+     * Cast value to its proper type
+     */
+    protected function castValue(?string $value, string $type)
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        switch ($type) {
+            case 'boolean':
+                return $value === 'true' || $value === '1';
+            case 'integer':
+                return (int) $value;
+            case 'json':
+                return json_decode($value, true);
+            default:
+                return $value;
+        }
+    }
+}
+

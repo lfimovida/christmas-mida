@@ -26,6 +26,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::post('/candidatos/{id}/recusar', [AcademyCandidatesController::class, 'reject'])->name('academy.candidates.reject');
     Route::post('/candidatos/{id}/enviar-email', [AcademyCandidatesController::class, 'sendEmail'])->name('academy.candidates.send-email');
     Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
+    Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
     
     // Modules
     Route::get('/modulos', [AcademyModulesController::class, 'index'])->name('academy.modules.index');

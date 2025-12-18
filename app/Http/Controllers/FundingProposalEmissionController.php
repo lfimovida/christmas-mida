@@ -330,6 +330,7 @@ class FundingProposalEmissionController extends Controller
         return Inertia::render('Proposal/Funding/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
+            'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
         ]);
     }
 

@@ -5,6 +5,7 @@ import { useCallback, useState, useEffect, useRef } from "react";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
+import { handleToast } from "@/Components/toast";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email }) {
@@ -1106,10 +1107,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
-                    // Show success message or update UI
+                    handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
                 },
                 onError: (errors) => {
                     console.error('Error saving stage:', errors);
+                    handleToast({ message: 'Erro ao guardar processo', type: 'error' });
                 },
                 onFinish: () => {
                     setIsSaving(false);
@@ -1117,6 +1119,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             });
         } catch (error) {
             console.error('Error saving stage:', error);
+            handleToast({ message: 'Erro ao guardar processo', type: 'error' });
             setIsSaving(false);
         }
     };

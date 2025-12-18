@@ -112,6 +112,13 @@ Route::middleware('auth')->group(function () {
     Route::post('/notificacoes/marcar-todas', [\App\Http\Controllers\NotificationsController::class, 'markAllAsRead'])->name('notifications.mark-all-read');
     Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
 
+    // API routes that need session auth (moved from api.php)
+    Route::prefix('web-api')->group(function () {
+        Route::get('/news', [NewsController::class, 'apiIndex'])->name('web.news');
+        Route::get('/commission-policies', [CommissionController::class, 'getCommissionPolicies'])->name('web.commission-policies');
+        Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('web.commission-summary');
+    });
+
     Route::group(['prefix' => 'painel'], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
@@ -346,6 +353,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
         Route::post('/{id}/testar-customizado', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTestCustom'])->name('admin.email-settings.test-custom');
+    });
+
+    // General settings routes (CEO only)
+    Route::group(['prefix' => 'admin/definicoes-gerais'], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'index'])->name('admin.general-settings.index');
+        Route::put('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 });
 

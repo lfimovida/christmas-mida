@@ -689,6 +689,7 @@ class InsuranceProposalEmissionController extends Controller
                     'previousRoute' => null,
                     'titulars' => [],
                     'proposal_submitted' => session()->get('proposal_submitted', false),
+                    'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
                 ]);
             }
             abort(404);
@@ -757,6 +758,7 @@ class InsuranceProposalEmissionController extends Controller
         return Inertia::render('Proposal/Insurances/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
+            'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
         ]);
     }
 

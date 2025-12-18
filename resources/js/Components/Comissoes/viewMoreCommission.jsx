@@ -24,8 +24,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     queryKey: ["commission-summary", commissionId],
     queryFn: async () => {
       try {
-        // Construct the API URL using the utility function
-        const url = apiUrl(`/api/commission-summary/${commissionId}`);
+        // Use web-api route which has proper session auth (moved from api.php to web.php)
+        const url = apiUrl(`/web-api/commission-summary/${commissionId}`);
 
         // Use window.axios to get default headers from bootstrap.js
         const response = await window.axios.get(url);

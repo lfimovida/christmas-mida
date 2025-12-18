@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademyCandidate;
 use App\Models\AcademyEmailHistory;
+use App\Models\CandidateNote;
 use App\Models\Document;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -49,8 +50,27 @@ class AcademyCandidatesController extends Controller
         $documents = Document::where('candidate_id', $id)->get();
         $candidate->setRelation('documents', $documents);
 
+        // Load notes
+        $notes = CandidateNote::where('candidate_id', $id)
+            ->with('user')
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(function ($note) {
+                return [
+                    'id' => $note->id,
+                    'note' => $note->note,
+                    'user' => [
+                        'id' => $note->user->id,
+                        'name' => $note->user->name,
+                    ],
+                    'created_at' => $note->created_at->toISOString(),
+                    'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
+                ];
+            });
+
         return Inertia::render('Academy/Candidates/Show', [
             'candidate' => $candidate,
+            'notes' => $notes,
         ]);
     }
 
@@ -183,5 +203,47 @@ class AcademyCandidatesController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'Documento carregado com sucesso.');
+    }
+
+    /**
+     * Add a note to a candidate
+     */
+    public function addNote(Request $request, $id)
+    {
+        $candidate = AcademyCandidate::findOrFail($id);
+
+        $validated = $request->validate([
+            'note' => 'required|string|max:5000',
+        ]);
+
+        $note = CandidateNote::create([
+            'candidate_id' => $candidate->id,
+            'user_id' => Auth::id(),
+            'note' => $validated['note'],
+        ]);
+
+        // Load the user relationship
+        $note->load('user');
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Nota adicionada com sucesso.');
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Note added successfully',
+            'note' => [
+                'id' => $note->id,
+                'note' => $note->note,
+                'user' => [
+                    'id' => $note->user->id,
+                    'name' => $note->user->name,
+                ],
+                'created_at' => $note->created_at->toISOString(),
+                'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
+            ],
+        ]);
     }
 }

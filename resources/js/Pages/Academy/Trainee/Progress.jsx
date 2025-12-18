@@ -59,10 +59,10 @@ export default function Progress({ auth, trainee }) {
                                         <h4 className="font-medium mb-2">{enrollment.class?.module?.nome}</h4>
                                         {enrollment.evaluations && enrollment.evaluations.length > 0 ? (
                                             <div className="ml-4">
-                                                {enrollment.evaluations.map((eval) => (
-                                                    <div key={eval.id} className="text-sm">
-                                                        <span className="font-medium">Nota: {eval.grade ?? 'N/A'}</span>
-                                                        {eval.notes && <p className="text-gray-600 mt-1">{eval.notes}</p>}
+                                                {enrollment.evaluations.map((evaluation) => (
+                                                    <div key={evaluation.id} className="text-sm">
+                                                        <span className="font-medium">Nota: {evaluation.grade ?? 'N/A'}</span>
+                                                        {evaluation.notes && <p className="text-gray-600 mt-1">{evaluation.notes}</p>}
                                                     </div>
                                                 ))}
                                             </div>

@@ -4,6 +4,7 @@ import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
 import ReviewProposalsCard from "../../ResponsibilityCards/ReviewProposals";
 import ContractsCard from "../../ResponsibilityCards/Contracts";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
+import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 
 export default function AdministrationResponsibilities({ isOpen, user }) {
     const getAdministrationDashboardTile = () => (
@@ -11,6 +12,11 @@ export default function AdministrationResponsibilities({ isOpen, user }) {
             Dashboard<br></br>Administrativa
         </>
     );
+    
+    const isCEO = user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return roleName === 'CEO' || roleName === 'SuperAdmin';
+    });
     
     return (
         <ResponsibilityContainer isOpen={isOpen}>
@@ -21,10 +27,8 @@ export default function AdministrationResponsibilities({ isOpen, user }) {
             <CustomerSupportCard />
             <ReviewProposalsCard />
             <ContractsCard />
-            {user?.roles?.some(role => {
-                const roleName = typeof role === 'string' ? role : role?.name;
-                return roleName === 'CEO' || roleName === 'SuperAdmin';
-            }) && <EmailSettingsCard />}
+            {isCEO && <EmailSettingsCard />}
+            {isCEO && <GeneralSettingsCard />}
         </ResponsibilityContainer>
     );
 }

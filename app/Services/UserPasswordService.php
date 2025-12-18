@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
 use App\Notifications\SetPasswordNotification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Log;
@@ -21,11 +22,17 @@ class UserPasswordService
     {
         // Check if notification is enabled
         $notificationKey = $isAcademy ? 'trainee_set_password' : 'user_set_password';
-        $setting = EmailNotificationSetting::where('notification_type', $notificationKey)->first();
         
-        if ($setting && !$setting->is_enabled) {
-            Log::info("Set password email disabled for: {$notificationKey}");
-            return false;
+        // Get the notification type and its setting
+        $notificationType = EmailNotificationType::where('key', $notificationKey)->first();
+        
+        if ($notificationType) {
+            $setting = EmailNotificationSetting::where('email_notification_type_id', $notificationType->id)->first();
+            
+            if ($setting && !$setting->is_enabled) {
+                Log::info("Set password email disabled for: {$notificationKey}");
+                return false;
+            }
         }
 
         try {
