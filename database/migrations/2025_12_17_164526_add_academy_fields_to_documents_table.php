@@ -3,6 +3,8 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 return new class extends Migration
 {
@@ -11,6 +13,23 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Ensure documents table uses InnoDB engine (required for foreign keys)
+        try {
+            $documentsEngine = DB::selectOne(
+                "SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'documents'",
+                [DB::getDatabaseName()]
+            );
+            
+            // Convert to InnoDB if using MyISAM
+            if ($documentsEngine && $documentsEngine->ENGINE !== 'InnoDB') {
+                DB::statement('ALTER TABLE `documents` ENGINE=InnoDB');
+                Log::info('Converted documents table from MyISAM to InnoDB');
+            }
+        } catch (\Exception $e) {
+            // If we can't check/fix engine, continue and let the foreign key creation attempt fail with a clear error
+            Log::warning('Could not verify/convert documents table engine: ' . $e->getMessage());
+        }
+
         Schema::table('documents', function (Blueprint $table) {
             // Academy-specific fields
             $table->string('category')->nullable()->after('document_type'); // Academy categories: Formações, Acompanhamento, Diverso, Campanhas Ativas, Formulários, Documento Orientador, Diplomas
