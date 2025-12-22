@@ -160,9 +160,9 @@ COMISSÕES
     - Cancelados Com rapel
     - Financiamentos
     - Superiores hierarquicos
+- Repor comissões com ficheiro
 
 Rever url feito (retirar app/public)
-- Repor comissões com ficheiro
 
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
