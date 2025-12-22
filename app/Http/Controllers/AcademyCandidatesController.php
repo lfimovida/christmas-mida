@@ -41,6 +41,30 @@ class AcademyCandidatesController extends Controller
         ]);
     }
 
+    /**
+     * Find candidate by email and redirect to their detail page
+     */
+    public function findByEmail(Request $request)
+    {
+        $email = $request->get('email');
+        
+        if (!$email) {
+            return redirect()->route('academy.candidates.index')
+                ->withErrors(['error' => 'Email não fornecido.']);
+        }
+
+        $candidate = AcademyCandidate::where('email', $email)
+            ->orderBy('created_at', 'desc')
+            ->first();
+
+        if (!$candidate) {
+            return redirect()->route('academy.candidates.index')
+                ->withErrors(['error' => 'Candidato não encontrado.']);
+        }
+
+        return redirect()->route('academy.candidates.show', $candidate->id);
+    }
+
     public function show($id)
     {
         $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender'])

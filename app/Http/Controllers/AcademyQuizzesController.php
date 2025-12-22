@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademyQuiz;
+use App\Models\AcademyQuizSection;
 use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyModule;
 use App\Models\AcademyTrainer;
@@ -24,12 +25,16 @@ class AcademyQuizzesController extends Controller
 
         if ($trainer) {
             $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
-                ->with(['module', 'trainer.user'])
+                ->with(['module', 'trainer.user', 'questions'])
+                ->withCount('questions')
+                ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
                 ->get();
         } else {
             // AcademyDirector sees all
-            $quizzes = AcademyQuiz::with(['module', 'trainer.user'])
+            $quizzes = AcademyQuiz::with(['module', 'trainer.user', 'questions'])
+                ->withCount('questions')
+                ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
                 ->get();
         }
@@ -57,7 +62,7 @@ class AcademyQuizzesController extends Controller
     {
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-        
+
         // Determine formador_id: trainer uses their own ID, AcademyDirector can optionally specify one
         $formadorId = null;
         if ($trainer) {
@@ -69,50 +74,105 @@ class AcademyQuizzesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar quizzes.']);
         }
 
-        $validated = $request->validate([
-            'module_id' => 'required|exists:academy_modules,id',
+        $isDraft = $request->boolean('is_draft', false);
+
+        // Different validation rules for drafts vs final quizzes
+        $validationRules = [
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'titulo' => 'required|string|max:255',
             'descricao' => 'nullable|string',
             'pontuacao_maxima' => 'required|numeric|min:1',
-            'questions' => 'required|array|min:1',
+            'sections' => 'nullable|array',
+            'sections.*.id' => 'nullable|integer', // allow temporary section ids from frontend
+            'sections.*.titulo' => 'nullable|string|max:255',
+            'sections.*.descricao' => 'nullable|string',
+            'sections.*.ordem' => 'required|integer|min:0',
+            'questions' => $isDraft ? 'nullable|array' : 'required|array|min:1',
             'questions.*.pergunta' => 'required|string',
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
             'questions.*.pontuacao' => 'required|numeric|min:0',
             'questions.*.ordem' => 'required|integer|min:0',
+            'questions.*.section_id' => 'required|integer',
             'questions.*.options' => 'required_if:questions.*.tipo,multiple_choice,true_false|array',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
-        ]);
+        ];
+
+        // Module is required only for final quizzes, optional for drafts
+        if (!$isDraft) {
+            $validationRules['module_id'] = 'required|exists:academy_modules,id';
+        } else {
+            $validationRules['module_id'] = 'nullable|exists:academy_modules,id';
+        }
+
+        $validated = $request->validate($validationRules);
 
         $quiz = AcademyQuiz::create([
-            'module_id' => $validated['module_id'],
+            'module_id' => $validated['module_id'] ?? null,
             'formador_id' => $formadorId,
             'titulo' => $validated['titulo'],
             'descricao' => $validated['descricao'] ?? null,
             'pontuacao_maxima' => $validated['pontuacao_maxima'],
-            'is_active' => true,
+            'is_active' => !$isDraft, // Drafts are inactive by default
+            'is_draft' => $isDraft,
         ]);
 
-        // Create questions and options
-        foreach ($validated['questions'] as $questionData) {
-            $question = $quiz->questions()->create([
-                'pergunta' => $questionData['pergunta'],
-                'tipo' => $questionData['tipo'],
-                'ordem' => $questionData['ordem'],
-                'pontuacao' => $questionData['pontuacao'],
-            ]);
-
-            if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
-                foreach ($questionData['options'] as $optionData) {
-                    $question->options()->create([
-                        'opcao' => $optionData['opcao'],
-                        'is_correct' => $optionData['is_correct'],
-                        'ordem' => $optionData['ordem'],
-                    ]);
+        // Create sections first
+        $sectionMap = []; // Maps temporary section IDs to database IDs
+        if (isset($validated['sections']) && is_array($validated['sections'])) {
+            foreach ($validated['sections'] as $sectionData) {
+                $section = $quiz->sections()->create([
+                    'titulo' => $sectionData['titulo'] ?? null,
+                    'descricao' => $sectionData['descricao'] ?? null,
+                    'ordem' => $sectionData['ordem'],
+                ]);
+                // Map the temporary ID from frontend to the database ID
+                if (isset($sectionData['id'])) {
+                    $sectionMap[(string) $sectionData['id']] = $section->id;
                 }
             }
+        }
+
+        // Create questions and options (only if provided)
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
+            foreach ($validated['questions'] as $questionData) {
+                // Map section_id from temporary ID to database ID
+                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
+                    continue; // Skip questions without section
+                }
+                $tempSectionId = (string) $questionData['section_id'];
+                $sectionId = $sectionMap[$tempSectionId] ?? null;
+                // If not found, maybe it is already a DB id (editing)
+                if (!$sectionId && is_numeric($questionData['section_id'])) {
+                    $sectionId = (int) $questionData['section_id'];
+                }
+                if (!$sectionId) {
+                    continue; // Skip if section mapping failed
+                }
+
+                $question = $quiz->questions()->create([
+                    'pergunta' => $questionData['pergunta'],
+                    'tipo' => $questionData['tipo'],
+                    'ordem' => $questionData['ordem'],
+                    'pontuacao' => $questionData['pontuacao'],
+                    'section_id' => $sectionId,
+                ]);
+
+                if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
+                    foreach ($questionData['options'] as $optionData) {
+                        $question->options()->create([
+                            'opcao' => $optionData['opcao'],
+                            'is_correct' => $optionData['is_correct'],
+                            'ordem' => $optionData['ordem'],
+                        ]);
+                    }
+                }
+            }
+        }
+
+        if ($isDraft) {
+            return redirect()->route('academy.quizzes.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso. Pode continuar a editar mais tarde.');
         }
 
         return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz criado com sucesso.');
@@ -120,7 +180,7 @@ class AcademyQuizzesController extends Controller
 
     public function show($id)
     {
-        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'questions.options'])
+        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections', 'questions.options', 'questions.section'])
             ->findOrFail($id);
 
         return Inertia::render('Academy/Quizzes/Show', [
@@ -130,12 +190,17 @@ class AcademyQuizzesController extends Controller
 
     public function edit($id)
     {
-        $quiz = AcademyQuiz::with(['module', 'questions.options'])->findOrFail($id);
+        $quiz = AcademyQuiz::with(['module', 'questions.options', 'sections'])->findOrFail($id);
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
+        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         return Inertia::render('Academy/Quizzes/Edit', [
             'quiz' => $quiz,
             'modules' => $modules,
+            'trainer' => $trainer,
+            'trainers' => $trainers,
         ]);
     }
 
@@ -150,37 +215,149 @@ class AcademyQuizzesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para editar este quiz.']);
         }
 
-        $validated = $request->validate([
-            'module_id' => 'required|exists:academy_modules,id',
+        // Get is_draft value from request
+        $isDraftRequest = null;
+        if ($request->has('is_draft')) {
+            $isDraftValue = $request->input('is_draft');
+            // Handle different formats: boolean, string "true"/"false", "0"/"1", etc.
+            if (is_bool($isDraftValue)) {
+                $isDraftRequest = $isDraftValue;
+            } elseif (is_string($isDraftValue)) {
+                $isDraftRequest = filter_var($isDraftValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            } elseif (is_numeric($isDraftValue)) {
+                $isDraftRequest = (bool) $isDraftValue;
+            }
+        }
+
+        // If not provided or invalid, use current quiz value
+        if ($isDraftRequest === null) {
+            $isDraftRequest = $quiz->is_draft;
+        }
+
+        // Check if we're completing a draft (quiz was draft and now is_draft is false)
+        $completingDraft = $quiz->is_draft === true && $isDraftRequest === false;
+
+        // If completing draft, force is_draft to false and activate
+        $isDraft = $completingDraft ? false : $isDraftRequest;
+
+        // Different validation rules for drafts vs final quizzes
+        $validationRules = [
             'titulo' => 'required|string|max:255',
             'descricao' => 'nullable|string',
             'pontuacao_maxima' => 'required|numeric|min:1',
-            'questions' => 'nullable|array',
+            'sections' => 'nullable|array',
+            'sections.*.id' => 'nullable|integer',
+            'sections.*.titulo' => 'nullable|string|max:255',
+            'sections.*.descricao' => 'nullable|string',
+            'sections.*.ordem' => 'required|integer|min:0',
+            'questions' => $isDraft ? 'nullable|array' : 'required|array|min:1',
             'questions.*.id' => 'nullable|integer',
             'questions.*.pergunta' => 'required|string',
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
             'questions.*.pontuacao' => 'required|numeric|min:0',
             'questions.*.ordem' => 'required|integer|min:0',
+            'questions.*.section_id' => 'required|integer',
             'questions.*.options' => 'nullable|array',
             'questions.*.options.*.id' => 'nullable|integer',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
-        ]);
+        ];
 
-        $quiz->update([
-            'module_id' => $validated['module_id'],
+        // Module is required only for final quizzes, optional for drafts
+        if (!$isDraft) {
+            $validationRules['module_id'] = 'required|exists:academy_modules,id';
+        } else {
+            $validationRules['module_id'] = 'nullable|exists:academy_modules,id';
+        }
+
+        $validated = $request->validate($validationRules);
+
+        $updateData = [
+            'module_id' => $validated['module_id'] ?? null,
             'titulo' => $validated['titulo'],
             'descricao' => $validated['descricao'] ?? null,
             'pontuacao_maxima' => $validated['pontuacao_maxima'],
-        ]);
+            'is_draft' => $isDraft,
+        ];
+
+        // If completing draft, activate it and ensure is_draft is false
+        if ($completingDraft) {
+            $updateData['is_active'] = true;
+            $updateData['is_draft'] = false; // Explicitly set to false when completing draft
+        }
+
+        $quiz->update($updateData);
+
+        // Refresh quiz to get updated values
+        $quiz->refresh();
+
+        // Update sections if provided
+        $sectionMap = []; // Maps temporary section IDs to database IDs
+        if (isset($validated['sections']) && is_array($validated['sections'])) {
+            $existingSectionIds = $quiz->sections->pluck('id')->toArray();
+            $updatedSectionIds = [];
+
+            foreach ($validated['sections'] as $sectionData) {
+                if (isset($sectionData['id']) && in_array($sectionData['id'], $existingSectionIds)) {
+                    // Update existing section
+                    $section = $quiz->sections()->find($sectionData['id']);
+                    $section->update([
+                        'titulo' => $sectionData['titulo'] ?? null,
+                        'descricao' => $sectionData['descricao'] ?? null,
+                        'ordem' => $sectionData['ordem'],
+                    ]);
+                    $updatedSectionIds[] = $section->id;
+                    // Map the ID (even if it's the same, for consistency)
+                    if (isset($sectionData['id'])) {
+                        $sectionMap[(string) $sectionData['id']] = $section->id;
+                    }
+                } else {
+                    // Create new section
+                    $section = $quiz->sections()->create([
+                        'titulo' => $sectionData['titulo'] ?? null,
+                        'descricao' => $sectionData['descricao'] ?? null,
+                        'ordem' => $sectionData['ordem'],
+                    ]);
+                    $updatedSectionIds[] = $section->id;
+                    // Map the temporary ID from frontend to the database ID
+                    if (isset($sectionData['id'])) {
+                        $sectionMap[(string) $sectionData['id']] = $section->id;
+                    }
+                }
+            }
+            // Delete removed sections (questions in these sections will also be deleted)
+            $sectionsToDelete = $quiz->sections()->whereNotIn('id', $updatedSectionIds)->pluck('id');
+            if ($sectionsToDelete->isNotEmpty()) {
+                // Delete questions in removed sections
+                $quiz->questions()->whereIn('section_id', $sectionsToDelete)->delete();
+                // Delete sections
+                $quiz->sections()->whereNotIn('id', $updatedSectionIds)->delete();
+            }
+        }
 
         // Update questions if provided
-        if (isset($validated['questions'])) {
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
             $existingQuestionIds = $quiz->questions->pluck('id')->toArray();
             $updatedQuestionIds = [];
 
             foreach ($validated['questions'] as $questionData) {
+                // section_id is required
+                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
+                    continue; // Skip questions without section
+                }
+                // Map section_id from temporary ID to database ID
+                $tempSectionId = (string) $questionData['section_id'];
+                $sectionId = $sectionMap[$tempSectionId] ?? null;
+                // If not found, maybe it is already a DB id
+                if (!$sectionId && is_numeric($questionData['section_id'])) {
+                    $sectionId = (int) $questionData['section_id'];
+                }
+                // If section mapping failed, skip question
+                if (!$sectionId) {
+                    continue;
+                }
+
                 if (isset($questionData['id']) && in_array($questionData['id'], $existingQuestionIds)) {
                     // Update existing question
                     $question = $quiz->questions()->find($questionData['id']);
@@ -189,6 +366,7 @@ class AcademyQuizzesController extends Controller
                         'tipo' => $questionData['tipo'],
                         'ordem' => $questionData['ordem'],
                         'pontuacao' => $questionData['pontuacao'],
+                        'section_id' => $sectionId,
                     ]);
                     $updatedQuestionIds[] = $question->id;
 
@@ -225,6 +403,7 @@ class AcademyQuizzesController extends Controller
                         'tipo' => $questionData['tipo'],
                         'ordem' => $questionData['ordem'],
                         'pontuacao' => $questionData['pontuacao'],
+                        'section_id' => $sectionId,
                     ]);
                     $updatedQuestionIds[] = $question->id;
 
@@ -241,6 +420,14 @@ class AcademyQuizzesController extends Controller
             }
             // Delete removed questions
             $quiz->questions()->whereNotIn('id', $updatedQuestionIds)->delete();
+        }
+
+        if ($completingDraft) {
+            return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz finalizado com sucesso! O rascunho foi convertido em quiz final.');
+        }
+
+        if ($isDraft) {
+            return redirect()->route('academy.quizzes.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso.');
         }
 
         return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz atualizado com sucesso.');
@@ -319,7 +506,7 @@ class AcademyQuizzesController extends Controller
                 ];
 
                 EmailNotificationService::send('quiz_available', $data, null, $trainee->user->email);
-                
+
                 Log::info('Quiz available notification sent', [
                     'trainee_id' => $trainee->id,
                     'quiz_id' => $quiz->id,

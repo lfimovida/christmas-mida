@@ -211,3 +211,176 @@ textarea::placeholder {
     border-radius: 8px;
 }
 
+/* PhoneInput Custom Styles - Using Tailwind colors */
+.phone-input-wrapper {
+    @apply bg-secondary rounded-lg border-none;
+    transition: none;
+}
+
+.phone-input-wrapper:focus-within {
+    @apply outline outline-2 outline-accent;
+    outline-offset: 0;
+    transition: none;
+}
+
+.phone-input-wrapper.phone-input-error {
+    @apply outline outline-2 outline-error;
+    outline-offset: 0;
+}
+
+.phone-input-wrapper .PhoneInput {
+    @apply flex items-stretch w-full bg-secondary rounded-lg;
+    min-height: 48px;
+    transition: none;
+}
+
+.phone-input-wrapper .PhoneInput * {
+    transition: none !important;
+}
+
+.phone-input-wrapper .PhoneInput:focus-within {
+    outline: none;
+}
+
+/* Remove any default browser focus styles */
+.phone-input-wrapper *:focus {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+.phone-input-wrapper *:focus-visible {
+    outline: none !important;
+    box-shadow: none !important;
+}
+
+/* Ensure no blue transition from browser defaults */
+.phone-input-wrapper input,
+.phone-input-wrapper select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+}
+
+.phone-input-wrapper input:focus,
+.phone-input-wrapper select:focus {
+    outline: none !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+
+.phone-input-wrapper .PhoneInputCountry {
+    @apply relative flex items-center justify-start bg-transparent border-none cursor-pointer;
+    padding: 12px 8px 12px 16px;
+    transition: background-color 0.15s ease;
+    min-width: 85px;
+    flex-shrink: 0;
+    gap: 6px;
+}
+
+.phone-input-wrapper .PhoneInputCountry:hover {
+    @apply bg-black/5;
+    border-radius: 8px 0 0 8px;
+}
+
+.phone-input-wrapper .PhoneInputCountryIcon {
+    width: 20px;
+    height: 15px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+    margin-right: 6px;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.phone-input-wrapper .PhoneInputCountrySelect {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: 100%;
+    z-index: 1;
+    border: none;
+    opacity: 0;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+/* Hide the default CSS arrow */
+.phone-input-wrapper .PhoneInputCountrySelectArrow {
+    display: none !important;
+}
+
+/* Style the custom React icon arrow */
+.phone-input-wrapper .phone-input-arrow-icon {
+    @apply text-neutral-900 flex-shrink-0;
+    opacity: 0.7;
+    font-size: 12px;
+    margin-left: 8px;
+    transition: opacity 0.2s;
+}
+
+.phone-input-wrapper .PhoneInputCountry:hover .phone-input-arrow-icon {
+    opacity: 1;
+}
+
+.phone-input-wrapper .PhoneInputInput {
+    @apply flex-1 border-none bg-transparent text-neutral-900;
+    padding: 12px 16px;
+    font-size: 16px;
+    border-radius: 0 8px 8px 0;
+    min-width: 0;
+}
+
+.phone-input-wrapper .PhoneInputInput:focus {
+    @apply outline-none bg-transparent;
+    box-shadow: none !important;
+    border: none !important;
+}
+
+.phone-input-wrapper .PhoneInputInput:focus-visible {
+    @apply outline-none;
+}
+
+.phone-input-wrapper .PhoneInputCountrySelect:focus {
+    outline: none !important;
+}
+
+.phone-input-wrapper .PhoneInputCountrySelect:focus-visible {
+    outline: none !important;
+}
+
+.phone-input-wrapper .PhoneInputInput::placeholder {
+    @apply text-neutral-400;
+    font-size: 14px;
+}
+
+/* Add a subtle divider between country selector and input */
+.phone-input-wrapper .PhoneInputCountry::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 25%;
+    height: 50%;
+    width: 1px;
+    background-color: rgba(0, 0, 0, 0.15);
+}
+
+/* Responsive adjustments */
+@media (max-width: 640px) {
+    .phone-input-wrapper .PhoneInputCountry {
+        min-width: 75px;
+        padding: 12px 6px 12px 12px;
+    }
+
+    .phone-input-wrapper .PhoneInputCountryIcon {
+        width: 18px;
+        height: 13px;
+        margin-right: 4px;
+    }
+
+    .phone-input-wrapper .PhoneInputInput {
+        padding: 12px 12px;
+        font-size: 16px;
+    }
+}
+

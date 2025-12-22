@@ -15,7 +15,7 @@ class NotificationsController extends Controller
     public function index(): Response
     {
         $user = Auth::user();
-        
+
         $notifications = $user->notifications()
             ->orderBy('created_at', 'desc')
             ->paginate(20);

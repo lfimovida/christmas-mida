@@ -1,14 +1,18 @@
 import { Link, Head, useForm, usePage } from "@inertiajs/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
-import { FaUser } from "react-icons/fa";
+import { FaUser, FaChevronDown } from "react-icons/fa";
+import { isValidPhoneNumber } from "libphonenumber-js";
+import PhoneInput from "react-phone-number-input";
+import "react-phone-number-input/style.css";
 
 export default function RecrutamentoPage() {
     const { flash } = usePage().props;
     const successMessageRef = useRef(null);
+    const [validationErrors, setValidationErrors] = useState({});
     const { data, setData, post, processing, errors, reset } = useForm({
         nomeCompleto: "",
         email: "",
@@ -27,15 +31,86 @@ export default function RecrutamentoPage() {
         }
     }, [flash?.success]);
 
+    // Validate email format
+    const validateEmail = (email) => {
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        return emailRegex.test(email);
+    };
+
+    // Validate phone number using libphonenumber-js (supports all countries)
+    const validatePhone = (phone) => {
+        if (!phone || !phone.trim()) {
+            return false;
+        }
+
+        try {
+            // Validate phone number for any country
+            return isValidPhoneNumber(phone);
+        } catch (error) {
+            return false;
+        }
+    };
+
+    // Client-side validation
+    const validateForm = () => {
+        const newErrors = {};
+
+        // Validate nomeCompleto
+        if (!data.nomeCompleto.trim()) {
+            newErrors.nomeCompleto = 'O nome completo é obrigatório.';
+        } else if (data.nomeCompleto.trim().length < 2) {
+            newErrors.nomeCompleto = 'O nome completo deve ter pelo menos 2 caracteres.';
+        }
+
+        // Validate email
+        if (!data.email.trim()) {
+            newErrors.email = 'O email é obrigatório.';
+        } else if (!validateEmail(data.email)) {
+            newErrors.email = 'Por favor, introduza um endereço de email válido.';
+        }
+
+        // Validate contacto
+        if (!data.contacto.trim()) {
+            newErrors.contacto = 'O contacto é obrigatório.';
+        } else if (!validatePhone(data.contacto)) {
+            newErrors.contacto = 'Por favor, introduza um número de telefone válido.';
+        }
+
+        setValidationErrors(newErrors);
+        return Object.keys(newErrors).length === 0;
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
+
+        // Clear previous validation errors
+        setValidationErrors({});
+
+        // Validate form
+        if (!validateForm()) {
+            return;
+        }
+
         post(route('recrutamento.store'), {
             preserveScroll: false,
             onSuccess: () => {
                 // Reset form after successful submission
                 reset();
+                setValidationErrors({});
             },
         });
+    };
+
+    // Clear validation error when user starts typing
+    const handleInputChange = (field, value) => {
+        setData(field, value);
+        if (validationErrors[field]) {
+            setValidationErrors(prev => {
+                const newErrors = { ...prev };
+                delete newErrors[field];
+                return newErrors;
+            });
+        }
     };
 
     return (
@@ -76,13 +151,28 @@ export default function RecrutamentoPage() {
                 <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
                     <div className="max-w-4xl mx-auto">
                         {/* Form Title */}
-                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-8 sm:mb-10 md:mb-12 text-center">
+                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-4 sm:mb-6 text-center">
                             Candidata-te
                         </h2>
 
+                        {/* Position Explanation */}
+                        <div className="bg-accent/5 border border-accent/30 rounded-lg p-4 sm:p-5 mb-6 sm:mb-8">
+                            <div className="flex items-start gap-3 mb-3">
+                                <div className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-accent mt-2.5"></div>
+                                <div className="flex-1">
+                                    <p className="text-sm sm:text-base text-neutral-700 leading-relaxed">
+                                        Está a candidatar-se à <strong className="text-neutral-900">Academia LF Seguros</strong> para a posição de <strong className="text-accent">Consultor(a)</strong> - Mediação de seguros e atendimento ao cliente.
+                                    </p>
+                                </div>
+                            </div>
+                            <p className="text-xs sm:text-sm text-neutral-500 italic ml-4.5">
+                                Após a submissão, entraremos em contacto para dar seguimento ao processo.
+                            </p>
+                        </div>
+
                         {/* Success Message */}
                         {flash?.success && (
-                            <div 
+                            <div
                                 ref={successMessageRef}
                                 className="mb-6 p-4 bg-green-100 border border-green-400 text-green-700 rounded-lg"
                             >
@@ -91,23 +181,24 @@ export default function RecrutamentoPage() {
                         )}
 
                         {/* Form */}
-                        <form onSubmit={handleSubmit} className="space-y-6 sm:space-y-8">
+                        <form onSubmit={handleSubmit} noValidate className="space-y-6 sm:space-y-8">
                             {/* Nome Completo */}
                             <div>
                                 <label htmlFor="nomeCompleto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                    Nome Completo
+                                    Nome Completo <span className="text-red-500">*</span>
                                 </label>
                                 <input
                                     type="text"
                                     id="nomeCompleto"
                                     name="nomeCompleto"
                                     value={data.nomeCompleto}
-                                    onChange={(e) => setData('nomeCompleto', e.target.value)}
-                                    required
-                                    className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                    onChange={(e) => handleInputChange('nomeCompleto', e.target.value)}
+                                    className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${
+                                        (errors.nomeCompleto || validationErrors.nomeCompleto) ? 'ring-2 ring-red-500' : ''
+                                    }`}
                                     placeholder="O seu nome completo"
                                 />
-                                <InputError message={errors.nomeCompleto} />
+                                <InputError message={errors.nomeCompleto || validationErrors.nomeCompleto} />
                             </div>
 
                             {/* Email and Contacto - Side by side */}
@@ -115,47 +206,59 @@ export default function RecrutamentoPage() {
                                 {/* Email */}
                                 <div>
                                     <label htmlFor="email" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Email
+                                        Email <span className="text-red-500">*</span>
                                     </label>
                                     <input
-                                        type="email"
+                                        type="text"
                                         id="email"
                                         name="email"
                                         value={data.email}
-                                        onChange={(e) => setData('email', e.target.value)}
-                                        required
-                                        className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                        onChange={(e) => handleInputChange('email', e.target.value)}
+                                        className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${
+                                            (errors.email || validationErrors.email) ? 'ring-2 ring-red-500' : ''
+                                        }`}
                                         placeholder="O seu email"
                                     />
-                                    <InputError message={errors.email} />
+                                    <InputError message={errors.email || validationErrors.email} />
                                 </div>
 
                                 {/* Contacto */}
                                 <div>
                                     <label htmlFor="contacto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Contacto
+                                        Contacto <span className="text-red-500">*</span>
                                     </label>
-                                    <input
-                                        type="tel"
-                                        id="contacto"
-                                        name="contacto"
-                                        value={data.contacto}
-                                        onChange={(e) => setData('contacto', e.target.value)}
-                                        required
-                                        className="w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
-                                        placeholder="O seu contacto"
-                                    />
-                                    <InputError message={errors.contacto} />
+                                    <div className={`phone-input-wrapper ${(errors.contacto || validationErrors.contacto) ? 'phone-input-error' : ''}`}>
+                                        <PhoneInput
+                                            international
+                                            defaultCountry="PT"
+                                            value={data.contacto}
+                                            onChange={(value) => handleInputChange('contacto', value || '')}
+                                            countrySelectProps={{
+                                                arrowComponent: () => <FaChevronDown className="phone-input-arrow-icon" />
+                                            }}
+                                            numberInputProps={{
+                                                className: "w-full",
+                                                placeholder: "O seu contacto telefónico"
+                                            }}
+                                        />
+                                    </div>
+                                    <InputError message={errors.contacto || validationErrors.contacto} />
                                 </div>
                             </div>
 
                             {/* GDPR Consent Text */}
-                            <div className="space-y-4 text-sm sm:text-base text-neutral-900 leading-relaxed">
+                            <div className="text-sm text-neutral-900 leading-relaxed">
                                 <p>
-                                    Em conformidade com o Regulamento Geral de Proteção de Dados (RGPD), solicitamos o seu consentimento livre, específico, informado e inequívoco para o tratamento dos seus dados pessoais, incluindo a captação e utilização da sua imagem. Estes dados serão armazenados e geridos pela FRANCISCO MEIRELES BARBOSA, UNIPESSOAL LDA, no âmbito da sua atividade de mediação de seguros, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões (ASF) sob o n.º X419555048.
-                                </p>
-                                <p>
-                                    Garantimos que a utilização da sua imagem será exclusivamente para fins profissionais, em conformidade com os princípios do RGPD, e que todos os dados serão tratados de forma segura e confidencial.
+                                    Ao submeter este formulário, aceita o tratamento dos seus dados pessoais pela FRANCISCO MEIRELES BARBOSA, UNIPESSOAL LDA, em conformidade com o RGPD. Consulte a nossa{" "}
+                                    <Link
+                                        href={route("privacy-policy")}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-accent hover:underline font-medium"
+                                    >
+                                        Política de Privacidade
+                                    </Link>
+                                    {" "}para mais informações.
                                 </p>
                             </div>
 

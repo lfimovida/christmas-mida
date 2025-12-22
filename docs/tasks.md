@@ -148,9 +148,48 @@ Rever 401 no recibo
 Candidate notes
 Email automático para gerar password
 
+(Gestão da Academia)
+Candidatura e Formação:
+- Ao submeter o formulário de candidatura, o sistema verifica o email, mas não valida
+o contacto telefónico.
+- texto de aceitação dos termos e condições deve ser mais curto e incluir um link
+direto
+- Deve existir uma explicação clara da posição a que o candidato se está a candidatar.
+
+Diretor da Academia e Gestão de Candidatos:
+- Na aplicação, dentro das notificações, ao clicar na notificação recebida, não ocorre
+qualquer redirecionamento, sendo esperado o acesso direto à área de gestão de
+candidatos.
+- Os filtros funcionam corretamente, mas o termo “status” deve ser substituído por
+“estado”.
+
+Quizzes e Módulos:
+- Na criação de quizzes ou testes, deve ser possível reordenar perguntas, dividir por
+secções ou páginas, à semelhança do Google Forms.
+- Caso não exista um módulo criado, não é possível finalizar o quiz, o que faz com que
+o Diretor da Academia tenha de voltar atrás e perca o rascunho. Pode acontecer de
+ele se esquecer de criar o modulo e não querer perder esse rascunho. Por isso deve
+ser possível guardar rascunhos.
+- Não foi possível editar quizzes já criados.
+
 # IN PROGRESS
 
 # TO DO
+(Gestão da Academia)
+Candidatura e Formação:
+- Após a submissão, o candidato recebe notificação, mas os utilizadores internos não
+recebem qualquer notificação, o que pode constituir um problema. Não sei se não
+está apenas predefinido para isso.
+
+Diretor da Academia e Gestão de Candidatos:
+- O Diretor da Academia deveria receber uma notificação por email com alta
+prioridade após cada candidature recebida.
+- A dashboard apresenta a contagem de candidatos atuais apenas e não de todos os
+restantes valores, que deverão também ser contabiliz
+
+Quizzes e Módulos:
+- Após a criação, os módulos podem ser editados e só então é possível criar quizzes.
+
 COMISSÕES
 - Fix comissões em prod
 - Testar comissões

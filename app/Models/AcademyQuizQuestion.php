@@ -11,6 +11,7 @@ class AcademyQuizQuestion extends Model
 
     protected $fillable = [
         'quiz_id',
+        'section_id',
         'pergunta',
         'tipo',
         'ordem',
@@ -34,5 +35,10 @@ class AcademyQuizQuestion extends Model
     public function answers()
     {
         return $this->hasMany(AcademyQuizAttemptAnswer::class, 'question_id');
+    }
+
+    public function section()
+    {
+        return $this->belongsTo(AcademyQuizSection::class, 'section_id');
     }
 }

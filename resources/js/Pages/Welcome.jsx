@@ -76,7 +76,7 @@ export default function WelcomePage() {
                                     <SearchInput />
                                 </Dropdown.Content>
                             </Dropdown> */}
-                            
+
                             <Link href={route("login")}>
                                 <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                             </Link>
@@ -232,12 +232,17 @@ export default function WelcomePage() {
                 <section className="bg-white py-8 sm:py-12 md:py-16 px-4 sm:px-6 md:px-8 lg:px-12">
                     <div className="flex justify-center items-center max-w-6xl mx-auto">
                         <div className="w-full max-w-5xl aspect-video">
-                            <iframe
-                                className="w-full h-full rounded-lg shadow-lg"
-                                src="https://www.youtube.com/embed/mG00rvUZHz0?si=3gjB_Nzg9_GUqQL2"
-                                allowFullScreen
-                                title="Seguro de Vida Crédito Habitação"
-                            ></iframe>
+                            <video
+                                className="w-full h-full rounded-lg shadow-lg object-cover"
+                                controls
+                                autoPlay
+                                muted
+                                loop
+                                title="Video Novidades"
+                            >
+                                <source src="/videos/Video Novidades.mp4" type="video/mp4" />
+                                Seu navegador não suporta o elemento de vídeo.
+                            </video>
                         </div>
                     </div>
                 </section>

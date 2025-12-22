@@ -20,6 +20,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     
     // Candidates
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
+    Route::get('/candidatos/por-email', [AcademyCandidatesController::class, 'findByEmail'])->name('academy.candidates.find-by-email');
     Route::get('/candidatos/{id}', [AcademyCandidatesController::class, 'show'])->name('academy.candidates.show');
     Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
     Route::post('/candidatos/{id}/registar', [AcademyCandidatesController::class, 'register'])->name('academy.candidates.register');

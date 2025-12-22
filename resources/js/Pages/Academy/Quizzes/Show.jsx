@@ -65,47 +65,124 @@ export default function Show({ auth, quiz }) {
                         </div>
                     </div>
 
-                    {/* Questions */}
+                    {/* Sections and Questions */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
-                        <h3 className="text-lg font-semibold mb-4">Perguntas ({quiz.questions?.length || 0})</h3>
-                        
-                        {(!quiz.questions || quiz.questions.length === 0) ? (
-                            <p className="text-gray-500 text-center py-8">Nenhuma pergunta adicionada a este quiz.</p>
+                        <h3 className="text-lg font-semibold mb-4">
+                            Estrutura do Quiz
+                            {quiz.sections && quiz.sections.length > 0 && (
+                                <span className="ml-2 px-2 py-1 rounded text-sm bg-blue-100 text-blue-800">
+                                    {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
+                                </span>
+                            )}
+                        </h3>
+
+                        {(!quiz.sections || quiz.sections.length === 0) && (!quiz.questions || quiz.questions.length === 0) ? (
+                            <p className="text-gray-500 text-center py-8">Nenhuma secção ou pergunta adicionada a este quiz.</p>
                         ) : (
                             <div className="space-y-6">
-                                {quiz.questions.map((question, index) => (
-                                    <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                                        <div className="flex justify-between items-start mb-2">
-                                            <span className="text-sm text-gray-500">Pergunta {index + 1}</span>
-                                            <div className="flex gap-2">
-                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
-                                                    {getQuestionTypeLabel(question.tipo)}
-                                                </span>
-                                                <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
-                                                    {question.pontuacao} pts
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <p className="font-medium mb-3">{question.pergunta}</p>
-                                        
-                                        {question.options && question.options.length > 0 && (
-                                            <div className="space-y-2 ml-4">
-                                                {question.options.map((option) => (
-                                                    <div 
-                                                        key={option.id} 
-                                                        className={`flex items-center gap-2 p-2 rounded ${option.is_correct ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}
-                                                    >
-                                                        <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
-                                                        <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
-                                                        {option.is_correct && (
-                                                            <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                {quiz.sections && quiz.sections.length > 0 ? (
+                                    // Group questions by section
+                                    quiz.sections
+                                        .sort((a, b) => a.ordem - b.ordem)
+                                        .map((section) => {
+                                            const sectionQuestions = (quiz.questions || [])
+                                                .filter(q => q.section_id === section.id)
+                                                .sort((a, b) => a.ordem - b.ordem);
+
+                                            return (
+                                                <div key={section.id} className="border-2 border-blue-300 rounded-lg p-5 bg-blue-50">
+                                                    <div className="mb-4">
+                                                        <h4 className="text-lg font-semibold text-blue-900 mb-1">
+                                                            {section.titulo || `Secção ${section.ordem + 1}`}
+                                                        </h4>
+                                                        {section.descricao && (
+                                                            <p className="text-sm text-blue-700 mb-2">{section.descricao}</p>
                                                         )}
+                                                        <span className="text-xs text-blue-600">
+                                                            {sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'}
+                                                        </span>
                                                     </div>
-                                                ))}
+
+                                                    {sectionQuestions.length > 0 ? (
+                                                        <div className="space-y-4 mt-4">
+                                                            {sectionQuestions.map((question, qIndex) => (
+                                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                                    <div className="flex justify-between items-start mb-2">
+                                                                        <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                                        <div className="flex gap-2">
+                                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                                {getQuestionTypeLabel(question.tipo)}
+                                                                            </span>
+                                                                            <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                                {question.pontuacao} pts
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                    <p className="font-medium mb-3">{question.pergunta}</p>
+
+                                                                    {question.options && question.options.length > 0 && (
+                                                                        <div className="space-y-2 ml-4">
+                                                                            {question.options.map((option) => (
+                                                                                <div
+                                                                                    key={option.id}
+                                                                                    className={`flex items-center gap-2 p-2 rounded ${option.is_correct ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}
+                                                                                >
+                                                                                    <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                                    <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
+                                                                                    {option.is_correct && (
+                                                                                        <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                                    )}
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            ))}
+                                                        </div>
+                                                    ) : (
+                                                        <p className="text-sm text-blue-600 italic mt-2">Esta secção ainda não tem perguntas.</p>
+                                                    )}
+                                                </div>
+                                            );
+                                        })
+                                ) : (
+                                    // Fallback: show questions without sections (shouldn't happen with new logic, but keeping for safety)
+                                    <div className="space-y-4">
+                                        {quiz.questions && quiz.questions.map((question, index) => (
+                                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                                                <div className="flex justify-between items-start mb-2">
+                                                    <span className="text-sm text-gray-500">Pergunta {index + 1}</span>
+                                                    <div className="flex gap-2">
+                                                        <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                            {getQuestionTypeLabel(question.tipo)}
+                                                        </span>
+                                                        <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                            {question.pontuacao} pts
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                <p className="font-medium mb-3">{question.pergunta}</p>
+
+                                                {question.options && question.options.length > 0 && (
+                                                    <div className="space-y-2 ml-4">
+                                                        {question.options.map((option) => (
+                                                            <div
+                                                                key={option.id}
+                                                                className={`flex items-center gap-2 p-2 rounded ${option.is_correct ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}
+                                                            >
+                                                                <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
+                                                                {option.is_correct && (
+                                                                    <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
-                                        )}
+                                        ))}
                                     </div>
-                                ))}
+                                )}
                             </div>
                         )}
                     </div>

@@ -16,10 +16,12 @@ class AcademyQuiz extends Model
         'descricao',
         'pontuacao_maxima',
         'is_active',
+        'is_draft',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
+        'is_draft' => 'boolean',
         'pontuacao_maxima' => 'decimal:2',
     ];
 
@@ -46,5 +48,10 @@ class AcademyQuiz extends Model
     public function assignments()
     {
         return $this->hasMany(AcademyQuizAssignment::class, 'quiz_id');
+    }
+
+    public function sections()
+    {
+        return $this->hasMany(AcademyQuizSection::class, 'quiz_id')->orderBy('ordem');
     }
 }

@@ -20,7 +20,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             if (diffMins < 60) return `Há ${diffMins} minuto${diffMins > 1 ? 's' : ''}`;
             if (diffHours < 24) return `Há ${diffHours} hora${diffHours > 1 ? 's' : ''}`;
             if (diffDays < 7) return `Há ${diffDays} dia${diffDays > 1 ? 's' : ''}`;
-            
+
             return date.toLocaleDateString("pt-PT", {
                 day: "2-digit",
                 month: "2-digit",
@@ -60,6 +60,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova simulação ${data.simulation_type || ''} criada${data.email ? ` por ${data.email}` : ''}`;
             case 'lead_wants_contact':
                 return `Cliente quer ser contactado - Simulação ${data.simulation_type || ''}`;
+            case 'recruitment_form_submitted':
+                return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'proposal_status_changed':
@@ -81,6 +83,28 @@ export default function NotificationsIndex({ auth, notifications }) {
             preserveScroll: true,
             onFinish: () => setMarkingAll(false),
         });
+    };
+
+    const handleNotificationClick = (notification) => {
+        // Mark as read if not already read
+        if (!notification.read_at) {
+            router.post(route('notifications.mark-read', notification.id), {}, {
+                preserveState: true,
+                preserveScroll: true,
+            });
+        }
+
+        // Check if this is a recruitment notification
+        const notificationType = notification.data?.type;
+        const candidateEmail = notification.data?.data?.email;
+
+        if (notificationType === 'recruitment_form_submitted' && candidateEmail) {
+            // Find candidate by email and redirect to their detail page
+            router.visit(route('academy.candidates.find-by-email', { email: candidateEmail }));
+        } else {
+            // For other notification types or if no email, redirect to candidates list
+            router.visit(route('academy.candidates.index'));
+        }
     };
 
     const unreadCount = notifications.data?.filter(n => !n.read_at)?.length || 0;
@@ -126,7 +150,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     {notifications.data.map((notification) => (
                                         <div
                                             key={notification.id}
-                                            className={`p-6 hover:bg-gray-50 transition-colors ${
+                                            onClick={() => handleNotificationClick(notification)}
+                                            className={`p-6 hover:bg-gray-50 transition-colors cursor-pointer ${
                                                 !notification.read_at ? 'bg-blue-50' : ''
                                             }`}
                                         >

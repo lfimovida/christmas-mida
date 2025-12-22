@@ -6,15 +6,50 @@ use App\Models\AcademyCandidate;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use libphonenumber\PhoneNumberUtil;
+use libphonenumber\NumberParseException;
 
 class RecrutamentoController extends Controller
 {
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'nomeCompleto' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'contacto' => 'required|string|max:255',
+            'nomeCompleto' => 'required|string|min:2|max:255',
+            'email' => 'required|email:rfc,dns|max:255',
+            'contacto' => [
+                'required',
+                'string',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    try {
+                        $phoneUtil = PhoneNumberUtil::getInstance();
+                        // Parse with null region to allow international numbers
+                        // If number starts with +, it will be parsed as international
+                        // Otherwise, it will try to parse as-is
+                        $parsedNumber = $phoneUtil->parse($value, null);
+
+                        // Validate the parsed number
+                        if (!$phoneUtil->isValidNumber($parsedNumber)) {
+                            $fail('Por favor, introduza um número de telefone válido.');
+                        }
+                    } catch (NumberParseException $e) {
+                        // If parsing fails, the number is invalid
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    } catch (\Exception $e) {
+                        // Catch any other exceptions
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    }
+                },
+            ],
+        ], [
+            'nomeCompleto.required' => 'O nome completo é obrigatório.',
+            'nomeCompleto.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
+            'nomeCompleto.max' => 'O nome completo não pode exceder 255 caracteres.',
+            'email.required' => 'O email é obrigatório.',
+            'email.email' => 'Por favor, introduza um endereço de email válido.',
+            'email.max' => 'O email não pode exceder 255 caracteres.',
+            'contacto.required' => 'O contacto é obrigatório.',
+            'contacto.max' => 'O contacto não pode exceder 255 caracteres.',
         ]);
 
         Log::info('Recruitment form submitted', [
@@ -27,6 +62,7 @@ class RecrutamentoController extends Controller
                 'nome_completo' => $validated['nomeCompleto'],
                 'email' => $validated['email'],
                 'contacto' => $validated['contacto'],
+                'cargo_pretendido' => 'Consultor', // Only accepting Consultant applications for now
                 'status' => 'pending',
             ]);
 
@@ -35,14 +71,15 @@ class RecrutamentoController extends Controller
                 'email' => $candidate->email
             ]);
 
-            // Add submission timestamp to data
+            // Add submission timestamp and candidate ID to data
             $dataWithTimestamp = array_merge($validated, [
                 'submitted_at' => now()->format('d/m/Y H:i'),
+                'candidate_id' => $candidate->id,
             ]);
 
             // Send notification email to staff
             try {
-                EmailNotificationService::send('recruitment_form_submitted', $dataWithTimestamp);
+                EmailNotificationService::send('recruitment_form_submitted', $dataWithTimestamp, $candidate);
                 Log::info('Recruitment staff notification sent successfully');
             } catch (\Exception $e) {
                 Log::warning('Failed to send recruitment staff email: ' . $e->getMessage());
@@ -60,7 +97,7 @@ class RecrutamentoController extends Controller
             } catch (\Exception $e) {
                 Log::warning('Failed to send candidate confirmation email: ' . $e->getMessage());
             }
-            
+
             return redirect()->route('recrutamento')->with('success', 'A sua candidatura foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
             Log::error('Error creating academy candidate: ' . $e->getMessage(), [
