@@ -181,6 +181,13 @@ ser possível guardar rascunhos.
 - Após a criação, os módulos podem ser editados e só então é possível criar quizzes.
 - Melhorias no flow em nos formadores e formandos. 
 
+Documentos da Academia:
+- Todos os documentos serão disponibilizados por link.
+- Podes editar documentos criados
+- Trainer pode criar e editar/remover caso os docs sejam carregados por ele
+- Trainee so pode visualizar os docs
+- Diretor da academia pode criar/eeditar/remover qualquer doc
+
 Geral
 - video na external page
 
@@ -199,6 +206,11 @@ prioridade após cada candidature recebida. -> validar em prod na pagina das not
 
 Geral
 - Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo (diretor de equipa e formador)
+
+Documentos da Academia:
+- Incluem formações, os sete módulos, documento orientador da empresa, certificado
+editável para formandos, formulário de acompanhamento e todos os posts das
+campanhas partilhadas durante a formação.
 
 Last meeting
 - Euribor

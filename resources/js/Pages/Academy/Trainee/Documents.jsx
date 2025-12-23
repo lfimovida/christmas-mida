@@ -6,6 +6,11 @@ import { FaFile, FaFilePdf, FaFileImage, FaFileWord, FaFileExcel, FaDownload, Fa
 export default function Documents({ auth, documents }) {
     const [filterCategory, setFilterCategory] = useState('');
 
+    const isExternalLink = (doc) => {
+        // If there's no path, it's an external link
+        return !doc.path && doc.url && (doc.url.startsWith('http://') || doc.url.startsWith('https://'));
+    };
+
     const formatFileSize = (bytes) => {
         if (!bytes) return '-';
         if (bytes < 1024) return bytes + ' B';
@@ -39,7 +44,16 @@ export default function Documents({ auth, documents }) {
         ? documents.filter(doc => doc.category === filterCategory)
         : documents;
 
-    const categories = [...new Set(documents.map(doc => doc.category).filter(Boolean))];
+    // Allowed categories for Trainees - always show these in the filter
+    const allowedCategories = [
+        'Formações',
+        'Acompanhamento',
+        'Documento Orientador',
+        'Diplomas'
+    ];
+
+    // Always show all allowed categories in the filter (even if no documents exist)
+    const categories = allowedCategories;
 
     return (
         <AuthenticatedLayout
@@ -50,37 +64,35 @@ export default function Documents({ auth, documents }) {
 
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
-                    {/* Filters */}
-                    {categories.length > 0 && (
-                        <div className="mb-6 bg-white rounded-lg shadow-sm p-4">
-                            <div className="flex items-center gap-4 flex-wrap">
-                                <span className="text-sm font-medium text-gray-700">Filtrar por categoria:</span>
+                    {/* Filters - Always show for Trainees */}
+                    <div className="mb-6 bg-white rounded-lg shadow-sm p-4">
+                        <div className="flex items-center gap-4 flex-wrap">
+                            <span className="text-sm font-medium text-gray-700">Filtrar por categoria:</span>
+                            <button
+                                onClick={() => setFilterCategory('')}
+                                className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
+                                    !filterCategory
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                }`}
+                            >
+                                Todas
+                            </button>
+                            {categories.map((category) => (
                                 <button
-                                    onClick={() => setFilterCategory('')}
+                                    key={category}
+                                    onClick={() => setFilterCategory(category)}
                                     className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                                        !filterCategory
+                                        filterCategory === category
                                             ? 'bg-blue-100 text-blue-800'
                                             : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                                     }`}
                                 >
-                                    Todas
+                                    {category}
                                 </button>
-                                {categories.map((category) => (
-                                    <button
-                                        key={category}
-                                        onClick={() => setFilterCategory(category)}
-                                        className={`px-3 py-1 rounded-full text-sm font-medium transition-colors ${
-                                            filterCategory === category
-                                                ? 'bg-blue-100 text-blue-800'
-                                                : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                        }`}
-                                    >
-                                        {category}
-                                    </button>
-                                ))}
-                            </div>
+                            ))}
                         </div>
-                    )}
+                    </div>
 
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         {filteredDocuments && filteredDocuments.length > 0 ? (
@@ -117,7 +129,13 @@ export default function Documents({ auth, documents }) {
                                                         )}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                        {formatFileSize(doc.size)}
+                                                        {isExternalLink(doc) ? (
+                                                            <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded text-xs">
+                                                                Link Externo
+                                                            </span>
+                                                        ) : (
+                                                            formatFileSize(doc.size)
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                                                         <div className="flex items-center gap-1">
@@ -126,15 +144,29 @@ export default function Documents({ auth, documents }) {
                                                         </div>
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
-                                                        <a
-                                                            href={doc.url}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
-                                                        >
-                                                            <FaDownload className="w-4 h-4" />
-                                                            Descarregar
-                                                        </a>
+                                                        {isExternalLink(doc) ? (
+                                                            <a
+                                                                href={doc.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-purple-600 hover:text-purple-800 hover:bg-purple-50 rounded-md transition-colors"
+                                                            >
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                                                </svg>
+                                                                Abrir Link
+                                                            </a>
+                                                        ) : (
+                                                            <a
+                                                                href={doc.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
+                                                            >
+                                                                <FaDownload className="w-4 h-4" />
+                                                                Descarregar
+                                                            </a>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))}
@@ -165,17 +197,36 @@ export default function Documents({ auth, documents }) {
                                                     <FaCalendarAlt className="w-3 h-3" />
                                                     {new Date(doc.created_at).toLocaleDateString('pt-PT')}
                                                 </span>
-                                                <span>{formatFileSize(doc.size)}</span>
+                                                {!isExternalLink(doc) && <span>{formatFileSize(doc.size)}</span>}
+                                                {isExternalLink(doc) && (
+                                                    <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded text-xs">
+                                                        Link Externo
+                                                    </span>
+                                                )}
                                             </div>
-                                            <a
-                                                href={doc.url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
-                                            >
-                                                <FaDownload className="w-4 h-4" />
-                                                Descarregar
-                                            </a>
+                                            {isExternalLink(doc) ? (
+                                                <a
+                                                    href={doc.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-purple-600 bg-purple-50 hover:bg-purple-100 rounded-md transition-colors"
+                                                >
+                                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                                    </svg>
+                                                    Abrir Link
+                                                </a>
+                                            ) : (
+                                                <a
+                                                    href={doc.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
+                                                >
+                                                    <FaDownload className="w-4 h-4" />
+                                                    Descarregar
+                                                </a>
+                                            )}
                                         </div>
                                     ))}
                                 </div>
@@ -187,7 +238,7 @@ export default function Documents({ auth, documents }) {
                                     {filterCategory ? 'Nenhum documento nesta categoria' : 'Nenhum documento disponível'}
                                 </p>
                                 <p className="text-gray-400 text-sm">
-                                    {filterCategory 
+                                    {filterCategory
                                         ? 'Tente selecionar outra categoria ou remover o filtro.'
                                         : 'Os documentos atribuídos a si aparecerão aqui quando forem carregados.'}
                                 </p>

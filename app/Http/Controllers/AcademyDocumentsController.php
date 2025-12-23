@@ -69,6 +69,30 @@ class AcademyDocumentsController extends Controller
         ]);
     }
 
+    public function edit($id)
+    {
+        $user = Auth::user();
+        $document = Document::where('academy_specific', true)->with('assignedUsers')->findOrFail($id);
+        
+        // Check permissions: AcademyDirector/top management OR Trainer who created the document
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isTrainer = $user->hasRole('Trainer');
+        $isCreator = $document->created_by === $user->id;
+        
+        if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
+            abort(403, 'Não tem permissão para editar este documento.');
+        }
+        
+        $academyUsers = $this->getAcademyUsers();
+
+        return Inertia::render('Academy/Documents/Edit', [
+            'document' => $document,
+            'categories' => $this->categories,
+            'academyUsers' => $academyUsers,
+            'isTrainer' => $isTrainer && !$isAcademyDirector, // Only true if trainer and not AcademyDirector
+        ]);
+    }
+
     protected function getAcademyUsers()
     {
         $trainees = AcademyTrainee::with('user')->get()->map(function ($trainee) {
@@ -92,32 +116,61 @@ class AcademyDocumentsController extends Controller
 
     public function store(Request $request)
     {
-        $validated = $request->validate([
-            'file' => 'required|file|max:10240',
-            'name' => 'nullable|string|max:255',
-            'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
-            'assigned_role' => 'nullable|string',
-            'assigned_user_ids' => 'nullable|array',
-            'assigned_user_ids.*' => 'exists:users,id',
-            'document_type' => 'nullable|string',
-        ]);
+        $uploadFile = $request->input('upload_file') === '1';
+        
+        if ($uploadFile) {
+            // Validate file upload
+            $validated = $request->validate([
+                'file' => 'required|file|max:10240',
+                'name' => 'nullable|string|max:255',
+                'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
+                'assigned_role' => 'nullable|string',
+                'assigned_user_ids' => 'nullable|array',
+                'assigned_user_ids.*' => 'exists:users,id',
+                'document_type' => 'nullable|string',
+            ]);
 
-        $file = $request->file('file');
-        $path = $file->store('academy/documents', 'public');
-        $url = asset('storage/' . $path);
+            $file = $request->file('file');
+            $path = $file->store('academy/documents', 'public');
+            $url = asset('storage/' . $path);
 
-        $document = Document::create([
-            'name' => $validated['name'] ?? $file->getClientOriginalName(),
-            'path' => $path,
-            'size' => $file->getSize(),
-            'url' => $url,
-            'is_public' => false,
-            'academy_specific' => true,
-            'category' => $validated['category'],
-            'assigned_role' => $validated['assigned_role'] ?? null,
-            'document_type' => $validated['document_type'] ?? null,
-            'created_by' => Auth::id(),
-        ]);
+            $document = Document::create([
+                'name' => $validated['name'] ?? $file->getClientOriginalName(),
+                'path' => $path,
+                'size' => $file->getSize(),
+                'url' => $url,
+                'is_public' => false,
+                'academy_specific' => true,
+                'category' => $validated['category'],
+                'assigned_role' => $validated['assigned_role'] ?? null,
+                'document_type' => $validated['document_type'] ?? null,
+                'created_by' => Auth::id(),
+            ]);
+        } else {
+            // Validate URL
+            $validated = $request->validate([
+                'url' => 'required|url|max:2048',
+                'name' => 'required|string|max:255',
+                'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
+                'assigned_role' => 'nullable|string',
+                'assigned_user_ids' => 'nullable|array',
+                'assigned_user_ids.*' => 'exists:users,id',
+                'document_type' => 'nullable|string',
+            ]);
+
+            $document = Document::create([
+                'name' => $validated['name'],
+                'path' => null, // No file path for external links
+                'size' => null, // No file size for external links
+                'url' => $validated['url'],
+                'is_public' => false,
+                'academy_specific' => true,
+                'category' => $validated['category'],
+                'assigned_role' => $validated['assigned_role'] ?? null,
+                'document_type' => $validated['document_type'] ?? null,
+                'created_by' => Auth::id(),
+            ]);
+        }
 
         // Assign to specific users if provided
         if (!empty($validated['assigned_user_ids'])) {
@@ -128,12 +181,122 @@ class AcademyDocumentsController extends Controller
             $document->assignedUsers()->sync($users->pluck('id'));
         }
 
-        return redirect()->route('academy.documents.index')->with('success', 'Documento carregado com sucesso.');
+        // Check if request came from trainer route
+        $isTrainerRoute = $request->route()->getName() === 'academy.trainer.documents.store';
+        $redirectRoute = $isTrainerRoute ? 'academy.trainer.documents.index' : 'academy.documents.index';
+        
+        return redirect()->route($redirectRoute)->with('success', 'Documento carregado com sucesso.');
+    }
+
+    public function update(Request $request, $id)
+    {
+        $user = Auth::user();
+        $document = Document::where('academy_specific', true)->findOrFail($id);
+        
+        // Check permissions: AcademyDirector/top management OR Trainer who created the document
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isTrainer = $user->hasRole('Trainer');
+        $isCreator = $document->created_by === $user->id;
+        
+        if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
+            abort(403, 'Não tem permissão para editar este documento.');
+        }
+        
+        $isTrainerContext = $isTrainer && !$isAcademyDirector;
+        $uploadFile = $request->input('upload_file') === '1';
+        
+        if ($uploadFile) {
+            // Validate file upload
+            $validated = $request->validate([
+                'file' => 'nullable|file|max:10240',
+                'name' => 'nullable|string|max:255',
+                'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
+                'assigned_role' => 'nullable|string',
+                'assigned_user_ids' => 'nullable|array',
+                'assigned_user_ids.*' => 'exists:users,id',
+                'document_type' => 'nullable|string',
+            ]);
+
+            // If new file is uploaded, replace the old one
+            if ($request->hasFile('file')) {
+                // Delete old file if exists
+                if ($document->path && Storage::disk('public')->exists($document->path)) {
+                    Storage::disk('public')->delete($document->path);
+                }
+
+                $file = $request->file('file');
+                $path = $file->store('academy/documents', 'public');
+                $url = asset('storage/' . $path);
+
+                $document->update([
+                    'name' => $validated['name'] ?? $document->name ?? $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => $url,
+                ]);
+            } else {
+                // Update only other fields if no new file
+                if (isset($validated['name'])) {
+                    $document->name = $validated['name'];
+                }
+            }
+
+            $document->category = $validated['category'];
+            $document->assigned_role = $validated['assigned_role'] ?? null;
+            $document->document_type = $validated['document_type'] ?? null;
+            $document->save();
+        } else {
+            // Validate URL
+            $validated = $request->validate([
+                'url' => 'required|url|max:2048',
+                'name' => 'required|string|max:255',
+                'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
+                'assigned_role' => 'nullable|string',
+                'assigned_user_ids' => 'nullable|array',
+                'assigned_user_ids.*' => 'exists:users,id',
+                'document_type' => 'nullable|string',
+            ]);
+
+            // Delete old file if exists (switching from file to URL)
+            if ($document->path && Storage::disk('public')->exists($document->path)) {
+                Storage::disk('public')->delete($document->path);
+            }
+
+            $document->update([
+                'name' => $validated['name'],
+                'path' => null,
+                'size' => null,
+                'url' => $validated['url'],
+                'category' => $validated['category'],
+                'assigned_role' => $validated['assigned_role'] ?? null,
+                'document_type' => $validated['document_type'] ?? null,
+            ]);
+        }
+
+        // Update assigned users
+        if (!empty($validated['assigned_user_ids'])) {
+            $document->assignedUsers()->sync($validated['assigned_user_ids']);
+        } elseif ($validated['assigned_role']) {
+            // Otherwise assign to all users with the role
+            $users = User::role($validated['assigned_role'])->get();
+            $document->assignedUsers()->sync($users->pluck('id'));
+        } else {
+            // If no role and no specific users, clear all assignments
+            $document->assignedUsers()->sync([]);
+        }
+
+        $redirectRoute = $isTrainerContext ? 'academy.trainer.documents.index' : 'academy.documents.index';
+        return redirect()->route($redirectRoute)->with('success', 'Documento atualizado com sucesso.');
     }
 
     public function download($id)
     {
         $document = Document::findOrFail($id);
+
+        // If it's an external link, redirect to the URL
+        if (!$document->path && $document->url) {
+            return redirect($document->url);
+        }
 
         if (!Storage::disk('public')->exists($document->path)) {
             abort(404, 'Documento não encontrado.');
@@ -144,10 +307,22 @@ class AcademyDocumentsController extends Controller
 
     public function destroy($id)
     {
+        $user = Auth::user();
         $document = Document::where('academy_specific', true)->findOrFail($id);
+        
+        // Check permissions: AcademyDirector/top management OR Trainer who created the document
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isTrainer = $user->hasRole('Trainer');
+        $isCreator = $document->created_by === $user->id;
+        
+        if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
+            abort(403, 'Não tem permissão para eliminar este documento.');
+        }
+        
+        $isTrainerContext = $isTrainer && !$isAcademyDirector;
 
         // Delete the file from storage
-        if (Storage::disk('public')->exists($document->path)) {
+        if ($document->path && Storage::disk('public')->exists($document->path)) {
             Storage::disk('public')->delete($document->path);
         }
 
@@ -157,7 +332,9 @@ class AcademyDocumentsController extends Controller
         // Delete the document record
         $document->delete();
 
-        return redirect()->back()->with('success', 'Documento eliminado com sucesso.');
+        // Redirect to appropriate index based on context
+        $redirectRoute = $isTrainerContext ? 'academy.trainer.documents.index' : 'academy.documents.index';
+        return redirect()->route($redirectRoute)->with('success', 'Documento eliminado com sucesso.');
     }
 
     public function traineeDocuments()
@@ -167,6 +344,7 @@ class AcademyDocumentsController extends Controller
         $documents = Document::where('academy_specific', true)
             ->where(function ($query) use ($user) {
                 $query->where('assigned_role', 'Trainee')
+                    ->orWhereNull('assigned_role') // Documents visible to "Todos"
                     ->orWhereHas('assignedUsers', function ($q) use ($user) {
                         $q->where('users.id', $user->id);
                     });
@@ -206,7 +384,9 @@ class AcademyDocumentsController extends Controller
                     $subQ->whereIn('users.id', array_merge([$user->id], $traineeUserIds));
                 })
                 // Or documents for Trainer role
-                ->orWhere('assigned_role', 'Trainer');
+                ->orWhere('assigned_role', 'Trainer')
+                // Or documents visible to "Todos" (assigned_role is NULL)
+                ->orWhereNull('assigned_role');
             })
             ->with(['creator', 'assignedUsers']);
 

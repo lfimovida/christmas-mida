@@ -3,7 +3,8 @@ import {
     PersonIcon, 
     BooksIcon,
     HandPointIcon,
-    CalendarIcon
+    CalendarIcon,
+    DocumentsIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
@@ -34,6 +35,11 @@ export default function TrainerResponsibilities() {
                 title="Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainer.schedule.index")}
+            />
+            <ResponsibilityCard
+                title="Documentos"
+                Icon={DocumentsIcon}
+                onClick={route("academy.trainer.documents.index")}
             />
         </div>
     );

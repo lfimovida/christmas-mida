@@ -10,9 +10,11 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [filePreview, setFilePreview] = useState(null);
     const [isPdf, setIsPdf] = useState(false);
+    const [uploadFile, setUploadFile] = useState(false); // Checkbox state
     
     const { data, setData, post, processing, errors, progress } = useForm({
         file: null,
+        url: '',
         name: '',
         category: '',
         assigned_role: '',
@@ -23,15 +25,28 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
     const handleSubmit = (e) => {
         e.preventDefault();
         
+        // Validation: must have either URL or file
+        if (!uploadFile && !data.url?.trim()) {
+            setData('url', '');
+            return; // Error will be shown by backend validation
+        }
+        if (uploadFile && !data.file) {
+            return; // Error will be shown by backend validation
+        }
+        
         // Build form data with current values including selectedUsers
         const formData = new FormData();
-        if (data.file) {
+        if (uploadFile && data.file) {
             formData.append('file', data.file);
+        }
+        if (!uploadFile && data.url) {
+            formData.append('url', data.url.trim());
         }
         formData.append('name', data.name || '');
         formData.append('category', data.category || '');
         formData.append('assigned_role', data.assigned_role || '');
         formData.append('document_type', data.document_type || '');
+        formData.append('upload_file', uploadFile ? '1' : '0');
         selectedUsers.forEach(id => formData.append('assigned_user_ids[]', id));
 
         router.post(isTrainer ? route('academy.trainer.documents.store') : route('academy.documents.store'), formData, {
@@ -93,11 +108,58 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                     {/* Form */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <form onSubmit={handleSubmit} className="space-y-6">
-                            {/* File Upload */}
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
-                                    Ficheiro *
+                            {/* Upload File Checkbox */}
+                            <div className="flex items-center gap-2">
+                                <input
+                                    type="checkbox"
+                                    id="upload_file"
+                                    checked={uploadFile}
+                                    onChange={(e) => {
+                                        setUploadFile(e.target.checked);
+                                        if (e.target.checked) {
+                                            // Clear URL when enabling upload
+                                            setData('url', '');
+                                        } else {
+                                            // Clear file when disabling upload
+                                            setData('file', null);
+                                            setFilePreview(null);
+                                            setIsPdf(false);
+                                        }
+                                    }}
+                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                />
+                                <label htmlFor="upload_file" className="text-sm font-medium text-gray-700 cursor-pointer">
+                                    Fazer upload de ficheiro
                                 </label>
+                            </div>
+
+                            {/* URL Input (shown by default) */}
+                            {!uploadFile && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Link do Documento *
+                                    </label>
+                                    <TextInput
+                                        type="url"
+                                        value={data.url}
+                                        onChange={(e) => setData('url', e.target.value)}
+                                        className="w-full"
+                                        placeholder="https://drive.google.com/... ou https://sharepoint.com/..."
+                                        required={!uploadFile}
+                                    />
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        Cole o link externo do documento (Google Drive, SharePoint, Dropbox, etc.)
+                                    </p>
+                                    <InputError message={errors.url} />
+                                </div>
+                            )}
+
+                            {/* File Upload (shown when checkbox is checked) */}
+                            {uploadFile && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Ficheiro *
+                                    </label>
                                 <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg hover:border-blue-500 transition-colors relative">
                                     <div className="space-y-1 text-center">
                                         {data.file ? (
@@ -152,8 +214,9 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                         />
                                     </div>
                                 )}
-                                <InputError message={errors.file} />
-                            </div>
+                                    <InputError message={errors.file} />
+                                </div>
+                            )}
 
                             {/* Name */}
                             <div>
@@ -244,7 +307,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                 <Link href={isTrainer ? route('academy.trainer.documents.index') : route('academy.documents.index')}>
                                     <SecondaryButton type="button">Cancelar</SecondaryButton>
                                 </Link>
-                                <PrimaryButton type="submit" disabled={processing || !data.file}>
+                                <PrimaryButton type="submit" disabled={processing || (uploadFile && !data.file) || (!uploadFile && !data.url?.trim())}>
                                     {processing ? 'A carregar...' : 'Carregar Documento'}
                                 </PrimaryButton>
                             </div>

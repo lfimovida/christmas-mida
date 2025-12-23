@@ -15,6 +15,23 @@ export default function Index({ auth, documents, categories, filters, academyUse
     const [assignedUser, setAssignedUser] = useState(filters?.assigned_user || '');
     const [previewDoc, setPreviewDoc] = useState(null);
     const [deleteDoc, setDeleteDoc] = useState(null);
+    
+    // Check if user is AcademyDirector
+    const isAcademyDirector = () => {
+        const user = auth?.user;
+        if (!user || !user.roles) return false;
+        return user.roles.some((role) => {
+            const roleName = typeof role === 'string' ? role : role?.name;
+            return roleName === 'AcademyDirector';
+        });
+    };
+    
+    // Check if user can edit/delete a document
+    const canEditDocument = (doc) => {
+        if (isAcademyDirector()) return true;
+        if (isTrainer && doc.created_by === auth?.user?.id) return true;
+        return false;
+    };
 
     // Show flash messages
     useEffect(() => {
@@ -26,12 +43,20 @@ export default function Index({ auth, documents, categories, filters, academyUse
         }
     }, [flash]);
     
+    const isExternalLink = (doc) => {
+        // If there's no path, it's an external link
+        return !doc.path && doc.url && (doc.url.startsWith('http://') || doc.url.startsWith('https://'));
+    };
+
     const isPreviewable = (doc) => {
+        // External links are not previewable
+        if (isExternalLink(doc)) return false;
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
         return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(ext);
     };
     
     const isPdfFile = (doc) => {
+        if (isExternalLink(doc)) return false;
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
         return ext === 'pdf';
     };
@@ -80,7 +105,8 @@ export default function Index({ auth, documents, categories, filters, academyUse
 
     const handleDelete = () => {
         if (deleteDoc) {
-            router.delete(route('academy.documents.destroy', deleteDoc.id), {
+            const route_name = isTrainer ? 'academy.trainer.documents.destroy' : 'academy.documents.destroy';
+            router.delete(route(route_name, deleteDoc.id), {
                 onSuccess: () => setDeleteDoc(null),
             });
         }
@@ -174,13 +200,33 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             Ver
                                                         </button>
                                                     )}
-                                                    <Link href={route('academy.documents.download', doc.id)}>
-                                                        <SecondaryButton className="text-xs">Download</SecondaryButton>
-                                                    </Link>
-                                                    {!isTrainer && (
+                                                    {isExternalLink(doc) ? (
+                                                        <a
+                                                            href={doc.url}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                                        >
+                                                            Abrir Link
+                                                        </a>
+                                                    ) : (
+                                                        <Link href={route('academy.documents.download', doc.id)}>
+                                                            <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                                                                Download
+                                                            </button>
+                                                        </Link>
+                                                    )}
+                                                    {canEditDocument(doc) && (
+                                                        <Link href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}>
+                                                            <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                                                                Editar
+                                                            </button>
+                                                        </Link>
+                                                    )}
+                                                    {canEditDocument(doc) && (
                                                         <button
                                                             onClick={() => setDeleteDoc(doc)}
-                                                            className="text-red-600 hover:text-red-800 text-xs underline"
+                                                            className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
                                                         >
                                                             Eliminar
                                                         </button>
@@ -188,9 +234,21 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                 </div>
                                             </div>
                                             <div className="flex flex-wrap gap-2 text-xs text-gray-500">
-                                                <span>{formatFileSize(doc.size)}</span>
-                                                <span>•</span>
+                                                {!isExternalLink(doc) && (
+                                                    <>
+                                                        <span>{formatFileSize(doc.size)}</span>
+                                                        <span>•</span>
+                                                    </>
+                                                )}
                                                 <span>{formatDate(doc.created_at)}</span>
+                                                {isExternalLink(doc) && (
+                                                    <>
+                                                        <span>•</span>
+                                                        <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded text-xs">
+                                                            Link Externo
+                                                        </span>
+                                                    </>
+                                                )}
                                                 {doc.assigned_role && (
                                                     <>
                                                         <span>•</span>
@@ -258,7 +316,13 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                         <span className="text-sm text-gray-600">{getAssignedUsersText(doc)}</span>
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                        {formatFileSize(doc.size)}
+                                                        {isExternalLink(doc) ? (
+                                                            <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded text-xs">
+                                                                Link Externo
+                                                            </span>
+                                                        ) : (
+                                                            formatFileSize(doc.size)
+                                                        )}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                                                         {formatDate(doc.created_at)}
@@ -273,16 +337,36 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                                     Ver
                                                                 </button>
                                                             )}
-                                                            <Link href={route('academy.documents.download', doc.id)}>
-                                                                <SecondaryButton className="text-sm">Download</SecondaryButton>
-                                                            </Link>
-                                                            {!isTrainer && (
-                                                                <DangerButton 
+                                                            {isExternalLink(doc) ? (
+                                                                <a
+                                                                    href={doc.url}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                                                >
+                                                                    Abrir Link
+                                                                </a>
+                                                            ) : (
+                                                                <Link href={route('academy.documents.download', doc.id)}>
+                                                                    <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                                                                        Download
+                                                                    </button>
+                                                                </Link>
+                                                            )}
+                                                            {canEditDocument(doc) && (
+                                                                <Link href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}>
+                                                                    <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
+                                                                        Editar
+                                                                    </button>
+                                                                </Link>
+                                                            )}
+                                                            {canEditDocument(doc) && (
+                                                                <button
                                                                     onClick={() => setDeleteDoc(doc)}
-                                                                    className="text-sm"
+                                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
                                                                 >
                                                                     Eliminar
-                                                                </DangerButton>
+                                                                </button>
                                                             )}
                                                         </div>
                                                     </td>
@@ -337,9 +421,20 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 )}
                             </div>
                             <div className="mt-4 flex justify-end gap-2">
-                                <Link href={route('academy.documents.download', previewDoc.id)}>
-                                    <SecondaryButton>Download</SecondaryButton>
-                                </Link>
+                                {isExternalLink(previewDoc) ? (
+                                    <a
+                                        href={previewDoc.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center px-4 py-2 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                    >
+                                        Abrir Link
+                                    </a>
+                                ) : (
+                                    <Link href={route('academy.documents.download', previewDoc.id)}>
+                                        <SecondaryButton>Download</SecondaryButton>
+                                    </Link>
+                                )}
                                 <button
                                     onClick={() => setPreviewDoc(null)}
                                     className="px-4 py-2 bg-gray-500 hover:bg-gray-600 text-white rounded-md text-sm"

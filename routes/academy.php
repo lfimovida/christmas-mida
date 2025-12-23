@@ -75,6 +75,8 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     // Documents
     Route::get('/documentos', [AcademyDocumentsController::class, 'index'])->name('academy.documents.index');
     Route::post('/documentos', [AcademyDocumentsController::class, 'store'])->name('academy.documents.store');
+    Route::get('/documentos/{id}/editar', [AcademyDocumentsController::class, 'edit'])->name('academy.documents.edit');
+    Route::put('/documentos/{id}', [AcademyDocumentsController::class, 'update'])->name('academy.documents.update');
     Route::get('/documentos/{id}/descarregar', [AcademyDocumentsController::class, 'download'])->name('academy.documents.download');
     Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.documents.destroy');
     
@@ -143,6 +145,9 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin|Operatio
     Route::get('/documentos', [AcademyDocumentsController::class, 'trainerIndex'])->name('academy.trainer.documents.index');
     Route::get('/documentos/criar', [AcademyDocumentsController::class, 'trainerCreate'])->name('academy.trainer.documents.create');
     Route::post('/documentos', [AcademyDocumentsController::class, 'store'])->name('academy.trainer.documents.store');
+    Route::get('/documentos/{id}/editar', [AcademyDocumentsController::class, 'edit'])->name('academy.trainer.documents.edit');
+    Route::put('/documentos/{id}', [AcademyDocumentsController::class, 'update'])->name('academy.trainer.documents.update');
+    Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.trainer.documents.destroy');
 });
 
 // Trainee routes (Trainee role)
