@@ -135,15 +135,32 @@ class AcademyCandidatesController extends Controller
         $candidate = AcademyCandidate::findOrFail($id);
 
         $validated = $request->validate([
-            'nome_completo' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
-            'contacto' => 'required|string|max:255',
-            'data_nascimento' => 'nullable|date',
+            'nome_completo' => 'required|string|min:2|max:255',
+            'email' => 'required|email:rfc,dns|max:255',
+            'contacto' => [
+                'required',
+                'string',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    try {
+                        $phoneUtil = \libphonenumber\PhoneNumberUtil::getInstance();
+                        $parsedNumber = $phoneUtil->parse($value, null);
+                        if (!$phoneUtil->isValidNumber($parsedNumber)) {
+                            $fail('Por favor, introduza um número de telefone válido.');
+                        }
+                    } catch (\libphonenumber\NumberParseException $e) {
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    } catch (\Exception $e) {
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    }
+                },
+            ],
+            'data_nascimento' => ['nullable', 'date', 'before_or_equal:today'],
             'morada' => 'nullable|string|max:500',
-            'codigo_postal' => 'nullable|string|max:10',
-            'nif' => 'nullable|string|max:20',
-            'numero_cc' => 'nullable|string|max:50',
-            'validade_cc' => 'nullable|date',
+            'codigo_postal' => ['nullable', 'string', 'regex:/^[0-9]{4}-?[0-9]{3}$/'],
+            'nif' => ['nullable', 'string', 'regex:/^[0-9]{9}$/'],
+            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}[A-Z0-9]{2}$/i'],
+            'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
             'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
             'nome_de' => 'nullable|string|max:255',
@@ -151,6 +168,24 @@ class AcademyCandidatesController extends Controller
             'nome_coordenador' => 'nullable|string|max:255',
             'localidade' => 'nullable|string|max:255',
             'status' => 'nullable|in:pending,registered,rejected,in_training,completed',
+        ], [
+            'nome_completo.required' => 'O nome completo é obrigatório.',
+            'nome_completo.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
+            'nome_completo.max' => 'O nome completo não pode exceder 255 caracteres.',
+            'email.required' => 'O email é obrigatório.',
+            'email.email' => 'Por favor, introduza um endereço de email válido.',
+            'email.max' => 'O email não pode exceder 255 caracteres.',
+            'contacto.required' => 'O contacto telefónico é obrigatório.',
+            'contacto.max' => 'O contacto não pode exceder 255 caracteres.',
+            'data_nascimento.date' => 'A data de nascimento deve ser uma data válida.',
+            'data_nascimento.before_or_equal' => 'A data de nascimento deve ser no passado ou hoje.',
+            'morada.max' => 'A morada não pode exceder 500 caracteres.',
+            'codigo_postal.regex' => 'O código postal deve estar no formato 1234-567 ou 1234567.',
+            'nif.regex' => 'O NIF deve ter exatamente 9 dígitos.',
+            'numero_cc.regex' => 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.',
+            'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
+            'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
+            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
         ]);
 
         $candidate->update($validated);

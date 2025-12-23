@@ -194,6 +194,8 @@ Edição de Detalhes do Candidato:
 - A atribuição de DE ou DDJ deve ser feita através de um menu suspenso com
 utilizadores existentes.
 - Não é possível alterar o estado do formando.
+- Nenhum campo é corretamente validado; apenas o código postal tem validação,
+ainda assim incompleta -> Adicionada validacoes
 
 Geral
 - video na external page
@@ -212,7 +214,7 @@ Diretor da Academia e Gestão de Candidatos:
 prioridade após cada candidature recebida. -> validar em prod na pagina das notificações
 
 Geral
-- Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo (diretor de equipa e formador)
+- Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
 
 Documentos da Academia:
 - Incluem formações, os sete módulos, documento orientador da empresa, certificado

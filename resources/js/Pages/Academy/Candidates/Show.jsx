@@ -107,17 +107,101 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         }
     };
 
+    // Validate email format
+    const validateEmail = (email) => {
+        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+        return emailRegex.test(email);
+    };
+
+    // Validate Portuguese postal code format (1234-567 or 1234567)
+    const validatePostalCode = (code) => {
+        if (!code || !code.trim()) return true; // Optional field
+        const postalCodeRegex = /^[0-9]{4}-?[0-9]{3}$/;
+        return postalCodeRegex.test(code);
+    };
+
+    // Validate NIF (9 digits)
+    const validateNIF = (nif) => {
+        if (!nif || !nif.trim()) return true; // Optional field
+        const nifRegex = /^[0-9]{9}$/;
+        return nifRegex.test(nif);
+    };
+
+    // Validate CC number (8 digits + 2 alphanumeric characters)
+    const validateCCNumber = (cc) => {
+        if (!cc || !cc.trim()) return true; // Optional field
+        const ccRegex = /^[0-9]{8}[A-Z0-9]{2}$/i;
+        return ccRegex.test(cc);
+    };
+
+    // Validate date is in the past
+    const validatePastDate = (dateString) => {
+        if (!dateString || !dateString.trim()) return true; // Optional field
+        const date = new Date(dateString);
+        const today = new Date();
+        today.setHours(23, 59, 59, 999); // End of today
+        return date <= today;
+    };
+
+    // Validate date is in the future
+    const validateFutureDate = (dateString) => {
+        if (!dateString || !dateString.trim()) return true; // Optional field
+        const date = new Date(dateString);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0); // Start of today
+        return date > today;
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
         
         // Clear previous validation errors
         const newErrors = {};
         
+        // Validate nome completo (required, min 2 characters)
+        if (!data.nome_completo || !data.nome_completo.trim()) {
+            newErrors.nome_completo = 'O nome completo é obrigatório.';
+        } else if (data.nome_completo.trim().length < 2) {
+            newErrors.nome_completo = 'O nome completo deve ter pelo menos 2 caracteres.';
+        }
+        
+        // Validate email (required, valid format)
+        if (!data.email || !data.email.trim()) {
+            newErrors.email = 'O email é obrigatório.';
+        } else if (!validateEmail(data.email)) {
+            newErrors.email = 'Por favor, introduza um endereço de email válido.';
+        }
+        
         // Validate phone number (required)
         if (!data.contacto || !data.contacto.trim()) {
             newErrors.contacto = 'O contacto telefónico é obrigatório.';
         } else if (!validatePhone(data.contacto)) {
             newErrors.contacto = 'Por favor, introduza um número de telefone válido.';
+        }
+        
+        // Validate data de nascimento (must be in the past)
+        if (data.data_nascimento && !validatePastDate(data.data_nascimento)) {
+            newErrors.data_nascimento = 'A data de nascimento deve ser no passado ou hoje.';
+        }
+        
+        // Validate código postal (Portuguese format)
+        if (data.codigo_postal && !validatePostalCode(data.codigo_postal)) {
+            newErrors.codigo_postal = 'O código postal deve estar no formato 1234-567 ou 1234567.';
+        }
+        
+        // Validate NIF (9 digits)
+        if (data.nif && !validateNIF(data.nif)) {
+            newErrors.nif = 'O NIF deve ter exatamente 9 dígitos.';
+        }
+        
+        // Validate número CC (8 digits + 2 alphanumeric)
+        if (data.numero_cc && !validateCCNumber(data.numero_cc)) {
+            newErrors.numero_cc = 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.';
+        }
+        
+        // Validate validade CC (must be in the future)
+        if (data.validade_cc && !validateFutureDate(data.validade_cc)) {
+            newErrors.validade_cc = 'A validade do CC deve ser uma data futura.';
         }
         
         setValidationErrors(newErrors);
@@ -274,23 +358,39 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <TextInput
                                             id="nome_completo"
                                             value={data.nome_completo}
-                                            onChange={(e) => setData('nome_completo', e.target.value)}
-                                            className="mt-1 block w-full"
-                                            required
+                                            onChange={(e) => {
+                                                setData('nome_completo', e.target.value);
+                                                if (validationErrors.nome_completo) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.nome_completo;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.nome_completo || validationErrors.nome_completo) ? 'border-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.nome_completo} className="mt-2" />
+                                        <InputError message={errors.nome_completo || validationErrors.nome_completo} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="email" value="Email *" />
                                         <TextInput
                                             id="email"
-                                            type="email"
+                                            type="text"
                                             value={data.email}
-                                            onChange={(e) => setData('email', e.target.value)}
-                                            className="mt-1 block w-full"
-                                            required
+                                            onChange={(e) => {
+                                                setData('email', e.target.value);
+                                                if (validationErrors.email) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.email;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.email || validationErrors.email) ? 'border-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.email} className="mt-2" />
+                                        <InputError message={errors.email || validationErrors.email} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="contacto" value="Contacto Telefónico *" />
@@ -317,30 +417,59 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="data_nascimento"
                                             type="date"
                                             value={data.data_nascimento}
-                                            onChange={(e) => setData('data_nascimento', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            onChange={(e) => {
+                                                setData('data_nascimento', e.target.value);
+                                                if (validationErrors.data_nascimento) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.data_nascimento;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.data_nascimento || validationErrors.data_nascimento) ? 'border-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.data_nascimento} className="mt-2" />
+                                        <InputError message={errors.data_nascimento || validationErrors.data_nascimento} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nif" value="NIF" />
                                         <TextInput
                                             id="nif"
                                             value={data.nif}
-                                            onChange={(e) => setData('nif', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            onChange={(e) => {
+                                                setData('nif', e.target.value);
+                                                if (validationErrors.nif) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.nif;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.nif || validationErrors.nif) ? 'border-red-500' : ''}`}
+                                            placeholder="123456789"
                                         />
-                                        <InputError message={errors.nif} className="mt-2" />
+                                        <InputError message={errors.nif || validationErrors.nif} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="numero_cc" value="Número CC" />
                                         <TextInput
                                             id="numero_cc"
                                             value={data.numero_cc}
-                                            onChange={(e) => setData('numero_cc', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            onChange={(e) => {
+                                                setData('numero_cc', e.target.value);
+                                                if (validationErrors.numero_cc) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.numero_cc;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.numero_cc || validationErrors.numero_cc) ? 'border-red-500' : ''}`}
+                                            placeholder="12345678AB"
                                         />
-                                        <InputError message={errors.numero_cc} className="mt-2" />
+                                        <InputError message={errors.numero_cc || validationErrors.numero_cc} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="validade_cc" value="Validade CC" />
@@ -348,10 +477,19 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="validade_cc"
                                             type="date"
                                             value={data.validade_cc}
-                                            onChange={(e) => setData('validade_cc', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            onChange={(e) => {
+                                                setData('validade_cc', e.target.value);
+                                                if (validationErrors.validade_cc) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.validade_cc;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.validade_cc || validationErrors.validade_cc) ? 'border-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.validade_cc} className="mt-2" />
+                                        <InputError message={errors.validade_cc || validationErrors.validade_cc} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="status" value="Status" />
@@ -390,11 +528,20 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <TextInput
                                             id="codigo_postal"
                                             value={data.codigo_postal}
-                                            onChange={(e) => setData('codigo_postal', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            onChange={(e) => {
+                                                setData('codigo_postal', e.target.value);
+                                                if (validationErrors.codigo_postal) {
+                                                    setValidationErrors(prev => {
+                                                        const newErrors = { ...prev };
+                                                        delete newErrors.codigo_postal;
+                                                        return newErrors;
+                                                    });
+                                                }
+                                            }}
+                                            className={`mt-1 block w-full ${(errors.codigo_postal || validationErrors.codigo_postal) ? 'border-red-500' : ''}`}
                                             placeholder="0000-000"
                                         />
-                                        <InputError message={errors.codigo_postal} className="mt-2" />
+                                        <InputError message={errors.codigo_postal || validationErrors.codigo_postal} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="localidade" value="Localidade" />
