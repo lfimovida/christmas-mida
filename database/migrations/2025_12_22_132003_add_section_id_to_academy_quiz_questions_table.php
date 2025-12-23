@@ -12,7 +12,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('academy_quiz_questions', function (Blueprint $table) {
-            $table->foreignId('section_id')->nullable()->after('quiz_id')->constrained('academy_quiz_sections')->onDelete('set null');
+            $table->unsignedBigInteger('section_id')->nullable()->after('quiz_id');
+        });
+
+        Schema::table('academy_quiz_questions', function (Blueprint $table) {
+            $table->foreign('section_id')
+                  ->references('id')
+                  ->on('academy_quiz_sections')
+                  ->onDelete('set null');
             $table->index(['section_id', 'ordem']);
         });
     }
