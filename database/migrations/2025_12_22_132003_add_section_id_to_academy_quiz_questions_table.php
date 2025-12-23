@@ -11,19 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        // Check if column already exists (in case migration partially ran)
-        if (!Schema::hasColumn('academy_quiz_questions', 'section_id')) {
-            Schema::table('academy_quiz_questions', function (Blueprint $table) {
-                $table->unsignedBigInteger('section_id')->nullable()->after('quiz_id');
-            });
-        }
-
-        // Check if foreign key constraint already exists
         $connection = Schema::getConnection();
         $dbName = $connection->getDatabaseName();
-        $tableName = 'academy_quiz_questions';
-        $constraintName = $connection->getTablePrefix() . $tableName . '_section_id_foreign';
+        $tablePrefix = $connection->getTablePrefix();
+        $tableName = $tablePrefix . 'academy_quiz_questions';
+        $sectionsTableName = $tablePrefix . 'academy_quiz_sections';
+        $constraintName = $tableName . '_section_id_foreign';
 
+        // Ensure both tables are using InnoDB engine (required for foreign keys)
+        $connection->statement("ALTER TABLE `{$tableName}` ENGINE=InnoDB");
+        $connection->statement("ALTER TABLE `{$sectionsTableName}` ENGINE=InnoDB");
+
+        // Check if foreign key constraint already exists
         $foreignKeyExists = $connection->selectOne(
             "SELECT CONSTRAINT_NAME
              FROM information_schema.KEY_COLUMN_USAGE
@@ -33,17 +32,34 @@ return new class extends Migration
             [$dbName, $tableName, $constraintName]
         );
 
-        if (!$foreignKeyExists) {
+        // If column exists but foreign key doesn't, drop the column first to recreate it properly
+        if (Schema::hasColumn('academy_quiz_questions', 'section_id') && !$foreignKeyExists) {
             Schema::table('academy_quiz_questions', function (Blueprint $table) {
-                $table->foreign('section_id')
-                      ->references('id')
-                      ->on('academy_quiz_sections')
-                      ->onDelete('set null');
+                $table->dropColumn('section_id');
             });
         }
 
+        // Create column if it doesn't exist
+        if (!Schema::hasColumn('academy_quiz_questions', 'section_id')) {
+            Schema::table('academy_quiz_questions', function (Blueprint $table) {
+                $table->unsignedBigInteger('section_id')->nullable()->after('quiz_id');
+            });
+        }
+
+        // Add foreign key constraint if it doesn't exist
+        if (!$foreignKeyExists) {
+            // Use raw SQL to ensure exact type matching
+            $connection->statement("
+                ALTER TABLE `{$tableName}`
+                ADD CONSTRAINT `{$constraintName}`
+                FOREIGN KEY (`section_id`)
+                REFERENCES `{$sectionsTableName}` (`id`)
+                ON DELETE SET NULL
+            ");
+        }
+
         // Check if composite index already exists
-        $indexName = $connection->getTablePrefix() . $tableName . '_section_id_ordem_index';
+        $indexName = $tableName . '_section_id_ordem_index';
         $indexExists = $connection->selectOne(
             "SELECT INDEX_NAME
              FROM information_schema.STATISTICS
