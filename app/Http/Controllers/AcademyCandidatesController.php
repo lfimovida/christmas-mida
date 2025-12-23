@@ -6,6 +6,7 @@ use App\Models\AcademyCandidate;
 use App\Models\AcademyEmailHistory;
 use App\Models\CandidateNote;
 use App\Models\Document;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -92,9 +93,40 @@ class AcademyCandidatesController extends Controller
                 ];
             });
 
+        // Get users by role for dropdowns
+        $teamDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
+        $juniorDistrictDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'JuniorDistrictDirector');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
+        $coordinators = User::whereHas('roles', function($query) {
+                $query->where('name', 'Coordinator');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
         return Inertia::render('Academy/Candidates/Show', [
             'candidate' => $candidate,
             'notes' => $notes,
+            'teamDirectors' => $teamDirectors,
+            'juniorDistrictDirectors' => $juniorDistrictDirectors,
+            'coordinators' => $coordinators,
         ]);
     }
 
@@ -118,6 +150,7 @@ class AcademyCandidatesController extends Controller
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
             'localidade' => 'nullable|string|max:255',
+            'status' => 'nullable|in:pending,registered,rejected,in_training,completed',
         ]);
 
         $candidate->update($validated);

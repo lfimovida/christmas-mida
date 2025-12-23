@@ -10,6 +10,10 @@ import InputError from '@/Components/InputError';
 import SelectInput from '@/Components/SelectInput';
 import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
+import { FaChevronDown } from 'react-icons/fa';
+import { isValidPhoneNumber } from 'libphonenumber-js';
+import PhoneInput from 'react-phone-number-input';
+import 'react-phone-number-input/style.css';
 
 const DOCUMENT_TYPES = [
     { key: 'cc_frente', label: 'CC Frente' },
@@ -22,13 +26,14 @@ const DOCUMENT_TYPES = [
     { key: 'comprovativo_morada', label: 'Comprovativo Morada' },
 ];
 
-export default function Show({ auth, candidate, notes: initialNotes = [] }) {
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [] }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSavingNote, setIsSavingNote] = useState(false);
+    const [validationErrors, setValidationErrors] = useState({});
 
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
@@ -51,6 +56,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
         nome_ddj: candidate.nome_ddj || '',
         nome_coordenador: candidate.nome_coordenador || '',
         localidade: candidate.localidade || '',
+        status: candidate.status || 'pending',
     });
 
     const handleRegister = () => {
@@ -89,11 +95,56 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
         }
     };
 
+    // Validate phone number using libphonenumber-js
+    const validatePhone = (phone) => {
+        if (!phone || !phone.trim()) {
+            return false;
+        }
+        try {
+            return isValidPhoneNumber(phone);
+        } catch (error) {
+            return false;
+        }
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
+        
+        // Clear previous validation errors
+        const newErrors = {};
+        
+        // Validate phone number (required)
+        if (!data.contacto || !data.contacto.trim()) {
+            newErrors.contacto = 'O contacto telefónico é obrigatório.';
+        } else if (!validatePhone(data.contacto)) {
+            newErrors.contacto = 'Por favor, introduza um número de telefone válido.';
+        }
+        
+        setValidationErrors(newErrors);
+        
+        // If there are validation errors, don't submit
+        if (Object.keys(newErrors).length > 0) {
+            return;
+        }
+        
         patch(route('academy.candidates.update', candidate.id), {
-            onSuccess: () => setIsEditing(false),
+            onSuccess: () => {
+                setIsEditing(false);
+                setValidationErrors({});
+            },
         });
+    };
+
+    // Clear validation error when user changes phone number
+    const handlePhoneChange = (value) => {
+        setData('contacto', value || '');
+        if (validationErrors.contacto) {
+            setValidationErrors(prev => {
+                const newErrors = { ...prev };
+                delete newErrors.contacto;
+                return newErrors;
+            });
+        }
     };
 
     const handleFileUpload = (e, docType) => {
@@ -242,25 +293,23 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
                                         <InputError message={errors.email} className="mt-2" />
                                     </div>
                                     <div>
-                                        <InputLabel htmlFor="contacto" value="Contacto *" />
-                                        <TextInput
-                                            id="contacto"
-                                            value={data.contacto}
-                                            onChange={(e) => setData('contacto', e.target.value)}
-                                            className="mt-1 block w-full"
-                                            required
-                                        />
-                                        <InputError message={errors.contacto} className="mt-2" />
-                                    </div>
-                                    <div>
-                                        <InputLabel htmlFor="telemovel" value="Telemóvel" />
-                                        <TextInput
-                                            id="telemovel"
-                                            value={data.telemovel}
-                                            onChange={(e) => setData('telemovel', e.target.value)}
-                                            className="mt-1 block w-full"
-                                        />
-                                        <InputError message={errors.telemovel} className="mt-2" />
+                                        <InputLabel htmlFor="contacto" value="Contacto Telefónico *" />
+                                        <div className={`mt-1 phone-input-wrapper ${(errors.contacto || validationErrors.contacto) ? 'phone-input-error' : ''}`}>
+                                            <PhoneInput
+                                                international
+                                                defaultCountry="PT"
+                                                value={data.contacto}
+                                                onChange={handlePhoneChange}
+                                                countrySelectProps={{
+                                                    arrowComponent: () => <FaChevronDown className="phone-input-arrow-icon" />
+                                                }}
+                                                numberInputProps={{
+                                                    className: "w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500",
+                                                    placeholder: "Contacto telefónico"
+                                                }}
+                                            />
+                                        </div>
+                                        <InputError message={errors.contacto || validationErrors.contacto} className="mt-2" />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="data_nascimento" value="Data de Nascimento" />
@@ -303,6 +352,22 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
                                             className="mt-1 block w-full"
                                         />
                                         <InputError message={errors.validade_cc} className="mt-2" />
+                                    </div>
+                                    <div>
+                                        <InputLabel htmlFor="status" value="Status" />
+                                        <SelectInput
+                                            id="status"
+                                            value={data.status}
+                                            onChange={(e) => setData('status', e.target.value)}
+                                            className="mt-1 block w-full"
+                                        >
+                                            <option value="pending">Pendente</option>
+                                            <option value="registered">Registado</option>
+                                            <option value="rejected">Recusado</option>
+                                            <option value="in_training">Em Formação</option>
+                                            <option value="completed">Completo</option>
+                                        </SelectInput>
+                                        <InputError message={errors.status} className="mt-2" />
                                     </div>
                                 </div>
                             </div>
@@ -363,33 +428,66 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
                                         <InputError message={errors.cargo_pretendido} className="mt-2" />
                                     </div>
                                     <div>
-                                        <InputLabel htmlFor="nome_de" value="Nome do DE (Diretor de Equipa)" />
-                                        <TextInput
+                                        <InputLabel htmlFor="nome_de" value="DE (Diretor de Equipa)" />
+                                        <SelectInput
                                             id="nome_de"
                                             value={data.nome_de}
                                             onChange={(e) => setData('nome_de', e.target.value)}
                                             className="mt-1 block w-full"
-                                        />
+                                        >
+                                            <option value="">Selecionar DE...</option>
+                                            {teamDirectors.map((user) => (
+                                                <option key={user.id} value={user.name}>
+                                                    {user.name}
+                                                </option>
+                                            ))}
+                                            {/* Show current value if it's not in the list (for existing data) */}
+                                            {data.nome_de && !teamDirectors.find(u => u.name === data.nome_de) && (
+                                                <option value={data.nome_de}>{data.nome_de}</option>
+                                            )}
+                                        </SelectInput>
                                         <InputError message={errors.nome_de} className="mt-2" />
                                     </div>
                                     <div>
-                                        <InputLabel htmlFor="nome_ddj" value="Nome do DDJ (Diretor Distrito Júnior)" />
-                                        <TextInput
+                                        <InputLabel htmlFor="nome_ddj" value="DDJ (Diretor Distrito Júnior)" />
+                                        <SelectInput
                                             id="nome_ddj"
                                             value={data.nome_ddj}
                                             onChange={(e) => setData('nome_ddj', e.target.value)}
                                             className="mt-1 block w-full"
-                                        />
+                                        >
+                                            <option value="">Selecionar DDJ...</option>
+                                            {juniorDistrictDirectors.map((user) => (
+                                                <option key={user.id} value={user.name}>
+                                                    {user.name}
+                                                </option>
+                                            ))}
+                                            {/* Show current value if it's not in the list (for existing data) */}
+                                            {data.nome_ddj && !juniorDistrictDirectors.find(u => u.name === data.nome_ddj) && (
+                                                <option value={data.nome_ddj}>{data.nome_ddj}</option>
+                                            )}
+                                        </SelectInput>
                                         <InputError message={errors.nome_ddj} className="mt-2" />
                                     </div>
                                     <div>
-                                        <InputLabel htmlFor="nome_coordenador" value="Nome do Coordenador" />
-                                        <TextInput
+                                        <InputLabel htmlFor="nome_coordenador" value="Coordenador" />
+                                        <SelectInput
                                             id="nome_coordenador"
                                             value={data.nome_coordenador}
                                             onChange={(e) => setData('nome_coordenador', e.target.value)}
                                             className="mt-1 block w-full"
-                                        />
+                                        >
+                                            <option value="">Selecionar Coordenador...</option>
+                                            {coordinators.map((user) => (
+                                                <option key={user.id} value={user.name}>
+                                                    {user.name}
+                                                </option>
+                                            ))}
+                                            {/* Show current value if it's not in the list (for existing data) */}
+                                            {data.nome_coordenador && !coordinators.find(u => u.name === data.nome_coordenador) && (
+                                                <option value={data.nome_coordenador}>{data.nome_coordenador}</option>
+                                            )}
+                                        </SelectInput>
                                         <InputError message={errors.nome_coordenador} className="mt-2" />
                                     </div>
                                 </div>
@@ -419,16 +517,21 @@ export default function Show({ auth, candidate, notes: initialNotes = [] }) {
                                         <p className="font-medium">{candidate.email}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Contacto</p>
-                                        <p className="font-medium">{candidate.contacto}</p>
-                                    </div>
-                                    <div>
-                                        <p className="text-sm text-gray-500">Telemóvel</p>
-                                        <p className="font-medium">{candidate.telemovel || '-'}</p>
+                                        <p className="text-sm text-gray-500">Contacto Telefónico</p>
+                                        <p className="font-medium">{candidate.contacto || '-'}</p>
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-500">Status</p>
-                                        <p className="font-medium">{getStatusLabel(candidate.status)}</p>
+                                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                                            candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
+                                            candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
+                                            candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                            candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
+                                            candidate.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                            'bg-gray-100 text-gray-800'
+                                        }`}>
+                                            {getStatusLabel(candidate.status)}
+                                        </span>
                                     </div>
                                     <div>
                                         <p className="text-sm text-gray-500">Data de Nascimento</p>
