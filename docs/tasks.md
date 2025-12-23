@@ -188,6 +188,13 @@ Documentos da Academia:
 - Trainee so pode visualizar os docs
 - Diretor da academia pode criar/eeditar/remover qualquer doc
 
+Edição de Detalhes do Candidato:
+- A Caixa do contacto telefónico encontra-se duplicada.
+- Validação adiciona ao contacto telefónico
+- A atribuição de DE ou DDJ deve ser feita através de um menu suspenso com
+utilizadores existentes.
+- Não é possível alterar o estado do formando.
+
 Geral
 - video na external page
 
