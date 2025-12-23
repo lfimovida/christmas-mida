@@ -201,7 +201,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        
+
         if (data.photo && data.photo instanceof File) {
             // For photo uploads, use POST with _method=PATCH
             const formData = new FormData();
@@ -211,7 +211,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     formData.append(key, data[key]);
                 }
             });
-            
+
             // Use post method with FormData
             post(route('staff.update', user.id), {
                 data: formData,

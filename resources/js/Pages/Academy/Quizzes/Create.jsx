@@ -422,6 +422,10 @@ function SectionItem({
 }
 
 export default function Create({ auth, modules, trainer }) {
+    // Detect if we're in the trainer context based on URL
+    const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
+    const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
     const { data, setData, post, processing, errors } = useForm({
         module_id: '',
         titulo: '',
@@ -729,9 +733,21 @@ export default function Create({ auth, modules, trainer }) {
             options: updatedQuestion.options ? updatedQuestion.options.map((opt, i) => ({ ...opt, ordem: i })) : [],
         };
 
+        // Find the question in the array by comparing key properties
+        // For questions with IDs, match by ID. For new questions without IDs, match by section_id, ordem, and pergunta
         const updatedQuestions = data.questions.map(q => {
-            if ((q.id && questionWithOrderedOptions.id && q.id === questionWithOrderedOptions.id) || q === updatedQuestion) {
+            // Match by id if both have ids
+            if (q.id && questionWithOrderedOptions.id && q.id === questionWithOrderedOptions.id) {
                 return questionWithOrderedOptions;
+            }
+            // For questions without ids (newly created), match by key properties
+            // Compare section_id, ordem, and pergunta to uniquely identify the question
+            if (editingQuestion && !q.id && !questionWithOrderedOptions.id) {
+                if (q.section_id === editingQuestion.section_id &&
+                    q.ordem === editingQuestion.ordem &&
+                    q.pergunta === editingQuestion.pergunta) {
+                    return questionWithOrderedOptions;
+                }
             }
             return q;
         });
@@ -776,7 +792,7 @@ export default function Create({ auth, modules, trainer }) {
                 return;
             }
         }
-        post(route('academy.quizzes.store'));
+        post(route(`${routePrefix}.store`));
     };
 
     const handleSaveDraft = (e) => {
@@ -787,7 +803,7 @@ export default function Create({ auth, modules, trainer }) {
             return;
         }
         // Use router.post directly to send draft data
-        router.post(route('academy.quizzes.store'), {
+        router.post(route(`${routePrefix}.store`), {
             ...data,
             is_draft: true,
         });
@@ -813,7 +829,7 @@ export default function Create({ auth, modules, trainer }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Quiz</h2>
-                        <Link href={route('academy.quizzes.index')}>
+                        <Link href={route(`${routePrefix}.index`)}>
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
                     </div>
@@ -1159,7 +1175,7 @@ export default function Create({ auth, modules, trainer }) {
                                     )}
                                 </SecondaryButton>
                                 <div className="flex gap-4">
-                                <Link href={route('academy.quizzes.index')}>
+                                <Link href={route(`${routePrefix}.index`)}>
                                     <SecondaryButton>Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton

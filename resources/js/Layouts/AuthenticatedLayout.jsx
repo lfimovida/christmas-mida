@@ -20,9 +20,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
         const nameParts = fullName.trim().split(" "); // Split by space
 
         const firstName = nameParts[0]; // First word
-        const lastNameLastLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].slice(-1) : ""; // Last letter of last name
+        const lastNameFirstLetter = nameParts.length > 1 ? nameParts[nameParts.length - 1].charAt(0) : ""; // First letter of last name
 
-        return lastNameLastLetter ? `${firstName} ${lastNameLastLetter}.` : firstName; // Format output
+        return lastNameFirstLetter ? `${firstName} ${lastNameFirstLetter}.` : firstName; // Format output
     };
 
 

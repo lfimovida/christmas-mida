@@ -1,0 +1,41 @@
+import { 
+    DashboardIcon,
+    PersonIcon, 
+    BooksIcon,
+    HandPointIcon,
+    CalendarIcon
+} from "@/Components/Icons";
+import ResponsibilityCard from "../ResponsibilityCard";
+
+export default function TrainerResponsibilities() {
+    return (
+        <div className="flex flex-wrap justify-center gap-4 sm:gap-6 md:gap-8 px-4">
+            <ResponsibilityCard
+                title="Dashboard"
+                Icon={DashboardIcon}
+                onClick={route("academy.trainer.dashboard")}
+            />
+            <ResponsibilityCard
+                title="Turmas"
+                Icon={PersonIcon}
+                onClick={route("academy.trainer.classes.index")}
+            />
+            <ResponsibilityCard
+                title="Formandos"
+                Icon={HandPointIcon}
+                onClick={route("academy.trainer.trainees.index")}
+            />
+            <ResponsibilityCard
+                title="Quizzes"
+                Icon={BooksIcon}
+                onClick={route("academy.trainer.quizzes.index")}
+            />
+            <ResponsibilityCard
+                title="Calendário"
+                Icon={CalendarIcon}
+                onClick={route("academy.trainer.schedule.index")}
+            />
+        </div>
+    );
+}
+

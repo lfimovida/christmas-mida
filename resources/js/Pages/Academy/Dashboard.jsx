@@ -85,7 +85,7 @@ export default function Dashboard({
                     </div>
 
                     {/* Stats Cards */}
-                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-8">
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-8">
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-blue-500">
                             <p className="text-sm text-gray-500">Formandos Ativos</p>
                             <p className="text-2xl font-bold text-blue-600">{stats?.trainees_active || 0}</p>
@@ -93,6 +93,10 @@ export default function Dashboard({
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-green-500">
                             <p className="text-sm text-gray-500">Formados</p>
                             <p className="text-2xl font-bold text-green-600">{stats?.trainees_completed || 0}</p>
+                        </div>
+                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-gray-500">
+                            <p className="text-sm text-gray-500">Total Formandos</p>
+                            <p className="text-2xl font-bold text-gray-600">{stats?.trainees_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-purple-500">
                             <p className="text-sm text-gray-500">Formadores</p>
@@ -106,9 +110,21 @@ export default function Dashboard({
                             <p className="text-sm text-gray-500">Turmas Ativas</p>
                             <p className="text-2xl font-bold text-indigo-600">{stats?.classes_active || 0}</p>
                         </div>
+                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-teal-500">
+                            <p className="text-sm text-gray-500">Total Turmas</p>
+                            <p className="text-2xl font-bold text-teal-600">{stats?.classes_total || 0}</p>
+                        </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-pink-500">
                             <p className="text-sm text-gray-500">Quizzes</p>
                             <p className="text-2xl font-bold text-pink-600">{stats?.quizzes_count || 0}</p>
+                        </div>
+                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-emerald-500">
+                            <p className="text-sm text-gray-500">Módulos Ativos</p>
+                            <p className="text-2xl font-bold text-emerald-600">{stats?.modules_count || 0}</p>
+                        </div>
+                        <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-orange-500">
+                            <p className="text-sm text-gray-500">Turmas Concluídas</p>
+                            <p className="text-2xl font-bold text-orange-600">{stats?.classes_completed || 0}</p>
                         </div>
                     </div>
 
@@ -218,10 +234,20 @@ export default function Dashboard({
                                             className="block p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors"
                                         >
                                             <div className="flex justify-between items-start">
-                                                <div>
-                                                    <p className="font-medium text-gray-900">{formation.nome}</p>
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                                                        <p className="font-medium text-gray-900">{formation.nome}</p>
+                                                        {formation.is_academy_director_class && (
+                                                            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                                Turma Global
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <p className="text-sm text-gray-600">
                                                         {getTipoLabel(formation.tipo)} • {formation.enrollments_count || 0} formandos
+                                                        {formation.trainer?.user?.name && (
+                                                            <span> • Formador: {formation.trainer.user.name}</span>
+                                                        )}
                                                     </p>
                                                 </div>
                                                 {getStatusBadge(formation.status)}
@@ -349,28 +375,6 @@ export default function Dashboard({
                         </div>
                     )}
 
-                    {/* Summary Stats */}
-                    <div className="bg-white rounded-lg shadow-sm p-6 mt-6">
-                        <h3 className="text-lg font-semibold text-gray-800 mb-4">Resumo Geral</h3>
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                            <div className="text-center p-4 bg-gray-50 rounded-lg">
-                                <p className="text-3xl font-bold text-gray-900">{stats?.trainees_count || 0}</p>
-                                <p className="text-sm text-gray-600">Total Formandos</p>
-                            </div>
-                            <div className="text-center p-4 bg-gray-50 rounded-lg">
-                                <p className="text-3xl font-bold text-gray-900">{stats?.classes_total || 0}</p>
-                                <p className="text-sm text-gray-600">Total Turmas</p>
-                            </div>
-                            <div className="text-center p-4 bg-gray-50 rounded-lg">
-                                <p className="text-3xl font-bold text-gray-900">{stats?.modules_count || 0}</p>
-                                <p className="text-sm text-gray-600">Módulos Ativos</p>
-                            </div>
-                            <div className="text-center p-4 bg-gray-50 rounded-lg">
-                                <p className="text-3xl font-bold text-gray-900">{stats?.classes_completed || 0}</p>
-                                <p className="text-sm text-gray-600">Turmas Concluídas</p>
-                            </div>
-                        </div>
-                    </div>
                 </div>
             </div>
         </AuthenticatedLayout>

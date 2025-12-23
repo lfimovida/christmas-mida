@@ -4,7 +4,7 @@ import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Index({ auth, classes }) {
+export default function Index({ auth, classes, isTrainer = false }) {
     const getStatusBadge = (status) => {
         const colors = {
             completed: 'bg-green-100 text-green-800',
@@ -43,7 +43,7 @@ export default function Index({ auth, classes }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Turmas</h2>
-                        <Link href={route('academy.classes.create')}>
+                        <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
                             <PrimaryButton>+ Criar Turma</PrimaryButton>
                         </Link>
                     </div>
@@ -59,7 +59,7 @@ export default function Index({ auth, classes }) {
                                 </div>
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma turma criada</h3>
                                 <p className="text-gray-500 mb-6">Comece por criar a primeira turma de formação.</p>
-                                <Link href={route('academy.classes.create')}>
+                                <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
                                     <PrimaryButton>Criar Primeira Turma</PrimaryButton>
                                 </Link>
                             </div>
@@ -71,15 +71,23 @@ export default function Index({ auth, classes }) {
                                 {classes.map((classItem) => (
                                     <div key={classItem.id} className="bg-white rounded-lg shadow-sm p-4">
                                         <div className="flex justify-between items-start mb-2">
-                                            <h3 className="font-semibold text-gray-900">{classItem.nome}</h3>
+                                            <div className="flex-1">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h3 className="font-semibold text-gray-900">{classItem.nome}</h3>
+                                                    {classItem.is_academy_director_class && !classItem.is_created_by_current_user && (
+                                                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                            Diretor Academia
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
                                             {getStatusBadge(classItem.status)}
                                         </div>
                                         <div className="text-sm text-gray-600 space-y-1 mb-3">
                                             <p><span className="font-medium">Tipo:</span> {getTipoLabel(classItem.tipo)}</p>
-                                            <p><span className="font-medium">Formador:</span> {classItem.trainer?.user?.name || '-'}</p>
                                             <p><span className="font-medium">Data Início:</span> {classItem.start_date ? new Date(classItem.start_date).toLocaleDateString('pt-PT') : '-'}</p>
                                         </div>
-                                        <Link href={route('academy.classes.show', classItem.id)}>
+                                        <Link href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)}>
                                             <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                         </Link>
                                     </div>
@@ -94,7 +102,6 @@ export default function Index({ auth, classes }) {
                                             <tr>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipo</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Formador</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data Início</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
@@ -103,9 +110,17 @@ export default function Index({ auth, classes }) {
                                         <tbody className="bg-white divide-y divide-gray-200">
                                             {classes.map((classItem) => (
                                                 <tr key={classItem.id} className="hover:bg-gray-50">
-                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap font-medium">{classItem.nome}</td>
+                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-medium">{classItem.nome}</span>
+                                                            {classItem.is_academy_director_class && !classItem.is_created_by_current_user && (
+                                                                <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                                    Diretor Academia
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{getTipoLabel(classItem.tipo)}</td>
-                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{classItem.trainer?.user?.name || '-'}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {classItem.start_date ? new Date(classItem.start_date).toLocaleDateString('pt-PT') : '-'}
                                                     </td>
@@ -113,7 +128,7 @@ export default function Index({ auth, classes }) {
                                                         {getStatusBadge(classItem.status)}
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                        <Link href={route('academy.classes.show', classItem.id)}>
+                                                        <Link href={isTrainer ? route('academy.trainer.classes.show', classItem.id) : route('academy.classes.show', classItem.id)}>
                                                             <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
                                                         </Link>
                                                     </td>

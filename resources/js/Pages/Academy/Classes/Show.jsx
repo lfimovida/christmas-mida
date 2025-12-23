@@ -5,11 +5,22 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 
-export default function Show({ auth, class: classItem, availableTrainees = [] }) {
+export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
     const { data, setData, post, processing, reset } = useForm({
         trainee_ids: [],
     });
+
+    // Helper function to get creator display text
+    const getCreatorDisplay = () => {
+        if (classItem.is_created_by_current_user) {
+            return <span className="text-gray-700 font-medium">Eu</span>;
+        }
+        if (classItem.is_academy_director_class) {
+            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+        }
+        return classItem.trainer?.user?.name || '-';
+    };
 
     const getStatusBadge = (status) => {
         const colors = {
@@ -50,7 +61,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [] })
             alert('Selecione pelo menos um formando.');
             return;
         }
-        post(route('academy.classes.enroll', classItem.id), {
+        const enrollRoute = isTrainer ? 'academy.trainer.classes.enroll' : 'academy.classes.enroll';
+        post(route(enrollRoute, classItem.id), {
             onSuccess: () => {
                 reset();
                 setShowEnrollForm(false);
@@ -60,7 +72,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [] })
 
     const handleUnenroll = (enrollmentId) => {
         if (confirm('Tem certeza que deseja remover este formando da turma?')) {
-            router.delete(route('academy.classes.unenroll', { id: classItem.id, enrollmentId }));
+            const unenrollRoute = isTrainer ? 'academy.trainer.classes.unenroll' : 'academy.classes.unenroll';
+            router.delete(route(unenrollRoute, { id: classItem.id, enrollmentId }));
         }
     };
 
@@ -74,10 +87,12 @@ export default function Show({ auth, class: classItem, availableTrainees = [] })
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
-                            <Link href={route('academy.classes.edit', classItem.id)}>
-                                <SecondaryButton>Editar</SecondaryButton>
-                            </Link>
-                            <Link href={route('academy.classes.index')}>
+                            {!isTrainer && (
+                                <Link href={route('academy.classes.edit', classItem.id)}>
+                                    <SecondaryButton>Editar</SecondaryButton>
+                                </Link>
+                            )}
+                            <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>
                         </div>
@@ -93,7 +108,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [] })
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Formador</p>
-                                <p className="font-medium">{classItem.trainer?.user?.name || '-'}</p>
+                                <p className="font-medium">{getCreatorDisplay()}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Status</p>

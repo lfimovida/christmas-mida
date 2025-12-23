@@ -98,12 +98,12 @@ class User extends Authenticatable
     {
         $subordinates = collect();
         $directSubs = $this->getDirectSubordinates();
-        
+
         foreach ($directSubs as $subordinate) {
             $subordinates->push($subordinate);
             $subordinates = $subordinates->merge($subordinate->getAllSubordinates());
         }
-        
+
         return $subordinates;
     }
 
@@ -113,20 +113,20 @@ class User extends Authenticatable
     public function getTeamMembers()
     {
         $userRole = $this->roles->first()?->name;
-        
+
         switch ($userRole) {
             case 'Consultant':
                 // Consultants have no team members
                 return collect();
-                
+
             case 'TeamDirector':
                 // Team Directors see their Consultants
                 return $this->getDirectSubordinates();
-                
+
             case 'JuniorDistrictDirector':
                 // DDJs see their Team Directors + their Consultants
                 return $this->getAllSubordinates();
-                
+
             case 'Coordinator':
             case 'NationalCoordinator':
             case 'CEO':
@@ -134,7 +134,7 @@ class User extends Authenticatable
             case 'FinancialDirector':
                 // Higher roles see everyone under them
                 return $this->getAllSubordinates();
-                
+
             default:
                 return collect();
         }

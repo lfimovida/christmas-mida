@@ -63,6 +63,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     // Quiz Attempts
     Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.quizzes.start');
     Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.quiz-attempts.submit');
+    // AcademyDirector can view quiz attempts (but not grade - grading is restricted to Trainers)
     Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
     Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.quiz-attempts.grade');
     
@@ -89,16 +90,24 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     
     // Documents
     Route::get('/documentos/criar', [AcademyDocumentsController::class, 'create'])->name('academy.documents.create');
+    
+    // Quiz Attempts - AcademyDirector can view quiz attempts (but not grade)
+    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
 });
 
 // Trainer routes (same views as AcademyDirector but limited to their own data)
-Route::middleware(['auth', 'role:Trainer'])->prefix('academia/formador')->group(function () {
+// AcademyDirector can also access quiz attempt viewing (grading restricted to Trainers in controller)
+Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|AdministrativeCoordinator'])->prefix('academia/formador')->group(function () {
     // Dashboard - same as AcademyDirector but filtered
     Route::get('/', [AcademyController::class, 'trainerDashboard'])->name('academy.trainer.dashboard');
     
     // Classes - only their own classes
     Route::get('/turmas', [AcademyClassesController::class, 'trainerIndex'])->name('academy.trainer.classes.index');
+    Route::get('/turmas/criar', [AcademyClassesController::class, 'trainerCreate'])->name('academy.trainer.classes.create');
+    Route::post('/turmas', [AcademyClassesController::class, 'trainerStore'])->name('academy.trainer.classes.store');
     Route::get('/turmas/{id}', [AcademyClassesController::class, 'show'])->name('academy.trainer.classes.show');
+    Route::post('/turmas/{id}/inscrever', [AcademyClassesController::class, 'trainerEnroll'])->name('academy.trainer.classes.enroll');
+    Route::delete('/turmas/{id}/desinscrever/{enrollmentId}', [AcademyClassesController::class, 'trainerUnenroll'])->name('academy.trainer.classes.unenroll');
     
     // Trainees in their classes
     Route::get('/formandos', [AcademyTraineesController::class, 'trainerIndex'])->name('academy.trainer.trainees.index');
@@ -113,6 +122,10 @@ Route::middleware(['auth', 'role:Trainer'])->prefix('academia/formador')->group(
     Route::patch('/quizzes/{id}', [AcademyQuizzesController::class, 'update'])->name('academy.trainer.quizzes.update');
     Route::get('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'showAssignForm'])->name('academy.trainer.quizzes.assign-form');
     Route::post('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'assign'])->name('academy.trainer.quizzes.assign');
+    
+    // Quiz Attempts - view and grade attempts from trainees
+    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.trainer.quiz-attempts.show');
+    Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.trainer.quiz-attempts.grade');
     
     // Schedule - view and create for their classes
     Route::get('/calendario', [AcademyScheduleController::class, 'trainerIndex'])->name('academy.trainer.schedule.index');
@@ -138,4 +151,9 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     Route::get('/meus-documentos', [AcademyDocumentsController::class, 'traineeDocuments'])->name('academy.trainee.documents');
     Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
     Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
+    
+    // Quiz Attempts
+    Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.trainee.quizzes.start');
+    Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.trainee.quiz-attempts.submit');
+    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.trainee.quiz-attempts.show');
 });

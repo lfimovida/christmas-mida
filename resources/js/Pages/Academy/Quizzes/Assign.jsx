@@ -6,8 +6,23 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
 
 export default function Assign({ auth, quiz, classes, trainees }) {
-    const [assignmentType, setAssignmentType] = useState('class'); // 'class' or 'trainees'
+    // Detect if we're in the trainer context based on URL
+    const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
+    const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
     
+    // Determine creator display text
+    const getCreatorDisplay = () => {
+        if (quiz.is_created_by_current_user) {
+            return <span className="text-gray-700 font-medium">Eu</span>;
+        }
+        if (quiz.is_academy_director_quiz) {
+            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+        }
+        return quiz.trainer?.user?.name || '-';
+    };
+
+    const [assignmentType, setAssignmentType] = useState('class'); // 'class' or 'trainees'
+
     const { data, setData, post, processing, errors, reset } = useForm({
         class_id: '',
         trainee_ids: [],
@@ -17,7 +32,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        post(route('academy.quizzes.assign', quiz.id), {
+        post(route(`${routePrefix}.assign`, quiz.id), {
             onSuccess: () => reset(),
         });
     };
@@ -37,10 +52,17 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
-                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Quiz</h2>
+                            <div className="flex items-center gap-3">
+                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Quiz</h2>
+                                {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
+                                    <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent">
+                                        Diretor Academia
+                                    </span>
+                                )}
+                            </div>
                             <p className="text-gray-600 mt-1">{quiz.titulo}</p>
                         </div>
-                        <Link href={route('academy.quizzes.show', quiz.id)}>
+                        <Link href={route(`${routePrefix}.show`, quiz.id)}>
                             <SecondaryButton>Voltar ao Quiz</SecondaryButton>
                         </Link>
                     </div>
@@ -71,20 +93,72 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                     {/* Quiz Info */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                         <h3 className="text-lg font-semibold mb-4">Informações do Quiz</h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                             <div>
                                 <p className="text-sm text-gray-500">Módulo</p>
                                 <p className="font-medium">{quiz.module?.nome || '-'}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Criado por</p>
-                                <p className="font-medium">{quiz.trainer?.user?.name || '-'}</p>
+                                <p className="font-medium">
+                                    {getCreatorDisplay()}
+                                </p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Questões</p>
-                                <p className="font-medium">{quiz.questions?.length || 0}</p>
+                                <p className="text-sm text-gray-500">Pontuação Máxima</p>
+                                <p className="font-medium">{quiz.pontuacao_maxima || 0} pontos</p>
                             </div>
                         </div>
+
+                        {/* Sections and Questions Info */}
+                        {quiz.sections && quiz.sections.length > 0 ? (
+                            <div className="mt-6 pt-6 border-t border-gray-200">
+                                <div className="flex items-center gap-2 mb-4">
+                                    <h4 className="text-md font-semibold text-gray-800">Estrutura do Quiz</h4>
+                                    <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium">
+                                        {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
+                                    </span>
+                                    <span className="px-2 py-1 bg-gray-100 text-gray-800 rounded text-xs font-medium">
+                                        {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'}
+                                    </span>
+                                </div>
+                                <div className="space-y-3">
+                                    {quiz.sections.map((section, index) => {
+                                        const sectionQuestions = quiz.questions?.filter(q => q.section_id === section.id) || [];
+                                        return (
+                                            <div key={section.id} className="border border-blue-200 rounded-lg p-4 bg-blue-50">
+                                                <div className="flex items-start justify-between">
+                                                    <div className="flex-1">
+                                                        <h5 className="font-semibold text-blue-900 mb-1">
+                                                            {section.titulo || `Secção ${index + 1}`}
+                                                        </h5>
+                                                        {section.descricao && (
+                                                            <p className="text-sm text-blue-700 mb-2">{section.descricao}</p>
+                                                        )}
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="text-xs text-blue-600">
+                                                                {sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'}
+                                                            </span>
+                                                            {sectionQuestions.length > 0 && (
+                                                                <span className="text-xs text-gray-500">
+                                                                    • {sectionQuestions.reduce((sum, q) => sum + (parseFloat(q.pontuacao) || 0), 0)} pontos
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        ) : (
+                            <div className="mt-4 pt-4 border-t border-gray-200">
+                                <p className="text-sm text-gray-600">
+                                    <strong>Questões:</strong> {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'} total
+                                </p>
+                            </div>
+                        )}
                     </div>
 
                     {/* Existing Assignments */}
@@ -114,7 +188,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                     {/* Assignment Form */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <h3 className="text-lg font-semibold mb-4">Nova Atribuição</h3>
-                        
+
                         <form onSubmit={handleSubmit} className="space-y-6">
                             {/* Assignment Type */}
                             <div>
@@ -240,7 +314,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
 
                             {/* Submit */}
                             <div className="flex justify-end gap-4">
-                                <Link href={route('academy.quizzes.show', quiz.id)}>
+                                <Link href={route(`${routePrefix}.show`, quiz.id)}>
                                     <SecondaryButton type="button">Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton type="submit" disabled={processing}>

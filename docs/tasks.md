@@ -162,6 +162,8 @@ qualquer redirecionamento, sendo esperado o acesso direto à área de gestão de
 candidatos.
 - Os filtros funcionam corretamente, mas o termo “status” deve ser substituído por
 “estado”.
+- A dashboard apresenta a contagem de candidatos atuais apenas e não de todos os
+restantes valores, que deverão também ser contabiliz
 
 Quizzes e Módulos:
 - Na criação de quizzes ou testes, deve ser possível reordenar perguntas, dividir por
@@ -171,6 +173,16 @@ o Diretor da Academia tenha de voltar atrás e perca o rascunho. Pode acontecer 
 ele se esquecer de criar o modulo e não querer perder esse rascunho. Por isso deve
 ser possível guardar rascunhos.
 - Não foi possível editar quizzes já criados.
+- Melhorias nos "Meus Quizzes" (visao do formando) 
+- Possivel responder ao quiz e reve-lo apos submissao(visao formando)
+- Ver pontuação atribuida apos o formador avaliar o quiz.
+- Possivel avaliar o quiz (visao do formador)
+- Formador é o único que pode avaliar os quizes os outros so podem ver (ex: diretor da academia)
+- Após a criação, os módulos podem ser editados e só então é possível criar quizzes.
+- Melhorias no flow em nos formadores e formandos. 
+
+Geral
+- video na external page
 
 # IN PROGRESS
 
@@ -179,16 +191,23 @@ ser possível guardar rascunhos.
 Candidatura e Formação:
 - Após a submissão, o candidato recebe notificação, mas os utilizadores internos não
 recebem qualquer notificação, o que pode constituir um problema. Não sei se não
-está apenas predefinido para isso.
+está apenas predefinido para isso. -> validar em prod na pagina das notificações
 
 Diretor da Academia e Gestão de Candidatos:
 - O Diretor da Academia deveria receber uma notificação por email com alta
-prioridade após cada candidature recebida.
-- A dashboard apresenta a contagem de candidatos atuais apenas e não de todos os
-restantes valores, que deverão também ser contabiliz
+prioridade após cada candidature recebida. -> validar em prod na pagina das notificações
 
-Quizzes e Módulos:
-- Após a criação, os módulos podem ser editados e só então é possível criar quizzes.
+Geral
+- Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo (diretor de equipa e formador)
+
+Last meeting
+- Euribor
+- Campanhas: ex Desconto em relação em à idade
+- Confirmar editar CC
+- Confirmar coordenador tem acesso à academia: candidatos não aparecem
+- Quizzes > Teste de avaliação
+- Uploads docs RVS
+- + notas do whatsapp (video e textos)
 
 COMISSÕES
 - Fix comissões em prod

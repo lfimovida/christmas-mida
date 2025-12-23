@@ -22,21 +22,40 @@ class AcademyQuizzesController extends Controller
     {
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
 
         if ($trainer) {
-            $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
+            // Trainers see their own quizzes AND quizzes created by Academy Director (formador_id is null)
+            $quizzes = AcademyQuiz::where(function ($query) use ($trainer) {
+                $query->where('formador_id', $trainer->id)
+                      ->orWhereNull('formador_id'); // Academy Director quizzes
+            })
                 ->with(['module', 'trainer.user', 'questions'])
                 ->withCount('questions')
                 ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
-                ->get();
+                ->get()
+                ->map(function ($quiz) use ($user, $isAcademyDirector) {
+                    // Add flag to indicate if quiz was created by Academy Director
+                    $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
+                    // Check if current user created this quiz (Academy Director with null formador_id)
+                    $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+                    return $quiz;
+                });
         } else {
             // AcademyDirector sees all
             $quizzes = AcademyQuiz::with(['module', 'trainer.user', 'questions'])
                 ->withCount('questions')
                 ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
-                ->get();
+                ->get()
+                ->map(function ($quiz) use ($user, $isAcademyDirector) {
+                    // Add flag to indicate if quiz was created by Academy Director
+                    $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
+                    // Check if current user created this quiz (Academy Director with null formador_id)
+                    $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+                    return $quiz;
+                });
         }
 
         return Inertia::render('Academy/Quizzes/Index', [
@@ -171,17 +190,29 @@ class AcademyQuizzesController extends Controller
             }
         }
 
+        // Detect if we're in the trainer context based on the route name
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
         if ($isDraft) {
-            return redirect()->route('academy.quizzes.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso. Pode continuar a editar mais tarde.');
+            return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso. Pode continuar a editar mais tarde.');
         }
 
-        return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz criado com sucesso.');
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz criado com sucesso.');
     }
 
     public function show($id)
     {
+        $user = Auth::user();
         $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections', 'questions.options', 'questions.section'])
             ->findOrFail($id);
+
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
+        // Add flag to indicate if quiz was created by Academy Director
+        $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
+        // Check if current user created this quiz (Academy Director with null formador_id)
+        $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
 
         return Inertia::render('Academy/Quizzes/Show', [
             'quiz' => $quiz,
@@ -190,10 +221,18 @@ class AcademyQuizzesController extends Controller
 
     public function edit($id)
     {
+        $user = Auth::user();
         $quiz = AcademyQuiz::with(['module', 'questions.options', 'sections'])->findOrFail($id);
+        
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
+        // Add flag to indicate if quiz was created by Academy Director
+        $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
+        // Check if current user created this quiz (Academy Director with null formador_id)
+        $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+        
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
-        $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         return Inertia::render('Academy/Quizzes/Edit', [
@@ -422,15 +461,19 @@ class AcademyQuizzesController extends Controller
             $quiz->questions()->whereNotIn('id', $updatedQuestionIds)->delete();
         }
 
+        // Detect if we're in the trainer context based on the route name
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
         if ($completingDraft) {
-            return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz finalizado com sucesso! O rascunho foi convertido em quiz final.');
+            return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz finalizado com sucesso! O rascunho foi convertido em quiz final.');
         }
 
         if ($isDraft) {
-            return redirect()->route('academy.quizzes.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso.');
+            return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso.');
         }
 
-        return redirect()->route('academy.quizzes.show', $quiz->id)->with('success', 'Quiz atualizado com sucesso.');
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz atualizado com sucesso.');
     }
 
     public function assign(Request $request, $id)
@@ -542,7 +585,16 @@ class AcademyQuizzesController extends Controller
             $query->where('trainee_id', $trainee->id)
                 ->orWhereIn('class_id', $enrolledClassIds);
         })
-            ->with(['quiz.module', 'quiz.trainer.user'])
+            ->with([
+                'quiz.module',
+                'quiz.trainer.user',
+                'quiz.sections' => function($query) {
+                    $query->orderBy('ordem');
+                },
+                'quiz.questions.section' => function($query) {
+                    $query->orderBy('ordem');
+                }
+            ])
             ->get();
 
         // Filter to only available quizzes
@@ -570,8 +622,27 @@ class AcademyQuizzesController extends Controller
      */
     public function showAssignForm($id)
     {
-        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'assignments.academyClass', 'assignments.trainee.user'])
+        $user = Auth::user();
+        $quiz = AcademyQuiz::with([
+            'module',
+            'trainer.user',
+            'assignments.academyClass',
+            'assignments.trainee.user',
+            'sections' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'questions.section' => function($query) {
+                $query->orderBy('ordem');
+            }
+        ])
             ->findOrFail($id);
+
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
+        // Add flag to indicate if quiz was created by Academy Director
+        $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
+        // Check if current user created this quiz (Academy Director with null formador_id)
+        $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $trainees = AcademyTrainee::with(['user', 'candidate'])->get();

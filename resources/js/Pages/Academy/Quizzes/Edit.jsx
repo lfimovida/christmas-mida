@@ -422,6 +422,10 @@ function SectionItem({
 }
 
 export default function Edit({ auth, modules, trainer, quiz }) {
+    // Detect if we're in the trainer context based on URL
+    const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
+    const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
     // Transform quiz data for form
     const transformQuestions = (questions) => {
         return questions.map(q => ({
@@ -760,9 +764,21 @@ export default function Edit({ auth, modules, trainer, quiz }) {
             options: updatedQuestion.options ? updatedQuestion.options.map((opt, i) => ({ ...opt, ordem: i })) : [],
         };
 
+        // Find the question in the array by comparing key properties
+        // For questions with IDs, match by ID. For new questions without IDs, match by section_id, ordem, and pergunta
         const updatedQuestions = data.questions.map(q => {
-            if ((q.id && questionWithOrderedOptions.id && q.id === questionWithOrderedOptions.id) || q === updatedQuestion) {
+            // Match by id if both have ids
+            if (q.id && questionWithOrderedOptions.id && q.id === questionWithOrderedOptions.id) {
                 return questionWithOrderedOptions;
+            }
+            // For questions without ids (newly created), match by key properties
+            // Compare section_id, ordem, and pergunta to uniquely identify the question
+            if (editingQuestion && !q.id && !questionWithOrderedOptions.id) {
+                if (q.section_id === editingQuestion.section_id &&
+                    q.ordem === editingQuestion.ordem &&
+                    q.pergunta === editingQuestion.pergunta) {
+                    return questionWithOrderedOptions;
+                }
             }
             return q;
         });
@@ -809,7 +825,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
         }
         // Update quiz (not as draft)
         setData('is_draft', false);
-        patch(route('academy.quizzes.update', quiz.id));
+        patch(route(`${routePrefix}.update`, quiz.id));
     };
 
     const handleSaveDraft = (e) => {
@@ -821,7 +837,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
         }
         // Update quiz as draft
         setData('is_draft', true);
-        patch(route('academy.quizzes.update', quiz.id));
+        patch(route(`${routePrefix}.update`, quiz.id));
     };
 
     const handleCompleteDraft = (e) => {
@@ -850,10 +866,10 @@ export default function Edit({ auth, modules, trainer, quiz }) {
             ...data,
             is_draft: false,
         };
-        router.patch(route('academy.quizzes.update', quiz.id), updatedData, {
+        router.patch(route(`${routePrefix}.update`, quiz.id), updatedData, {
             onSuccess: () => {
                 // Redirect to show page after successfully completing draft
-                router.visit(route('academy.quizzes.show', quiz.id));
+                router.visit(route(`${routePrefix}.show`, quiz.id));
             }
         });
     };
@@ -889,7 +905,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
                                 </div>
                             )}
                         </div>
-                        <Link href={route('academy.quizzes.index')}>
+                        <Link href={route(`${routePrefix}.index`)}>
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
                     </div>
@@ -1244,7 +1260,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
                                     )}
                                 </div>
                                 <div className="flex gap-4">
-                                    <Link href={route('academy.quizzes.index')}>
+                                    <Link href={route(`${routePrefix}.index`)}>
                                         <SecondaryButton>Cancelar</SecondaryButton>
                                     </Link>
                                     {quiz.is_draft ? (

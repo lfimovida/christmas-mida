@@ -8,18 +8,74 @@ use App\Models\AcademyTrainer;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyClassEnrollment;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 class AcademyClassesController extends Controller
 {
     public function index()
     {
+        $user = Auth::user();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
         $classes = AcademyClass::with(['trainer.user'])
             ->orderBy('start_date', 'desc')
-            ->get();
+            ->get()
+            ->map(function ($class) use ($user, $isAcademyDirector) {
+                // Add flag to indicate if class was created by Academy Director
+                $class->is_academy_director_class = is_null($class->formador_id);
+                // Check if current user created this class (Academy Director with null formador_id)
+                $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
+                return $class;
+            });
 
         return Inertia::render('Academy/Classes/Index', [
             'classes' => $classes,
+        ]);
+    }
+
+    /**
+     * Trainer index - shows classes where this trainer is assigned AND global classes (formador_id is null)
+     */
+    public function trainerIndex()
+    {
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        // Auto-create AcademyTrainer record if user has Trainer role but no record exists
+        $userRole = $user->roles->first()?->name;
+        if (!$trainer && $userRole === 'Trainer') {
+            $trainer = AcademyTrainer::create([
+                'user_id' => $user->id,
+                'is_active' => true,
+            ]);
+        }
+
+        if (!$trainer) {
+            return redirect()->route('homepage')->with('error', 'Não é formador.');
+        }
+
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+
+        // Get classes where this trainer is assigned AND global classes (formador_id is null)
+        $classes = AcademyClass::where(function ($query) use ($trainer) {
+            $query->where('formador_id', $trainer->id)
+                  ->orWhereNull('formador_id'); // Academy Director global classes
+        })
+            ->with(['trainer.user'])
+            ->orderBy('start_date', 'desc')
+            ->get()
+            ->map(function ($class) use ($user, $isAcademyDirector) {
+                // Add flag to indicate if class was created by Academy Director
+                $class->is_academy_director_class = is_null($class->formador_id);
+                // Check if current user created this class (Academy Director with null formador_id)
+                $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
+                return $class;
+            });
+
+        return Inertia::render('Academy/Classes/Index', [
+            'classes' => $classes,
+            'isTrainer' => true,
         ]);
     }
 
@@ -29,6 +85,7 @@ class AcademyClassesController extends Controller
 
         return Inertia::render('Academy/Classes/Create', [
             'trainers' => $trainers,
+            'isTrainer' => false,
         ]);
     }
 
@@ -48,13 +105,78 @@ class AcademyClassesController extends Controller
         return redirect()->route('academy.classes.index')->with('success', 'Turma criada com sucesso.');
     }
 
+    /**
+     * Trainer create - forces the formador to the logged-in trainer.
+     */
+    public function trainerCreate()
+    {
+        $user = Auth::user();
+        $trainer = AcademyTrainer::with('user')->where('user_id', $user->id)->first();
+
+        // Auto-create record if needed for a Trainer role
+        $userRole = $user->roles->first()?->name;
+        if (!$trainer && $userRole === 'Trainer') {
+            $trainer = AcademyTrainer::create([
+                'user_id' => $user->id,
+                'is_active' => true,
+            ])->load('user');
+        }
+
+        if (!$trainer) {
+            return redirect()->route('homepage')->with('error', 'Não é formador.');
+        }
+
+        return Inertia::render('Academy/Classes/Create', [
+            'trainers' => [$trainer],
+            'isTrainer' => true,
+            'trainer' => $trainer,
+        ]);
+    }
+
+    /**
+     * Trainer store - creates a class tied to the logged-in trainer.
+     */
+    public function trainerStore(Request $request)
+    {
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        if (!$trainer) {
+            return redirect()->route('homepage')->with('error', 'Não é formador.');
+        }
+
+        $validated = $request->validate([
+            'nome' => 'required|string|max:255',
+            'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
+            'start_date' => 'nullable|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
+            'status' => 'required|in:scheduled,in_progress,completed,cancelled',
+        ]);
+
+        AcademyClass::create(array_merge($validated, [
+            'formador_id' => $trainer->id,
+        ]));
+
+        return redirect()->route('academy.trainer.classes.index')->with('success', 'Turma criada com sucesso.');
+    }
+
     public function show($id)
     {
+        $user = Auth::user();
         $class = AcademyClass::with([
             'trainer.user',
             'enrollments.trainee.user',
             'enrollments.trainee.candidate',
         ])->findOrFail($id);
+
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
+        // Add flag to indicate if class was created by Academy Director
+        $class->is_academy_director_class = is_null($class->formador_id);
+        // Check if current user created this class (Academy Director with null formador_id)
+        $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
+
+        $isTrainer = AcademyTrainer::where('user_id', $user->id)->exists();
 
         // Get trainees not enrolled in this class
         $enrolledTraineeIds = $class->enrollments->pluck('trainee_id')->toArray();
@@ -65,6 +187,7 @@ class AcademyClassesController extends Controller
         return Inertia::render('Academy/Classes/Show', [
             'class' => $class,
             'availableTrainees' => $availableTrainees,
+            'isTrainer' => $isTrainer,
         ]);
     }
 
@@ -110,6 +233,86 @@ class AcademyClassesController extends Controller
         // Reset trainee's current class
         AcademyTrainee::where('id', $enrollment->trainee_id)
             ->where('class_id', $id)
+            ->update(['class_id' => null]);
+
+        $enrollment->delete();
+
+        return redirect()->back()->with('success', 'Formando removido da turma.');
+    }
+
+    /**
+     * Trainer enroll - for their own classes AND global classes (formador_id is null).
+     */
+    public function trainerEnroll(Request $request, $id)
+    {
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        if (!$trainer) {
+            return redirect()->route('homepage')->with('error', 'Não é formador.');
+        }
+
+        // Allow enrollment in trainer's own classes OR global classes (formador_id is null)
+        $class = AcademyClass::where('id', $id)
+            ->where(function ($query) use ($trainer) {
+                $query->where('formador_id', $trainer->id)
+                      ->orWhereNull('formador_id'); // Global classes
+            })
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'trainee_ids' => 'required|array|min:1',
+            'trainee_ids.*' => 'exists:academy_trainees,id',
+        ]);
+
+        foreach ($validated['trainee_ids'] as $traineeId) {
+            $existing = AcademyClassEnrollment::where('class_id', $class->id)
+                ->where('trainee_id', $traineeId)
+                ->first();
+
+            if (!$existing) {
+                AcademyClassEnrollment::create([
+                    'class_id' => $class->id,
+                    'trainee_id' => $traineeId,
+                    'enrollment_date' => now(),
+                    'attendance_count' => 0,
+                    'absences_count' => 0,
+                    'status' => 'enrolled',
+                ]);
+
+                AcademyTrainee::where('id', $traineeId)->update(['class_id' => $class->id]);
+            }
+        }
+
+        return redirect()->back()->with('success', 'Formandos inscritos com sucesso.');
+    }
+
+    /**
+     * Trainer unenroll - for their own classes AND global classes (formador_id is null).
+     */
+    public function trainerUnenroll($id, $enrollmentId)
+    {
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        if (!$trainer) {
+            return redirect()->route('homepage')->with('error', 'Não é formador.');
+        }
+
+        // Allow unenrollment from trainer's own classes OR global classes (formador_id is null)
+        $class = AcademyClass::where('id', $id)
+            ->where(function ($query) use ($trainer) {
+                $query->where('formador_id', $trainer->id)
+                      ->orWhereNull('formador_id'); // Global classes
+            })
+            ->firstOrFail();
+
+        $enrollment = AcademyClassEnrollment::where('id', $enrollmentId)
+            ->where('class_id', $class->id)
+            ->firstOrFail();
+
+        AcademyTrainee::where('id', $enrollment->trainee_id)
+            ->where('class_id', $class->id)
             ->update(['class_id' => null]);
 
         $enrollment->delete();

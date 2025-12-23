@@ -1,6 +1,7 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
+import PrimaryButton from '@/Components/PrimaryButton';
 
 export default function Progress({ auth, trainee }) {
     return (
@@ -17,7 +18,7 @@ export default function Progress({ auth, trainee }) {
                         <div className="grid grid-cols-2 gap-4">
                             <div>
                                 <p className="text-sm text-gray-500">Nome</p>
-                                <p className="font-medium">{trainee.candidate?.nome_completo || trainee.user?.name}</p>
+                                <p className="font-medium">{trainee.candidate?.nome_completo}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Data de Registo</p>
@@ -35,8 +36,7 @@ export default function Progress({ auth, trainee }) {
                             <div className="space-y-4">
                                 {trainee.enrollments.map((enrollment) => (
                                     <div key={enrollment.id} className="border rounded-lg p-4">
-                                        <h4 className="font-medium mb-2">{enrollment.class?.nome}</h4>
-                                        <p className="text-sm text-gray-600 mb-2">Módulo: {enrollment.class?.module?.nome}</p>
+                                        <h4 className="font-medium mb-2">{enrollment.academy_class?.nome || enrollment.academyClass?.nome || '-'}</h4>
                                         <div className="flex gap-4 text-sm">
                                             <span>Presenças: {enrollment.attendance_count}</span>
                                             <span>Faltas: {enrollment.absences_count}</span>
@@ -49,6 +49,106 @@ export default function Progress({ auth, trainee }) {
                         )}
                     </div>
 
+                    {/* Quiz Attempts */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                        <h3 className="text-lg font-semibold mb-4">Quizzes Realizados</h3>
+                        {(trainee.quiz_attempts || trainee.quizAttempts) && (trainee.quiz_attempts || trainee.quizAttempts).length > 0 ? (
+                            <div className="space-y-4">
+                                {(trainee.quiz_attempts || trainee.quizAttempts).map((attempt) => {
+                                    const quiz = attempt.quiz;
+                                    
+                                    // Helper function to get score badge color based on percentage
+                                    const getScoreBadgeColor = (percentage) => {
+                                        if (percentage >= 80) {
+                                            return 'bg-green-100 text-green-800'; // 80-100% = Verde (boa nota)
+                                        } else if (percentage >= 50) {
+                                            return 'bg-yellow-100 text-yellow-800'; // 50-79% = Amarelo (nota média)
+                                        } else {
+                                            return 'bg-red-100 text-red-800'; // 0-49% = Vermelho (nota baixa)
+                                        }
+                                    };
+                                    
+                                    const getStatusBadge = () => {
+                                        switch (attempt.status) {
+                                            case 'completed':
+                                                return { label: 'Submetido', color: 'bg-yellow-100 text-yellow-800' };
+                                            case 'graded':
+                                                const score = attempt.score || 0;
+                                                return { 
+                                                    label: `Avaliado: ${score}%`, 
+                                                    color: getScoreBadgeColor(score)
+                                                };
+                                            case 'in_progress':
+                                                return { label: 'Em progresso', color: 'bg-blue-100 text-blue-800' };
+                                            default:
+                                                return null;
+                                        }
+                                    };
+                                    const statusBadge = getStatusBadge();
+
+                                    return (
+                                        <div key={attempt.id} className="border rounded-lg p-4">
+                                            <div className="flex items-start justify-between mb-2">
+                                                <div className="flex-1">
+                                                    <h4 className="font-medium">{quiz?.titulo || 'Quiz'}</h4>
+                                                    {quiz?.module && (
+                                                        <p className="text-sm text-gray-600">Módulo: {quiz.module.nome}</p>
+                                                    )}
+                                                </div>
+                                                {statusBadge && (
+                                                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge.color}`}>
+                                                        {statusBadge.label}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            {quiz && (
+                                                <div className="mt-3 text-sm text-gray-600">
+                                                    {quiz.sections && quiz.sections.length > 0 ? (
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span>{quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}</span>
+                                                            <span>•</span>
+                                                            <span>{quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'}</span>
+                                                            {quiz.pontuacao_maxima && (
+                                                                <>
+                                                                    <span>•</span>
+                                                                    <span>{quiz.pontuacao_maxima} pontos máx.</span>
+                                                                </>
+                                                            )}
+                                                        </div>
+                                                    ) : (
+                                                        <div>
+                                                            {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'questão' : 'questões'}
+                                                            {quiz.pontuacao_maxima && ` • ${quiz.pontuacao_maxima} pontos máx.`}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {attempt.completed_at && (
+                                                <p className="text-xs text-gray-500 mt-2">
+                                                    Concluído em: {new Date(attempt.completed_at).toLocaleDateString('pt-PT')}
+                                                </p>
+                                            )}
+
+                                            {(attempt.status === 'graded' || attempt.status === 'completed') && (
+                                                <div className="mt-3">
+                                                    <Link href={route('academy.trainee.quiz-attempts.show', attempt.id)}>
+                                                        <PrimaryButton className="text-sm py-1 px-3">
+                                                            {attempt.status === 'graded' ? 'Ver Resultado' : 'Ver Detalhes'}
+                                                        </PrimaryButton>
+                                                    </Link>
+                                                </div>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        ) : (
+                            <p className="text-gray-500">Nenhum quiz realizado</p>
+                        )}
+                    </div>
+
                     {/* Evaluations */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <h3 className="text-lg font-semibold mb-4">Avaliações</h3>
@@ -56,11 +156,14 @@ export default function Progress({ auth, trainee }) {
                             <div className="space-y-4">
                                 {trainee.enrollments.map((enrollment) => (
                                     <div key={enrollment.id} className="border-b pb-4">
-                                        <h4 className="font-medium mb-2">{enrollment.class?.module?.nome}</h4>
+                                        <h4 className="font-medium mb-2">{enrollment.academy_class?.nome || enrollment.academyClass?.nome || 'Sem turma'}</h4>
                                         {enrollment.evaluations && enrollment.evaluations.length > 0 ? (
                                             <div className="ml-4">
                                                 {enrollment.evaluations.map((evaluation) => (
-                                                    <div key={evaluation.id} className="text-sm">
+                                                    <div key={evaluation.id} className="text-sm mb-2">
+                                                        {evaluation.module && (
+                                                            <p className="text-xs text-gray-500 mb-1">Módulo: {evaluation.module.nome}</p>
+                                                        )}
                                                         <span className="font-medium">Nota: {evaluation.grade ?? 'N/A'}</span>
                                                         {evaluation.notes && <p className="text-gray-600 mt-1">{evaluation.notes}</p>}
                                                     </div>

@@ -181,7 +181,7 @@ class AcademyScheduleController extends Controller
                 ];
 
                 EmailNotificationService::send('schedule_created', $data, null, $recipient['email']);
-                
+
                 Log::info('Schedule notification sent', [
                     'schedule_id' => $schedule->id,
                     'recipient' => $recipient['email'],
@@ -245,7 +245,7 @@ class AcademyScheduleController extends Controller
 
         // Get schedules for the trainee or their enrolled classes
         $enrolledClassIds = $trainee->enrollments()->pluck('class_id')->toArray();
-        
+
         $schedules = AcademySchedule::where(function ($query) use ($trainee, $enrolledClassIds) {
             $query->where('trainee_id', $trainee->id)
                 ->orWhereIn('class_id', $enrolledClassIds);
@@ -271,18 +271,30 @@ class AcademyScheduleController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Get classes where this trainer is assigned
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        // Get classes where this trainer is assigned OR global classes (without formador_id)
+        $trainerClassIds = AcademyClass::where(function ($query) use ($trainer) {
+            $query->where('formador_id', $trainer->id)
+                ->orWhereNull('formador_id');
+        })->pluck('id')->toArray();
 
         $schedules = AcademySchedule::where(function ($query) use ($trainer, $trainerClassIds) {
-            $query->where('formador_id', $trainer->id)
-                ->orWhereIn('class_id', $trainerClassIds);
+            $query->where('formador_id', $trainer->id);
+
+            // Only add class_id filter if there are classes
+            if (!empty($trainerClassIds)) {
+                $query->orWhereIn('class_id', $trainerClassIds);
+            }
         })
             ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate'])
             ->orderBy('start_time')
             ->get();
 
-        $classes = AcademyClass::whereIn('id', $trainerClassIds)->get();
+        // Include global classes (without formador_id) in the classes list
+        $classes = AcademyClass::where(function ($query) use ($trainer) {
+            $query->where('formador_id', $trainer->id)
+                ->orWhereNull('formador_id');
+        })->get();
+
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);
@@ -310,9 +322,12 @@ class AcademyScheduleController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
+        // Get only classes where this trainer is assigned (not global classes)
         $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
 
-        $classes = AcademyClass::whereIn('id', $trainerClassIds)->get();
+        // Only show classes assigned to this trainer (exclude global classes)
+        $classes = AcademyClass::where('formador_id', $trainer->id)->get();
+
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);
@@ -358,7 +373,7 @@ class AcademyScheduleController extends Controller
     public function markAsComplete($id)
     {
         $schedule = AcademySchedule::findOrFail($id);
-        
+
         if ($schedule->status === 'completed') {
             return redirect()->back()->with('error', 'Este agendamento já está marcado como concluído.');
         }
@@ -385,7 +400,7 @@ class AcademyScheduleController extends Controller
     protected function autoAssignQuizzesForModule(AcademySchedule $schedule)
     {
         $user = Auth::user();
-        
+
         // Find all active quizzes for this module
         $quizzes = AcademyQuiz::where('module_id', $schedule->module_id)
             ->where('is_active', true)
@@ -437,7 +452,7 @@ class AcademyScheduleController extends Controller
                             ];
 
                             EmailNotificationService::send('quiz_available', $data, null, $enrollment->trainee->user->email);
-                            
+
                             Log::info('Quiz auto-assigned notification sent', [
                                 'trainee_id' => $enrollment->trainee->id,
                                 'quiz_id' => $quiz->id,

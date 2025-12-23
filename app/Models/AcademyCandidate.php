@@ -67,14 +67,14 @@ class AcademyCandidate extends Model
         // Check if user with this email already exists
         $existingUser = User::where('email', $this->email)->first();
         $isNewUser = false;
-        
+
         if ($existingUser) {
             // User already exists - check if they're already a trainee
             $existingTrainee = AcademyTrainee::where('user_id', $existingUser->id)->first();
             if ($existingTrainee) {
                 throw new \Exception('Já existe um formando com este email.');
             }
-            
+
             // Link existing user to this candidate as trainee
             $user = $existingUser;
             $user->assignRole('Trainee');

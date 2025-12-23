@@ -57,12 +57,22 @@ class AcademyController extends Controller
             ->first();
 
         // Get active/scheduled formations
+        $user = \Illuminate\Support\Facades\Auth::user();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        
         $activeFormations = AcademyClass::whereIn('status', ['scheduled', 'in_progress'])
             ->with(['trainer.user'])
             ->withCount('enrollments')
             ->orderBy('start_date')
             ->limit(5)
-            ->get();
+            ->get()
+            ->map(function ($class) use ($user, $isAcademyDirector) {
+                // Add flag to indicate if class was created by Academy Director
+                $class->is_academy_director_class = is_null($class->formador_id);
+                // Check if current user created this class (Academy Director with null formador_id)
+                $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
+                return $class;
+            });
 
         // Get upcoming schedule (next 7 days)
         $upcomingSchedule = AcademySchedule::whereBetween('start_time', [now(), now()->addDays(7)])
@@ -89,36 +99,70 @@ class AcademyController extends Controller
     }
 
     /**
-     * Trainer dashboard - shows only their own classes and trainees
+     * Trainer dashboard - shows their own classes AND global classes (formador_id is null)
      */
     public function trainerDashboard()
     {
         $user = \Illuminate\Support\Facades\Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
+        // Auto-create AcademyTrainer record if user has Trainer role but no record exists
+        $userRole = $user->roles->first()?->name;
+        if (!$trainer && $userRole === 'Trainer') {
+            $trainer = AcademyTrainer::create([
+                'user_id' => $user->id,
+                'is_active' => true,
+            ]);
+        }
+
         if (!$trainer) {
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Get classes where this trainer is assigned
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+
+        // Get classes where this trainer is assigned OR global classes (formador_id is null)
+        $trainerClassIds = AcademyClass::where(function ($query) use ($trainer) {
+            $query->where('formador_id', $trainer->id)
+                  ->orWhereNull('formador_id'); // Global classes
+        })->pluck('id')->toArray();
+
+        // Get all class IDs (trainer's + global) for trainee count
+        $allClassIds = $trainerClassIds;
 
         $stats = [
             'my_classes_count' => count($trainerClassIds),
-            'my_classes_active' => AcademyClass::where('formador_id', $trainer->id)->where('status', 'in_progress')->count(),
-            'my_trainees_count' => \App\Models\AcademyClassEnrollment::whereIn('class_id', $trainerClassIds)->distinct('trainee_id')->count('trainee_id'),
-            'my_quizzes_count' => \App\Models\AcademyQuiz::where('formador_id', $trainer->id)->count(),
+            'my_classes_active' => AcademyClass::where(function ($query) use ($trainer) {
+                $query->where('formador_id', $trainer->id)
+                      ->orWhereNull('formador_id'); // Global classes
+            })->where('status', 'in_progress')->count(),
+            'my_trainees_count' => \App\Models\AcademyClassEnrollment::whereIn('class_id', $allClassIds)->distinct('trainee_id')->count('trainee_id'),
+            'my_quizzes_count' => \App\Models\AcademyQuiz::where(function ($query) use ($trainer) {
+                $query->where('formador_id', $trainer->id)
+                      ->orWhereNull('formador_id'); // Global quizzes
+            })->count(),
         ];
 
-        // Get trainer's active classes
-        $myClasses = AcademyClass::where('formador_id', $trainer->id)
+        // Get trainer's active classes AND global classes
+        $myClasses = AcademyClass::where(function ($query) use ($trainer) {
+            $query->where('formador_id', $trainer->id)
+                  ->orWhereNull('formador_id'); // Global classes
+        })
             ->whereIn('status', ['scheduled', 'in_progress'])
+            ->with(['trainer.user'])
             ->withCount('enrollments')
             ->orderBy('start_date')
             ->limit(5)
-            ->get();
+            ->get()
+            ->map(function ($class) use ($user, $isAcademyDirector) {
+                // Add flag to indicate if class was created by Academy Director
+                $class->is_academy_director_class = is_null($class->formador_id);
+                // Check if current user created this class (Academy Director with null formador_id)
+                $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
+                return $class;
+            });
 
-        // Get upcoming schedule for trainer's classes
+        // Get upcoming schedule for trainer's classes AND global classes
         $upcomingSchedule = AcademySchedule::where(function ($query) use ($trainer, $trainerClassIds) {
             $query->where('formador_id', $trainer->id)
                 ->orWhereIn('class_id', $trainerClassIds);

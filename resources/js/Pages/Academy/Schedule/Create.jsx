@@ -7,12 +7,12 @@ import TextInput from '@/Components/TextInput';
 import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
 
-export default function Create({ auth, classes, modules, trainers, trainees }) {
+export default function Create({ auth, classes, modules, trainers, trainees, isTrainer, defaultTrainerId }) {
     const { data, setData, post, processing, errors } = useForm({
         schedule_type: 'other',
         class_id: '',
         module_id: '',
-        formador_id: '',
+        formador_id: defaultTrainerId || '',
         trainee_id: '',
         title: '',
         description: '',
@@ -23,7 +23,7 @@ export default function Create({ auth, classes, modules, trainers, trainees }) {
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        post(route('academy.schedule.store'));
+        post(route(isTrainer ? 'academy.trainer.schedule.store' : 'academy.schedule.store'));
     };
 
     const getTraineeName = (trainee) => {
@@ -41,7 +41,7 @@ export default function Create({ auth, classes, modules, trainers, trainees }) {
                     {/* Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Agendamento</h2>
-                        <Link href={route('academy.schedule.index')}>
+                        <Link href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
                     </div>
@@ -144,20 +144,30 @@ export default function Create({ auth, classes, modules, trainers, trainees }) {
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-green-50 rounded-lg">
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-2">
-                                            Formador (opcional)
+                                            Formador {isTrainer ? '(Eu)' : '(opcional)'}
                                         </label>
-                                        <select
-                                            value={data.formador_id}
-                                            onChange={(e) => setData('formador_id', e.target.value)}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                        >
-                                            <option value="">Sem formador específico</option>
-                                            {trainers?.map((trainer) => (
-                                                <option key={trainer.id} value={trainer.id}>
-                                                    {trainer.user?.name}
-                                                </option>
-                                            ))}
-                                        </select>
+                                        {isTrainer ? (
+                                            <>
+                                                <div className="w-full rounded-md border-gray-300 shadow-sm bg-gray-50 px-3 py-2 text-gray-700">
+                                                    {trainers?.[0]?.user?.name || 'Eu'}
+                                                </div>
+                                                {/* Hidden input to ensure formador_id is sent */}
+                                                <input type="hidden" name="formador_id" value={data.formador_id} />
+                                            </>
+                                        ) : (
+                                            <select
+                                                value={data.formador_id}
+                                                onChange={(e) => setData('formador_id', e.target.value)}
+                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            >
+                                                <option value="">Sem formador específico</option>
+                                                {trainers?.map((trainer) => (
+                                                    <option key={trainer.id} value={trainer.id}>
+                                                        {trainer.user?.name}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        )}
                                         <InputError message={errors.formador_id} />
                                     </div>
                                     <div>
@@ -247,7 +257,7 @@ export default function Create({ auth, classes, modules, trainers, trainees }) {
 
                             {/* Submit */}
                             <div className="flex justify-end gap-4">
-                                <Link href={route('academy.schedule.index')}>
+                                <Link href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>
                                     <SecondaryButton type="button">Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton type="submit" disabled={processing}>

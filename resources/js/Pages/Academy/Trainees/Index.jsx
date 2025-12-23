@@ -5,13 +5,22 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 
-export default function Index({ auth, trainees, filters }) {
+export default function Index({ auth, trainees, filters, isTrainer }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || '');
 
+    // Helper function to get the correct route based on user role
+    const getTraineesIndexRoute = () => {
+        return isTrainer ? 'academy.trainer.trainees.index' : 'academy.trainees.index';
+    };
+
+    const getTraineeShowRoute = (traineeId) => {
+        return isTrainer ? route('academy.trainer.trainees.show', traineeId) : route('academy.trainees.show', traineeId);
+    };
+
     const handleSearch = (e) => {
         e.preventDefault();
-        router.get(route('academy.trainees.index'), { search, status }, {
+        router.get(route(getTraineesIndexRoute()), { search, status }, {
             preserveState: true,
             preserveScroll: true,
         });
@@ -92,7 +101,7 @@ export default function Index({ auth, trainees, filters }) {
                                         <p><span className="font-medium">Email:</span> {trainee.candidate?.email || trainee.user?.email}</p>
                                         <p><span className="font-medium">Data Registo:</span> {trainee.registration_date ? new Date(trainee.registration_date).toLocaleDateString('pt-PT') : '-'}</p>
                                     </div>
-                                    <Link href={route('academy.trainees.show', trainee.id)}>
+                                    <Link href={getTraineeShowRoute(trainee.id)}>
                                         <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                     </Link>
                                 </div>
@@ -136,7 +145,7 @@ export default function Index({ auth, trainees, filters }) {
                                                     {getStatusBadge(trainee.status)}
                                                 </td>
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                    <Link href={route('academy.trainees.show', trainee.id)}>
+                                                    <Link href={getTraineeShowRoute(trainee.id)}>
                                                         <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
                                                     </Link>
                                                 </td>

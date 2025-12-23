@@ -8,11 +8,13 @@ import SelectInput from '@/Components/SelectInput';
 import DateInput from '@/Components/DateInput';
 import InputError from '@/Components/InputError';
 
-export default function Create({ auth, trainers }) {
+export default function Create({ auth, trainers = [], isTrainer = false, trainer = null }) {
+    const initialTrainerId = isTrainer ? (trainer?.id || '') : '';
+
     const { data, setData, post, processing, errors } = useForm({
         nome: '',
         tipo: 'consultor',
-        formador_id: '',
+        formador_id: initialTrainerId,
         start_date: '',
         end_date: '',
         status: 'scheduled',
@@ -20,7 +22,8 @@ export default function Create({ auth, trainers }) {
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        post(route('academy.classes.store'));
+        const routeName = isTrainer ? 'academy.trainer.classes.store' : 'academy.classes.store';
+        post(route(routeName));
     };
 
     return (
@@ -29,7 +32,7 @@ export default function Create({ auth, trainers }) {
             header={
                 <div className="flex justify-between items-center">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">Criar Turma</h2>
-                    <Link href={route('academy.classes.index')}>
+                    <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
                         <SecondaryButton>Voltar</SecondaryButton>
                     </Link>
                 </div>
@@ -73,17 +76,23 @@ export default function Create({ auth, trainers }) {
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Formador
                                 </label>
-                                <SelectInput
-                                    value={data.formador_id}
-                                    onChange={(e) => setData('formador_id', e.target.value)}
-                                >
-                                    <option value="">Sem formador</option>
-                                    {trainers?.map((trainer) => (
-                                        <option key={trainer.id} value={trainer.id}>
-                                            {trainer.user?.name}
-                                        </option>
-                                    ))}
-                                </SelectInput>
+                                {isTrainer ? (
+                                    <div className="p-3 rounded border border-gray-200 bg-gray-50 text-sm text-gray-700">
+                                        {trainer?.user?.name || 'Formador'}
+                                    </div>
+                                ) : (
+                                    <SelectInput
+                                        value={data.formador_id}
+                                        onChange={(e) => setData('formador_id', e.target.value)}
+                                    >
+                                        <option value="">Sem formador</option>
+                                        {trainers?.map((trainerItem) => (
+                                            <option key={trainerItem.id} value={trainerItem.id}>
+                                                {trainerItem.user?.name}
+                                            </option>
+                                        ))}
+                                    </SelectInput>
+                                )}
                                 <InputError message={errors.formador_id} />
                             </div>
 
@@ -129,7 +138,7 @@ export default function Create({ auth, trainers }) {
                             </div>
 
                             <div className="flex justify-end gap-4">
-                                <Link href={route('academy.classes.index')}>
+                                <Link href={isTrainer ? route('academy.trainer.classes.index') : route('academy.classes.index')}>
                                     <SecondaryButton>Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton type="submit" disabled={processing}>

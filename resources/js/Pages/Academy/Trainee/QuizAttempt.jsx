@@ -1,0 +1,285 @@
+import React, { useState, useEffect } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, useForm, router } from '@inertiajs/react';
+import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import TextInput from '@/Components/TextInput';
+
+export default function Attempt({ auth, quiz, attempt }) {
+    const { data, setData, post, processing, errors } = useForm({
+        answers: [],
+    });
+
+    const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
+    const [timeRemaining, setTimeRemaining] = useState(null);
+
+    // Initialize answers structure
+    useEffect(() => {
+        if (quiz.questions && quiz.questions.length > 0) {
+            const initialAnswers = quiz.questions.map(question => ({
+                question_id: question.id,
+                selected_option_id: null,
+                text_answer: '',
+            }));
+            setData('answers', initialAnswers);
+        }
+    }, [quiz]);
+
+    // Timer logic if quiz has time limit
+    useEffect(() => {
+        if (quiz.tempo_limite && attempt.started_at) {
+            const startTime = new Date(attempt.started_at).getTime();
+            const timeLimitMs = quiz.tempo_limite * 60 * 1000;
+            const endTime = startTime + timeLimitMs;
+
+            const interval = setInterval(() => {
+                const now = Date.now();
+                const remaining = Math.max(0, endTime - now);
+                
+                if (remaining === 0) {
+                    clearInterval(interval);
+                    handleSubmit();
+                } else {
+                    const minutes = Math.floor(remaining / 60000);
+                    const seconds = Math.floor((remaining % 60000) / 1000);
+                    setTimeRemaining(`${minutes}:${seconds.toString().padStart(2, '0')}`);
+                }
+            }, 1000);
+
+            return () => clearInterval(interval);
+        }
+    }, [quiz.tempo_limite, attempt.started_at]);
+
+    const handleAnswerChange = (questionId, field, value) => {
+        const updatedAnswers = data.answers.map(answer => {
+            if (answer.question_id === questionId) {
+                return { ...answer, [field]: value };
+            }
+            return answer;
+        });
+        setData('answers', updatedAnswers);
+    };
+
+    const handleSubmit = (e) => {
+        if (e) e.preventDefault();
+        
+        if (!confirm('Tem a certeza que deseja submeter o quiz? Não poderá alterar as respostas depois.')) {
+            return;
+        }
+
+        post(route('academy.trainee.quiz-attempts.submit', attempt.id));
+    };
+
+    const getQuestionTypeLabel = (tipo) => {
+        const labels = {
+            multiple_choice: 'Escolha Múltipla',
+            true_false: 'Verdadeiro/Falso',
+            text: 'Texto',
+        };
+        return labels[tipo] || tipo;
+    };
+
+    // Organize questions by sections
+    const sections = quiz.sections && quiz.sections.length > 0 
+        ? quiz.sections.map(section => ({
+            ...section,
+            questions: quiz.questions
+                .filter(q => q.section_id === section.id)
+                .sort((a, b) => a.ordem - b.ordem)
+        }))
+        : [{
+            id: null,
+            titulo: 'Perguntas Gerais',
+            descricao: null,
+            questions: quiz.questions?.sort((a, b) => a.ordem - b.ordem) || []
+        }];
+
+    const currentSection = sections[currentSectionIndex];
+    const totalSections = sections.length;
+
+    const goToNextSection = () => {
+        if (currentSectionIndex < totalSections - 1) {
+            setCurrentSectionIndex(currentSectionIndex + 1);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    };
+
+    const goToPreviousSection = () => {
+        if (currentSectionIndex > 0) {
+            setCurrentSectionIndex(currentSectionIndex - 1);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    };
+
+    const getAnswerForQuestion = (questionId) => {
+        return data.answers.find(a => a.question_id === questionId) || {
+            question_id: questionId,
+            selected_option_id: null,
+            text_answer: '',
+        };
+    };
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title={`Quiz: ${quiz.titulo}`} />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                    {/* Header */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                            <div>
+                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                                {quiz.descricao && (
+                                    <p className="text-gray-600 mt-1">{quiz.descricao}</p>
+                                )}
+                            </div>
+                            {timeRemaining && (
+                                <div className="bg-red-100 border-2 border-red-400 rounded-lg px-4 py-2">
+                                    <p className="text-red-800 font-semibold text-lg">
+                                        ⏱️ Tempo restante: {timeRemaining}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+
+                        {/* Progress indicator for sections */}
+                        {totalSections > 1 && (
+                            <div className="mt-4">
+                                <div className="flex items-center justify-between mb-2">
+                                    <span className="text-sm text-gray-600">
+                                        Secção {currentSectionIndex + 1} de {totalSections}
+                                    </span>
+                                    <span className="text-sm text-gray-600">
+                                        {Math.round(((currentSectionIndex + 1) / totalSections) * 100)}% completo
+                                    </span>
+                                </div>
+                                <div className="w-full bg-gray-200 rounded-full h-2">
+                                    <div
+                                        className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                                        style={{ width: `${((currentSectionIndex + 1) / totalSections) * 100}%` }}
+                                    ></div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Current Section */}
+                    {currentSection && (
+                        <form onSubmit={handleSubmit}>
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                                {/* Section Header */}
+                                {currentSection.titulo && (
+                                    <div className="mb-6 pb-4 border-b border-gray-200">
+                                        <h3 className="text-xl font-semibold text-blue-900 mb-2">
+                                            {currentSection.titulo}
+                                        </h3>
+                                        {currentSection.descricao && (
+                                            <p className="text-gray-600">{currentSection.descricao}</p>
+                                        )}
+                                        <p className="text-sm text-gray-500 mt-2">
+                                            {currentSection.questions.length} {currentSection.questions.length === 1 ? 'pergunta' : 'perguntas'}
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Questions */}
+                                <div className="space-y-6">
+                                    {currentSection.questions.map((question, qIndex) => {
+                                        const answer = getAnswerForQuestion(question.id);
+                                        
+                                        return (
+                                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
+                                                <div className="mb-3">
+                                                    <div className="flex items-start justify-between mb-2">
+                                                        <h4 className="font-semibold text-gray-800">
+                                                            {qIndex + 1}. {question.pergunta}
+                                                        </h4>
+                                                        <div className="flex gap-2">
+                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                {getQuestionTypeLabel(question.tipo)}
+                                                            </span>
+                                                            <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                {question.pontuacao} pts
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                </div>
+
+                                                {/* Answer Input */}
+                                                {question.tipo === 'text' ? (
+                                                    <div>
+                                                        <textarea
+                                                            value={answer.text_answer || ''}
+                                                            onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
+                                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                            rows={4}
+                                                            placeholder="Escreva a sua resposta aqui..."
+                                                        />
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-2">
+                                                        {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => (
+                                                            <label
+                                                                key={option.id}
+                                                                className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+                                                            >
+                                                                <input
+                                                                    type="radio"
+                                                                    name={`question_${question.id}`}
+                                                                    value={option.id}
+                                                                    checked={answer.selected_option_id === option.id}
+                                                                    onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value))}
+                                                                    className="mr-3 text-blue-600 focus:ring-blue-500"
+                                                                />
+                                                                <span className="flex-1">{option.opcao}</span>
+                                                            </label>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            {/* Navigation and Submit */}
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                                <div className="flex flex-col sm:flex-row justify-between gap-4">
+                                    <div className="flex gap-2">
+                                        {currentSectionIndex > 0 && (
+                                            <SecondaryButton
+                                                type="button"
+                                                onClick={goToPreviousSection}
+                                            >
+                                                ← Secção Anterior
+                                            </SecondaryButton>
+                                        )}
+                                        {currentSectionIndex < totalSections - 1 && (
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={goToNextSection}
+                                            >
+                                                Próxima Secção →
+                                            </PrimaryButton>
+                                        )}
+                                    </div>
+                                    {currentSectionIndex === totalSections - 1 && (
+                                        <PrimaryButton
+                                            type="submit"
+                                            disabled={processing}
+                                            className="w-full sm:w-auto"
+                                        >
+                                            {processing ? 'A submeter...' : 'Submeter Quiz'}
+                                        </PrimaryButton>
+                                    )}
+                                </div>
+                            </div>
+                        </form>
+                    )}
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+

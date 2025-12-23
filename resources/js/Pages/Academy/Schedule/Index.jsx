@@ -5,7 +5,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie, FaUser } from 'react-icons/fa';
 
-export default function Index({ auth, schedules, classes, modules, trainers, trainees }) {
+export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer }) {
     const [viewMode, setViewMode] = useState('list'); // 'list' or 'calendar'
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
     const [filterYear, setFilterYear] = useState(new Date().getFullYear());
@@ -122,7 +122,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                     Calendário
                                 </button>
                             </div>
-                            <Link href={route('academy.schedule.create')}>
+                            <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
                                 <PrimaryButton>+ Criar Agendamento</PrimaryButton>
                             </Link>
                         </div>
@@ -136,7 +136,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                     {schedules.map((schedule) => (
                                         <Link
                                             key={schedule.id}
-                                            href={route('academy.schedule.show', schedule.id)}
+                                            href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
                                             className="block p-4 hover:bg-gray-50 transition-colors"
                                         >
                                             <div className="flex flex-col sm:flex-row justify-between items-start gap-2">
@@ -178,7 +178,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                             ) : (
                                 <div className="p-8 text-center">
                                     <p className="text-gray-500 mb-4">Nenhum agendamento disponível</p>
-                                    <Link href={route('academy.schedule.create')}>
+                                    <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
                                         <PrimaryButton>Criar Primeiro Agendamento</PrimaryButton>
                                     </Link>
                                 </div>
@@ -257,7 +257,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                 {daySchedules.slice(0, 2).map((schedule) => (
                                                     <Link
                                                         key={schedule.id}
-                                                        href={route('academy.schedule.show', schedule.id)}
+                                                        href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
                                                         className={`block px-1 py-0.5 rounded text-xs truncate ${
                                                             schedule.schedule_type === 'aula'
                                                                 ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'

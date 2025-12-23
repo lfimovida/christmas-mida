@@ -14,7 +14,7 @@ export default function Index({ auth, quizzes }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Quizzes</h2>
-                        <Link href={route('academy.quizzes.create')}>
+                        <Link href={route('academy.trainer.quizzes.create')}>
                             <PrimaryButton>+ Criar Quiz</PrimaryButton>
                         </Link>
                     </div>
@@ -30,7 +30,7 @@ export default function Index({ auth, quizzes }) {
                                 </div>
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum quiz criado</h3>
                                 <p className="text-gray-500 mb-6">Crie o primeiro quiz para avaliar os formandos.</p>
-                                <Link href={route('academy.quizzes.create')}>
+                                <Link href={route('academy.trainer.quizzes.create')}>
                                     <PrimaryButton>Criar Primeiro Quiz</PrimaryButton>
                                 </Link>
                             </div>
@@ -43,12 +43,19 @@ export default function Index({ auth, quizzes }) {
                                     <div key={quiz.id} className="bg-white rounded-lg shadow-sm p-4">
                                         <div className="flex justify-between items-start mb-2">
                                             <div className="flex-1">
-                                                <h3 className="font-semibold text-gray-900">{quiz.titulo}</h3>
-                                                {quiz.is_draft && (
-                                                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
-                                                        Rascunho
-                                                    </span>
-                                                )}
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <h3 className="font-semibold text-gray-900">{quiz.titulo}</h3>
+                                                    {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
+                                                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                            Diretor Academia
+                                                        </span>
+                                                    )}
+                                                    {quiz.is_draft && (
+                                                        <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                                                            Rascunho
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                             {!quiz.is_draft && (
                                                 <span className={`px-2 py-1 rounded-full text-xs font-semibold ${quiz.is_active ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
@@ -58,7 +65,6 @@ export default function Index({ auth, quizzes }) {
                                         </div>
                                         <div className="text-sm text-gray-600 space-y-1 mb-3">
                                             <p><span className="font-medium">Módulo:</span> {quiz.module?.nome || <span className="text-amber-600 italic">Não definido</span>}</p>
-                                            <p><span className="font-medium">Formador:</span> {quiz.trainer?.user?.name || '-'}</p>
                                             <p><span className="font-medium">Pontuação Máxima:</span> {quiz.pontuacao_maxima}</p>
                                             {quiz.tempo_limite && (
                                                 <p><span className="font-medium">Tempo Limite:</span> {quiz.tempo_limite} min</p>
@@ -71,11 +77,11 @@ export default function Index({ auth, quizzes }) {
                                         </div>
                                         <div className="flex gap-2">
                                             {quiz.is_draft ? (
-                                                <Link href={route('academy.quizzes.edit', quiz.id)} className="flex-1">
+                                                <Link href={route('academy.trainer.quizzes.edit', quiz.id)} className="flex-1">
                                                     <PrimaryButton className="w-full text-sm">Continuar Edição</PrimaryButton>
                                                 </Link>
                                             ) : (
-                                                <Link href={route('academy.quizzes.show', quiz.id)} className="flex-1">
+                                                <Link href={route('academy.trainer.quizzes.show', quiz.id)} className="flex-1">
                                                     <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                                 </Link>
                                             )}
@@ -92,7 +98,6 @@ export default function Index({ auth, quizzes }) {
                                             <tr>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Título</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Módulo</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Formador</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Pontuação</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tempo</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
@@ -105,12 +110,16 @@ export default function Index({ auth, quizzes }) {
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         <div className="flex items-center gap-2">
                                                             <span className="font-medium">{quiz.titulo}</span>
+                                                            {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
+                                                                <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-accent-light text-accent">
+                                                                    Diretor Academia
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {quiz.module?.nome || <span className="text-amber-600 italic text-sm">Não definido</span>}
                                                     </td>
-                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{quiz.trainer?.user?.name || '-'}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{quiz.pontuacao_maxima}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {quiz.tempo_limite ? `${quiz.tempo_limite} min` : '-'}
@@ -128,11 +137,11 @@ export default function Index({ auth, quizzes }) {
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {quiz.is_draft ? (
-                                                            <Link href={route('academy.quizzes.edit', quiz.id)}>
+                                                            <Link href={route('academy.trainer.quizzes.edit', quiz.id)}>
                                                                 <PrimaryButton className="text-sm">Continuar</PrimaryButton>
                                                             </Link>
                                                         ) : (
-                                                            <Link href={route('academy.quizzes.show', quiz.id)}>
+                                                            <Link href={route('academy.trainer.quizzes.show', quiz.id)}>
                                                                 <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
                                                             </Link>
                                                         )}

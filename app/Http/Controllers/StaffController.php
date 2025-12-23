@@ -69,7 +69,10 @@ class StaffController extends Controller
             'CreditManager',
             'Inactive',
             'NorthCoordinator',
-            'SouthCoordinator'
+            'SouthCoordinator',
+            'Trainer',
+            'Trainee',
+            'RealEstateManager'
         ])->orderBy('display_name', 'asc')->get();
         return $roles;
     }
@@ -93,7 +96,7 @@ class StaffController extends Controller
         $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
         $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
         $credit_managers = $this->getMembersFromRoles(['CreditManager']);
-        
+
         // Internal members based on is_interno field instead of roles
         $internal_members = User::where('is_interno', true)->with('roles')->get();
         $internal_members->each(function ($member) {
@@ -102,9 +105,9 @@ class StaffController extends Controller
                 $member->id = $member->getKey();
             }
         });
-        
+
         $inactive_members = $this->getMembersFromRoles(['Inactive']);
-        
+
         // Get trainees with their candidate info
         $trainees = User::role('Trainee')->with(['roles'])->get();
         $trainees->each(function ($member) {
@@ -117,7 +120,7 @@ class StaffController extends Controller
             $member->candidate_id = $trainee?->candidate_id;
         });
 
-        // Get trainers 
+        // Get trainers
         $trainers = User::role('Trainer')->with(['roles'])->get();
         $trainers->each(function ($member) {
             $member->role = $member->roles->pluck('display_name')->first();
@@ -138,7 +141,7 @@ class StaffController extends Controller
                     ->where('current_payment_status', 'all_paid')
                     ->get()
                     ->sum(fn($policy) => $policy->getValorCarteira());
-                
+
                 $user->wallet_value = round($walletValue, 2);
                 return $user;
             });
@@ -293,7 +296,7 @@ class StaffController extends Controller
     {
         $user = User::findOrFail($id);
         $user->role = $user->getRoleNames()->first();
-        
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
@@ -397,11 +400,11 @@ class StaffController extends Controller
             $existingSupervision = Supervision::where('user_id', $user->id)
                 ->whereNull('end_date')
                 ->first();
-            
+
             if ($existingSupervision) {
                 $existingSupervision->update(['end_date' => Carbon::now()]);
             }
-            
+
             Supervision::create([
                 'user_id' => $user->id,
                 'supervisor_id' => $request->supervisor,

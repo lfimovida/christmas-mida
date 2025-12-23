@@ -1,8 +1,43 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head } from '@inertiajs/react';
+import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie } from 'react-icons/fa';
 
 export default function Schedule({ auth, schedules }) {
+    const getStatusLabel = (status) => {
+        const labels = {
+            scheduled: 'Agendado',
+            in_progress: 'Em Progresso',
+            completed: 'Concluído',
+            cancelled: 'Cancelado',
+        };
+        return labels[status] || status;
+    };
+
+    const getStatusStyle = (status) => {
+        switch (status) {
+            case 'completed':
+                return 'bg-green-100 text-green-800';
+            case 'in_progress':
+                return 'bg-yellow-100 text-yellow-800';
+            case 'cancelled':
+                return 'bg-red-100 text-red-800';
+            default:
+                return 'bg-gray-100 text-gray-800';
+        }
+    };
+
+    const formatDateTime = (dateStr) => {
+        if (!dateStr) return '-';
+        return new Date(dateStr).toLocaleString('pt-PT', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+        });
+    };
+
     return (
         <AuthenticatedLayout
             user={auth.user}
@@ -16,32 +51,78 @@ export default function Schedule({ auth, schedules }) {
                         {schedules && schedules.length > 0 ? (
                             <div className="space-y-4">
                                 {schedules.map((schedule) => (
-                                    <div key={schedule.id} className="border rounded-lg p-4">
-                                        <h3 className="font-semibold text-lg mb-2">{schedule.title}</h3>
-                                        {schedule.description && (
-                                            <p className="text-gray-600 mb-2">{schedule.description}</p>
-                                        )}
-                                        <div className="text-sm text-gray-500 space-y-1">
-                                            <p>
-                                                <strong>Data/Hora:</strong>{' '}
-                                                {new Date(schedule.start_time).toLocaleString('pt-PT')}
-                                                {schedule.end_time && ` - ${new Date(schedule.end_time).toLocaleString('pt-PT')}`}
-                                            </p>
+                                    <div key={schedule.id} className="border border-gray-200 rounded-lg p-4 hover:bg-gray-50 transition-colors">
+                                        <div className="flex items-start justify-between mb-3">
+                                            <div className="flex-1">
+                                                <div className="flex items-center gap-2 mb-2 flex-wrap">
+                                                    <h3 className={`font-semibold text-lg ${
+                                                        schedule.status === 'completed' 
+                                                            ? 'text-green-700' 
+                                                            : schedule.status === 'cancelled' 
+                                                            ? 'text-gray-400 line-through' 
+                                                            : 'text-gray-900'
+                                                    }`}>
+                                                        {schedule.title}
+                                                    </h3>
+                                                    {schedule.schedule_type && (
+                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                                            schedule.schedule_type === 'aula' 
+                                                                ? 'bg-blue-100 text-blue-800' 
+                                                                : 'bg-purple-100 text-purple-800'
+                                                        }`}>
+                                                            {schedule.schedule_type === 'aula' ? 'Aula' : 'Outro'}
+                                                        </span>
+                                                    )}
+                                                    {schedule.status && (
+                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getStatusStyle(schedule.status)}`}>
+                                                            {getStatusLabel(schedule.status)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {schedule.description && (
+                                                    <p className="text-gray-600 mb-3 line-clamp-2">{schedule.description}</p>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600">
+                                            <span className="flex items-center gap-1">
+                                                <FaCalendarAlt className="w-4 h-4" /> 
+                                                {formatDateTime(schedule.start_time)}
+                                                {schedule.end_time && ` - ${formatDateTime(schedule.end_time)}`}
+                                            </span>
                                             {schedule.location && (
-                                                <p><strong>Local:</strong> {schedule.location}</p>
+                                                <span className="flex items-center gap-1">
+                                                    <FaMapMarkerAlt className="w-4 h-4" /> 
+                                                    {schedule.location}
+                                                </span>
                                             )}
-                                            {schedule.class?.module && (
-                                                <p><strong>Módulo:</strong> {schedule.class.module.nome}</p>
+                                            {schedule.academy_class && (
+                                                <span className="flex items-center gap-1">
+                                                    <FaChalkboardTeacher className="w-4 h-4" /> 
+                                                    {schedule.academy_class.nome}
+                                                </span>
+                                            )}
+                                            {schedule.module && (
+                                                <span className="flex items-center gap-1">
+                                                    <FaBook className="w-4 h-4" /> 
+                                                    {schedule.module.nome}
+                                                </span>
                                             )}
                                             {schedule.trainer?.user && (
-                                                <p><strong>Formador:</strong> {schedule.trainer.user.name}</p>
+                                                <span className="flex items-center gap-1">
+                                                    <FaUserTie className="w-4 h-4" /> 
+                                                    {schedule.trainer.user.name}
+                                                </span>
                                             )}
                                         </div>
                                     </div>
                                 ))}
                             </div>
                         ) : (
-                            <p className="text-gray-500">Nenhum agendamento disponível</p>
+                            <div className="text-center py-12">
+                                <p className="text-gray-500 text-lg mb-2">Nenhum agendamento disponível</p>
+                                <p className="text-gray-400 text-sm">Os seus agendamentos aparecerão aqui quando forem criados.</p>
+                            </div>
                         )}
                     </div>
                 </div>

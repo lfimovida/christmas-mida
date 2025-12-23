@@ -5,6 +5,21 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
 export default function Show({ auth, quiz }) {
+    // Detect if we're in the trainer context based on URL
+    const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
+    const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+    
+    // Determine creator display text
+    const getCreatorDisplay = () => {
+        if (quiz.is_created_by_current_user) {
+            return <span className="text-gray-700 font-medium">Eu</span>;
+        }
+        if (quiz.is_academy_director_quiz) {
+            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+        }
+        return quiz.trainer?.user?.name || '-';
+    };
+
     const getQuestionTypeLabel = (tipo) => {
         const labels = {
             multiple_choice: 'Escolha Múltipla',
@@ -24,13 +39,13 @@ export default function Show({ auth, quiz }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
                         <div className="flex gap-2">
-                            <Link href={route('academy.quizzes.assign-form', quiz.id)}>
+                            <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
                                 <PrimaryButton>Atribuir a Formandos</PrimaryButton>
                             </Link>
-                            <Link href={route('academy.quizzes.edit', quiz.id)}>
+                            <Link href={route(`${routePrefix}.edit`, quiz.id)}>
                                 <SecondaryButton>Editar</SecondaryButton>
                             </Link>
-                            <Link href={route('academy.quizzes.index')}>
+                            <Link href={route(`${routePrefix}.index`)}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>
                         </div>
@@ -46,7 +61,9 @@ export default function Show({ auth, quiz }) {
                             </div>
                             <div>
                                 <span className="text-sm text-gray-500">Formador</span>
-                                <p className="font-medium">{quiz.trainer?.user?.name || '-'}</p>
+                                <p className="font-medium">
+                                    {getCreatorDisplay()}
+                                </p>
                             </div>
                             <div>
                                 <span className="text-sm text-gray-500">Pontuação Máxima</span>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademyQuizAttempt;
 use App\Models\AcademyQuiz;
 use App\Models\AcademyTrainee;
+use App\Models\AcademyTrainer;
 use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyModuleEvaluation;
 use Illuminate\Http\Request;
@@ -17,15 +18,44 @@ class AcademyQuizAttemptsController extends Controller
     {
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
-        $quiz = AcademyQuiz::with(['questions.options'])->findOrFail($quizId);
+        $quiz = AcademyQuiz::with([
+            'sections' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'questions.section' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'questions.options'
+        ])->findOrFail($quizId);
 
-        // Get active enrollment for this quiz's module
-        $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
-            ->whereHas('class', function ($q) use ($quiz) {
-                $q->where('module_id', $quiz->module_id);
-            })
+        // Check if quiz is assigned to this trainee
+        $enrolledClassIds = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
-            ->firstOrFail();
+            ->pluck('class_id')
+            ->toArray();
+
+        $isAssigned = \App\Models\AcademyQuizAssignment::where('quiz_id', $quiz->id)
+            ->where(function($query) use ($trainee, $enrolledClassIds) {
+                $query->where('trainee_id', $trainee->id)
+                    ->orWhereIn('class_id', $enrolledClassIds);
+            })
+            ->exists();
+
+        if (!$isAssigned) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', 'Este quiz não está atribuído a si.');
+        }
+
+        // Get any active enrollment (since classes no longer have module_id)
+        $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
+            ->where('status', 'enrolled')
+            ->first();
+
+        // If no enrollment, return error
+        if (!$enrollment) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', 'Não tem nenhuma turma ativa. Contacte o administrador.');
+        }
 
         // Create attempt
         $attempt = AcademyQuizAttempt::create([
@@ -36,7 +66,7 @@ class AcademyQuizAttemptsController extends Controller
             'status' => 'in_progress',
         ]);
 
-        return Inertia::render('Academy/Quizzes/Attempt', [
+        return Inertia::render('Academy/Trainee/QuizAttempt', [
             'quiz' => $quiz,
             'attempt' => $attempt,
         ]);
@@ -44,7 +74,15 @@ class AcademyQuizAttemptsController extends Controller
 
     public function submit(Request $request, $attemptId)
     {
-        $attempt = AcademyQuizAttempt::with(['quiz.questions.options'])->findOrFail($attemptId);
+        $attempt = AcademyQuizAttempt::with([
+            'quiz.sections' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'quiz.questions.section' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'quiz.questions.options'
+        ])->findOrFail($attemptId);
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
 
@@ -101,13 +139,29 @@ class AcademyQuizAttemptsController extends Controller
             'status' => 'completed',
         ]);
 
-        return redirect()->route('academy.quiz-attempts.show', $attempt->id)->with('success', 'Quiz submetido com sucesso.');
+        // Determine the correct route based on user role
+        $user = Auth::user();
+        $isTrainee = AcademyTrainee::where('user_id', $user->id)->exists();
+
+        if ($isTrainee) {
+            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id)->with('success', 'Quiz submetido com sucesso.');
+        } else {
+            return redirect()->route('academy.quiz-attempts.show', $attempt->id)->with('success', 'Quiz submetido com sucesso.');
+        }
     }
 
     public function show($attemptId)
     {
+        // Both AcademyDirector and Trainers can view quiz attempts
+        // Only Trainers can grade (see grade() method)
         $attempt = AcademyQuizAttempt::with([
             'quiz.module',
+            'quiz.sections' => function($query) {
+                $query->orderBy('ordem');
+            },
+            'quiz.questions.section' => function($query) {
+                $query->orderBy('ordem');
+            },
             'quiz.questions.options',
             'answers.question',
             'answers.selectedOption',
@@ -118,20 +172,36 @@ class AcademyQuizAttemptsController extends Controller
         $isTrainee = $attempt->trainee->user_id === $user->id;
         $isFormador = AcademyTrainer::where('user_id', $user->id)->exists();
 
-        return Inertia::render('Academy/Quizzes/Results', [
-            'attempt' => $attempt,
-            'isTrainee' => $isTrainee,
-            'isFormador' => $isFormador,
-        ]);
+        // Use different views based on user role
+        if ($isTrainee) {
+            return Inertia::render('Academy/Trainee/QuizResults', [
+                'attempt' => $attempt,
+                'isTrainee' => $isTrainee,
+                'isFormador' => $isFormador,
+            ]);
+        } else {
+            return Inertia::render('Academy/Quizzes/Results', [
+                'attempt' => $attempt,
+                'isTrainee' => $isTrainee,
+                'isFormador' => $isFormador,
+            ]);
+        }
     }
 
     public function grade(Request $request, $attemptId)
     {
-        $attempt = AcademyQuizAttempt::with(['quiz', 'enrollment'])->findOrFail($attemptId);
+        $attempt = AcademyQuizAttempt::with(['quiz.questions', 'answers.question', 'enrollment'])->findOrFail($attemptId);
         $user = Auth::user();
 
-        // Check if user is formador
-        $trainer = AcademyTrainer::where('user_id', $user->id)->firstOrFail();
+        // Only trainers (formadores) can evaluate quizzes
+        // AcademyDirector and other roles can view but not grade
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        if (!$trainer) {
+            return redirect()->back()->withErrors([
+                'error' => 'Apenas formadores podem avaliar quizzes. Como diretor da academia, pode visualizar os resultados mas não pode avaliar.'
+            ]);
+        }
 
         $validated = $request->validate([
             'answers' => 'required|array',
@@ -140,10 +210,23 @@ class AcademyQuizAttemptsController extends Controller
             'final_score' => 'required|numeric|min:0',
         ]);
 
+        // Validate that scores don't exceed maximum for each question
+        foreach ($validated['answers'] as $answerData) {
+            $answer = $attempt->answers->find($answerData['answer_id']);
+            if ($answer && $answer->question) {
+                $maxScore = $answer->question->pontuacao;
+                if ($answerData['pontuacao_obtida'] > $maxScore) {
+                    return redirect()->back()->withErrors([
+                        'error' => "A pontuação para a pergunta '{$answer->question->pergunta}' não pode exceder {$maxScore} pontos."
+                    ]);
+                }
+            }
+        }
+
         // Update text question answers
         foreach ($validated['answers'] as $answerData) {
-            $answer = $attempt->answers()->find($answerData['answer_id']);
-            if ($answer && $answer->question->tipo === 'text') {
+            $answer = $attempt->answers->find($answerData['answer_id']);
+            if ($answer && $answer->question && $answer->question->tipo === 'text') {
                 $answer->update([
                     'pontuacao_obtida' => $answerData['pontuacao_obtida'],
                 ]);
