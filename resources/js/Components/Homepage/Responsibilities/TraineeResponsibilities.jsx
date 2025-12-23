@@ -15,7 +15,7 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.progress")}
             />
             <ResponsibilityCard
-                title="Meus Quizzes"
+                title="Meus Testes de Avaliação"
                 Icon={BooksIcon}
                 onClick={route("academy.trainee.quizzes")}
             />

@@ -79,7 +79,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     };
 
     const handleMarkAsComplete = () => {
-        if (!confirm('Tem certeza que deseja marcar esta aula como concluída? Os quizzes do módulo serão automaticamente enviados aos formandos.')) {
+        if (!confirm('Tem certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.')) {
             return;
         }
         setMarkingComplete(true);
@@ -328,7 +328,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                             <div>
                                                 <h4 className="font-semibold text-blue-800">Marcar Aula como Concluída</h4>
                                                 <p className="text-sm text-blue-700 mt-1">
-                                                    Ao marcar como concluída, os quizzes do módulo "{schedule.module?.nome}" serão automaticamente enviados aos formandos da turma.
+                                                    Ao marcar como concluída, os testes de avaliação do módulo "{schedule.module?.nome}" serão automaticamente enviados aos formandos da turma.
                                                 </p>
                                             </div>
                                             <PrimaryButton 

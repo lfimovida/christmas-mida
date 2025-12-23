@@ -179,7 +179,12 @@ ser possível guardar rascunhos.
 - Possivel avaliar o quiz (visao do formador)
 - Formador é o único que pode avaliar os quizes os outros so podem ver (ex: diretor da academia)
 - Após a criação, os módulos podem ser editados e só então é possível criar quizzes.
-- Melhorias no flow em nos formadores e formandos. 
+- Quizzes > Teste de avaliação
+- Adicionar funcionalidade de questionários e aulas globais
+- Melhorar o dashboard e a view do formador
+- Melhorar a view e a experiência do formando
+- Atualizar o dashboard do Diretor da Academia
+- Corrigir a visibilidade das tentativas de questionários
 
 Documentos da Academia:
 - Todos os documentos serão disponibilizados por link.

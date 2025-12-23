@@ -63,7 +63,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                             <p className="text-2xl font-bold text-green-600">{stats.my_trainees_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-pink-500">
-                            <p className="text-sm text-gray-500">Quizzes</p>
+                            <p className="text-sm text-gray-500">Testes de Avaliação</p>
                             <p className="text-2xl font-bold text-pink-600">{stats.my_quizzes_count || 0}</p>
                         </div>
                     </div>
@@ -84,7 +84,7 @@ export default function TrainerDashboard({ auth, stats = {}, trainer, myClasses 
                             </Link>
                             <Link href={route('academy.trainer.quizzes.index')}>
                                 <button className="w-full px-4 py-3 bg-pink-50 hover:bg-pink-100 text-pink-800 rounded-lg font-medium transition-colors">
-                                    Quizzes
+                                    Testes de Avaliação
                                 </button>
                             </Link>
                             <Link href={route('academy.trainer.schedule.index')}>

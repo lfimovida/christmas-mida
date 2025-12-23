@@ -7,15 +7,15 @@ import SecondaryButton from '@/Components/SecondaryButton';
 export default function Index({ auth, quizzes }) {
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title="Quizzes" />
+            <Head title="Testes de Avaliação" />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Quizzes</h2>
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Testes de Avaliação</h2>
                         <Link href={route('academy.trainer.quizzes.create')}>
-                            <PrimaryButton>+ Criar Quiz</PrimaryButton>
+                            <PrimaryButton>+ Criar Teste de Avaliação</PrimaryButton>
                         </Link>
                     </div>
 
@@ -28,10 +28,10 @@ export default function Index({ auth, quizzes }) {
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" />
                                     </svg>
                                 </div>
-                                <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum quiz criado</h3>
-                                <p className="text-gray-500 mb-6">Crie o primeiro quiz para avaliar os formandos.</p>
+                                <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum teste de avaliação criado</h3>
+                                <p className="text-gray-500 mb-6">Crie o primeiro teste de avaliação para avaliar os formandos.</p>
                                 <Link href={route('academy.trainer.quizzes.create')}>
-                                    <PrimaryButton>Criar Primeiro Quiz</PrimaryButton>
+                                    <PrimaryButton>Criar Primeiro Teste de Avaliação</PrimaryButton>
                                 </Link>
                             </div>
                         </div>

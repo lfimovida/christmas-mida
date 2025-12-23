@@ -388,7 +388,7 @@ class AcademyScheduleController extends Controller
 
         $message = 'Aula marcada como concluída.';
         if ($quizzesAssigned > 0) {
-            $message .= " {$quizzesAssigned} quiz(zes) enviado(s) aos formandos.";
+            $message .= " {$quizzesAssigned} teste(s) de avaliação enviado(s) aos formandos.";
         }
 
         return redirect()->back()->with('success', $message);

@@ -63,7 +63,7 @@ export default function Attempt({ auth, quiz, attempt }) {
     const handleSubmit = (e) => {
         if (e) e.preventDefault();
         
-        if (!confirm('Tem a certeza que deseja submeter o quiz? Não poderá alterar as respostas depois.')) {
+        if (!confirm('Tem a certeza que deseja submeter o teste de avaliação? Não poderá alterar as respostas depois.')) {
             return;
         }
 
@@ -121,7 +121,7 @@ export default function Attempt({ auth, quiz, attempt }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={`Quiz: ${quiz.titulo}`} />
+            <Head title={`Teste de Avaliação: ${quiz.titulo}`} />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -270,7 +270,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                                             disabled={processing}
                                             className="w-full sm:w-auto"
                                         >
-                                            {processing ? 'A submeter...' : 'Submeter Quiz'}
+                                            {processing ? 'A submeter...' : 'Submeter Teste de Avaliação'}
                                         </PrimaryButton>
                                     )}
                                 </div>

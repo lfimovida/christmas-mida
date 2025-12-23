@@ -43,7 +43,7 @@ class AcademyQuizAttemptsController extends Controller
 
         if (!$isAssigned) {
             return redirect()->route('academy.trainee.quizzes')
-                ->with('error', 'Este quiz não está atribuído a si.');
+                ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
 
         // Get any active enrollment (since classes no longer have module_id)
@@ -91,7 +91,7 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         if ($attempt->status !== 'in_progress') {
-            return redirect()->back()->withErrors(['error' => 'Este quiz já foi submetido.']);
+            return redirect()->back()->withErrors(['error' => 'Este teste de avaliação já foi submetido.']);
         }
 
         $validated = $request->validate([
@@ -144,9 +144,9 @@ class AcademyQuizAttemptsController extends Controller
         $isTrainee = AcademyTrainee::where('user_id', $user->id)->exists();
 
         if ($isTrainee) {
-            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id)->with('success', 'Quiz submetido com sucesso.');
+            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
         } else {
-            return redirect()->route('academy.quiz-attempts.show', $attempt->id)->with('success', 'Quiz submetido com sucesso.');
+            return redirect()->route('academy.quiz-attempts.show', $attempt->id)->with('success', 'Teste de avaliação submetido com sucesso.');
         }
     }
 
@@ -199,7 +199,7 @@ class AcademyQuizAttemptsController extends Controller
 
         if (!$trainer) {
             return redirect()->back()->withErrors([
-                'error' => 'Apenas formadores podem avaliar quizzes. Como diretor da academia, pode visualizar os resultados mas não pode avaliar.'
+                'error' => 'Apenas formadores podem avaliar testes de avaliação. Como diretor da academia, pode visualizar os resultados mas não pode avaliar.'
             ]);
         }
 
@@ -256,6 +256,6 @@ class AcademyQuizAttemptsController extends Controller
             ]
         );
 
-        return redirect()->back()->with('success', 'Quiz avaliado com sucesso.');
+        return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
     }
 }

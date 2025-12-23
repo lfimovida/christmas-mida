@@ -31,7 +31,7 @@
             <ul style="margin: 0; padding-left: 20px; color: #065f46; font-size: 14px;">
                 <li>Acesso ao seu calendário de formação</li>
                 <li>Materiais e documentos de apoio</li>
-                <li>Quizzes e avaliações</li>
+                <li>Testes de avaliação e avaliações</li>
                 <li>Acompanhamento do seu progresso</li>
             </ul>
         </div>

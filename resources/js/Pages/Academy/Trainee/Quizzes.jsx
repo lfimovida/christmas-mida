@@ -42,14 +42,14 @@ export default function Quizzes({ auth, quizzes, attempts }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title="Meus Quizzes" />
+            <Head title="Meus Testes de Avaliação" />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Header */}
                     <div className="mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Meus Quizzes</h2>
-                        <p className="text-gray-600 mt-1">Quizzes disponíveis para realizar</p>
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Meus Testes de Avaliação</h2>
+                        <p className="text-gray-600 mt-1">Testes de avaliação disponíveis para realizar</p>
                     </div>
 
                     {/* Quizzes Grid */}
@@ -164,7 +164,7 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                                     href={route('academy.trainee.quiz-attempts.show', attempts[quiz.id].id)}
                                                     className="inline-flex items-center justify-center w-full px-4 py-2 bg-yellow-500 hover:bg-yellow-600 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
                                                 >
-                                                    Continuar Quiz
+                                                    Continuar Teste de Avaliação
                                                 </Link>
                                             ) : attemptStatus?.label === 'Submetido' ? (
                                                 <Link
@@ -180,7 +180,7 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                                     as="button"
                                                     className="inline-flex items-center justify-center w-full px-4 py-2 bg-accent hover:bg-accent-hover hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out"
                                                 >
-                                                    Iniciar Quiz
+                                                    Iniciar Teste de Avaliação
                                                 </Link>
                                             )}
                                         </div>
@@ -195,9 +195,9 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
                                 </svg>
                             </div>
-                            <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum quiz disponível</h3>
+                            <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum teste de avaliação disponível</h3>
                             <p className="text-gray-500">
-                                Ainda não tem quizzes atribuídos. Quando um formador lhe atribuir um quiz, ele aparecerá aqui.
+                                Ainda não tem testes de avaliação atribuídos. Quando um formador lhe atribuir um teste de avaliação, ele aparecerá aqui.
                             </p>
                         </div>
                     )}

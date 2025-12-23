@@ -31,7 +31,7 @@ export default function Show({ auth, quiz }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={`Quiz: ${quiz.titulo}`} />
+            <Head title={`Teste de Avaliação: ${quiz.titulo}`} />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -53,7 +53,7 @@ export default function Show({ auth, quiz }) {
 
                     {/* Quiz Info */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
-                        <h3 className="text-lg font-semibold mb-4">Informações do Quiz</h3>
+                        <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                                 <span className="text-sm text-gray-500">Módulo</span>
@@ -85,7 +85,7 @@ export default function Show({ auth, quiz }) {
                     {/* Sections and Questions */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <h3 className="text-lg font-semibold mb-4">
-                            Estrutura do Quiz
+                            Estrutura do Teste de Avaliação
                             {quiz.sections && quiz.sections.length > 0 && (
                                 <span className="ml-2 px-2 py-1 rounded text-sm bg-blue-100 text-blue-800">
                                     {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
@@ -94,7 +94,7 @@ export default function Show({ auth, quiz }) {
                         </h3>
 
                         {(!quiz.sections || quiz.sections.length === 0) && (!quiz.questions || quiz.questions.length === 0) ? (
-                            <p className="text-gray-500 text-center py-8">Nenhuma secção ou pergunta adicionada a este quiz.</p>
+                            <p className="text-gray-500 text-center py-8">Nenhuma secção ou pergunta adicionada a este teste de avaliação.</p>
                         ) : (
                             <div className="space-y-6">
                                 {quiz.sections && quiz.sections.length > 0 ? (

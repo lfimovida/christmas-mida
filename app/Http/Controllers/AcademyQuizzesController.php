@@ -90,7 +90,7 @@ class AcademyQuizzesController extends Controller
             // AcademyDirector can specify a trainer or leave it null
             $formadorId = $request->formador_id ?: null;
         } else {
-            return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar quizzes.']);
+            return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar testes de avaliação.']);
         }
 
         $isDraft = $request->boolean('is_draft', false);
@@ -198,7 +198,7 @@ class AcademyQuizzesController extends Controller
             return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso. Pode continuar a editar mais tarde.');
         }
 
-        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz criado com sucesso.');
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação criado com sucesso.');
     }
 
     public function show($id)
@@ -466,14 +466,14 @@ class AcademyQuizzesController extends Controller
         $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
 
         if ($completingDraft) {
-            return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz finalizado com sucesso! O rascunho foi convertido em quiz final.');
+            return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação finalizado com sucesso! O rascunho foi convertido em teste de avaliação final.');
         }
 
         if ($isDraft) {
             return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso.');
         }
 
-        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Quiz atualizado com sucesso.');
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação atualizado com sucesso.');
     }
 
     public function assign(Request $request, $id)
@@ -524,7 +524,7 @@ class AcademyQuizzesController extends Controller
             $this->sendQuizAvailableNotifications($assignment, $quiz);
         }
 
-        return redirect()->back()->with('success', 'Quiz atribuído com sucesso. Notificações enviadas.');
+        return redirect()->back()->with('success', 'Teste de avaliação atribuído com sucesso. Notificações enviadas.');
     }
 
     /**

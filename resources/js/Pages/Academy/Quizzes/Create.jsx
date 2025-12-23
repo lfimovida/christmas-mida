@@ -822,13 +822,13 @@ export default function Create({ auth, modules, trainer }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title="Criar Quiz" />
+            <Head title="Criar Teste de Avaliação" />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Quiz</h2>
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Criar Teste de Avaliação</h2>
                         <Link href={route(`${routePrefix}.index`)}>
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
@@ -837,14 +837,14 @@ export default function Create({ auth, modules, trainer }) {
                     <form onSubmit={handleSubmit}>
                         {/* Quiz Info */}
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
-                            <h3 className="text-lg font-semibold mb-4">Informações do Quiz</h3>
+                            <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div className="sm:col-span-2">
                                     <label className="block text-sm font-medium text-gray-700 mb-2">Título *</label>
                                     <TextInput
                                         value={data.titulo}
                                         onChange={(e) => setData('titulo', e.target.value)}
-                                        placeholder="Ex: Quiz Módulo 1 - Introdução"
+                                        placeholder="Ex: Teste de Avaliação Módulo 1 - Introdução"
                                         required
                                     />
                                     <InputError message={errors.titulo} />
@@ -867,7 +867,7 @@ export default function Create({ auth, modules, trainer }) {
                                     <InputError message={errors.module_id} />
                                     {!data.module_id && (
                                         <p className="text-xs text-amber-600 mt-1">
-                                            ⚠️ Necessário para finalizar o quiz. Pode guardar como rascunho sem módulo.
+                                            ⚠️ Necessário para finalizar o teste de avaliação. Pode guardar como rascunho sem módulo.
                                         </p>
                                     )}
                                 </div>
@@ -889,7 +889,7 @@ export default function Create({ auth, modules, trainer }) {
                                         onChange={(e) => setData('descricao', e.target.value)}
                                         className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         rows={3}
-                                        placeholder="Descrição opcional do quiz..."
+                                        placeholder="Descrição opcional do teste de avaliação..."
                                     />
                                     <InputError message={errors.descricao} />
                                 </div>
@@ -900,7 +900,7 @@ export default function Create({ auth, modules, trainer }) {
                         <div className={`overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6 ${data.questions.length > 0 ? 'bg-white' : 'bg-amber-50 border-2 border-dashed border-amber-300'}`}>
                             <div className="flex items-center justify-between mb-4">
                                 <h3 className="text-lg font-semibold">
-                                    Estrutura do Quiz
+                                    Estrutura do Teste de Avaliação
                                     {data.sections.length > 0 && (
                                         <span className="ml-2 px-2 py-1 rounded text-sm bg-blue-100 text-blue-800">
                                             {data.sections.length} {data.sections.length === 1 ? 'secção' : 'secções'}
@@ -921,7 +921,7 @@ export default function Create({ auth, modules, trainer }) {
                             {showNoQuestionsWarning && data.questions.length === 0 && (
                                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
                                     <p className="text-red-700 font-medium">
-                                        ⚠️ É necessário adicionar pelo menos uma pergunta antes de criar o quiz.
+                                        ⚠️ É necessário adicionar pelo menos uma pergunta antes de criar o teste de avaliação.
                                     </p>
                                 </div>
                             )}
@@ -1113,7 +1113,7 @@ export default function Create({ auth, modules, trainer }) {
                                         <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
                                         </svg>
-                                        Adicionar Esta Pergunta ao Quiz
+                                        Adicionar Esta Pergunta ao Teste de Avaliação
                                     </PrimaryButton>
                                 </div>
                             </div>
@@ -1145,8 +1145,8 @@ export default function Create({ auth, modules, trainer }) {
                                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4">
                                     <p className="text-amber-700 text-sm">
                                         <strong>Atenção:</strong> {data.sections.length === 0
-                                            ? 'Crie pelo menos uma secção/página e adicione perguntas antes de criar o quiz.'
-                                            : 'Adicione pelo menos uma pergunta antes de criar o quiz.'
+                                            ? 'Crie pelo menos uma secção/página e adicione perguntas antes de criar o teste de avaliação.'
+                                            : 'Adicione pelo menos uma pergunta antes de criar o teste de avaliação.'
                                         }
                                     </p>
                                     <p className="text-amber-600 text-xs mt-1">
@@ -1157,7 +1157,7 @@ export default function Create({ auth, modules, trainer }) {
                             {hasUnsubmittedQuestion && (
                                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
                                     <p className="text-blue-700 text-sm">
-                                        <strong>Nota:</strong> Tem uma pergunta por adicionar. Clique em "Adicionar Esta Pergunta ao Quiz" acima se pretender incluí-la.
+                                        <strong>Nota:</strong> Tem uma pergunta por adicionar. Clique em "Adicionar Esta Pergunta ao Teste de Avaliação" acima se pretender incluí-la.
                                     </p>
                                 </div>
                             )}
@@ -1183,7 +1183,7 @@ export default function Create({ auth, modules, trainer }) {
                                     disabled={processing || data.questions.length === 0}
                                     className={data.questions.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}
                                 >
-                                        {processing ? 'A criar...' : `Criar Quiz`}
+                                        {processing ? 'A criar...' : `Criar Teste de Avaliação`}
                                 </PrimaryButton>
                                 </div>
                             </div>

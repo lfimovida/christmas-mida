@@ -33,7 +33,7 @@ export default function AcademyDirectorResponsibilities() {
                 onClick={route("academy.trainees.index")}
             />
             <ResponsibilityCard
-                title="Quizzes"
+                title="Testes de Avaliação"
                 Icon={BooksIcon}
                 onClick={route("academy.quizzes.index")}
             />

@@ -253,11 +253,11 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                         <div className="flex flex-col sm:flex-row justify-between gap-4">
                             {isTrainee ? (
                                 <Link href={route('academy.trainee.quizzes')}>
-                                    <SecondaryButton>Voltar aos Meus Quizzes</SecondaryButton>
+                                    <SecondaryButton>Voltar aos Meus Testes de Avaliação</SecondaryButton>
                                 </Link>
                             ) : (
                                 <Link href={route('academy.quizzes.show', quiz.id)}>
-                                    <SecondaryButton>Voltar ao Quiz</SecondaryButton>
+                                    <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
                                 </Link>
                             )}
                         </div>

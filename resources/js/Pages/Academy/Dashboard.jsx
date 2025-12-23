@@ -115,7 +115,7 @@ export default function Dashboard({
                             <p className="text-2xl font-bold text-teal-600">{stats?.classes_total || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-pink-500">
-                            <p className="text-sm text-gray-500">Quizzes</p>
+                            <p className="text-sm text-gray-500">Testes de Avaliação</p>
                             <p className="text-2xl font-bold text-pink-600">{stats?.quizzes_count || 0}</p>
                         </div>
                         <div className="bg-white rounded-lg shadow-sm p-4 border-l-4 border-emerald-500">
@@ -172,7 +172,7 @@ export default function Dashboard({
                                     <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
                                     </svg>
-                                    <span className="text-sm">Quizzes</span>
+                                    <span className="text-sm">Testes de Avaliação</span>
                                 </button>
                             </Link>
                             <Link href={route('academy.schedule.index')}>

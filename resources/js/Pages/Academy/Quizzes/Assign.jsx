@@ -45,7 +45,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={`Atribuir Quiz - ${quiz.titulo}`} />
+            <Head title={`Atribuir Teste de Avaliação - ${quiz.titulo}`} />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -53,7 +53,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
                             <div className="flex items-center gap-3">
-                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Quiz</h2>
+                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Teste de Avaliação</h2>
                                 {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
                                     <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent">
                                         Diretor Academia
@@ -63,7 +63,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             <p className="text-gray-600 mt-1">{quiz.titulo}</p>
                         </div>
                         <Link href={route(`${routePrefix}.show`, quiz.id)}>
-                            <SecondaryButton>Voltar ao Quiz</SecondaryButton>
+                            <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
                         </Link>
                     </div>
 
@@ -76,13 +76,13 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             <div>
                                 <h4 className="font-semibold text-amber-800">Atribuição Automática</h4>
                                 <p className="text-sm text-amber-700 mt-1">
-                                    Os quizzes são <strong>automaticamente enviados</strong> aos formandos quando uma aula do módulo correspondente é marcada como concluída.
+                                    Os testes de avaliação são <strong>automaticamente enviados</strong> aos formandos quando uma aula do módulo correspondente é marcada como concluída.
                                 </p>
                                 <p className="text-sm text-amber-700 mt-2">
                                     Use esta opção de atribuição manual apenas para <strong>casos especiais</strong>, como:
                                 </p>
                                 <ul className="text-sm text-amber-700 mt-1 ml-4 list-disc">
-                                    <li>Dar acesso antecipado a um quiz (antes da aula)</li>
+                                    <li>Dar acesso antecipado a um teste de avaliação (antes da aula)</li>
                                     <li>Atribuir a formandos específicos com prazos diferentes</li>
                                     <li>Permitir nova tentativa a um formando</li>
                                 </ul>
@@ -92,7 +92,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
 
                     {/* Quiz Info */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
-                        <h3 className="text-lg font-semibold mb-4">Informações do Quiz</h3>
+                        <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                             <div>
                                 <p className="text-sm text-gray-500">Módulo</p>
@@ -114,7 +114,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                         {quiz.sections && quiz.sections.length > 0 ? (
                             <div className="mt-6 pt-6 border-t border-gray-200">
                                 <div className="flex items-center gap-2 mb-4">
-                                    <h4 className="text-md font-semibold text-gray-800">Estrutura do Quiz</h4>
+                                    <h4 className="text-md font-semibold text-gray-800">Estrutura do Teste de Avaliação</h4>
                                     <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium">
                                         {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
                                     </span>
@@ -308,7 +308,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             {/* Info Box */}
                             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                 <p className="text-sm text-blue-800">
-                                    <strong>Nota:</strong> Ao atribuir o quiz, os formandos selecionados receberão uma notificação por email informando que têm um novo quiz disponível.
+                                    <strong>Nota:</strong> Ao atribuir o teste de avaliação, os formandos selecionados receberão uma notificação por email informando que têm um novo teste de avaliação disponível.
                                 </p>
                             </div>
 
@@ -318,7 +318,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                     <SecondaryButton type="button">Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton type="submit" disabled={processing}>
-                                    {processing ? 'A atribuir...' : 'Atribuir Quiz'}
+                                    {processing ? 'A atribuir...' : 'Atribuir Teste de Avaliação'}
                                 </PrimaryButton>
                             </div>
                         </form>

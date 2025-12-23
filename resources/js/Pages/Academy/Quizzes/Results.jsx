@@ -681,7 +681,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                 </Link>
                             ) : (
                                 <Link href={route('academy.quizzes.show', quiz.id)}>
-                                    <SecondaryButton>Voltar ao Quiz</SecondaryButton>
+                                    <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
                                 </Link>
                             )}
                         </div>

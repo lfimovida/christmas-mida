@@ -76,7 +76,7 @@ export default function Show({ auth, trainee }) {
 
     const getEvaluationTypeLabel = (type) => {
         const labels = {
-            quiz: 'Quiz',
+            quiz: 'Teste de avaliação',
             direct_grade: 'Nota Direta',
         };
         return labels[type] || type;
@@ -182,7 +182,7 @@ export default function Show({ auth, trainee }) {
 
                     {/* Quiz Attempts */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
-                        <h3 className="text-lg font-semibold mb-4">Quizzes Realizados</h3>
+                        <h3 className="text-lg font-semibold mb-4">Testes de Avaliação Realizados</h3>
                         {trainee.quiz_attempts && trainee.quiz_attempts.length > 0 ? (
                             <div className="space-y-4">
                                 {trainee.quiz_attempts.map((attempt) => {
@@ -221,7 +221,7 @@ export default function Show({ auth, trainee }) {
                                         <div key={attempt.id} className="border rounded-lg p-4">
                                             <div className="flex items-start justify-between mb-2">
                                                 <div className="flex-1">
-                                                    <h4 className="font-medium">{quiz?.titulo || 'Quiz'}</h4>
+                                                    <h4 className="font-medium">{quiz?.titulo || 'Teste de avaliação'}</h4>
                                                     {quiz?.module && (
                                                         <p className="text-sm text-gray-600">Módulo: {quiz.module.nome}</p>
                                                     )}
@@ -268,7 +268,7 @@ export default function Show({ auth, trainee }) {
                                                 <div className="mt-3">
                                                     <Link href={getQuizAttemptRoute(attempt.id)}>
                                                         <PrimaryButton className="text-sm py-1 px-3">
-                                                            Avaliar Quiz
+                                                            Avaliar Teste de Avaliação
                                                         </PrimaryButton>
                                                     </Link>
                                                 </div>
@@ -285,7 +285,7 @@ export default function Show({ auth, trainee }) {
                                 })}
                             </div>
                         ) : (
-                            <p className="text-gray-500">Nenhum quiz realizado ainda.</p>
+                            <p className="text-gray-500">Nenhum teste de avaliação realizado ainda.</p>
                         )}
                     </div>
 
