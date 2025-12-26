@@ -1,4 +1,4 @@
-import { Head, Link, useForm, router } from "@inertiajs/react";
+import { Head, Link, useForm, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
@@ -11,7 +11,8 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
 
 export default function HousesCreate({ auth, agents }) {
-    const { data, setData, post, processing, errors } = useForm({
+    const { errors: pageErrors } = usePage().props;
+    const { data, setData, post, processing, errors: formErrors } = useForm({
         title: "",
         listing_type: "buy",
         location: "",
@@ -44,10 +45,68 @@ export default function HousesCreate({ auth, agents }) {
     const [agentPhotoPreview, setAgentPhotoPreview] = useState(null);
     const [draggedImageIndex, setDraggedImageIndex] = useState(null);
     const [dragOverImageIndex, setDragOverImageIndex] = useState(null);
+    
+    // Merge errors from page props and form errors (pageErrors take precedence)
+    const rawErrors = { ...formErrors, ...(pageErrors || {}) };
+    
+    // Process errors to remove field names from messages for display
+    const errors = Object.entries(rawErrors).reduce((acc, [field, messages]) => {
+        const message = Array.isArray(messages) ? messages[0] : messages;
+        // Remove quoted field name from Laravel error messages
+        // Pattern: "O campo \"field name\" ..." -> "O campo ..."
+        const cleanedMessage = message.replace(/O campo\s+"[^"]+"\s+/g, 'O campo ');
+        acc[field] = cleanedMessage;
+        return acc;
+    }, {});
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("admin.houses.store"), {
+        
+        // Create FormData manually to avoid circular reference issues with file arrays
+        const formData = new FormData();
+        
+        // Append all form fields
+        if (data.title) formData.append('title', data.title);
+        formData.append('listing_type', data.listing_type || 'buy');
+        formData.append('location', data.location || '');
+        formData.append('city', data.city || '');
+        if (data.district) formData.append('district', data.district);
+        formData.append('property_type', data.property_type || '');
+        formData.append('price', data.price || '');
+        formData.append('bedrooms', data.bedrooms || '');
+        formData.append('bathrooms', data.bathrooms || '');
+        formData.append('area', data.area || '');
+        if (data.lot_size) formData.append('lot_size', data.lot_size);
+        if (data.year_built) formData.append('year_built', data.year_built);
+        if (data.energy_rating) formData.append('energy_rating', data.energy_rating);
+        if (data.description) formData.append('description', data.description);
+        if (data.location_description) formData.append('location_description', data.location_description);
+        formData.append('is_active', data.is_active ? '1' : '0');
+        formData.append('is_highlighted', data.is_highlighted ? '1' : '0');
+        if (data.highlight_message) formData.append('highlight_message', data.highlight_message);
+        if (data.agent_id) formData.append('agent_id', data.agent_id);
+        if (data.agent_name) formData.append('agent_name', data.agent_name);
+        if (data.agent_rating) formData.append('agent_rating', data.agent_rating);
+        if (data.agent_max_rating) formData.append('agent_max_rating', data.agent_max_rating);
+        if (data.latitude) formData.append('latitude', data.latitude);
+        if (data.longitude) formData.append('longitude', data.longitude);
+        
+        // Append agent photo if present
+        if (data.agent_photo) {
+            formData.append('agent_photo', data.agent_photo);
+        }
+        
+        // Append images array
+        if (data.images && Array.isArray(data.images)) {
+            data.images.forEach((image, index) => {
+                if (image instanceof File) {
+                    formData.append(`images[${index}]`, image);
+                }
+            });
+        }
+        
+        // Use router.post instead of useForm's post method to avoid circular reference issues
+        router.post(route("admin.houses.store"), formData, {
             forceFormData: true,
             preserveScroll: false,
             onSuccess: () => {

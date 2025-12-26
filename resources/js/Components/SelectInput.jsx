@@ -30,9 +30,9 @@ export default forwardRef(function SelectInput(
 
     const handleChange = (e) => {
         if (disabled) return;
-        // Support both direct onChange with event or with value
+        // Extract value from event and pass to onChange
         if (onChange) {
-            onChange(e);
+            onChange(e.target.value);
         }
     };
 

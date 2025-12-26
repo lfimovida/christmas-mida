@@ -59,5 +59,33 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->toResponse($request)
                 ->setStatusCode(404);
         });
+
+        // Handle database and other exceptions in production
+        $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
+            // Only hide errors in production (when APP_DEBUG is false)
+            if (!config('app.debug')) {
+                // Log the error for debugging purposes
+                \Illuminate\Support\Facades\Log::error('Application Error', [
+                    'message' => $e->getMessage(),
+                    'file' => $e->getFile(),
+                    'line' => $e->getLine(),
+                    'trace' => $e->getTraceAsString(),
+                ]);
+
+                // Return generic error message
+                if ($request->expectsJson() || $request->is('api/*')) {
+                    return response()->json([
+                        'message' => 'Ocorreu um erro. Por favor, tente novamente mais tarde.',
+                        'error' => 'Internal Server Error'
+                    ], 500);
+                }
+
+                // For web requests, return a generic error page
+                return response()->view('errors.500', [], 500);
+            }
+
+            // In debug mode, let Laravel handle the error normally
+            return null;
+        });
     })->create();
 

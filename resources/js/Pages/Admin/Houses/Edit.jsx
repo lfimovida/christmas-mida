@@ -1,4 +1,4 @@
-import { Head, useForm, router } from "@inertiajs/react";
+import { Head, useForm, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
@@ -11,7 +11,8 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
 
 export default function HousesEdit({ auth, house, agents }) {
-    const { data, setData, put, processing, errors, delete: deleteMethod } = useForm({
+    const { errors: pageErrors } = usePage().props;
+    const { data, setData, put, processing, errors: formErrors, delete: deleteMethod } = useForm({
         title: house.title || "",
         listing_type: house.listing_type || "buy",
         location: house.location || "",
@@ -48,6 +49,19 @@ export default function HousesEdit({ auth, house, agents }) {
     const [existingImages, setExistingImages] = useState(house.images || []);
     const [draggedImageIndex, setDraggedImageIndex] = useState(null);
     const [dragOverImageIndex, setDragOverImageIndex] = useState(null);
+    
+    // Merge errors from page props and form errors (pageErrors take precedence)
+    const rawErrors = { ...formErrors, ...(pageErrors || {}) };
+    
+    // Process errors to remove field names from messages for display
+    const errors = Object.entries(rawErrors).reduce((acc, [field, messages]) => {
+        const message = Array.isArray(messages) ? messages[0] : messages;
+        // Remove quoted field name from Laravel error messages
+        // Pattern: "O campo \"field name\" ..." -> "O campo ..."
+        const cleanedMessage = message.replace(/O campo\s+"[^"]+"\s+/g, 'O campo ');
+        acc[field] = cleanedMessage;
+        return acc;
+    }, {});
 
     const submit = (e) => {
         e.preventDefault();

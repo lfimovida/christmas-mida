@@ -227,11 +227,15 @@ EMITIR PROPOSTAS
 - Placeholders
 - Tooltips
 
-
-# IN PROGRESS
 Validar criar notícias
 Toast de resultado ao criar casa
+Melhorar feedback de errors na gestão de casas
 Validação de imagem grande nas estatísticas do imobiliário
+
+Página 500 (se houver um erro não mostramos código aos users)
+
+# IN PROGRESS
+
 
 Acesso pós formação
 Criar modo "coming soon"
@@ -240,15 +244,9 @@ Criar modo "coming soon"
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
 Rever duração do VP com base na resposta da RVS
-
-Geral
-- Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
-
-Last meeting
 - Campanhas: ex Desconto em relação em à idade
-- Confirmar editar CC
+
 - Confirmar coordenador tem acesso à academia: candidatos não aparecem
-- Quizzes > Teste de avaliação
 - Uploads docs RVS
 - + notas do whatsapp (video e textos)
 
@@ -267,6 +265,7 @@ AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
 # TO DO (low)
+- Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
 Página de gestão de categorias de notícias
 
 Gestão do conteúdo dos emails em backoffice
