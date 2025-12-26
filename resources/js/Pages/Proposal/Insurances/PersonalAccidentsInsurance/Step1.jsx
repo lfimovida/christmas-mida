@@ -87,6 +87,38 @@ export default function PersonalAccidentsInsuranceStep1Form({
                             errors.coverages_plan && "Escolha um dos planos"
                         }
                         eloquent
+                        tooltipContent={
+                            <div className="text-left space-y-3">
+                                <div>
+                                    <h4 className="font-bold mb-2">Coberturas Base:</h4>
+                                    <ul className="text-xs space-y-1 ml-2">
+                                        <li><strong>Morte ou Invalidez Permanente:</strong> S: 25.000€, M: 50.000€, L: 100.000€, XL: 250.000€</li>
+                                        <li><strong>Despesas de Tratamento:</strong> S: 1.750€, M: 2.500€, L: 5.000€, XL: 10.000€ (Franquia: 50€/sinistro)</li>
+                                        <li><strong>Incapacidade Temporária - Internamento:</strong> M: 50€, L: 75€, XL: 100€ (Franquia: 3 noites)</li>
+                                        <li><strong>Incapacidade Temporária - Convalescença:</strong> M: 25€, L: 37,5€, XL: 50€</li>
+                                        <li><strong>Internamento UCI:</strong> M: 100€, L: 150€, XL: 200€ (Franquia: 3 noites)</li>
+                                        <li><strong>Fractura de Ossos:</strong> 500€ (todos os planos)</li>
+                                        <li><strong>Despesas de Funeral:</strong> S: 1.750€, M: 2.500€, L: 5.000€, XL: 10.000€</li>
+                                        <li><strong>Médico online:</strong> Incluído (todos os planos)</li>
+                                    </ul>
+                                </div>
+                                <div>
+                                    <h4 className="font-bold mb-2">Garantia Complementar Internacional (Opcional):</h4>
+                                    <ul className="text-xs space-y-1 ml-2">
+                                        <li><strong>Despesas de Repatriamento:</strong> S: 1.750€, M: 2.500€, L: 5.000€, XL: 10.000€</li>
+                                        <li><strong>Assistência no Estrangeiro:</strong> Incluído</li>
+                                        <li><strong>Doença Súbita no Estrangeiro:</strong> Incluído</li>
+                                    </ul>
+                                </div>
+                                <div>
+                                    <h4 className="font-bold mb-2">Garantia Complementar Integral (Opcional):</h4>
+                                    <ul className="text-xs space-y-1 ml-2">
+                                        <li><strong>Desportos Radicais:</strong> Incluído (Franquia: 100€/sinistro)</li>
+                                        <li><strong>Veículos Motorizados de Duas Rodas:</strong> Incluído (Franquia: 100€/sinistro)</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        }
                     />
 
                     <MultipleSelectionInput

@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import CheckboxInput from "./CheckboxInput";
 import InputError from "./InputError";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "./ui/tooltip";
+import { FaInfoCircle } from "react-icons/fa";
 
 export default function SingleSelectionInput({
     options,
@@ -11,6 +13,7 @@ export default function SingleSelectionInput({
     optional = false,
     eloquent = false,
     disabled = false,
+    tooltipContent = null,
 }) {
     const [selectedOption, setSelectedOption] = useState("");
 
@@ -33,7 +36,7 @@ export default function SingleSelectionInput({
 
     return (
         <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
-            <div className="inline-flex">
+            <div className="inline-flex items-center gap-2">
                 <span className={`text-primary uppercase font-bold ${disabled ? 'text-gray-500' : ''}`}>
                     {title}
                 </span>
@@ -41,6 +44,24 @@ export default function SingleSelectionInput({
                     <span className="text-accent uppercase font-bold">
                         *
                     </span>
+                )}
+                {tooltipContent && (
+                    <TooltipProvider>
+                        <Tooltip>
+                            <TooltipTrigger asChild>
+                                <button
+                                    type="button"
+                                    className="text-primary hover:text-primary-dark transition-colors"
+                                    onClick={(e) => e.preventDefault()}
+                                >
+                                    <FaInfoCircle size={14} />
+                                </button>
+                            </TooltipTrigger>
+                            <TooltipContent className="max-w-md">
+                                {tooltipContent}
+                            </TooltipContent>
+                        </Tooltip>
+                    </TooltipProvider>
                 )}
             </div>
             {errorMessage && (

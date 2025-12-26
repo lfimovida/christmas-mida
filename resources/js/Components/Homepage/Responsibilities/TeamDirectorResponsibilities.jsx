@@ -11,6 +11,7 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
+import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 
 export default function TeamDirectorResponsibilities() {
     return (
@@ -27,6 +28,7 @@ export default function TeamDirectorResponsibilities() {
             <PerformanceEvaluationCard invertColors />
             <NationalRankingCard invertColors />
             <CreditCard invertColors />
+            <MyPostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );
 }

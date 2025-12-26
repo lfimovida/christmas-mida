@@ -81,19 +81,27 @@ class PostTrainingFollowupController extends Controller
             ->orderBy('created_at', 'desc')
             ->paginate(20);
 
-        // Get list of users (Consultants and Trainees) for sending forms
-        $users = User::role(['Consultant', 'Trainee'])
-            ->with('roles')
+        // Get list of users (Consultants, Trainees, Team Directors, and Junior District Directors) for sending forms
+        $users = User::role(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->with(['roles', 'academyTrainee.currentClass'])
             ->orderBy('name')
             ->get()
             ->map(function ($user) {
                 $role = $user->roles->first();
+                $turmaStatus = null;
+                
+                // Get turma status for trainees
+                if ($role && $role->name === 'Trainee' && $user->academyTrainee) {
+                    $turmaStatus = $user->academyTrainee->currentClass?->status ?? null;
+                }
+                
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $role->display_name ?? '',
                     'role_name' => $role->name ?? '',
+                    'turma_status' => $turmaStatus,
                 ];
             });
 
@@ -307,9 +315,9 @@ class PostTrainingFollowupController extends Controller
         try {
             $sentCount = 0;
             foreach ($validated['user_ids'] as $userId) {
-                // Check if user has Consultant or Trainee role
+                // Check if user has Consultant, Trainee, TeamDirector, or JuniorDistrictDirector role
                 $user = User::findOrFail($userId);
-                if (!$user->hasAnyRole(['Consultant', 'Trainee'])) {
+                if (!$user->hasAnyRole(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])) {
                     continue;
                 }
 
@@ -343,20 +351,30 @@ class PostTrainingFollowupController extends Controller
     }
 
     /**
-     * Get list of users (formandos + consultores)
+     * Get list of users (formandos + consultores + diretores de equipa + diretores de distrito júnior)
      */
     public function getUsers()
     {
-        $users = User::role(['Consultant', 'Trainee'])
-            ->with('roles')
+        $users = User::role(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->with(['roles', 'academyTrainee.currentClass'])
             ->orderBy('name')
             ->get()
             ->map(function ($user) {
+                $role = $user->roles->first();
+                $turmaStatus = null;
+                
+                // Get turma status for trainees
+                if ($role && $role->name === 'Trainee' && $user->academyTrainee) {
+                    $turmaStatus = $user->academyTrainee->currentClass?->status ?? null;
+                }
+                
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
-                    'role' => $user->roles->first()?->display_name ?? '',
+                    'role' => $role->display_name ?? '',
+                    'role_name' => $role->name ?? '',
+                    'turma_status' => $turmaStatus,
                 ];
             });
 

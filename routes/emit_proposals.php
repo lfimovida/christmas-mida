@@ -96,5 +96,6 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
+        Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
     });
 });

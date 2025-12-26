@@ -196,4 +196,9 @@ class User extends Authenticatable
     {
         return $this->hasMany(Commission::class);
     }
+
+    public function academyTrainee()
+    {
+        return $this->hasOne(AcademyTrainee::class, 'user_id');
+    }
 }

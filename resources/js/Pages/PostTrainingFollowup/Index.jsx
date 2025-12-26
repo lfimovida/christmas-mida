@@ -12,12 +12,24 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'Trainee'
     const [userFilterStatus, setUserFilterStatus] = useState('all'); // 'all', 'sent', 'not_sent'
+    const [userFilterTurmaStatus, setUserFilterTurmaStatus] = useState('all'); // 'all', 'scheduled', 'in_progress', 'completed', 'cancelled'
     const [processing, setProcessing] = useState(false);
 
     // Get submission user IDs to check who already received the form
     const submissionUserIds = useMemo(() => {
         return submissions.data?.map(s => s.user?.id).filter(Boolean) || [];
     }, [submissions]);
+
+    // Helper function to get turma status label
+    const getTurmaStatusLabel = (status) => {
+        const labels = {
+            scheduled: 'Agendada',
+            in_progress: 'Em Curso',
+            completed: 'Concluída',
+            cancelled: 'Cancelada',
+        };
+        return labels[status] || status || '-';
+    };
 
     // Filter users based on selected filters
     const filteredUsers = useMemo(() => {
@@ -35,8 +47,19 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
             filtered = filtered.filter(u => !submissionUserIds.includes(u.id));
         }
 
+        // Filter by turma status
+        if (userFilterTurmaStatus !== 'all') {
+            if (userFilterTurmaStatus === 'no_turma') {
+                // Show users without turma (consultants or trainees without class)
+                filtered = filtered.filter(u => !u.turma_status);
+            } else {
+                // Show users with specific turma status
+                filtered = filtered.filter(u => u.turma_status === userFilterTurmaStatus);
+            }
+        }
+
         return filtered;
-    }, [users, userFilterType, userFilterStatus, submissionUserIds]);
+    }, [users, userFilterType, userFilterStatus, userFilterTurmaStatus, submissionUserIds]);
 
     const handleUserToggle = (userId) => {
         setSelectedUsers((prev) => {
@@ -203,7 +226,7 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                             <div className="p-6">
                                 <form onSubmit={handleSendForm}>
                                     {/* Filters */}
-                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                                         <div>
                                             <label className="block text-sm font-medium text-gray-700 mb-2">
                                                 Tipo de Utilizador
@@ -216,6 +239,8 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                 <option value="all">Todos</option>
                                                 <option value="Consultant">Consultor</option>
                                                 <option value="Trainee">Formando</option>
+                                                <option value="TeamDirector">Diretor de Equipa</option>
+                                                <option value="JuniorDistrictDirector">Diretor de Distrito Júnior</option>
                                             </select>
                                         </div>
                                         <div>
@@ -230,6 +255,23 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                 <option value="all">Todos</option>
                                                 <option value="not_sent">Não Enviado</option>
                                                 <option value="sent">Já Enviado</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                Estado da Turma
+                                            </label>
+                                            <select
+                                                value={userFilterTurmaStatus}
+                                                onChange={(e) => setUserFilterTurmaStatus(e.target.value)}
+                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                            >
+                                                <option value="all">Todas</option>
+                                                <option value="scheduled">Agendada</option>
+                                                <option value="in_progress">Em Curso</option>
+                                                <option value="completed">Concluída</option>
+                                                <option value="cancelled">Cancelada</option>
+                                                <option value="no_turma">Sem Turma</option>
                                             </select>
                                         </div>
                                         <div className="flex items-end">
@@ -274,6 +316,9 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                                                                 Estado
                                                             </th>
+                                                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                                Estado da Turma
+                                                            </th>
                                                         </tr>
                                                     </thead>
                                                     <tbody className="bg-white divide-y divide-gray-200">
@@ -311,6 +356,20 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                                             <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800 font-semibold">
                                                                                 Não recebeu
                                                                             </span>
+                                                                        )}
+                                                                    </td>
+                                                                    <td className="px-4 py-3 whitespace-nowrap">
+                                                                        {user.turma_status ? (
+                                                                            <span className={`text-xs px-2 py-1 rounded-full font-semibold ${
+                                                                                user.turma_status === 'completed' ? 'bg-green-100 text-green-800' :
+                                                                                user.turma_status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
+                                                                                user.turma_status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                                                                                'bg-yellow-100 text-yellow-800'
+                                                                            }`}>
+                                                                                {getTurmaStatusLabel(user.turma_status)}
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="text-xs text-gray-500">-</span>
                                                                         )}
                                                                     </td>
                                                                 </tr>

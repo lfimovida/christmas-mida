@@ -229,13 +229,89 @@ export default function CCUploader({
         },
     });
 
-    const removeFile = (side) => {
+    const removeFile = async (side) => {
         if (side === 'front') {
-            setFrontFile(null);
-            if (onRemove) onRemove('front');
+            // If it's a session-based file (no id), delete from session
+            if (!proposalId && frontFile && !frontFile.id) {
+                try {
+                    await router.delete(route('proposal.delete-cc'), {
+                        data: {
+                            titular_type: titularType,
+                            titular_index: titularIndex,
+                            side: 'front',
+                        },
+                        preserveScroll: true,
+                        preserveState: true,
+                        onSuccess: () => {
+                            setFrontFile(null);
+                            if (onRemove) onRemove('front');
+                            handleToast({
+                                message: 'Documento removido com sucesso',
+                                type: 'success',
+                            });
+                        },
+                        onError: (errors) => {
+                            handleToast({
+                                message: 'Erro ao remover documento',
+                                type: 'error',
+                                description: errors.file || errors.message || 'Tente novamente',
+                            });
+                        },
+                    });
+                } catch (error) {
+                    console.error('Error removing file:', error);
+                    handleToast({
+                        message: 'Erro ao remover documento',
+                        type: 'error',
+                    });
+                }
+            } else {
+                // For existing files with id, just clear local state
+                // The delete button with canDelete prop handles actual deletion
+                setFrontFile(null);
+                if (onRemove) onRemove('front');
+            }
         } else {
-            setBackFile(null);
-            if (onRemove) onRemove('back');
+            // If it's a session-based file (no id), delete from session
+            if (!proposalId && backFile && !backFile.id) {
+                try {
+                    await router.delete(route('proposal.delete-cc'), {
+                        data: {
+                            titular_type: titularType,
+                            titular_index: titularIndex,
+                            side: 'back',
+                        },
+                        preserveScroll: true,
+                        preserveState: true,
+                        onSuccess: () => {
+                            setBackFile(null);
+                            if (onRemove) onRemove('back');
+                            handleToast({
+                                message: 'Documento removido com sucesso',
+                                type: 'success',
+                            });
+                        },
+                        onError: (errors) => {
+                            handleToast({
+                                message: 'Erro ao remover documento',
+                                type: 'error',
+                                description: errors.file || errors.message || 'Tente novamente',
+                            });
+                        },
+                    });
+                } catch (error) {
+                    console.error('Error removing file:', error);
+                    handleToast({
+                        message: 'Erro ao remover documento',
+                        type: 'error',
+                    });
+                }
+            } else {
+                // For existing files with id, just clear local state
+                // The delete button with canDelete prop handles actual deletion
+                setBackFile(null);
+                if (onRemove) onRemove('back');
+            }
         }
     };
 
@@ -352,11 +428,11 @@ export default function CCUploader({
                                 </div>
                             )}
                             
-                            {/* Replace button */}
-                            {frontFile.id && (
+                            {/* Replace button - show for both existing files (with id) and session-based files (without id) */}
+                            {frontFile && (
                                 <button
                                     type="button"
-                                    onClick={() => setFrontFile(null)}
+                                    onClick={() => removeFile('front')}
                                     className="mt-2 text-xs text-primary hover:text-primary-dark underline"
                                 >
                                     Substituir ficheiro
@@ -485,11 +561,11 @@ export default function CCUploader({
                                 </div>
                             )}
                             
-                            {/* Replace button */}
-                            {backFile.id && (
+                            {/* Replace button - show for both existing files (with id) and session-based files (without id) */}
+                            {backFile && (
                                 <button
                                     type="button"
-                                    onClick={() => setBackFile(null)}
+                                    onClick={() => removeFile('back')}
                                     className="mt-2 text-xs text-primary hover:text-primary-dark underline"
                                 >
                                     Substituir ficheiro

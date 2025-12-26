@@ -217,7 +217,14 @@ ACADEMIA
 - Pós formação
 - Tipo no módulo
 
+EMITIR PROPOSTAS
+- Substituir CC
+- Placeholders
+- Tooltips
+
 # IN PROGRESS
+Acesso pós formação
+
 SIMULADORES
 - Testar acidentes pessoais
 - Rever VH
@@ -254,9 +261,13 @@ AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
 # TO DO (low)
+Gestão do conteúdo dos emails em backoffice
+Gestão de conteúdos do site em backoffice
+
 Ao criar turma, a data de fim é calculada automaticamente para 7 dias depois da data de início (por defeito)
 2FA
-Emails automáticos após entrevista
+
+Emails automáticos após entrevista, acompanhamento pós-formação
 
 Google Analytics
 

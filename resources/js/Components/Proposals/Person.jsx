@@ -84,6 +84,7 @@ export default function Person({
                     name="name"
                     value={data.name}
                     title="Nome completo"
+                    placeholder="Ex: João Silva"
                     onChange={(e) => setData("name", e.target.value)}
                     errorMessage={errors.name && "Insira o nome completo"}
                 />
@@ -93,6 +94,7 @@ export default function Person({
                     name="taxpayer_number"
                     title="NIF"
                     value={data.taxpayer_number}
+                    placeholder="9 dígitos"
                     className="mt-1 block w-full"
                     onChange={(e) => setData("taxpayer_number", e.target.value)}
                     errorMessage={errors.taxpayer_number && "Insira o NIF"}
@@ -104,6 +106,7 @@ export default function Person({
                     name="citizen_card"
                     title="Número do C.C"
                     value={data.citizen_card}
+                    placeholder="Ex: 12345678"
                     onChange={(e) => setData("citizen_card", e.target.value)}
                     errorMessage={
                         errors.citizen_card &&
@@ -140,6 +143,7 @@ export default function Person({
                     name="citizenship"
                     value={data.citizenship}
                     title="Nacionalidade"
+                    placeholder="Ex: Portuguesa"
                     onChange={(e) => setData("citizenship", e.target.value)}
                     errorMessage={
                         errors.citizenship && "Insira a nacionalidade"
@@ -208,6 +212,7 @@ export default function Person({
                     name="marital_status"
                     value={data.marital_status}
                     title="ESTADO CIVIL"
+                    placeholder="Ex: Solteiro, Casado, etc."
                     onChange={(e) => setData("marital_status", e.target.value)}
                     errorMessage={
                         errors.marital_status && "Insira o seu estado civil"
@@ -220,6 +225,7 @@ export default function Person({
                     name="profession"
                     title="PROFISSÃO"
                     value={data.profession}
+                    placeholder="Ex: Engenheiro, Médico, etc."
                     onChange={(e) => setData("profession", e.target.value)}
                     errorMessage={errors.profession && "Insira a sua profissão"}
                 />
@@ -229,6 +235,7 @@ export default function Person({
                     name="weight"
                     title="Peso"
                     value={data.weight}
+                    placeholder="kg"
                     onChange={(e) => setData("weight", e.target.value)}
                     errorMessage={errors.weight && "Insira o seu peso"}
                 />
@@ -239,6 +246,7 @@ export default function Person({
                     name="height"
                     title="Altura"
                     value={data.height}
+                    placeholder="cm"
                     onChange={(e) => setData("height", e.target.value)}
                     errorMessage={errors.height && "Insira a sua altura"}
                 />

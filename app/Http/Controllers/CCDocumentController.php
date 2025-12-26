@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 
 class CCDocumentController extends Controller
 {
@@ -126,6 +127,88 @@ class CCDocumentController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to upload CC document: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Delete CC document during proposal creation (session-based)
+     */
+    public function deleteDuringCreation(Request $request)
+    {
+        $validated = $request->validate([
+            'titular_type' => 'required|in:account_holder,policyholder,insured_person',
+            'titular_index' => 'required|integer|min:0',
+            'side' => 'required|in:front,back',
+        ], [
+            'titular_type.required' => 'Tipo de titular é obrigatório.',
+            'titular_type.in' => 'Tipo de titular inválido.',
+            'titular_index.required' => 'Índice do titular é obrigatório.',
+            'titular_index.integer' => 'Índice do titular deve ser um número.',
+            'titular_index.min' => 'Índice do titular inválido.',
+            'side.required' => 'Lado do CC é obrigatório.',
+            'side.in' => 'Lado do CC deve ser "frente" ou "verso".',
+        ]);
+
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'file' => 'Sessão de proposta não encontrada.'
+                    ]);
+                }
+                return response()->json([
+                    'success' => false,
+                    'message' => 'No proposal session found'
+                ], 400);
+            }
+
+            $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['side']}";
+            
+            if (!isset($proposal['cc_documents']) || !isset($proposal['cc_documents'][$key])) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'file' => 'Documento não encontrado na sessão.'
+                    ]);
+                }
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Document not found in session'
+                ], 404);
+            }
+
+            // Delete temp file
+            $ccData = $proposal['cc_documents'][$key];
+            if (isset($ccData['temp_path'])) {
+                Storage::disk('local')->delete($ccData['temp_path']);
+            }
+
+            // Remove from session
+            unset($proposal['cc_documents'][$key]);
+            session()->put('proposal', $proposal);
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'CC document deleted successfully'
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('CC document deletion error: ' . $e->getMessage());
+            
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors([
+                    'file' => 'Erro ao eliminar documento: ' . $e->getMessage()
+                ]);
+            }
+            
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to delete CC document: ' . $e->getMessage()
             ], 500);
         }
     }
