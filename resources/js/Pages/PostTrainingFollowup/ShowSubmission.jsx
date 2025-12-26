@@ -1,0 +1,220 @@
+import React, { useState } from 'react';
+import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import PrimaryButton from '@/Components/PrimaryButton';
+import SecondaryButton from '@/Components/SecondaryButton';
+import TextAreaInput from '@/Components/TextAreaInput';
+import { handleToast } from '@/Components/toast';
+
+export default function ShowSubmission({ auth, submission, questions, notes }) {
+    const { flash } = usePage().props;
+    const typeLabel = submission.question_set.type === 'academy' ? 'Academia' : 'Marketing';
+
+    const [noteText, setNoteText] = useState('');
+
+    const { data, setData, post, processing, errors } = useForm({
+        note: '',
+        submission_id: submission.id,
+    });
+
+    const getStatusBadge = (status) => {
+        const colors = {
+            sent: 'bg-yellow-100 text-yellow-800',
+            in_progress: 'bg-blue-100 text-blue-800',
+            submitted: 'bg-green-100 text-green-800',
+            reviewed: 'bg-purple-100 text-purple-800',
+        };
+        const labels = {
+            sent: 'Enviado',
+            in_progress: 'Em Progresso',
+            submitted: 'Submetido',
+            reviewed: 'Revisado',
+        };
+        return (
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+                {labels[status] || status}
+            </span>
+        );
+    };
+
+    const handleAddNote = (e) => {
+        e.preventDefault();
+        post(route('post-training-followup.notes.store'), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setNoteText('');
+                handleToast('success', 'Nota adicionada com sucesso.');
+            },
+        });
+    };
+
+    const handleMarkAsReviewed = () => {
+        if (confirm('Tem certeza que deseja marcar esta submissão como revisada?')) {
+            router.post(route('post-training-followup.mark-reviewed', submission.id), {}, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    handleToast('success', 'Submissão marcada como revisada.');
+                },
+            });
+        }
+    };
+
+    React.useEffect(() => {
+        if (flash?.success) {
+            handleToast('success', flash.success);
+        }
+        if (flash?.error) {
+            handleToast('error', flash.error);
+        }
+    }, [flash]);
+
+    return (
+        <AuthenticatedLayout user={auth.user}>
+            <Head title={`Submissão - ${submission.user.name}`} />
+
+            <div className="py-6 sm:py-12">
+                <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+                    <div className="mb-6">
+                        <Link href={route('post-training-followup.index')}>
+                            <SecondaryButton className="mb-4">← Voltar</SecondaryButton>
+                        </Link>
+                        <div className="flex justify-between items-center">
+                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                                Submissão - {submission.user.name}
+                            </h2>
+                            {submission.status !== 'reviewed' && (
+                                <PrimaryButton onClick={handleMarkAsReviewed}>
+                                    Marcar como Revisado
+                                </PrimaryButton>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Submission Info */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Utilizador</label>
+                                <p className="text-sm text-gray-900">{submission.user.name}</p>
+                                <p className="text-sm text-gray-500">{submission.user.email}</p>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Estado</label>
+                                <div className="mt-1">{getStatusBadge(submission.status)}</div>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Data de Envio</label>
+                                <p className="text-sm text-gray-900">
+                                    {submission.sent_at ? new Date(submission.sent_at).toLocaleString('pt-PT') : '-'}
+                                </p>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Data de Submissão</label>
+                                <p className="text-sm text-gray-900">
+                                    {submission.submitted_at ? new Date(submission.submitted_at).toLocaleString('pt-PT') : '-'}
+                                </p>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Questionário</label>
+                                <p className="text-sm text-gray-900">{submission.question_set.name}</p>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Versão</label>
+                                <p className="text-sm text-gray-900">Versão {submission.version.version_number}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Questions and Answers */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
+                        <h3 className="font-semibold text-lg mb-4">Perguntas e Respostas</h3>
+                        <div className="space-y-6">
+                            {questions.map((question, index) => (
+                                <div key={question.id} className="border-b border-gray-200 pb-4 last:border-b-0">
+                                    <div className="mb-2">
+                                        <span className="text-sm font-medium text-gray-500">
+                                            Pergunta {index + 1}:
+                                        </span>
+                                        <p className="text-base font-medium text-gray-900 mt-1">
+                                            {question.question_text}
+                                        </p>
+                                    </div>
+                                    <div className="mt-3">
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                                            Resposta:
+                                        </label>
+                                        {question.answer ? (
+                                            <p className="text-sm text-gray-900 bg-gray-50 p-3 rounded-md whitespace-pre-wrap">
+                                                {question.answer.answer_text}
+                                            </p>
+                                        ) : (
+                                            <p className="text-sm text-gray-400 italic">Sem resposta</p>
+                                        )}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Notes Section */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                        <h3 className="font-semibold text-lg mb-4">Notas</h3>
+                        
+                        {/* Add Note Form */}
+                        <form onSubmit={handleAddNote} className="mb-6">
+                            <TextAreaInput
+                                label="Adicionar Nota"
+                                value={noteText}
+                                onChange={(e) => {
+                                    setNoteText(e.target.value);
+                                    setData('note', e.target.value);
+                                }}
+                                error={errors.note}
+                                rows={3}
+                            />
+                            <div className="mt-2">
+                                <PrimaryButton type="submit" disabled={processing || !noteText.trim()}>
+                                    Adicionar Nota
+                                </PrimaryButton>
+                            </div>
+                        </form>
+
+                        {/* Notes List */}
+                        <div className="space-y-4">
+                            {notes && notes.length > 0 ? (
+                                notes.map((note) => (
+                                    <div key={note.id} className={`border rounded-md p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-gray-50'}`}>
+                                        <div className="flex justify-between items-start mb-2">
+                                            <div>
+                                                <p className="text-sm font-medium text-gray-900">
+                                                    {note.user.name}
+                                                    {note.is_director && (
+                                                        <span className="ml-2 text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-800">
+                                                            Diretor
+                                                        </span>
+                                                    )}
+                                                    {!note.is_director && (
+                                                        <span className="ml-2 text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800">
+                                                            Utilizador
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                <p className="text-xs text-gray-500">
+                                                    {new Date(note.created_at).toLocaleString('pt-PT')}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note}</p>
+                                    </div>
+                                ))
+                            ) : (
+                                <p className="text-sm text-gray-500 italic">Nenhuma nota adicionada ainda.</p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+

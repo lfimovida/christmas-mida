@@ -237,7 +237,6 @@ Página 500 (se houver um erro não mostramos código aos users)
 - Confirmar coordenador tem acesso à academia: candidatos não aparecem
 Criar modo "coming soon" (acesso a todas as funcionalidades precisa de god mode)
 
-# IN PROGRESS
 Revisão das cores na página de revisão de propostas (/proposta/revisao)
 "Rever Propostas" e "Processos de Crédito" para o DE e DDJ
 Gestão de detalhes da equipa pelo DE e DDJ
@@ -246,10 +245,13 @@ Confirmar que créditos só aparecem aos users respetivos
 Erro deed amount no marcar para comissões
 Testar abrir pop up dos seguros emitidos no server
 
-# TO DO
 Test financial, adminitsrative, coordinator, other
+
+# IN PROGRESS
 Acesso pós formação
 Update prod (e partilhar release notes)
+
+# TO DO
 
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)

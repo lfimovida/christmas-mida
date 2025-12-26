@@ -20,6 +20,17 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
         return submissions.data?.map(s => s.user?.id).filter(Boolean) || [];
     }, [submissions]);
 
+    // Get user submission status map (user_id -> status)
+    const userSubmissionStatus = useMemo(() => {
+        const statusMap = {};
+        submissions.data?.forEach(submission => {
+            if (submission.user?.id) {
+                statusMap[submission.user.id] = submission.status;
+            }
+        });
+        return statusMap;
+    }, [submissions]);
+
     // Helper function to get turma status label
     const getTurmaStatusLabel = (status) => {
         const labels = {
@@ -168,6 +179,11 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
                             Acompanhamento Pós-Formação - {typeLabel}
                         </h2>
+                        <Link href={route('post-training-followup.create')}>
+                            <SecondaryButton>
+                                {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
+                            </SecondaryButton>
+                        </Link>
                     </div>
 
                     {/* Question Set Info */}
@@ -185,11 +201,6 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                         </div>
                                     )}
                                 </div>
-                                <Link href={route('post-training-followup.create')}>
-                                    <SecondaryButton>
-                                        {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
-                                    </SecondaryButton>
-                                </Link>
                             </div>
                         </div>
                     )}
@@ -324,6 +335,8 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                     <tbody className="bg-white divide-y divide-gray-200">
                                                         {filteredUsers.map((user) => {
                                                             const hasReceived = submissionUserIds.includes(user.id);
+                                                            const submissionStatus = userSubmissionStatus[user.id];
+                                                            const hasSubmitted = submissionStatus === 'submitted' || submissionStatus === 'reviewed';
                                                             return (
                                                                 <tr
                                                                     key={user.id}
@@ -349,9 +362,15 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                                     </td>
                                                                     <td className="px-4 py-3 whitespace-nowrap">
                                                                         {hasReceived ? (
-                                                                            <span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-800 font-semibold">
-                                                                                Já recebeu
-                                                                            </span>
+                                                                            hasSubmitted ? (
+                                                                                <span className="text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-800 font-semibold">
+                                                                                    Respondido
+                                                                                </span>
+                                                                            ) : (
+                                                                                <span className="text-xs px-2 py-1 rounded-full bg-green-100 text-green-800 font-semibold">
+                                                                                    Já recebeu
+                                                                                </span>
+                                                                            )
                                                                         ) : (
                                                                             <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800 font-semibold">
                                                                                 Não recebeu
@@ -446,8 +465,8 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                         </td>
                                                         <td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(submission.status)}</td>
                                                         <td className="px-4 py-3 whitespace-nowrap text-sm">
-                                                            <Link href={route('post-training-followup.show', submission.id)}>
-                                                                <SecondaryButton className="text-xs">Ver Detalhes</SecondaryButton>
+                                                            <Link href={route('post-training-followup.submission.show', submission.id)}>
+                                                                <SecondaryButton className="text-xs">Ver Respostas</SecondaryButton>
                                                             </Link>
                                                         </td>
                                                     </tr>

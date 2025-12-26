@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
+import { handleToast } from '@/Components/toast';
 
-export default function Form({ auth, submission, questions }) {
+export default function Form({ auth, submission, questions, notes = [] }) {
+    const { flash } = usePage().props;
     const [answers, setAnswers] = useState(() => {
         const initialAnswers = {};
         questions.forEach((q) => {
@@ -43,7 +45,32 @@ export default function Form({ auth, submission, questions }) {
         });
     };
 
-    const canEdit = submission.status !== 'reviewed';
+    const [noteText, setNoteText] = useState('');
+    const { data: noteData, setData: setNoteData, post: postNote, processing: noteProcessing, errors: noteErrors } = useForm({
+        note: '',
+    });
+
+    const canEdit = submission.status !== 'reviewed' && !submission.has_director_notes;
+
+    const handleAddNote = (e) => {
+        e.preventDefault();
+        postNote(route('my-post-training-followup.note.add', submission.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                setNoteText('');
+                handleToast('success', 'Nota adicionada com sucesso.');
+            },
+        });
+    };
+
+    React.useEffect(() => {
+        if (flash?.success) {
+            handleToast('success', flash.success);
+        }
+        if (flash?.error) {
+            handleToast('error', flash.error);
+        }
+    }, [flash]);
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -96,11 +123,65 @@ export default function Form({ auth, submission, questions }) {
                         {!canEdit && (
                             <div className="mt-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
                                 <p className="text-sm text-yellow-800">
-                                    Este formulário já foi revisado e não pode ser editado.
+                                    {submission.has_director_notes 
+                                        ? 'Não pode editar este formulário porque o diretor adicionou notas.'
+                                        : 'Este formulário já foi revisado e não pode ser editado.'}
                                 </p>
                             </div>
                         )}
                     </form>
+
+                    {/* Notes Section */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mt-6">
+                        <h3 className="font-semibold text-lg mb-4">Notas</h3>
+                        
+                        {/* Add Note Form */}
+                        <form onSubmit={handleAddNote} className="mb-6">
+                            <TextAreaInput
+                                label="Adicionar Nota"
+                                value={noteText}
+                                onChange={(e) => {
+                                    setNoteText(e.target.value);
+                                    setNoteData('note', e.target.value);
+                                }}
+                                error={noteErrors.note}
+                                rows={3}
+                            />
+                            <div className="mt-2">
+                                <PrimaryButton type="submit" disabled={noteProcessing || !noteText.trim()}>
+                                    Adicionar Nota
+                                </PrimaryButton>
+                            </div>
+                        </form>
+
+                        {/* Notes List */}
+                        <div className="space-y-4">
+                            {notes && notes.length > 0 ? (
+                                notes.map((note) => (
+                                    <div key={note.id} className={`border rounded-md p-4 ${note.is_director ? 'border-blue-200 bg-blue-50' : 'border-gray-200 bg-gray-50'}`}>
+                                        <div className="flex justify-between items-start mb-2">
+                                            <div>
+                                                <p className="text-sm font-medium text-gray-900">
+                                                    {note.user.name}
+                                                    {note.is_director && (
+                                                        <span className="ml-2 text-xs px-2 py-1 rounded-full bg-blue-100 text-blue-800">
+                                                            Diretor
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                <p className="text-xs text-gray-500">
+                                                    {new Date(note.created_at).toLocaleString('pt-PT')}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note}</p>
+                                    </div>
+                                ))
+                            ) : (
+                                <p className="text-sm text-gray-500 italic">Nenhuma nota adicionada ainda.</p>
+                            )}
+                        </div>
+                    </div>
                 </div>
             </div>
         </AuthenticatedLayout>

@@ -7,10 +7,12 @@ export default function ProductivityCampaignsCard({ ...props }) {
             Campanhas<br></br>de Produtividade
         </>
     );
+    
     return (
         <ResponsibilityCard
             title={getTitle()}
             Icon={GiftIcon}
+            onClick={props.onClick || `${route("coming-soon")}?feature=${encodeURIComponent("Campanhas de Produtividade")}`}
             {...props}
         />
     );

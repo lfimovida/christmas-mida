@@ -113,30 +113,32 @@ Route::middleware('auth')->group(function () {
     Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
 
     // Post-Training Follow-up routes
-    // Director routes (AcademyDirector, MarketingDirector)
+    // Director routes (AcademyDirector, MarketingDirector) - Access checked in controller
     Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified'])->group(function () {
-        Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::post('/enviar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'sendForm'])->name('send')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::get('/utilizadores/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getUsers'])->name('users.list')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::get('/submissoes/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getSubmissions'])->name('submissions.list')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::post('/{id}/marcar-revisado', [\App\Http\Controllers\PostTrainingFollowupController::class, 'markAsReviewed'])->name('mark-reviewed')->middleware('role:AcademyDirector,MarketingDirector');
+        Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
+        Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
+        Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
+        Route::get('/submissao/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'showSubmission'])->name('submission.show');
+        Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show');
+        Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update');
+        Route::post('/enviar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'sendForm'])->name('send');
+        Route::get('/utilizadores/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getUsers'])->name('users.list');
+        Route::get('/submissoes/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getSubmissions'])->name('submissions.list');
+        Route::post('/{id}/marcar-revisado', [\App\Http\Controllers\PostTrainingFollowupController::class, 'markAsReviewed'])->name('mark-reviewed');
         
         // Notes routes
-        Route::post('/notas', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'store'])->name('notes.store')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::put('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'update'])->name('notes.update')->middleware('role:AcademyDirector,MarketingDirector');
-        Route::delete('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'destroy'])->name('notes.destroy')->middleware('role:AcademyDirector,MarketingDirector');
+        Route::post('/notas', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'store'])->name('notes.store');
+        Route::put('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'update'])->name('notes.update');
+        Route::delete('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'destroy'])->name('notes.destroy');
     });
     
-    // User routes (Consultant, Trainee, TeamDirector, JuniorDistrictDirector) - No verified middleware like other trainee routes
+    // User routes (Consultant, Trainee, TeamDirector, JuniorDistrictDirector) - Access checked in controller
     Route::prefix('meu-acompanhamento-pos-formacao')->name('my-post-training-followup.')->group(function () {
-        Route::get('/', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'index'])->name('index')->middleware('role:Consultant,Trainee,TeamDirector,JuniorDistrictDirector');
-        Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'show'])->name('show')->middleware('role:Consultant,Trainee,TeamDirector,JuniorDistrictDirector');
-        Route::post('/{id}/submeter', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'submit'])->name('submit')->middleware('role:Consultant,Trainee,TeamDirector,JuniorDistrictDirector');
-        Route::put('/{id}/atualizar', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'update'])->name('update')->middleware('role:Consultant,Trainee,TeamDirector,JuniorDistrictDirector');
+        Route::get('/', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'index'])->name('index');
+        Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'show'])->name('show');
+        Route::post('/{id}/submeter', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'submit'])->name('submit');
+        Route::put('/{id}/atualizar', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'update'])->name('update');
+        Route::post('/{id}/nota', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'addNote'])->name('note.add');
     });
 
     // API routes that need session auth (moved from api.php)

@@ -16,6 +16,19 @@ use Inertia\Inertia;
 class PostTrainingFollowupController extends Controller
 {
     /**
+     * Check if user has access (has AcademyDirector or MarketingDirector role)
+     */
+    private function checkUserAccess(): void
+    {
+        $user = Auth::user();
+        
+        // Check if user has any of the required roles
+        if (!$user->hasAnyRole(['AcademyDirector', 'MarketingDirector'])) {
+            abort(403, 'Acesso negado. Apenas Diretores de Academia ou Marketing podem aceder.');
+        }
+    }
+
+    /**
      * Get the allowed question set type based on user role
      */
     private function getAllowedType(): string
@@ -46,6 +59,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function index()
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         // Get the active question set for this type
@@ -118,6 +132,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function create()
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         // Get existing active question set if any
@@ -158,6 +173,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function store(Request $request)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $validated = $request->validate([
@@ -238,6 +254,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function show($id)
     {
+        $this->checkUserAccess();
         $questionSet = PostTrainingQuestionSet::with(['activeVersion.questions'])
             ->findOrFail($id);
         
@@ -275,6 +292,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $this->checkUserAccess();
         $questionSet = PostTrainingQuestionSet::findOrFail($id);
         $this->checkAccess($questionSet);
 
@@ -295,6 +313,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function sendForm(Request $request)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $validated = $request->validate([
@@ -355,6 +374,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function getUsers()
     {
+        $this->checkUserAccess();
         $users = User::role(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])
             ->with(['roles', 'academyTrainee.currentClass'])
             ->orderBy('name')
@@ -386,6 +406,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function getSubmissions(Request $request)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $query = PostTrainingFormSubmission::forQuestionSetType($allowedType)
@@ -415,10 +436,82 @@ class PostTrainingFollowupController extends Controller
     }
 
     /**
+     * Show submission details with answers
+     */
+    public function showSubmission($id)
+    {
+        $this->checkUserAccess();
+        $allowedType = $this->getAllowedType();
+        
+        $submission = PostTrainingFormSubmission::with([
+            'user',
+            'version.questionSet',
+            'version.questions',
+            'answers.question',
+            'notes.user.roles'
+        ])->findOrFail($id);
+        
+        if ($submission->version->questionSet->type !== $allowedType) {
+            abort(403, 'Acesso negado a esta submissão.');
+        }
+
+        // Prepare questions with answers
+        $questions = $submission->version->questions->map(function ($question) use ($submission) {
+            $answer = $submission->answers->firstWhere('question_id', $question->id);
+            return [
+                'id' => $question->id,
+                'question_text' => $question->question_text,
+                'order' => $question->order,
+                'answer' => $answer ? [
+                    'id' => $answer->id,
+                    'answer_text' => $answer->answer_text,
+                ] : null,
+            ];
+        })->sortBy('order')->values();
+
+        return Inertia::render('PostTrainingFollowup/ShowSubmission', [
+            'submission' => [
+                'id' => $submission->id,
+                'status' => $submission->status,
+                'sent_at' => $submission->sent_at?->toISOString(),
+                'submitted_at' => $submission->submitted_at?->toISOString(),
+                'user' => [
+                    'id' => $submission->user->id,
+                    'name' => $submission->user->name,
+                    'email' => $submission->user->email,
+                ],
+                'question_set' => [
+                    'id' => $submission->version->questionSet->id,
+                    'name' => $submission->version->questionSet->name,
+                    'type' => $submission->version->questionSet->type,
+                ],
+                'version' => [
+                    'id' => $submission->version->id,
+                    'version_number' => $submission->version->version_number,
+                ],
+            ],
+            'questions' => $questions,
+            'notes' => $submission->notes->map(function ($note) {
+                return [
+                    'id' => $note->id,
+                    'note' => $note->note,
+                    'user' => [
+                        'id' => $note->user->id,
+                        'name' => $note->user->name,
+                    ],
+                    'is_director' => $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']),
+                    'created_at' => $note->created_at->toISOString(),
+                ];
+            }),
+        ]);
+    }
+
+    /**
      * Mark submission as reviewed
      */
     public function markAsReviewed($id)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $submission = PostTrainingFormSubmission::with('version.questionSet')

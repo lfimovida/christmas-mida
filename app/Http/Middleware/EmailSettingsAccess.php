@@ -21,10 +21,11 @@ class EmailSettingsAccess
             return redirect()->route('login');
         }
 
-        // Only CEO and SuperAdmin have access to email settings
+        // Only CEO, SuperAdmin, and MarketingDirector have access to email settings
         $allowedRoles = [
             'CEO',
             'SuperAdmin',
+            'MarketingDirector',
         ];
 
         // Check if user has any of the allowed roles
@@ -32,7 +33,7 @@ class EmailSettingsAccess
 
         if (!$hasAccess) {
             // Redirect unauthorized users to homepage with error message
-            return redirect()->route('homepage')->with('error', 'Apenas o CEO tem acesso às configurações de email.');
+            return redirect()->route('homepage')->with('error', 'Não tem permissão para aceder às configurações de email.');
         }
 
         return $next($request);

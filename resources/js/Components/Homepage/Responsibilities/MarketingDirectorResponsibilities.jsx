@@ -11,6 +11,10 @@ import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampai
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
+import EmailSettingsCard from "../ResponsibilityCards/EmailSettings";
+import HousesCard from "../ResponsibilityCards/Houses";
+import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
+import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
 import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
 import { isGodMode } from "@/Utils/featureFlags";
 
@@ -21,14 +25,18 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <DocumentsCard invertColors />
             {isGodMode() && <CalendarCard invertColors />}
             {isGodMode() && <NationalRankingCard invertColors />}
-            <LeadsCard invertColors />
+            {isGodMode() && <LeadsCard invertColors />}
             {isGodMode() && <SettingsCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {hasNewsManagementAccess(user) && <NewsManagementCard invertColors />}
             {isGodMode() && <AnnouncementsCard invertColors />}
-            <ProductivityCampaignsCard invertColors />
+            {isGodMode() && <ProductivityCampaignsCard invertColors onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Campanhas de Produtividade")}`} />}
             {isGodMode() && <OrganizationalChartCard invertColors />}
             <PostTrainingFollowupCard invertColors />
+            <EmailSettingsCard invertColors />
+            <HousesCard invertColors />
+            <RealEstateSettingsCard invertColors />
+            <RealEstateAnalyticsCard invertColors />
         </ResponsibilityContainer>
     );
 }

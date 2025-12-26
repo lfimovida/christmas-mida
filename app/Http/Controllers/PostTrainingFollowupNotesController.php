@@ -10,6 +10,19 @@ use Illuminate\Support\Facades\Auth;
 class PostTrainingFollowupNotesController extends Controller
 {
     /**
+     * Check if user has access (has AcademyDirector or MarketingDirector role)
+     */
+    private function checkUserAccess(): void
+    {
+        $user = Auth::user();
+        
+        // Check if user has any of the required roles
+        if (!$user->hasAnyRole(['AcademyDirector', 'MarketingDirector'])) {
+            abort(403, 'Acesso negado. Apenas Diretores de Academia ou Marketing podem aceder.');
+        }
+    }
+
+    /**
      * Get the allowed question set type based on user role
      */
     private function getAllowedType(): string
@@ -29,6 +42,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function store(Request $request)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $validated = $request->validate([
@@ -61,6 +75,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $note = PostTrainingNote::with('submission.version.questionSet')
@@ -93,6 +108,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function destroy($id)
     {
+        $this->checkUserAccess();
         $allowedType = $this->getAllowedType();
         
         $note = PostTrainingNote::with('submission.version.questionSet')
