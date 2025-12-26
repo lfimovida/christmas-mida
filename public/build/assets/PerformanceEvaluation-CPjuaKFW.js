@@ -1,0 +1,1 @@
+import{j as e}from"./app-wqXv5q2P.js";import{v as r}from"./AuthenticatedLayout-BLntPsCk.js";import{R as a}from"./ResponsibilityCard-DpEUDr3H.js";function c({...o}){return e.jsx(a,{Icon:r,onClick:o.specificRoute?route(o.specificRoute):route("performance.analysis.personal"),title:"Avaliação de Performance",...o})}export{c as P};

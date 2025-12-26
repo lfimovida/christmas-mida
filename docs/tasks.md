@@ -205,7 +205,13 @@ ainda assim incompleta -> Adicionada validacoes
 Geral
 - video na external page
 
+--
+
 # IN PROGRESS
+Rever url feito (retirar app/public)
+SIMULADORES
+- Mostrar valores acidentes pessoais
+- Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO
 (Gestão da Academia)
@@ -246,14 +252,8 @@ COMISSÕES
     - Superiores hierarquicos
 - Repor comissões com ficheiro
 
-Rever url feito (retirar app/public)
-
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
-
-SIMULADORES
-- Mostrar valores acidentes pessoais
-- Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO (low)
 2FA
