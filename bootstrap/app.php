@@ -62,6 +62,11 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Handle database and other exceptions in production
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
+            // Skip ValidationException - Laravel handles this properly (returns 422)
+            if ($e instanceof \Illuminate\Validation\ValidationException) {
+                return null;
+            }
+
             // Only hide errors in production (when APP_DEBUG is false)
             if (!config('app.debug')) {
                 // Log the error for debugging purposes
