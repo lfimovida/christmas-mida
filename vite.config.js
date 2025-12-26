@@ -1,7 +1,11 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import laravel from 'laravel-vite-plugin';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+
+// Get base path from environment variable, default to '/'
+// This reads from .env file or process.env, and must match Laravel's BASE_PATH config
+const basePath = process.env.BASE_PATH || loadEnv('', process.cwd(), '').BASE_PATH || '/';
 
 export default defineConfig({
     plugins: [
@@ -16,7 +20,7 @@ export default defineConfig({
             '@': path.resolve(__dirname, 'resources/js'),
         },
     },
-    base: '/', // Base path for routes
+    base: basePath, // Base path for routes - must match Laravel's BASE_PATH config
     build: {
         manifest: true,
         outDir: 'public/build',

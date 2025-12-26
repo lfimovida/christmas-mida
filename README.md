@@ -35,6 +35,12 @@ Additional testing DB data:
 
 **Important:** After changing `vite.config.js`, you MUST rebuild and commit the new build folder.
 
+**Base Path Configuration:**
+- Ensure `BASE_PATH=/` is set in your `.env` file (or `BASE_PATH=` for root deployment)
+- The Vite build will use this value to generate correct asset paths
+- The base path in `vite.config.js` must match Laravel's `BASE_PATH` config
+- If assets are not loading (404 errors), rebuild with: `BASE_PATH=/ npm run build`
+
 **Server (Production):**
 
 **Option 1 - Use deployment script (Recommended):**

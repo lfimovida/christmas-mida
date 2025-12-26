@@ -214,6 +214,7 @@ SIMULADORES
 - Rever riscos no vida pleno
 - Rever VP
 - Rever VH
+- Euribor
 
 Rever notificação do email de candidato: combinar email do candidato e utilizadores
 
@@ -226,8 +227,9 @@ EMITIR PROPOSTAS
 - Placeholders
 - Tooltips
 
-# IN PROGRESS
 
+# IN PROGRESS
+Validar notícais
 
 Acesso pós formação
 Criar modo "coming soon"
@@ -241,7 +243,6 @@ Geral
 - Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
 
 Last meeting
-- Euribor
 - Campanhas: ex Desconto em relação em à idade
 - Confirmar editar CC
 - Confirmar coordenador tem acesso à academia: candidatos não aparecem
