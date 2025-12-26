@@ -69,8 +69,8 @@ export default function ReviewInsuranceProposal({
         >
             <Head title="Rever Proposta" />
 
-            <div className="pt-12 px-40">
-                <div className="flex min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
+                <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">
                     <StatusHistoryModal
                         statusHistory={statusHistory}
                         isOpen={isModalOpen}
@@ -78,11 +78,11 @@ export default function ReviewInsuranceProposal({
                     />
 
                     {/* Coluna Esquerda */}
-                    <div className="w-1/2 pr-8 rounded-lg space-y-4">
+                    <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} />
                         
                         {/* CC Documents Section */}
-                        <div className="bg-white p-8 rounded-3xl">
+                        <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
                             <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                 Cartões de Cidadão
                             </h2>
@@ -130,7 +130,7 @@ export default function ReviewInsuranceProposal({
                         </div>
                     </div>
 
-                    <div className="w-1/2 p-8 rounded-3xl bg-white flex flex-col">
+                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -138,7 +138,7 @@ export default function ReviewInsuranceProposal({
                                     Informações da Apólice
                                 </h2>
                                 <div className="space-y-4">
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <label className="uppercase text-sm font-semibold mb-2 block">
                                                 Número da Apólice
@@ -162,7 +162,7 @@ export default function ReviewInsuranceProposal({
                                             />
                                         </div>
                                     </div>
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <label className="uppercase text-sm font-semibold mb-2 block">
                                                 Data de Início
@@ -192,7 +192,7 @@ export default function ReviewInsuranceProposal({
                                             </div>
                                         )}
                                     </div>
-                                    <div className="grid grid-cols-2 gap-4">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                         <div>
                                             <label className="uppercase text-sm font-semibold mb-2 block">
                                                 API Base
@@ -346,9 +346,9 @@ export default function ReviewInsuranceProposal({
                                                 </div>
                                             </div>
 
-                                            <div className="flex justify-end p-4">
+                                            <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                                 <Link href={route("proposal.review")}>
-                                                    <button className="px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                                    <button className="w-full sm:w-auto px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
                                                         Voltar
                                                     </button>
                                                 </Link>
@@ -357,13 +357,13 @@ export default function ReviewInsuranceProposal({
                                                     <button
                                                         type="submit"
                                                         disabled={processing}
-                                                        className="ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                                        className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         CONFIRMAR
                                                     </button>
                                                 )}
                                                 {isReadOnly && (
-                                                    <div className="ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed">
+                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed text-center">
                                                         {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
                                                     </div>
                                                 )}

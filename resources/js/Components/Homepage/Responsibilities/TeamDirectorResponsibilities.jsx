@@ -12,22 +12,28 @@ import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import { isGodMode } from "@/Utils/featureFlags";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function TeamDirectorResponsibilities() {
+export default function TeamDirectorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
+            {isGodMode() && <DashboardCard invertColors />}
             <SimulateCard invertColors />
-            <DashboardCard invertColors />
             <EmitProposalsCard invertColors />
+            <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
-            <ProductionCard invertColors />
-            <RecruitmentCard invertColors />
-            <OrganizationalChartCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
+            {isGodMode() && <ProductionCard invertColors />}
+            {isGodMode() && <RecruitmentCard invertColors />}
+            {isGodMode() && <OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
-            <NationalRankingCard invertColors />
+            {isGodMode() && <NationalRankingCard invertColors />}
             <CreditCard invertColors />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <MyPostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );

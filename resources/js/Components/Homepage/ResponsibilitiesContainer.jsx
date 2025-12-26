@@ -11,7 +11,15 @@ import GeneralResponsibilities from "@/Components/Homepage/Responsibilities/TopL
 import ResponsibilityButton from "./ResponsibilityButton";
 
 export default function ResponsibilitiesContainer({ disableFinancial, user, userRole }) {
-    const [areaToShow, setAreaToShow] = useState("");
+    // Set default expanded section for AdministrativeCoordinator
+    const getDefaultArea = () => {
+        if (userRole === 'AdministrativeCoordinator') {
+            return 'ÁREA ADMINISTRATIVA';
+        }
+        return "";
+    };
+
+    const [areaToShow, setAreaToShow] = useState(getDefaultArea());
 
     const onButtonClicked = (event) => {
         const currentText = event.target.innerText;
@@ -24,74 +32,103 @@ export default function ResponsibilitiesContainer({ disableFinancial, user, user
         return areaToShow == title.toUpperCase();
     };
 
+    // For AdministrativeCoordinator, only show "Área Administrativa" and "Geral"
+    // For Coordinator and NationalCoordinator, hide "Gestão Financeira"
+    const shouldShowSection = (sectionName) => {
+        if (userRole === 'AdministrativeCoordinator') {
+            return sectionName === 'Área Administrativa' || sectionName === 'Geral';
+        }
+        if (userRole === 'Coordinator' || userRole === 'NationalCoordinator') {
+            return sectionName !== 'Gestão Financeira';
+        }
+        // For CEO and others, show all sections
+        return true;
+    };
+
     return (
         <div className="flex flex-col items-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
-            <ResponsibilityButton
-                title="Área Administrativa"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={AdministrationResponsibilities}
-                user={user}
-            />
+            {shouldShowSection('Área Administrativa') && (
+                <ResponsibilityButton
+                    title="Área Administrativa"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={AdministrationResponsibilities}
+                    user={user}
+                    userRole={userRole}
+                />
+            )}
 
-            <ResponsibilityButton
-                title="Área Comercial"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={CommercialResponsibilities}
-                user={user}
-                userRole={userRole}
-            />
+            {shouldShowSection('Área Comercial') && (
+                <ResponsibilityButton
+                    title="Área Comercial"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={CommercialResponsibilities}
+                    user={user}
+                    userRole={userRole}
+                />
+            )}
 
-            <ResponsibilityButton
-                title="Área da Academia"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={AcademicResponsibilities}
-                user={user}
-            />
+            {shouldShowSection('Área da Academia') && (
+                <ResponsibilityButton
+                    title="Área da Academia"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={AcademicResponsibilities}
+                    user={user}
+                />
+            )}
 
-            <ResponsibilityButton
-                title="Área de Marketing"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={MarketingResponsibilities}
-                user={user}
-            />
+            {shouldShowSection('Área de Marketing') && (
+                <ResponsibilityButton
+                    title="Área de Marketing"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={MarketingResponsibilities}
+                    user={user}
+                />
+            )}
 
-            <ResponsibilityButton
-                title="Gestão de Crédito"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={CreditManagementResponsibilities}
-                user={user}
-            />
+            {shouldShowSection('Gestão de Crédito') && (
+                <ResponsibilityButton
+                    title="Gestão de Crédito"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={CreditManagementResponsibilities}
+                    user={user}
+                />
+            )}
 
-            <ResponsibilityButton
-                title="Gestão Imobiliário"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={RealEstateResponsibilities}
-                user={user}
-            />
+            {shouldShowSection('Gestão Imobiliário') && (
+                <ResponsibilityButton
+                    title="Gestão Imobiliário"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={RealEstateResponsibilities}
+                    user={user}
+                />
+            )}
 
-            {disableFinancial ?? (
+            {shouldShowSection('Gestão Financeira') && (disableFinancial ?? (
                 <ResponsibilityButton
                     title="Gestão Financeira"
                     onButtonClicked={onButtonClicked}
                     checkIfVisible={checkIfVisible}
                     Responsibility={FinancialResponsibilities}
                     user={user}
+                    userRole={userRole}
+                />
+            ))}
+
+            {shouldShowSection('Geral') && (
+                <ResponsibilityButton
+                    title="Geral"
+                    onButtonClicked={onButtonClicked}
+                    checkIfVisible={checkIfVisible}
+                    Responsibility={GeneralResponsibilities}
+                    user={user}
                 />
             )}
-
-            <ResponsibilityButton
-                title="Geral"
-                onButtonClicked={onButtonClicked}
-                checkIfVisible={checkIfVisible}
-                Responsibility={GeneralResponsibilities}
-                user={user}
-            />
         </div>
     );
 }

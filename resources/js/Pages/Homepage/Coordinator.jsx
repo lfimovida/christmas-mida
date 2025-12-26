@@ -1,10 +1,10 @@
 import HomepageLayout from "@/Layouts/HomepageLayout";
-import CoordinatorResponsibilities from "@/Components/Homepage/Responsibilities/CoordinatorResponsibilities";
+import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 
-export default function CoordinatorHomepage({ auth }) {
+export default function CoordinatorHomepage({ auth, userRole }) {
     return (
         <HomepageLayout auth={auth}>
-            <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
+            <section className="mt-10 py-10 flex flex-col items-center bg-white rounded-3xl">
                 <span className="text-xs font-normal text-accent">
                     Não percas tempo
                 </span>
@@ -12,8 +12,8 @@ export default function CoordinatorHomepage({ auth }) {
                     Navega aqui
                 </span>
 
-                <div className="mt-10">
-                    <CoordinatorResponsibilities user={auth.user} />
+                <div className="mt-10 flex flex-col items-center w-full">
+                    <ResponsibilitiesContainer user={auth.user} userRole={userRole} />
                 </div>
             </section>
         </HomepageLayout>

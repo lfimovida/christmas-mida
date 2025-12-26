@@ -6,25 +6,24 @@ import RecruitmentCard from "../ResponsibilityCards/Recruitment";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
-import CandidatesCard from "../ResponsibilityCards/Candidates";
 import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function CoordinatorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            <DashboardCard invertColors />
-            <NationalRankingCard invertColors />
+            {isGodMode() && <DashboardCard invertColors />}
+            {isGodMode() && <NationalRankingCard invertColors />}
             <SimulateCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
-            <CandidatesCard invertColors />
-            <RecruitmentCard invertColors />
-            <OrganizationalChartCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
+            {isGodMode() && <RecruitmentCard invertColors />}
+            {isGodMode() && <OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
         </ResponsibilityContainer>

@@ -13,7 +13,7 @@ export default function JuniorDistrictDirectorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <JuniorDistrictDirectorResponsibilities />
+                    <JuniorDistrictDirectorResponsibilities user={auth.user} />
                 </div>
             </section>
         </HomepageLayout>

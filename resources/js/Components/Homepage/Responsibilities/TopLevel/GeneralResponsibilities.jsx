@@ -5,13 +5,14 @@ import CalendarCard from "../../ResponsibilityCards/Calendar";
 import DocumentsManagementCard from "../../ResponsibilityCards/DocumentsManagement";
 import VouchersManagementCard from "../../ResponsibilityCards/VouchersManagement";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function GeneralResponsibilities({ isOpen, user }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             <DocumentsCard />
-            <SettingsCard />
-            <CalendarCard />
+            {isGodMode() && <SettingsCard />}
+            {isGodMode() && <CalendarCard />}
             {hasDocumentsManagementAccess(user) && <DocumentsManagementCard />}
             {hasDocumentsManagementAccess(user) && <VouchersManagementCard />}
         </ResponsibilityContainer>

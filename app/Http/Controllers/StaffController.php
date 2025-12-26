@@ -82,52 +82,107 @@ class StaffController extends Controller
      */
     public function index()
     {
-        $consultants = $this->getMembersFromRoles(['Consultant']);
-        $team_directors = $this->getMembersFromRoles(['TeamDirector']);
-        $junior_district_directors = $this->getMembersFromRoles(['JuniorDistrictDirector']);
-        $coordinators = $this->getMembersFromRoles(['Coordinator']);
-        $north_coordinators = $this->getMembersFromRoles(['NorthCoordinator']);
-        $south_coordinators = $this->getMembersFromRoles(['SouthCoordinator']);
-        $ceos = $this->getMembersFromRoles(['CEO']);
-        $operations_directors = $this->getMembersFromRoles(['OperationsDirector']);
-        $national_coordinators = $this->getMembersFromRoles(['NationalCoordinator']);
-        $financial_directors = $this->getMembersFromRoles(['FinancialDirector']);
-        $administrative_coordinators = $this->getMembersFromRoles(['AdministrativeCoordinator']);
-        $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
-        $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
-        $credit_managers = $this->getMembersFromRoles(['CreditManager']);
-
-        // Internal members based on is_interno field instead of roles
-        $internal_members = User::where('is_interno', true)->with('roles')->get();
-        $internal_members->each(function ($member) {
-            $member->role = $member->roles->pluck('display_name')->first();
-            if (!$member->id) {
-                $member->id = $member->getKey();
+        $user = \Illuminate\Support\Facades\Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // For DE and DDJ, filter by team hierarchy
+        $filterByTeam = in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector']);
+        $subordinateIds = null;
+        
+        if ($filterByTeam) {
+            if ($user_role == 'JuniorDistrictDirector') {
+                // DDJ sees all subordinates (Team Directors + Consultants)
+                $subordinates = $user->getAllSubordinates();
+            } else {
+                // DE sees only direct subordinates (Consultants)
+                $subordinates = $user->getDirectSubordinates();
             }
-        });
-
-        $inactive_members = $this->getMembersFromRoles(['Inactive']);
-
-        // Get trainees with their candidate info
-        $trainees = User::role('Trainee')->with(['roles'])->get();
-        $trainees->each(function ($member) {
-            $member->role = $member->roles->pluck('display_name')->first();
-            if (!$member->id) {
-                $member->id = $member->getKey();
+            $subordinateIds = $subordinates->pluck('id')->toArray();
+        }
+        
+        if ($filterByTeam) {
+            // For DE and DDJ, only show subordinates
+            $consultants = $this->getMembersFromRoles(['Consultant']);
+            $consultants = $consultants->filter(function($member) use ($subordinateIds) {
+                return in_array($member->id, $subordinateIds);
+            })->values();
+            
+            if ($user_role == 'JuniorDistrictDirector') {
+                // DDJ can see Team Directors under them
+                $team_directors = $this->getMembersFromRoles(['TeamDirector']);
+                $team_directors = $team_directors->filter(function($member) use ($subordinateIds) {
+                    return in_array($member->id, $subordinateIds);
+                })->values();
+            } else {
+                // DE doesn't see Team Directors
+                $team_directors = collect();
             }
-            // Get associated trainee and candidate info
-            $trainee = AcademyTrainee::where('user_id', $member->id)->first();
-            $member->candidate_id = $trainee?->candidate_id;
-        });
+            
+            $junior_district_directors = collect();
+            $coordinators = collect();
+            $north_coordinators = collect();
+            $south_coordinators = collect();
+            $ceos = collect();
+            $operations_directors = collect();
+            $national_coordinators = collect();
+            $financial_directors = collect();
+            $administrative_coordinators = collect();
+            $marketing_directors = collect();
+            $academy_directors = collect();
+            $credit_managers = collect();
+            $internal_members = collect();
+            $inactive_members = collect();
+            $trainees = collect();
+            $trainers = collect();
+        } else {
+            // Original logic for non-DE/DDJ roles
+            $consultants = $this->getMembersFromRoles(['Consultant']);
+            $team_directors = $this->getMembersFromRoles(['TeamDirector']);
+            $junior_district_directors = $this->getMembersFromRoles(['JuniorDistrictDirector']);
+            $coordinators = $this->getMembersFromRoles(['Coordinator']);
+            $north_coordinators = $this->getMembersFromRoles(['NorthCoordinator']);
+            $south_coordinators = $this->getMembersFromRoles(['SouthCoordinator']);
+            $ceos = $this->getMembersFromRoles(['CEO']);
+            $operations_directors = $this->getMembersFromRoles(['OperationsDirector']);
+            $national_coordinators = $this->getMembersFromRoles(['NationalCoordinator']);
+            $financial_directors = $this->getMembersFromRoles(['FinancialDirector']);
+            $administrative_coordinators = $this->getMembersFromRoles(['AdministrativeCoordinator']);
+            $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
+            $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
+            $credit_managers = $this->getMembersFromRoles(['CreditManager']);
 
-        // Get trainers
-        $trainers = User::role('Trainer')->with(['roles'])->get();
-        $trainers->each(function ($member) {
-            $member->role = $member->roles->pluck('display_name')->first();
-            if (!$member->id) {
-                $member->id = $member->getKey();
-            }
-        });
+            // Internal members based on is_interno field instead of roles
+            $internal_members = User::where('is_interno', true)->with('roles')->get();
+            $internal_members->each(function ($member) {
+                $member->role = $member->roles->pluck('display_name')->first();
+                if (!$member->id) {
+                    $member->id = $member->getKey();
+                }
+            });
+
+            $inactive_members = $this->getMembersFromRoles(['Inactive']);
+
+            // Get trainees with their candidate info
+            $trainees = User::role('Trainee')->with(['roles'])->get();
+            $trainees->each(function ($member) {
+                $member->role = $member->roles->pluck('display_name')->first();
+                if (!$member->id) {
+                    $member->id = $member->getKey();
+                }
+                // Get associated trainee and candidate info
+                $trainee = AcademyTrainee::where('user_id', $member->id)->first();
+                $member->candidate_id = $trainee?->candidate_id;
+            });
+
+            // Get trainers
+            $trainers = User::role('Trainer')->with(['roles'])->get();
+            $trainers->each(function ($member) {
+                $member->role = $member->roles->pluck('display_name')->first();
+                if (!$member->id) {
+                    $member->id = $member->getKey();
+                }
+            });
+        }
 
         // Get active status for policies
         $activeStatus = \App\Models\PolicyStatus::where('slug', 'active')->first();

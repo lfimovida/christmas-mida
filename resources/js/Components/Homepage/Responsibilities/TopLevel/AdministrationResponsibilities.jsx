@@ -3,10 +3,12 @@ import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
 import ReviewProposalsCard from "../../ResponsibilityCards/ReviewProposals";
 import ContractsCard from "../../ResponsibilityCards/Contracts";
+import DelayedPaymentsCard from "../../ResponsibilityCards/DelayedPayments";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
+import { isGodMode } from "@/Utils/featureFlags";
 
-export default function AdministrationResponsibilities({ isOpen, user }) {
+export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
         <>
             Dashboard<br></br>Administrativa
@@ -18,15 +20,18 @@ export default function AdministrationResponsibilities({ isOpen, user }) {
         return roleName === 'CEO' || roleName === 'SuperAdmin';
     });
     
+    const isAdministrativeCoordinator = userRole === 'AdministrativeCoordinator';
+    
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            <DashboardCard
+            {isGodMode() && <DashboardCard
                 title={getAdministrationDashboardTile()}
                 specificRoute="dashboard.analyse"
-            />
-            <CustomerSupportCard />
+            />}
+            {isGodMode() && <CustomerSupportCard />}
             <ReviewProposalsCard />
-            <ContractsCard />
+            {isGodMode() && <ContractsCard />}
+            {isGodMode() && <DelayedPaymentsCard />}
             {isCEO && <EmailSettingsCard />}
             {isCEO && <GeneralSettingsCard />}
         </ResponsibilityContainer>

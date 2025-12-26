@@ -6,6 +6,7 @@ export default function NationalRankingCard({ ...props }) {
         <ResponsibilityCard
             Icon={RankingIcon}
             title="Ranking Nacional"
+            onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Ranking Nacional")}`}
             {...props}
         />
     );

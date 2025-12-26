@@ -6,26 +6,30 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import RecruitmentCard from "../ResponsibilityCards/Recruitment";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
-import CandidatesCard from "../ResponsibilityCards/Candidates";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import { isGodMode } from "@/Utils/featureFlags";
+import { hasStaffManagementAccess } from "@/Utils/permissions";
 
-export default function JuniorDistrictDirectorResponsibilities() {
+export default function JuniorDistrictDirectorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            <DashboardCard invertColors />
-            <NationalRankingCard invertColors />
+            {isGodMode() && <DashboardCard invertColors />}
+            {isGodMode() && <NationalRankingCard invertColors />}
             <EmitProposalsCard invertColors />
+            <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
-            <CandidatesCard invertColors />
-            <RecruitmentCard invertColors />
-            <OrganizationalChartCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
+            {isGodMode() && <RecruitmentCard invertColors />}
+            {isGodMode() && <OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
+            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <MyPostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );

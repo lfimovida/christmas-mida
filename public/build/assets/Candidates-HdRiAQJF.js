@@ -1,1 +1,0 @@
-import{j as t}from"./app-DAP8MOqO.js";import{w as r}from"./AuthenticatedLayout-1P9P-aKn.js";import{R as i}from"./ResponsibilityCard-ttlsQpnB.js";function e({...o}){return t.jsx(i,{Icon:r,title:"Candidatos",...o})}export{e as C};

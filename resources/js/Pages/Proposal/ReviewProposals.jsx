@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
@@ -7,64 +7,31 @@ import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
 import { format } from "date-fns";
-import { IoMdArrowDropdown } from "react-icons/io";
 
-// View Mode Dropdown Component
-function ViewModeDropdown({ currentMode, onModeChange }) {
-    const [isOpen, setIsOpen] = useState(false);
-    const dropdownRef = useRef(null);
-
-    const options = [
-        { id: "all", name: "Todos" },
-        { id: "proposals", name: "Apenas Propostas" },
-        { id: "policies", name: "Apenas Apólices" },
-    ];
-
-    const currentOption = options.find((opt) => opt.id === currentMode) || options[0];
-
-    useEffect(() => {
-        const handleClickOutside = (event) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
-                setIsOpen(false);
-            }
-        };
-
-        document.addEventListener("mousedown", handleClickOutside);
-        return () => {
-            document.removeEventListener("mousedown", handleClickOutside);
-        };
-    }, []);
-
+// Tab System Component for Propostas and Apólices
+function ViewModeTabs({ currentMode, onModeChange }) {
     return (
-        <div className="relative" ref={dropdownRef}>
+        <div className="flex gap-2">
             <button
-                onClick={() => setIsOpen(!isOpen)}
-                className="inline-flex items-center bg-white rounded-lg px-4 py-2 uppercase text-black"
+                onClick={() => onModeChange("proposals")}
+                className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
+                    currentMode === "proposals"
+                        ? "bg-primary text-white"
+                        : "bg-white text-black hover:bg-gray-100"
+                }`}
             >
-                {currentOption.name}
-                <IoMdArrowDropdown className="ml-2 text-primary" />
+                Propostas
             </button>
-
-            {isOpen && (
-                <div className="absolute z-50 mt-2 rounded-md shadow-lg w-48 py-1 bg-white">
-                    <div className="py-1">
-                        {options.map((option) => (
-                            <button
-                                key={option.id}
-                                onClick={() => {
-                                    onModeChange(option.id);
-                                    setIsOpen(false);
-                                }}
-                                className={`block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-gray-100 focus:outline-none focus:bg-gray-100 ${
-                                    currentMode === option.id ? "text-primary" : "text-black"
-                                }`}
-                            >
-                                {option.name}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            )}
+            <button
+                onClick={() => onModeChange("policies")}
+                className={`px-4 py-2 rounded-lg font-semibold text-sm uppercase transition-all ${
+                    currentMode === "policies"
+                        ? "bg-primary text-white"
+                        : "bg-white text-black hover:bg-gray-100"
+                }`}
+            >
+                Apólices
+            </button>
         </div>
     );
 }
@@ -86,11 +53,13 @@ export default function ReviewProposals({
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
-    const [viewMode, setViewMode] = useState("all"); // "all", "proposals", "policies"
+    const [viewMode, setViewMode] = useState("proposals"); // "proposals", "policies"
     const [searchQuery, setSearchQuery] = useState("");
 
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
+    const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
     const isConsultant = userRole === "Consultant";
+    const showUserFilter = isAdministrative || isTeamRole;
 
     const getTargetRoute = (sector) => {
         const sectorNum = Number(sector);
@@ -219,24 +188,35 @@ export default function ReviewProposals({
     const getStatusColor = (item, isPolicy = false) => {
         if (isPolicy) {
             // For policies: green for active, red for cancelled, yellow/orange for others
-            const statusSlug = item.policyStatus?.slug?.toLowerCase() || '';
+            const statusSlug = item.policyStatus?.slug?.toLowerCase() || item.policy_status?.slug?.toLowerCase() || '';
             if (statusSlug === 'active') {
                 return 'bg-success'; // Green
-            } else if (statusSlug === 'cancelled') {
+            } else if (statusSlug === 'cancelled' || statusSlug === 'canceled') {
                 return 'bg-error'; // Red
             } else {
-                return 'bg-warning'; // Yellow/Orange
+                return 'bg-yellow-500'; // Yellow
             }
         } else {
-            // For proposals: green for approved, red for refused, yellow/orange for others
-            const statusSlug = item.status?.slug?.toLowerCase() || '';
-            if (statusSlug.includes('approved')) {
+            // For proposals: green for approved, red for refused ONLY, yellow/orange for others (including ALL pending statuses)
+            // Get status slug - try multiple possible property paths
+            const statusSlug = (
+                item.status?.slug?.toLowerCase() || 
+                item.proposal_status?.slug?.toLowerCase() ||
+                ''
+            );
+            
+            // Explicitly check for approved first (highest priority)
+            if (statusSlug && statusSlug.includes('approved')) {
                 return 'bg-success'; // Green
-            } else if (statusSlug.includes('refused') || statusSlug.includes('cancelled')) {
-                return 'bg-error'; // Red
-            } else {
-                return 'bg-warning'; // Yellow/Orange
             }
+            
+            // Then check for refused/cancelled (should be red) - ONLY these should be red
+            if (statusSlug && (statusSlug.includes('refused') || statusSlug === 'cancelled' || statusSlug === 'canceled')) {
+                return 'bg-error'; // Red
+            }
+            
+            // Everything else (including ALL pending statuses like insurance-pending-validation) should be yellow
+            return 'bg-yellow-500'; // Yellow
         }
     };
 
@@ -244,12 +224,8 @@ export default function ReviewProposals({
     const displayItems = () => {
         if (viewMode === "proposals") {
             return { proposals: filteredProposals, policies: [] };
-        } else if (viewMode === "policies") {
-            return { proposals: [], policies: filteredPolicies };
         } else {
-            // Show all proposals (which don't have policies) + all policies
-            // Proposals with policies are already filtered out on the backend
-            return { proposals: filteredProposals, policies: filteredPolicies };
+            return { proposals: [], policies: filteredPolicies };
         }
     };
 
@@ -304,12 +280,12 @@ export default function ReviewProposals({
                                     initialEndDate={endDate}
                                 />
                             )}
-                            {/* View Mode Dropdown */}
-                            <ViewModeDropdown
+                            {/* View Mode Tabs */}
+                            <ViewModeTabs
                                 currentMode={viewMode}
                                 onModeChange={setViewMode}
                             />
-                            {isAdministrative && (
+                            {showUserFilter && (
                                 <SimpleDropdown
                                     text="Consultor"
                                     options={userOptions}
@@ -346,9 +322,7 @@ export default function ReviewProposals({
                         <span className="text-gray-500">
                             {viewMode === "proposals"
                                 ? "Não existem propostas com os filtros selecionados."
-                                : viewMode === "policies"
-                                ? "Não existem apólices com os filtros selecionados."
-                                : "Não existem itens com os filtros selecionados."}
+                                : "Não existem apólices com os filtros selecionados."}
                         </span>
                     )}
 
@@ -367,11 +341,7 @@ export default function ReviewProposals({
                                             <EntityDisplay
                                                 id={proposal.id}
                                                 statusColor={getStatusColor(proposal, false)}
-                                                defaultColor={
-                                                    Number(proposal.business_sector_id) === 1
-                                                        ? "#00A4DF"
-                                                        : "#FE690A"
-                                                }
+                                                defaultColor="#333333"
                                             />
                                         </Link>
                                     );
@@ -391,7 +361,7 @@ export default function ReviewProposals({
                                             <EntityDisplay
                                                 id={policy.number}
                                                 statusColor={getStatusColor(policy, true)}
-                                                defaultColor="#00A4DF"
+                                                defaultColor="#333333"
                                             />
                                         </Link>
                                     );

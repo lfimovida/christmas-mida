@@ -13,7 +13,7 @@ export default function TeamDirectorHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <TeamDirectorResponsibilities />
+                    <TeamDirectorResponsibilities user={auth.user} />
                 </div>
             </section>
         </HomepageLayout>

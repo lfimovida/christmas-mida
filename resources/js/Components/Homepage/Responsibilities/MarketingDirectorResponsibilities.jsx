@@ -12,21 +12,22 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            <DashboardCard invertColors />
+            {isGodMode() && <DashboardCard invertColors />}
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
-            <NationalRankingCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
+            {isGodMode() && <NationalRankingCard invertColors />}
             <LeadsCard invertColors />
-            <SettingsCard invertColors />
+            {isGodMode() && <SettingsCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {hasNewsManagementAccess(user) && <NewsManagementCard invertColors />}
-            <AnnouncementsCard invertColors />
+            {isGodMode() && <AnnouncementsCard invertColors />}
             <ProductivityCampaignsCard invertColors />
-            <OrganizationalChartCard invertColors />
+            {isGodMode() && <OrganizationalChartCard invertColors />}
             <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );

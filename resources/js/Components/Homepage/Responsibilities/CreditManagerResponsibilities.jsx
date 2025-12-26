@@ -6,16 +6,17 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 // import SimulationComparisonCard from "../ResponsibilityCards/SimulationComparison";
 import CreditIntermediationCard from "../ResponsibilityCards/CreditIntermediation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function CreditManagerResponsibilities() {
     return (
         <ResponsibilityContainer isOpen>
-            <DashboardCard invertColors />
+            {isGodMode() && <DashboardCard invertColors />}
             {/* <ClientsCard invertColors /> */}
             <ProcessManagementCard invertColors />
             {/* <SimulationComparisonCard invertColors /> */}
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
         </ResponsibilityContainer>
     );
 }

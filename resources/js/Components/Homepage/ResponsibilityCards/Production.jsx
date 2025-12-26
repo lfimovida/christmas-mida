@@ -6,6 +6,7 @@ export default function ProductionCard({ ...props }) {
         <ResponsibilityCard
             Icon={ProductionIcon}
             title="Produção"
+            onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Produção")}`}
             {...props}
         />
     );

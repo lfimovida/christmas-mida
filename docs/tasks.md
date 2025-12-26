@@ -234,23 +234,31 @@ Validação de imagem grande nas estatísticas do imobiliário
 
 Página 500 (se houver um erro não mostramos código aos users)
 
+- Confirmar coordenador tem acesso à academia: candidatos não aparecem
+Criar modo "coming soon" (acesso a todas as funcionalidades precisa de god mode)
+
 # IN PROGRESS
+Revisão das cores na página de revisão de propostas (/proposta/revisao)
+"Rever Propostas" e "Processos de Crédito" para o DE e DDJ
+Gestão de detalhes da equipa pelo DE e DDJ
 
-
-Acesso pós formação
-Criar modo "coming soon"
+Confirmar que créditos só aparecem aos users respetivos
+Erro deed amount no marcar para comissões
+Testar abrir pop up dos seguros emitidos no server
 
 # TO DO
+Test financial, adminitsrative, coordinator, other
+Acesso pós formação
+Update prod (e partilhar release notes)
+
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
 Rever duração do VP com base na resposta da RVS
 - Campanhas: ex Desconto em relação em à idade
 
-- Confirmar coordenador tem acesso à academia: candidatos não aparecem
-- Uploads docs RVS
-- + notas do whatsapp (video e textos)
-
+Carregar dados dos utilizadores
 COMISSÕES
+- Uploads docs RVS
 - Fix comissões em prod
 - Testar comissões
     - Comissão em cima do valor anual
@@ -264,7 +272,13 @@ COMISSÕES
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
+Rever dashboards
+Improve team vision on credits/insurance for the DE and DDJ
+Team rankings
+
 # TO DO (low)
+Uniformizar layout da página de revisão de propostas de seguro com a de crédito
+
 - Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
 Página de gestão de categorias de notícias
 

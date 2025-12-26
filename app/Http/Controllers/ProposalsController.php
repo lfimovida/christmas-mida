@@ -34,15 +34,22 @@ class ProposalsController extends Controller
         $users = collect();
         
         // Determine business sector and access level
+        // Note: Fundings are now handled in Process Management / Gestao de Credito
+        // This page only handles insurances
         if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
             
-        } else if ($user_role == 'CreditManager') {
-            $businessSector = BusinessSector::where('slug', 'fundings')->first();
-            $statuses = ProposalStatus::fundingStatuses();
-            $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
+        } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            // DE and DDJ see their own + team's proposals
+            $businessSector = BusinessSector::where('slug', 'insurances')->first();
+            $statuses = ProposalStatus::insuranceStatuses();
+            // Get team members for dropdown - include themselves
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id; // Include themselves
+            $users = \App\Models\User::whereIn('id', $teamMemberIds)->get(['id', 'name']);
             
         } else if ($user_role == 'Consultant') {
             // Consultants only see their own proposals/policies
@@ -58,10 +65,28 @@ class ProposalsController extends Controller
             ->with(['status', 'creator', 'businessSector'])
             ->byBusinessSectorSlug($businessSector->slug);
         
-        // Apply user filter (only for administrative roles)
-        if (in_array($user_role, ['AdministrativeCoordinator', 'CreditManager'])) {
+        // Apply user filter
+        if ($user_role == 'AdministrativeCoordinator') {
             if ($request->has('user_id') && $request->user_id) {
                 $proposalsQuery->where('creator_id', $request->user_id);
+            }
+        } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            // DE and DDJ see their own + team's proposals
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id; // Include themselves
+            
+            if ($request->has('user_id') && $request->user_id) {
+                // Verify the selected user is in their team
+                if (in_array($request->user_id, $teamMemberIds)) {
+                    $proposalsQuery->where('creator_id', $request->user_id);
+                } else {
+                    // If invalid user selected, show all team members' proposals
+                    $proposalsQuery->whereIn('creator_id', $teamMemberIds);
+                }
+            } else {
+                // Show all team members' proposals by default
+                $proposalsQuery->whereIn('creator_id', $teamMemberIds);
             }
         } else if ($user_role == 'Consultant') {
             // Consultants only see their own proposals
@@ -93,10 +118,28 @@ class ProposalsController extends Controller
                 $q->where('business_sector_id', $businessSector->id);
             });
         
-        // Apply user filter for policies (only for administrative roles)
-        if (in_array($user_role, ['AdministrativeCoordinator', 'CreditManager'])) {
+        // Apply user filter for policies
+        if ($user_role == 'AdministrativeCoordinator') {
             if ($request->has('user_id') && $request->user_id) {
                 $policiesQuery->where('user_id', $request->user_id);
+            }
+        } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            // DE and DDJ see their own + team's policies
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id; // Include themselves
+            
+            if ($request->has('user_id') && $request->user_id) {
+                // Verify the selected user is in their team
+                if (in_array($request->user_id, $teamMemberIds)) {
+                    $policiesQuery->where('user_id', $request->user_id);
+                } else {
+                    // If invalid user selected, show all team members' policies
+                    $policiesQuery->whereIn('user_id', $teamMemberIds);
+                }
+            } else {
+                // Show all team members' policies by default
+                $policiesQuery->whereIn('user_id', $teamMemberIds);
             }
         } else if ($user_role == 'Consultant') {
             // Consultants only see their own policies
@@ -143,8 +186,8 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
         
-        // Allow AdministrativeCoordinator and Consultant (for their own proposals)
-        if (!in_array($user_role, ['AdministrativeCoordinator', 'Consultant'])) {
+        // Allow AdministrativeCoordinator, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
         }
 
@@ -166,6 +209,17 @@ class ProposalsController extends Controller
         // Consultant can only view their own proposals
         if ($user_role == 'Consultant' && $proposal->creator_id != $user->id) {
             abort(403, 'You can only view your own proposals');
+        }
+        
+        // DE and DDJ can view their own and team's proposals
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id; // Include themselves
+            
+            if (!in_array($proposal->creator_id, $teamMemberIds)) {
+                abort(403, 'You can only view proposals from your team');
+            }
         }
 
         // Allow viewing proposals in any status - removed restriction to enable viewing all proposals
@@ -710,3 +764,5 @@ class ProposalsController extends Controller
         ]);
     }
 }
+
+

@@ -10,19 +10,20 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function ConsultantResponsibilities() {
     return (
         <ResponsibilityContainer isOpen>
+            {isGodMode() && <DashboardCard invertColors />}
             <SimulateCard invertColors />
             <SimulationsCard invertColors />
-            <DashboardCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <DocumentsCard invertColors />
-            <CalendarCard invertColors />
+            {isGodMode() && <CalendarCard invertColors />}
             <CreditCard invertColors />
             <MyPostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
