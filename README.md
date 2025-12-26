@@ -37,15 +37,12 @@ Additional testing DB data:
 **Option 1 - Use deployment script (Recommended):**
 ```bash
 cd /public_html/app
+chmod +x deploy.sh  # First time only - make script executable
 ./deploy.sh
 ```
-This automatically handles:
-- Git pull
-- Composer & npm dependencies
-- Frontend build (`npm run build`)
-- Database migrations
-- Cache clearing
-- Syncing public folder to root
+This automatically handles: git pull, dependencies, frontend build, migrations, cache clearing, and syncing public folder to root.
+
+**Note:** Requires Node.js on server. If `node` command not found, contact your host or install Node.js.
 
 **Option 2 - Manual deployment:**
 ```bash
@@ -64,7 +61,6 @@ rsync -aq --delete --exclude='storage' public/ ../
 php artisan storage:link
 ```
 
-**Note:** For root domain setup on shared hosting, see `SHARED_HOSTING_SETUP.md` for one-time configuration.
 
 ### After updating .env on cPanel (IMPORTANT!)
 If you update the `.env` file and changes aren't being reflected, you need to clear Laravel caches:
