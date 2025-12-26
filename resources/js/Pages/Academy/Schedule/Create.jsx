@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -25,6 +25,27 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
         e.preventDefault();
         post(route(isTrainer ? 'academy.trainer.schedule.store' : 'academy.schedule.store'));
     };
+
+    const handleClassChange = (e) => {
+        const classId = e.target.value;
+        setData('class_id', classId);
+        // Reset module_id when class changes
+        setData('module_id', '');
+    };
+
+    // Filter modules based on selected Turma's tipo
+    const filteredModules = useMemo(() => {
+        if (data.schedule_type !== 'aula' || !data.class_id) {
+            return modules || [];
+        }
+        
+        const selectedClass = classes?.find(c => c.id.toString() === data.class_id.toString());
+        if (!selectedClass || !selectedClass.tipo) {
+            return modules || [];
+        }
+        
+        return (modules || []).filter(module => module.tipo === selectedClass.tipo);
+    }, [data.schedule_type, data.class_id, classes, modules]);
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;
@@ -104,7 +125,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                         </label>
                                         <select
                                             value={data.class_id}
-                                            onChange={(e) => setData('class_id', e.target.value)}
+                                            onChange={handleClassChange}
                                             required
                                             className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
@@ -128,7 +149,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                             className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Selecionar Módulo</option>
-                                            {modules?.map((module) => (
+                                            {filteredModules?.map((module) => (
                                                 <option key={module.id} value={module.id}>
                                                     {module.nome}
                                                 </option>

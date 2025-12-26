@@ -11,6 +11,7 @@ class AcademyModule extends Model
 
     protected $fillable = [
         'nome',
+        'tipo',
         'descricao',
         'ordem',
         'is_active',

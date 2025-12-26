@@ -13,13 +13,19 @@ use Inertia\Inertia;
 
 class AcademyClassesController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
         
-        $classes = AcademyClass::with(['trainer.user'])
-            ->orderBy('start_date', 'desc')
+        $query = AcademyClass::with(['trainer.user']);
+
+        // Filter by tipo if provided
+        if ($request->has('tipo') && $request->tipo !== '') {
+            $query->where('tipo', $request->tipo);
+        }
+        
+        $classes = $query->orderBy('start_date', 'desc')
             ->get()
             ->map(function ($class) use ($user, $isAcademyDirector) {
                 // Add flag to indicate if class was created by Academy Director
@@ -31,13 +37,14 @@ class AcademyClassesController extends Controller
 
         return Inertia::render('Academy/Classes/Index', [
             'classes' => $classes,
+            'filters' => $request->only(['tipo']),
         ]);
     }
 
     /**
      * Trainer index - shows classes where this trainer is assigned AND global classes (formador_id is null)
      */
-    public function trainerIndex()
+    public function trainerIndex(Request $request)
     {
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
@@ -58,11 +65,17 @@ class AcademyClassesController extends Controller
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
 
         // Get classes where this trainer is assigned AND global classes (formador_id is null)
-        $classes = AcademyClass::where(function ($query) use ($trainer) {
+        $query = AcademyClass::where(function ($query) use ($trainer) {
             $query->where('formador_id', $trainer->id)
                   ->orWhereNull('formador_id'); // Academy Director global classes
-        })
-            ->with(['trainer.user'])
+        });
+
+        // Filter by tipo if provided
+        if ($request->has('tipo') && $request->tipo !== '') {
+            $query->where('tipo', $request->tipo);
+        }
+        
+        $classes = $query->with(['trainer.user'])
             ->orderBy('start_date', 'desc')
             ->get()
             ->map(function ($class) use ($user, $isAcademyDirector) {
@@ -76,6 +89,7 @@ class AcademyClassesController extends Controller
         return Inertia::render('Academy/Classes/Index', [
             'classes' => $classes,
             'isTrainer' => true,
+            'filters' => $request->only(['tipo']),
         ]);
     }
 

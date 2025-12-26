@@ -20,6 +20,22 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
         status: 'scheduled',
     });
 
+    const handleStartDateChange = (e) => {
+        const startDate = e.target.value;
+        setData('start_date', startDate);
+        
+        // Auto-set end_date to 7 days later if start_date is provided
+        if (startDate) {
+            const start = new Date(startDate);
+            const end = new Date(start);
+            end.setDate(end.getDate() + 7);
+            
+            // Format as YYYY-MM-DD for date input
+            const endDateStr = end.toISOString().split('T')[0];
+            setData('end_date', endDateStr);
+        }
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
         const routeName = isTrainer ? 'academy.trainer.classes.store' : 'academy.classes.store';
@@ -103,7 +119,7 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
                                     </label>
                                     <DateInput
                                         value={data.start_date}
-                                        onChange={(e) => setData('start_date', e.target.value)}
+                                        onChange={handleStartDateChange}
                                     />
                                     <InputError message={errors.start_date} />
                                 </div>

@@ -10,6 +10,7 @@ import InputError from '@/Components/InputError';
 export default function Edit({ auth, module }) {
     const { data, setData, patch, processing, errors } = useForm({
         nome: module.nome || '',
+        tipo: module.tipo || 'consultor',
         descricao: module.descricao || '',
         ordem: module.ordem || 0,
         is_active: module.is_active ?? true,
@@ -46,6 +47,22 @@ export default function Edit({ auth, module }) {
                                     required
                                 />
                                 <InputError message={errors.nome} className="mt-2" />
+                            </div>
+
+                            <div>
+                                <InputLabel htmlFor="tipo" value="Tipo *" />
+                                <select
+                                    id="tipo"
+                                    value={data.tipo}
+                                    onChange={(e) => setData('tipo', e.target.value)}
+                                    className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                    required
+                                >
+                                    <option value="consultor">Consultor</option>
+                                    <option value="diretor_equipa">Diretor de Equipa</option>
+                                    <option value="diretor_distrito">Diretor Distrito</option>
+                                </select>
+                                <InputError message={errors.tipo} className="mt-2" />
                             </div>
 
                             <div>

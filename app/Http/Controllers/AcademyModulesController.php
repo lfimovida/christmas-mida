@@ -8,12 +8,20 @@ use Inertia\Inertia;
 
 class AcademyModulesController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $modules = AcademyModule::orderBy('ordem')->get();
+        $query = AcademyModule::query();
+        
+        // Filter by tipo if provided
+        if ($request->has('tipo') && $request->tipo !== '') {
+            $query->where('tipo', $request->tipo);
+        }
+        
+        $modules = $query->orderBy('ordem')->get();
 
         return Inertia::render('Academy/Modules/Index', [
             'modules' => $modules,
+            'filters' => $request->only(['tipo']),
         ]);
     }
 
@@ -26,6 +34,7 @@ class AcademyModulesController extends Controller
     {
         $validated = $request->validate([
             'nome' => 'required|string|max:255',
+            'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',
@@ -51,6 +60,7 @@ class AcademyModulesController extends Controller
 
         $validated = $request->validate([
             'nome' => 'required|string|max:255',
+            'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',

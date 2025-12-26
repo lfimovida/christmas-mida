@@ -1,10 +1,19 @@
-import React from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Index({ auth, modules }) {
+export default function Index({ auth, modules, filters }) {
+    const [tipo, setTipo] = useState(filters?.tipo || '');
+
+    const handleFilter = (e) => {
+        e.preventDefault();
+        router.get(route('academy.modules.index'), { tipo: tipo || null }, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Módulos" />
@@ -17,6 +26,23 @@ export default function Index({ auth, modules }) {
                         <Link href={route('academy.modules.create')}>
                             <PrimaryButton>+ Criar Módulo</PrimaryButton>
                         </Link>
+                    </div>
+
+                    {/* Filters */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                        <form onSubmit={handleFilter} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                            <select
+                                value={tipo}
+                                onChange={(e) => setTipo(e.target.value)}
+                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                            >
+                                <option value="">Todos os tipos</option>
+                                <option value="consultor">Consultor</option>
+                                <option value="diretor_equipa">Diretor de Equipa</option>
+                                <option value="diretor_distrito">Diretor Distrito</option>
+                            </select>
+                            <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
+                        </form>
                     </div>
 
                     {/* Empty State */}
@@ -54,6 +80,11 @@ export default function Index({ auth, modules }) {
                                             )}
                                         </div>
                                         <div className="text-sm text-gray-600 space-y-1 mb-3">
+                                            <p><span className="font-medium">Tipo:</span> {
+                                                module.tipo === 'consultor' ? 'Consultor' :
+                                                module.tipo === 'diretor_equipa' ? 'Diretor de Equipa' :
+                                                module.tipo === 'diretor_distrito' ? 'Diretor Distrito' : module.tipo
+                                            }</p>
                                             <p><span className="font-medium">Descrição:</span> {module.descricao || '-'}</p>
                                             <p><span className="font-medium">Ordem:</span> {module.ordem}</p>
                                         </div>
@@ -71,6 +102,7 @@ export default function Index({ auth, modules }) {
                                         <thead>
                                             <tr>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipo</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Descrição</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ordem</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
@@ -81,6 +113,11 @@ export default function Index({ auth, modules }) {
                                             {modules.map((module) => (
                                                 <tr key={module.id} className="hover:bg-gray-50">
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap font-medium">{module.nome}</td>
+                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                        {module.tipo === 'consultor' ? 'Consultor' :
+                                                         module.tipo === 'diretor_equipa' ? 'Diretor de Equipa' :
+                                                         module.tipo === 'diretor_distrito' ? 'Diretor Distrito' : module.tipo}
+                                                    </td>
                                                     <td className="px-4 lg:px-6 py-4 max-w-xs truncate">{module.descricao || '-'}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{module.ordem}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">

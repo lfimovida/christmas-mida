@@ -34,6 +34,7 @@ class AcademyController extends Controller
             'pending_candidates' => AcademyCandidate::where('status', 'pending')->count(),
             'modules_count' => AcademyModule::where('is_active', true)->count(),
             'quizzes_count' => AcademyQuiz::where('is_active', true)->count(),
+            'upcoming_schedules_count' => AcademySchedule::where('start_time', '>=', now())->count(),
         ];
 
         // Get recent candidates (pending review)
