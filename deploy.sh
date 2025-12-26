@@ -23,12 +23,12 @@ php artisan route:clear
 php artisan view:clear
 php artisan cache:clear
 
-# Sync public folder to root (one command!)
+# Sync public folder to root
 echo "📂 Syncing public folder..."
-rsync -aq --delete \
-    --exclude='.git' \
-    --exclude='storage' \
-    public/ ../
+# Copy all files and folders from public/ to root (overwrites existing)
+cp -r public/* ../
+# Copy hidden files like .htaccess
+cp public/.htaccess ../ 2>/dev/null || true
 
 # Recreate storage symlink
 echo "🔗 Creating storage symlink..."

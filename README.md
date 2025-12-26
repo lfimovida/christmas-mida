@@ -55,7 +55,8 @@ php artisan cache:clear
 php artisan route:clear
 php artisan view:clear
 # Sync public folder to root (required for root domain setup)
-rsync -aq --delete --exclude='storage' public/ ../
+cp -r public/* ../
+cp public/.htaccess ../ 2>/dev/null || true
 php artisan storage:link
 ```
 
