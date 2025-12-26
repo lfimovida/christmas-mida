@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -28,24 +28,74 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
 
     const handleClassChange = (e) => {
         const classId = e.target.value;
+        // Only update class_id - don't reset module_id here to avoid state conflicts
         setData('class_id', classId);
-        // Reset module_id when class changes
-        setData('module_id', '');
+    };
+
+
+    const handleStartTimeChange = (e) => {
+        const startTime = e.target.value;
+        setData('start_time', startTime);
+        
+        // Auto-set end_time to 1 hour later if start_time is provided
+        if (startTime) {
+            const start = new Date(startTime);
+            const end = new Date(start);
+            end.setHours(end.getHours() + 1);
+            
+            // Format as datetime-local for input
+            const year = end.getFullYear();
+            const month = String(end.getMonth() + 1).padStart(2, '0');
+            const day = String(end.getDate()).padStart(2, '0');
+            const hours = String(end.getHours()).padStart(2, '0');
+            const minutes = String(end.getMinutes()).padStart(2, '0');
+            const endTimeStr = `${year}-${month}-${day}T${hours}:${minutes}`;
+            setData('end_time', endTimeStr);
+        }
     };
 
     // Filter modules based on selected Turma's tipo
     const filteredModules = useMemo(() => {
+        // Only filter when schedule_type is 'aula' and a class is selected
         if (data.schedule_type !== 'aula' || !data.class_id) {
-            return modules || [];
+            return [];
         }
         
-        const selectedClass = classes?.find(c => c.id.toString() === data.class_id.toString());
+        // Find the selected class - ensure proper type comparison
+        const selectedClass = classes?.find(c => {
+            const classId = String(c.id);
+            const selectedId = String(data.class_id);
+            return classId === selectedId;
+        });
+        
         if (!selectedClass || !selectedClass.tipo) {
-            return modules || [];
+            return [];
         }
         
-        return (modules || []).filter(module => module.tipo === selectedClass.tipo);
+        const classTipo = selectedClass.tipo;
+        
+        // Filter modules by matching tipo - only include modules that have tipo and match
+        return (modules || []).filter(module => {
+            return module.tipo && module.tipo === classTipo;
+        });
     }, [data.schedule_type, data.class_id, classes, modules]);
+
+    // Reset module_id when class changes if the selected module doesn't match the new class tipo
+    useEffect(() => {
+        if (data.class_id && data.module_id) {
+            const selectedClass = classes?.find(c => String(c.id) === String(data.class_id));
+            if (selectedClass) {
+                const selectedModule = modules?.find(m => String(m.id) === String(data.module_id));
+                if (!selectedModule || selectedModule.tipo !== selectedClass.tipo) {
+                    // Module doesn't match class tipo, reset it
+                    setData('module_id', '');
+                }
+            }
+        } else if (!data.class_id && data.module_id) {
+            // No class selected but module is selected - reset module
+            setData('module_id', '');
+        }
+    }, [data.class_id, data.module_id, classes, modules]);
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;
@@ -124,14 +174,14 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                             Turma *
                                         </label>
                                         <select
-                                            value={data.class_id}
+                                            value={String(data.class_id || '')}
                                             onChange={handleClassChange}
                                             required
                                             className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                         >
                                             <option value="">Selecionar Turma</option>
                                             {classes?.map((classItem) => (
-                                                <option key={classItem.id} value={classItem.id}>
+                                                <option key={classItem.id} value={String(classItem.id)}>
                                                     {classItem.nome}
                                                 </option>
                                             ))}
@@ -143,17 +193,28 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                             Módulo *
                                         </label>
                                         <select
-                                            value={data.module_id}
-                                            onChange={(e) => setData('module_id', e.target.value)}
+                                            key={`module-select-${data.class_id}`}
+                                            value={String(data.module_id || '')}
+                                            onChange={(e) => {
+                                                const moduleId = e.target.value;
+                                                setData('module_id', moduleId);
+                                            }}
                                             required
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            disabled={!data.class_id}
+                                            className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${!data.class_id ? 'bg-gray-100 cursor-not-allowed' : ''}`}
                                         >
-                                            <option value="">Selecionar Módulo</option>
-                                            {filteredModules?.map((module) => (
-                                                <option key={module.id} value={module.id}>
-                                                    {module.nome}
-                                                </option>
-                                            ))}
+                                            <option value="">
+                                                {!data.class_id ? 'Selecione uma Turma primeiro' : 'Selecionar Módulo'}
+                                            </option>
+                                            {filteredModules && filteredModules.length > 0 ? (
+                                                filteredModules.map((module) => (
+                                                    <option key={module.id} value={String(module.id)}>
+                                                        {module.nome}
+                                                    </option>
+                                                ))
+                                            ) : data.class_id ? (
+                                                <option value="" disabled>Nenhum módulo disponível para este tipo de turma</option>
+                                            ) : null}
                                         </select>
                                         <InputError message={errors.module_id} />
                                     </div>
@@ -235,7 +296,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                     <input
                                         type="datetime-local"
                                         value={data.start_time}
-                                        onChange={(e) => setData('start_time', e.target.value)}
+                                        onChange={handleStartTimeChange}
                                         required
                                         className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                     />

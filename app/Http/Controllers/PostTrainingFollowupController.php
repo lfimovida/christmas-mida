@@ -81,9 +81,26 @@ class PostTrainingFollowupController extends Controller
             ->orderBy('created_at', 'desc')
             ->paginate(20);
 
+        // Get list of users (Consultants and Trainees) for sending forms
+        $users = User::role(['Consultant', 'Trainee'])
+            ->with('roles')
+            ->orderBy('name')
+            ->get()
+            ->map(function ($user) {
+                $role = $user->roles->first();
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $role->display_name ?? '',
+                    'role_name' => $role->name ?? '',
+                ];
+            });
+
         return Inertia::render('PostTrainingFollowup/Index', [
             'questionSet' => $questionSetData,
             'submissions' => $submissions,
+            'users' => $users,
             'type' => $allowedType,
         ]);
     }
@@ -321,7 +338,7 @@ class PostTrainingFollowupController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()
-                ->withErrors(['error' => 'Erro ao enviar formulários: ' . $e->getMessage()]);
+                ->with('error', 'Erro ao enviar formulários: ' . $e->getMessage());
         }
     }
 

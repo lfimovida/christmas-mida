@@ -47,6 +47,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_created': 'Financiamento Escriturado',
             'commission_generated': 'Comissão Gerada',
             'new_user_registered': 'Novo Utilizador Registado',
+            'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
+            'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
         };
         return titles[type] || 'Notificação';
     };
@@ -72,6 +74,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
             case 'funding_created':
                 return `Financiamento escriturado: ${data.funding_number || 'N/A'}`;
+            case 'post_training_followup_form_sent':
+                const typeLabel = data.question_set_type === 'academy' ? 'Academia' : 'Marketing';
+                return `Recebeu um novo formulário de acompanhamento pós-formação - ${typeLabel}`;
+            case 'post_training_followup_form_submitted':
+                const submittedTypeLabel = data.question_set_type === 'academy' ? 'Academia' : 'Marketing';
+                return `Um utilizador submeteu um formulário de acompanhamento pós-formação - ${submittedTypeLabel}`;
             default:
                 return 'Nova notificação';
         }
@@ -101,6 +109,12 @@ export default function NotificationsIndex({ auth, notifications }) {
         if (notificationType === 'recruitment_form_submitted' && candidateEmail) {
             // Find candidate by email and redirect to their detail page
             router.visit(route('academy.candidates.find-by-email', { email: candidateEmail }));
+        } else if (notificationType === 'post_training_followup_form_sent') {
+            // Redirect to post training followup page
+            router.visit(route('my-post-training-followup.index'));
+        } else if (notificationType === 'post_training_followup_form_submitted') {
+            // For directors, redirect to the post training followup submissions page
+            router.visit(route('post-training-followup.index'));
         } else {
             // For other notification types or if no email, redirect to candidates list
             router.visit(route('academy.candidates.index'));

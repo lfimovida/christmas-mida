@@ -7,11 +7,15 @@ import TextInput from '@/Components/TextInput';
 
 export default function Index({ auth, classes, isTrainer = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
+    const [status, setStatus] = useState(filters?.status || 'in_progress');
 
     const handleFilter = (e) => {
         e.preventDefault();
         const routeName = isTrainer ? 'academy.trainer.classes.index' : 'academy.classes.index';
-        router.get(route(routeName), { tipo: tipo || null }, {
+        const params = {};
+        if (tipo) params.tipo = tipo;
+        if (status) params.status = status;
+        router.get(route(routeName), params, {
             preserveState: true,
             preserveScroll: true,
         });
@@ -62,6 +66,17 @@ export default function Index({ auth, classes, isTrainer = false, filters }) {
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                         <form onSubmit={handleFilter} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                            <select
+                                value={status}
+                                onChange={(e) => setStatus(e.target.value)}
+                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                            >
+                                <option value="">Todos os status</option>
+                                <option value="scheduled">Agendada</option>
+                                <option value="in_progress">Em Curso</option>
+                                <option value="completed">Concluída</option>
+                                <option value="cancelled">Cancelada</option>
+                            </select>
                             <select
                                 value={tipo}
                                 onChange={(e) => setTipo(e.target.value)}

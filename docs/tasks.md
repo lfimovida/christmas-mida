@@ -213,6 +213,10 @@ SIMULADORES
 - Rever riscos no vida pleno
 Rever notificação do email de candidato: combinar email do candidato e utilizadores
 
+ACADEMIA
+- Pós formação
+- Tipo no módulo
+
 # IN PROGRESS
 SIMULADORES
 - Testar acidentes pessoais
@@ -223,23 +227,8 @@ SIMULADORES
 # TO DO
 Criar modo "coming soon"
 
-(Gestão da Academia)
-Candidatura e Formação:
-- Após a submissão, o candidato recebe notificação, mas os utilizadores internos não
-recebem qualquer notificação, o que pode constituir um problema. Não sei se não
-está apenas predefinido para isso. -> validar em prod na pagina das notificações
-
-Diretor da Academia e Gestão de Candidatos:
-- O Diretor da Academia deveria receber uma notificação por email com alta
-prioridade após cada candidature recebida. -> validar em prod na pagina das notificações
-
 Geral
 - Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)
-
-Documentos da Academia:
-- Incluem formações, os sete módulos, documento orientador da empresa, certificado
-editável para formandos, formulário de acompanhamento e todos os posts das
-campanhas partilhadas durante a formação.
 
 Last meeting
 - Euribor
@@ -265,6 +254,7 @@ AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
 # TO DO (low)
+Ao criar turma, a data de fim é calculada automaticamente para 7 dias depois da data de início (por defeito)
 2FA
 Emails automáticos após entrevista
 

@@ -22,8 +22,11 @@ class RoleMiddleware
             return redirect()->route('login');
         }
 
-        // Check if user has the required role
-        if (!$user->hasRole($role)) {
+        // Handle comma-separated roles (check if user has ANY of the roles)
+        $roles = array_map('trim', explode(',', $role));
+        
+        // Check if user has any of the required roles using Spatie's hasAnyRole method
+        if (!$user->hasAnyRole($roles)) {
             // Redirect unauthorized users to homepage with error message
             return redirect()->route('homepage')->with('error', 'Não tem permissão para aceder a esta página.');
         }
