@@ -227,14 +227,15 @@ EMITIR PROPOSTAS
 - Tooltips
 
 # IN PROGRESS
-Acesso pós formação
 
-SIMULADORES
-- Rever Saude (rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
+
+Acesso pós formação
+Criar modo "coming soon"
 
 # TO DO
+SIMULADORES
+- Rever Saude (de acordo com resposta da RVS)
 Rever duração do VP com base na resposta da RVS
-Criar modo "coming soon"
 
 Geral
 - Possibilidade de adicionar mais que uma role a um user para casos em que ele possa ser por exemplo ser (diretor de equipa e formador)

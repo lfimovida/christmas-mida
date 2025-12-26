@@ -58,12 +58,12 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                         return (
                             <div
                                 key={i}
-                                className="flex justify-between space-x-10 border-b-2 p-2 border-primary"
+                                className="flex justify-between items-center gap-2 border-b-2 p-2 border-primary"
                             >
-                                <span className="font-light abs">
+                                <span className="font-light flex-1 min-w-0 break-words">
                                     {item.l}
                                 </span>
-                                <span className="font-bold whitespace-nowrap">{item.r}</span>
+                                <span className="font-bold whitespace-nowrap flex-shrink-0">{item.r}</span>
                             </div>
                         );
                     })}
@@ -81,7 +81,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                 return (
                                     <div
                                         key={i}
-                                        className="p-2 pl-8 pr-0 relative"
+                                        className="p-2 pl-8 pr-2 relative"
                                     >
                                         <Checkbox
                                             checked={item.isSelected}
@@ -89,13 +89,14 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                             className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
                                         ></Checkbox>
                                         <p
-                                            className={`font-light pt-1 ${
+                                            className={`font-light pt-1 break-words ${
                                                 !item.r && "pt-3"
                                             }`}
                                         >
                                             {item.l}
                                         </p>
                                         <p
+                                            className="break-words"
                                             style={{
                                                 fontSize: 10,
                                             }}
@@ -115,7 +116,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                 return (
                                     <div
                                         key={i}
-                                        className="p-2 pl-8 pr-0 relative"
+                                        className="p-2 pl-8 pr-2 relative"
                                     >
                                         <Checkbox
                                             checked={item.isSelected}
@@ -123,13 +124,14 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                             className="left-0 top-4 absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange"
                                         ></Checkbox>
                                         <p
-                                            className={`font-light pt-1 ${
+                                            className={`font-light pt-1 break-words ${
                                                 !item.r && "pt-3"
                                             }`}
                                         >
                                             {item.l}
                                         </p>
                                         <p
+                                            className="break-words"
                                             style={{
                                                 fontSize: 10,
                                             }}
@@ -164,127 +166,15 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
         42: 'TOTAL'
     };
 
-    // Map API coverage descriptions to user-friendly display names
-    const mapCoverageDescription = (description, code, capital, planType) => {
+    // Use API description directly - just clean up capitalization
+    const mapCoverageDescription = (description) => {
         if (!description) return '';
         
-        const desc = description.toUpperCase();
-        
-        // Map specific coverage codes/descriptions
-        if (desc === 'COBERTURA PRINCIPAL' || code === 0) {
-            return 'Hospitalização';
-        }
-        
-        if (desc.includes('PARTO') || code === 22) {
-            return 'Parto';
-        }
-        
-        // CMP SAUDE mappings - check descriptions first to avoid code conflicts
-        if (desc.includes('CMP SAUDE 3') || code === 19) {
-            return 'Acesso à Rede';
-        }
-        if (desc.includes('CMP SAUDE 1') || code === 17) {
-            return 'Médico Online';
-        }
-        if (desc.includes('CMP SAUDE 2')) {
-            return 'Médico ao Domicílio';
-        }
-        // Code 36 might be CMP SAUDE 2, but check description first
-        if (code === 36 && !desc.includes('REFORÇO') && !desc.includes('DG')) {
-            return 'Médico ao Domicílio';
-        }
-        if (desc.includes('CMP SAUDE')) {
-            return 'Acesso à Rede';
-        }
-        
-        // Ambulatório mappings
-        if (desc.includes('AMBULATÓRIO') || code === 42) {
-            if (capital && capital > 0) {
-                return 'Ambulatório Capital';
-            }
-            if (desc.includes('ACIDENTE') || desc.includes('CASO DE ACIDENTE')) {
-                return 'Ambulatório em Caso de Acidente';
-            }
-            return 'Ambulatório Capital';
-        }
-        
-        if (desc.includes('CONSULTAS') || code === 46) {
-            return 'Ambulatório Consultas';
-        }
-        
-        // International and network access
-        if (desc.includes('INTERNACIONAL') || code === 23) {
-            return 'Segunda Opinião Médica Internacional';
-        }
-        
-        if (desc.includes('IBÉRICA') || desc.includes('IBERICA')) {
-            return 'Acesso à Rede Ibérica';
-        }
-        
-        if (desc.includes('BEM-ESTAR') || desc.includes('BEM ESTAR')) {
-            return 'Acesso à Rede Bem-Estar';
-        }
-        
-        if (desc.includes('ACOMPANHAMENTO') || desc.includes('DOENTES')) {
-            return 'Programa de Acompanhamento de Doentes';
-        }
-        
-        // Death and accident
-        if (desc.includes('MORTE POR ACIDENTE') || code === 4) {
-            return 'Morte por Acidente';
-        }
-        
-        // Reforço (reinforcement) coverages - check Hospitalização first as it's more specific
-        if (desc.includes('REFORÇO')) {
-            if ((desc.includes('HOSPITALIZAÇÃO') || desc.includes('HOSPITAL')) && 
-                (desc.includes('DG') || desc.includes('DOENÇAS GRAVES'))) {
-                return 'Reforço de capital de Hospitalização por Doenças Graves';
-            }
-            if ((desc.includes('AMBULATÓRIO') || desc.includes('AMBULATORIO')) && 
-                (desc.includes('DG') || desc.includes('DOENÇAS GRAVES'))) {
-                return 'Reforço de capital de Ambulatório por Doenças Graves';
-            }
-            // Fallback for other reforço types
-            if (desc.includes('HOSPITALIZAÇÃO') || desc.includes('HOSPITAL')) {
-                return 'Reforço de capital de Hospitalização por Doenças Graves';
-            }
-            if (desc.includes('AMBULATÓRIO') || desc.includes('AMBULATORIO')) {
-                return 'Reforço de capital de Ambulatório por Doenças Graves';
-            }
-            return 'Reforço de capital';
-        }
-        
-        // Dental/Stomatology
-        if (desc.includes('ESTOMATOLOGIA') || code === 43) {
-            return 'Capital Estomatologia';
-        }
-        
-        if (desc.includes('DENTINET') || code === 45) {
-            return 'Acesso à Rede Dentinet';
-        }
-        
-        // Additional coverage mappings (may need adjustment based on actual API)
-        if (desc.includes('MINDCARE') || desc.includes('MIND CARE')) {
-            return 'MindCare';
-        }
-        if (desc.includes('NUTRIÇÃO') || desc.includes('NUTRICAO')) {
-            return 'Nutrição Online';
-        }
-        if (desc.includes('CRIOPRESERVAÇÃO') || desc.includes('CRIOPRESERVACAO')) {
-            return 'Criopreservação';
-        }
-        
-        // For other coverages, try to clean up the description
-        // Replace common patterns and capitalize properly
-        let cleanDesc = description;
-        
-        // Capitalize properly
-        cleanDesc = cleanDesc
+        // Just capitalize the first letter of each word
+        return description
             .split(' ')
             .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
             .join(' ');
-        
-        return cleanDesc;
     };
 
     // Initialize all optionals as unselected by default (no optionals selected)
@@ -337,30 +227,21 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
             const currentPremium = basePremium + selectedOptionalsPremium;
             const monthlyPremium = currentPremium / 12;
 
-            // Helper function to format coverage value
+            // Helper function to format coverage value - use API data directly
             const formatCoverageValue = (cov) => {
-                const desc = (cov.descricao || '').toUpperCase();
-                if (desc.includes('PARTO') || cov.codigo === 22) {
-                    return 'Incluído na Hospitalização';
-                }
                 if (cov.capital && cov.capital > 0) {
                     return formatCurrency(cov.capital) + ' €';
                 }
                 return 'Sem limite';
             };
 
-            // Map mandatory coverages with friendly names
-            let mandatory = plan.coberturasObrigatorias?.map(cov => ({
-                l: mapCoverageDescription(cov.descricao, cov.codigo, cov.capital, plan.tipo),
+            // Map mandatory coverages - use API description directly
+            const mandatory = plan.coberturasObrigatorias?.map(cov => ({
+                l: mapCoverageDescription(cov.descricao),
                 r: formatCoverageValue(cov),
                 code: cov.codigo,
                 capital: cov.capital || 0
             })) || [];
-
-            // Helper to check if a coverage already exists in mandatory list
-            const isAlreadyMandatory = (code, capital) => {
-                return mandatory.some(m => m.code === code && m.capital === capital);
-            };
 
             const optional = [];
             const optional2 = [];
@@ -370,56 +251,10 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                 const code = cov.codigo;
                 const capital = cov.capital || 0;
                 const covKey = `${plan.tipo}-${code}-${capital}`;
-                
-                // For TOTAL plan, certain coverages from optionals should be displayed as mandatory
-                // These are shown as mandatory in the RVS website but come as optional from API
-                if (plan.tipo === 42) {
-                    // Check if this coverage should be mandatory based on code, description, and capital
-                    // For TOTAL plan, these should be mandatory (but NOT CMP SAUDE 1/2 which should already be in mandatory):
-                    // - Ambulatório Capital (code 42, with capital > 0, typically 3000 for TOTAL)
-                    // - Reforço de capital de Ambulatório por Doenças Graves (check by description)
-                    // - Reforço de capital de Hospitalização por Doenças Graves (check by description)
-                    // - Segunda Opinião Médica Internacional (code 23)
-                    // - Morte por Acidente (code 4)
-                    // - Network access coverages (check by description)
-                    
-                    const isAmbulatorioCapital = code === 42 && capital > 0;
-                    // Reforço items - check by description pattern, not just code (code 36 might be CMP SAUDE 2)
-                    const isReforcoAmbulatorioDG = desc.includes('REFORÇO') && desc.includes('AMBULATÓRIO') && (desc.includes('DG') || desc.includes('DOENÇAS GRAVES'));
-                    const isReforcoHospitalizacaoDG = desc.includes('REFORÇO') && desc.includes('HOSPITALIZAÇÃO') && (desc.includes('DG') || desc.includes('DOENÇAS GRAVES'));
-                    const isInternacional = code === 23 || desc.includes('INTERNACIONAL');
-                    const isMorteAcidente = code === 4 || desc.includes('MORTE POR ACIDENTE');
-                    const isRedeIberica = desc.includes('IBÉRICA') || desc.includes('IBERICA');
-                    const isRedeBemEstar = desc.includes('BEM-ESTAR') || desc.includes('BEM ESTAR');
-                    const isAcompanhamentoDoentes = desc.includes('ACOMPANHAMENTO') || desc.includes('DOENTES');
-                    
-                    const shouldBeMandatory = 
-                        isAmbulatorioCapital ||
-                        isReforcoAmbulatorioDG ||
-                        isReforcoHospitalizacaoDG ||
-                        isInternacional ||
-                        isMorteAcidente ||
-                        isRedeIberica ||
-                        isRedeBemEstar ||
-                        isAcompanhamentoDoentes;
-                    
-                    if (shouldBeMandatory && !isAlreadyMandatory(code, capital)) {
-                        // Add to mandatory list instead of optionals (only if not already there)
-                        mandatory.push({
-                            l: mapCoverageDescription(cov.descricao, code, capital, plan.tipo),
-                            r: formatCoverageValue(cov),
-                            code: code,
-                            capital: capital
-                        });
-                        // Don't add to optionals - skip this iteration
-                        return;
-                    }
-                }
-
                 const isSelected = selectedOptionals[planKey].has(covKey);
 
                 const coverage = {
-                    l: mapCoverageDescription(cov.descricao, code, capital, plan.tipo),
+                    l: mapCoverageDescription(cov.descricao),
                     r: capital ? formatCurrency(capital) + '€' : 'Sem limite',
                     key: covKey,
                     isSelected,
@@ -428,18 +263,15 @@ export default function SimulatorHealthResult({ data, simulationId, isPublic = f
                 };
 
                 // Group by category: Ambulatório vs Estomatologia / Rede Dentária
-                // Only Estomatologia/Dentinet remain as optionals for TOTAL plan
+                // Use API description to determine category
                 if (desc.includes('ESTOMATOLOGIA') ||
                     desc.includes('DENTINET') ||
                     code === 43 || // ESTOMATOLOGIA
                     code === 45) { // DENTINET
                     optional2.push(coverage);
                 } else {
-                    // For SIMPLES and COMPLETO, other optionals go in Ambulatório section
-                    // For TOTAL, only Estomatologia should be here (handled above)
-                    if (plan.tipo !== 42) {
-                        optional.push(coverage);
-                    }
+                    // All other optionals go in Ambulatório section
+                    optional.push(coverage);
                 }
             });
 
