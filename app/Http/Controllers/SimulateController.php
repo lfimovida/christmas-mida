@@ -799,11 +799,13 @@ class SimulateController extends Controller
     public function vh()
     {
         $coverages = config('lf.vh_coverages');
+        $defaultEuribor = \App\Models\GeneralSetting::getValue('vh_default_euribor', '2.217');
         $props = [
             'title' => 'Simular VH',
             'type' => 'vh',
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
+            'defaultEuribor' => $defaultEuribor,
         ];
 
         return Inertia::render('Simulate/Index', $props);
@@ -1181,12 +1183,14 @@ class SimulateController extends Controller
     public function vhPublic()
     {
         $coverages = config('lf.vh_coverages');
+        $defaultEuribor = \App\Models\GeneralSetting::getValue('vh_default_euribor', '2.217');
         $props = [
             'title' => 'Simular VH',
             'type' => 'vh',
             'isPublic' => true,
             'paymentSplittings' => PaymentSplitting::all(),
             'coverages' => $coverages,
+            'defaultEuribor' => $defaultEuribor,
         ];
 
         return Inertia::render('Simulate/Index', $props);

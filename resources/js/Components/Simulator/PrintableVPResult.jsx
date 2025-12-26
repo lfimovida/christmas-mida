@@ -40,6 +40,19 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
         return option ? option.name : "Não especificado";
     };
 
+    // Helper function to get payment period label
+    const getPaymentPeriodLabel = (paymentCode) => {
+        if (!paymentCode) return "";
+        const codeStr = String(paymentCode);
+        const periodMap = {
+            "65": "/anual",
+            "77": "/mensal",
+            "83": "/semestral",
+            "84": "/trimestral"
+        };
+        return periodMap[codeStr] || "";
+    };
+
     // Build table rows from API data
     const buildPremiumTableRows = () => {
         if (!resultData) return [];
@@ -189,13 +202,23 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </div>
                     <div className="mt-8 md:mt-44 text-center md:text-end">
                         <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
-                            PRÊMIO POR MÊS: {resultData ? formatCurrency(resultData.premioTotalFrac) + " €" : "N/A"}
+                            {(() => {
+                                if (!resultData || !resultData.premioTotalFrac) return "N/A";
+                                const paymentCode = formData.parcel || "";
+                                const periodLabel = getPaymentPeriodLabel(paymentCode);
+                                return `PRÊMIO: ${formatCurrency(resultData.premioTotalFrac)} €${periodLabel}`;
+                            })()}
                         </Button>
                     </div>
                 </div>
             </section>
             <CustomTable
-                columns={["Anos", "Capital", "Prêmio total mensal"]}
+                columns={(() => {
+                    const paymentCode = formData.parcel || "";
+                    const periodLabel = getPaymentPeriodLabel(paymentCode);
+                    const columnLabel = periodLabel ? `Prémio total${periodLabel}` : "Prémio total mensal";
+                    return ["Anos", "Capital", columnLabel];
+                })()}
                 rows={buildPremiumTableRows()}
             />
 

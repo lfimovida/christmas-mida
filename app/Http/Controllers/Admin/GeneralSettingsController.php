@@ -49,9 +49,14 @@ class GeneralSettingsController extends Controller
 
         $validated = $request->validate([
             'cc_upload_mandatory' => 'required|boolean',
+            'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
         ]);
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
+        
+        if (isset($validated['vh_default_euribor'])) {
+            GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
+        }
 
         return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');
     }

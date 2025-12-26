@@ -2,6 +2,7 @@ import { Head, useForm, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import CheckboxInput from "@/Components/CheckboxInput";
+import NumberInput from "@/Components/NumberInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
@@ -10,6 +11,7 @@ export default function GeneralSettings({ auth, settings }) {
     
     const { data, setData, put, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
+        vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
     });
 
     useEffect(() => {
@@ -81,6 +83,32 @@ export default function GeneralSettings({ auth, settings }) {
                                                 </p>
                                             </div>
                                         )}
+                                    </div>
+                                </div>
+
+                                {/* VH Simulator Section */}
+                                <div className="border-b border-gray-200 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-4">Simulador Vida Habitação</h3>
+                                    
+                                    <div className="flex flex-col space-y-4">
+                                        <div className="flex items-start gap-4">
+                                            <div className="flex-1">
+                                                <NumberInput
+                                                    name="vh_default_euribor"
+                                                    title="Euribor Padrão"
+                                                    value={data.vh_default_euribor}
+                                                    onChange={(e) => setData("vh_default_euribor", e.target.value)}
+                                                    min="0"
+                                                    max="5"
+                                                    step="0.001"
+                                                    className="bg-white text-primary p-4"
+                                                />
+                                                <p className="text-sm text-gray-600 mt-1">
+                                                    {settings?.vh_default_euribor?.description || 
+                                                     'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
+                                                </p>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
 

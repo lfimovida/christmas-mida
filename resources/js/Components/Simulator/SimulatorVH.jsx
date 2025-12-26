@@ -13,7 +13,7 @@ import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 
 
-export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false }) {
+export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
     const [numPessoas, setNumPessoas] = useState(1);
     const [capitalAtualizado, setCapitalAtualizado] = useState(true);
     const [isResult, setIsResult] = useState(false);
@@ -27,7 +27,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         prazo: "",
         dataInicio: "",
         spread: "",
-        euribor: "",
+        euribor: defaultEuribor,
         capitalAtualizado: true,
         parcel: "",
         nome1: "",
@@ -45,6 +45,87 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
             ...prev,
             [name]: value,
         }));
+    };
+
+    // Helper function to get payment period label
+    const getPaymentPeriodLabel = (paymentCode) => {
+        const periodMap = {
+            "65": "/anual",
+            "77": "/mensal",
+            "83": "/semestral",
+            "84": "/trimestral"
+        };
+        return periodMap[paymentCode] || "";
+    };
+
+    // Helper function to get splitting factor
+    const getSplittingFactor = (paymentCode) => {
+        const factorMap = {
+            "65": 1,   // Anual
+            "77": 12,  // Mensal
+            "83": 2,   // Semestral
+            "84": 4    // Trimestral
+        };
+        return factorMap[paymentCode] || 12;
+    };
+
+    // Calculate fractioned premium from annual
+    const calculateFractionedPremium = (annualPremium, paymentCode) => {
+        if (!annualPremium || annualPremium === 0) return 0;
+        const factor = getSplittingFactor(paymentCode);
+        return parseFloat(annualPremium) / factor;
+    };
+
+    // Validate and adjust fracionamento if premium is too low
+    const validateAndAdjustFracionamento = (annualPremium, currentPaymentCode, paymentSplittings) => {
+        const MINIMUM_PREMIUM = 10.00;
+        
+        // Order of fracionamentos to try: Mensal (77) → Trimestral (84) → Semestral (83) → Anual (65)
+        const fracionamentoOrder = ["77", "84", "83", "65"];
+        
+        // Find current index
+        const currentIndex = fracionamentoOrder.indexOf(String(currentPaymentCode));
+        if (currentIndex === -1) {
+            // If current code not found, start from beginning
+            return { isValid: true, adjustedPaymentCode: currentPaymentCode, adjustedPremium: calculateFractionedPremium(annualPremium, currentPaymentCode), warning: null };
+        }
+        
+        // Check current premium
+        const currentPremium = calculateFractionedPremium(annualPremium, currentPaymentCode);
+        if (currentPremium >= MINIMUM_PREMIUM) {
+            return { isValid: true, adjustedPaymentCode: currentPaymentCode, adjustedPremium: currentPremium, warning: null };
+        }
+        
+        // Try next fracionamentos
+        for (let i = currentIndex + 1; i < fracionamentoOrder.length; i++) {
+            const nextCode = fracionamentoOrder[i];
+            const nextPremium = calculateFractionedPremium(annualPremium, nextCode);
+            if (nextPremium >= MINIMUM_PREMIUM) {
+                // Find the name of the fracionamento
+                const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === nextCode);
+                const fracionamentoName = fracionamento ? fracionamento.name : nextCode;
+                
+                return {
+                    isValid: false,
+                    adjustedPaymentCode: nextCode,
+                    adjustedPremium: nextPremium,
+                    warning: `O valor do prémio fraccionado não pode ser inferior a 10,00 €. O fracionamento foi alterado para ${fracionamentoName}.`
+                };
+            }
+        }
+        
+        // If no valid fracionamento found, use the last one (Anual) and show warning
+        const lastCode = fracionamentoOrder[fracionamentoOrder.length - 1];
+        const lastPremium = calculateFractionedPremium(annualPremium, lastCode);
+        const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === lastCode);
+        const fracionamentoName = fracionamento ? fracionamento.name : lastCode;
+        
+        return {
+            isValid: false,
+            adjustedPaymentCode: lastCode,
+            adjustedPremium: lastPremium,
+            warning: `O valor do prémio fraccionado não pode ser inferior a 10,00 €. O fracionamento foi alterado para ${fracionamentoName}.`
+        };
     };
 
     // Set all coverages as mandatory except the last one
@@ -527,6 +608,30 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         ...result.data,
                                         simulation_id: result.simulation_id || null
                                     };
+                                    
+                                    // Validate and adjust fracionamento if needed
+                                    const annualPremium = parseFloat(resultDataWithId.premioTotalAnual || 0);
+                                    const currentPaymentCode = paymentSplitting || formData.parcel || "";
+                                    const validation = validateAndAdjustFracionamento(annualPremium, currentPaymentCode, paymentSplittings);
+                                    
+                                    // Update payment splitting if adjusted
+                                    if (!validation.isValid && validation.adjustedPaymentCode) {
+                                        setPaymentSplitting(validation.adjustedPaymentCode);
+                                        setFormData(prev => ({
+                                            ...prev,
+                                            parcel: validation.adjustedPaymentCode
+                                        }));
+                                        
+                                        // Show warning toast
+                                        if (validation.warning) {
+                                            handleToast({
+                                                type: 'warning',
+                                                message: 'Fracionamento ajustado',
+                                                description: validation.warning
+                                            });
+                                        }
+                                    }
+                                    
                                     setResultData(resultDataWithId);
                                     setIsResult(true);
                                     console.log("Form submitted successfully", result);
@@ -646,15 +751,45 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                             {formData.prazo === "1" ? "ano" : "anos"}
                                         </small>
                                     </p>
+                                    <br />
+                                    <p>
+                                        <b>FRACIONAMENTO</b>
+                                    </p>
+                                    <p>
+                                        <small>
+                                            {(() => {
+                                                const paymentCode = paymentSplitting || formData.parcel || "";
+                                                // Check if it was adjusted due to minimum premium
+                                                const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
+                                                const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
+                                                const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
+                                                
+                                                const fracionamento = paymentSplittings.find(ps => String(ps.rv_code) === String(displayPaymentCode));
+                                                return fracionamento ? fracionamento.name : "Não especificado";
+                                            })()}
+                                        </small>
+                                    </p>
                                 </div>
                                 <div className="mt-8 md:mt-44 text-center md:text-end">
                                     <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
-                                        PRÊMIO POR MÊS: {resultData.premioTotalFracionado
-                                            ? new Intl.NumberFormat("pt-PT", {
-                                                  minimumFractionDigits: 2,
-                                                  maximumFractionDigits: 2,
-                                              }).format(resultData.premioTotalFracionado) + " €"
-                                            : "N/A"}
+                                        {(() => {
+                                            const annualPremium = parseFloat(resultData.premioTotalAnual || 0);
+                                            const paymentCode = paymentSplitting || formData.parcel || "";
+                                            
+                                            // Validate and get adjusted premium if needed
+                                            const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
+                                            const displayPaymentCode = validation.adjustedPaymentCode || paymentCode;
+                                            const displayPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
+                                            const periodLabel = getPaymentPeriodLabel(displayPaymentCode);
+                                            
+                                            if (annualPremium > 0) {
+                                                return `PRÉMIO: ${new Intl.NumberFormat("pt-PT", {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                }).format(displayPremium)} €${periodLabel}`;
+                                            }
+                                            return "N/A";
+                                        })()}
                                     </Button>
                                 </div>
                             </div>
@@ -664,30 +799,39 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="bg-accent p-3">ANOS</div>
                                 <div className="bg-accent p-3">CAPITAL</div>
                                 <div className="bg-accent p-3">
-                                    PRÊMIO TOTAL FRACIONADO
+                                    PRÉMIO TOTAL FRACIONADO
                                 </div>
                             </div>
                             {resultData.detalheSimulacaoProjectado && resultData.detalheSimulacaoProjectado.length > 0 ? (
-                                resultData.detalheSimulacaoProjectado.slice(0, parseInt(formData.prazo) || 10).map((item, index) => (
-                                    <div
-                                        key={index}
-                                        className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base"
-                                    >
-                                        <div className="bg-white p-3">{item.ano}</div>
-                                        <div className="bg-white p-3">
-                                            {new Intl.NumberFormat("pt-PT", {
-                                                minimumFractionDigits: 2,
-                                                maximumFractionDigits: 2,
-                                            }).format(item.capital)} €
+                                resultData.detalheSimulacaoProjectado.slice(0, parseInt(formData.prazo) || 10).map((item, index) => {
+                                    const paymentCode = paymentSplitting || formData.parcel || "";
+                                    const annualPremium = parseFloat(item.premioTotal || 0);
+                                    
+                                    // Validate and get adjusted premium if needed
+                                    const validation = validateAndAdjustFracionamento(annualPremium, paymentCode, paymentSplittings);
+                                    const fractionedPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
+                                    
+                                    return (
+                                        <div
+                                            key={index}
+                                            className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base"
+                                        >
+                                            <div className="bg-white p-3">{item.ano}</div>
+                                            <div className="bg-white p-3">
+                                                {new Intl.NumberFormat("pt-PT", {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                }).format(item.capital)} €
+                                            </div>
+                                            <div className="bg-white p-3">
+                                                {new Intl.NumberFormat("pt-PT", {
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                }).format(fractionedPremium)} €
+                                            </div>
                                         </div>
-                                        <div className="bg-white p-3">
-                                            {new Intl.NumberFormat("pt-PT", {
-                                                minimumFractionDigits: 2,
-                                                maximumFractionDigits: 2,
-                                            }).format(item.premioTotal)} €
-                                        </div>
-                                    </div>
-                                ))
+                                    );
+                                })
                             ) : (
                                 <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base">
                                     <div className="bg-white p-2 md:p-3 col-span-1 md:col-span-3">Sem dados disponíveis</div>
