@@ -3,7 +3,7 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "vite build",
+        "build": "vite build && cp public/build/.vite/manifest.json public/build/manifest.json || copy public\\build\\.vite\\manifest.json public\\build\\manifest.json",
         "mock": "node json-server.js"
     },
     "devDependencies": {
