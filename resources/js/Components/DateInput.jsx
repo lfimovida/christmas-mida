@@ -11,6 +11,7 @@ export default forwardRef(function DateInput(
         optional = false,
         disabled = null,
         maxDate = null, // Add maxDate prop for birth dates
+        noUppercase = false,
         ...props
     },
     ref
@@ -34,6 +35,7 @@ export default forwardRef(function DateInput(
                 optional={optional}
                 titleColor={titleColor}
                 disabled={disabled}
+                noUppercase={noUppercase}
             />
             <input
                 {...props}

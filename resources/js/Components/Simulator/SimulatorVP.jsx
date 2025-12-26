@@ -1,6 +1,5 @@
 import { useRef, useState, useEffect } from "react";
 import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
-import { BiChevronDown } from "react-icons/bi";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
@@ -572,7 +571,7 @@ export default function SimulatorVP({
         }
         
         return (
-            <div className={`w-full mt-2 pb-2 uppercase flex justify-between ${isDisabled ? 'opacity-75' : ''}`}>
+            <div className={`w-full mt-2 pb-2 flex justify-between ${isDisabled ? 'opacity-75' : ''}`}>
                 <CheckboxInput
                     name={labelText}
                     labelTextColor={isDisabled ? "text-gray-500" : "text-primary"}
@@ -612,33 +611,36 @@ export default function SimulatorVP({
                                     <div className="flex-1">
                                         <NumberInput
                                             name="policyHolderNIF"
-                                            title="NIF DO TOMADOR"
+                                            title="NIF do Tomador"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             maxLength={9}
+                                            noUppercase={true}
                                         />
                                     </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="email"
-                                            title="EMAIL"
+                                            title="Email"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.email}
                                             onChange={handleInputChange}
                                             type="email"
                                             required
+                                            noUppercase={true}
                                         />
                                     </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="phone"
-                                            title="TELEFONE"
+                                            title="Telefone"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.phone}
                                             onChange={handleInputChange}
                                             type="tel"
                                             required
+                                            noUppercase={true}
                                         />
                                     </div>
                                 </div>
@@ -648,12 +650,13 @@ export default function SimulatorVP({
                             <section className="inline-flex mb-8">
                                 <NumberInput
                                     name="policyHolderNIF"
-                                    title="NIF DO TOMADOR"
+                                    title="NIF do Tomador"
                                     className={`bg-white text-primary p-4`}
                                     value={formData.policyHolderNIF}
                                     onChange={handleInputChange}
                                     maxLength={9}
                                     optional
+                                    noUppercase={true}
                                 ></NumberInput>
                             </section>
                         )}
@@ -665,9 +668,9 @@ export default function SimulatorVP({
                         </section>
                         <div className="w-full flex flex-col md:flex-row p-4 md:p-8 bg-white rounded-3xl">
                             <div className="w-full md:w-1/2 p-2 md:p-4">
-                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                     <div className="pt-2 md:pt-4 pb-2 md:pb-4">
-                                        CAPITAL SEGURO
+                                        Capital Seguro
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
                                         <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
@@ -675,14 +678,14 @@ export default function SimulatorVP({
                                         </span>
                                         <NumberInput
                                             name="capital"
-                                            className={`bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
+                                            className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.capital}
                                         ></NumberInput>
                                     </div>
                                 </div>
-                                <div className="w-full pb-2 uppercase text-primary flex justify-between ">
+                                <div className="w-full pb-2 text-primary flex justify-between ">
                                     <PaymentSplittingSelector
                                         name={formData.parcel}
                                         paymentSplittings={paymentSplittings}
@@ -691,20 +694,17 @@ export default function SimulatorVP({
                                         }
                                     />
                                 </div>
-                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                     <div className="pt-2 md:pt-4 pb-2 md:pb-4">
-                                        PRAZO DO SEGURO
+                                        Prazo do Seguro
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
-                                        <span className="absolute right-10 top-2/4 transform -translate-y-2/4 text-primary font-bold lowercase z-10">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-bold z-10">
                                             anos
-                                        </span>
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold z-10">
-                                            <BiChevronDown></BiChevronDown>
                                         </span>
                                         <NumberInput
                                             name="deadLine"
-                                            className={`bg-gray-200 text-primary p-4 pr-16 uppercase font-semibold`}
+                                            className={`bg-gray-200 text-primary p-4 pr-12 font-semibold`}
                                             value={formData.deadLine}
                                             onChange={handleInputChange}
                                         ></NumberInput>
@@ -712,14 +712,14 @@ export default function SimulatorVP({
                                 </div>
                             </div>
                             <div className="w-full md:w-1/2 p-2 md:p-4">
-                                <div className="w-full pb-2 uppercase text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
+                                <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
                                     <div className="pt-2 md:pt-4 pb-2 md:pb-4">
-                                        Data de ínicio do Contrato
+                                        Data de Início do Contrato
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
                                         <DateInput
                                             name="date"
-                                            className={`bg-gray-200 text-primary p-4 uppercase ${
+                                            className={`bg-gray-200 text-primary p-4 ${
                                                 formData.date !== "" &&
                                                 "font-semibold"
                                             }`}
@@ -733,8 +733,8 @@ export default function SimulatorVP({
                                         ></DateInput>
                                     </div>
                                 </div>
-                                <div className="w-full mt-4 pb-2 uppercase text-primary flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
-                                    <div>PAGAMENTO</div>
+                                <div className="w-full mt-4 pb-2 text-primary flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
+                                    <div>Pagamento</div>
                                     <div className="flex flex-wrap gap-2">
                                         {paymentOptions.map((option, index) => {
                                             const isActive =
@@ -764,7 +764,7 @@ export default function SimulatorVP({
                                 </div>
                             </div>
                         </div>
-                        <div className="w-full uppercase flex p-2 pt-8 font-bold text-primary rounded-3xl">
+                        <div className="w-full flex p-2 pt-8 font-bold text-primary rounded-3xl">
                             <p>Coberturas</p>
                         </div>
                         <div className="w-full mb-12 flex flex-col md:flex-row bg-white rounded-3xl">
@@ -782,7 +782,7 @@ export default function SimulatorVP({
                                         );
                                     })}
                                 </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-primary flex flex-col gap-2">
+                                <div className="w-full mt-2 pb-2 text-primary flex flex-col gap-2">
                                     <div 
                                         className="flex items-center cursor-pointer"
                                         onClick={() =>
@@ -861,7 +861,7 @@ export default function SimulatorVP({
                                     })}
                                 </div>
 
-                                <div className="text-primary pb-2 uppercase flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
+                                <div className="text-primary pb-2 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Subsídio Diário por Hospitalização por Acidente" />
                                     <div className="relative w-full md:w-1/3 flex items-center">
                                         <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
@@ -869,7 +869,7 @@ export default function SimulatorVP({
                                         </span>
                                         <NumberInput
                                             name={"risk18value"}
-                                            className={`bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
+                                            className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                                             placeholder="0"
                                             onChange={handleInputChange}
                                             value={formData.risk18value}
@@ -880,7 +880,7 @@ export default function SimulatorVP({
                                 </div>
                                 
                                 {/* Doenças Graves with percentage selector */}
-                                <div className="text-primary pb-2 uppercase flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
+                                <div className="text-primary pb-2 flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Doenças Graves e Medicina de Precisão" />
                                     {(formData.risks.includes('52') || formData.risks.includes(52)) && (
                                         <div className="w-full md:w-1/3">
@@ -888,7 +888,7 @@ export default function SimulatorVP({
                                                 name="risk52Value"
                                                 value={formData.risk52Value || ''}
                                                 onChange={handleInputChange}
-                                                className="bg-gray-200 text-primary p-4 uppercase font-semibold w-full rounded-lg"
+                                                className="bg-gray-200 text-primary p-4 font-semibold w-full rounded-lg"
                                             >
                                                 <option value="">Selecione %</option>
                                                 {getValidRisk52Codes().map((code) => {
@@ -934,7 +934,7 @@ export default function SimulatorVP({
                                 type="submit"
                                 className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                             >
-                                SIMULAR
+                                Simular
                             </Button>
                         </div>
                     </form>

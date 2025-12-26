@@ -10,6 +10,7 @@ export default forwardRef(function TextInput(
         title = null,
         titleColor = "text-primary",
         optional = false,
+        noUppercase = false,
         ...props
     },
     ref
@@ -30,6 +31,7 @@ export default forwardRef(function TextInput(
                     errorMessage={errorMessage}
                     optional={optional}
                     titleColor={titleColor}
+                    noUppercase={noUppercase}
                 />
             )}
 

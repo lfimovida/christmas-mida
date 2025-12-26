@@ -15,6 +15,7 @@ export default forwardRef(function SelectInput(
         className = "",
         isFocused = false,
         children,
+        noUppercase = false,
         ...props
     },
     ref
@@ -41,7 +42,7 @@ export default forwardRef(function SelectInput(
 
     return (
         <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
-            <TitleWithErrorInput title={title} optional={optional} errorMessage={errorMessage} />
+            <TitleWithErrorInput title={title} optional={optional} errorMessage={errorMessage} noUppercase={noUppercase} />
             
             <select
                 {...props}

@@ -136,33 +136,36 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                 <div className="flex-1">
                                     <NumberInput
                                         name="policyHolderNIF"
-                                        title="NIF DO TOMADOR"
+                                        title="NIF do Tomador"
                                         className={`bg-white text-primary p-4`}
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         maxLength={9}
+                                        noUppercase={true}
                                     />
                                 </div>
                                 <div className="flex-1">
                                     <TextInput
                                         name="email"
-                                        title="EMAIL"
+                                        title="Email"
                                         className={`bg-white text-primary p-4`}
                                         value={formData.email}
                                         onChange={handleInputChange}
                                         type="email"
                                         required
+                                        noUppercase={true}
                                     />
                                 </div>
                                 <div className="flex-1">
                                     <TextInput
                                         name="phone"
-                                        title="TELEFONE"
+                                        title="Telefone"
                                         className={`bg-white text-primary p-4`}
                                         value={formData.phone}
                                         onChange={handleInputChange}
                                         type="tel"
                                         required
+                                        noUppercase={true}
                                     />
                                 </div>
                             </div>
@@ -171,12 +174,13 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                         <div className="w-full md:w-1/5">
                             <NumberInput
                                 name="policyHolderNIF"
-                                title="NIF DO TOMADOR"
+                                title="NIF do Tomador"
                                 className={`bg-white text-primary p-4 mb-10`}
                                 value={formData.policyHolderNIF}
                                 onChange={handleInputChange}
                                 maxLength={9}
                                 optional
+                                noUppercase={true}
                             ></NumberInput>
                         </div>
                     )}
@@ -202,7 +206,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         setHasPolicyholder(!hasPolicyholder);
                                     }}
                                 ></Checkbox>
-                                <span className="p-4 uppercase">
+                                <span className="p-4">
                                     Este seguro é para si?
                                 </span>
                             </div>
@@ -211,8 +215,8 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                 <div className="p-2 md:p-4 w-full md:w-1/4 rounded-3xl">
                                     <NumberInput
                                         name="policyHolderAge"
-                                        className={`text-center font-semibold bg-gray-100 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
-                                        placeholder={"IDADE"}
+                                        className={`text-center font-semibold bg-gray-100 text-primary p-4 placeholder:text-primary placeholder:font-light`}
+                                        placeholder={"Idade"}
                                         value={formData.policyHolderAge}
                                         onChange={handleInputChange}
                                         errorMessage={errors.policyHolderAge}
@@ -221,7 +225,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                 </div>
                             )}
                         </div>
-                        <div className="p-2 md:p-4 mt-2 pb-2 uppercase text-primary">
+                        <div className="p-2 md:p-4 mt-2 pb-2 text-primary">
                             <div className="flex items-center cursor-pointer" onClick={() => {
                                 if (!householdSelected) {
                                     setHouseholdInputs([{ id: 0 }]);
@@ -274,7 +278,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                             ))}
 
                         {(householdSelected || hasPolicyholder) && !isPublic && (
-                            <div className="mt-6 pb-2 uppercase text-primary">
+                            <div className="mt-6 pb-2 text-primary">
                                 <div>
                                     <span className="p-4">
                                         Quanto quer pagar por mês?
@@ -286,7 +290,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         name="amount"
                                         value={formData.amount}
                                         onChange={handleInputChange}
-                                        className={` font-semibold bg-gray-100 text-primary p-2 uppercase placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
+                                        className={` font-semibold bg-gray-100 text-primary p-2 placeholder:text-primary placeholder:font-light w-full md:w-1/2`}
                                     />
                                 </div>
                             </div>
@@ -417,7 +421,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                             }}
                             className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                         >
-                            SIMULAR
+                            Simular
                         </Button>
                     </div>
                 </div>

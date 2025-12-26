@@ -37,7 +37,7 @@ export default function PaymentSplittingSelector({
     };
     return (
         <>
-            <div className="pt-4 pb-4">FRACIONAMENTO</div>
+            <div className="pt-4 pb-4">Fracionamento</div>
             <div className="w-2/4 relative" ref={dropdownRef}>
                 <span
                     onClick={toggleDropdown}
@@ -47,7 +47,7 @@ export default function PaymentSplittingSelector({
                 </span>
                 <TextInput
                     onClick={toggleDropdown}
-                    className={`bg-gray-200 text-primary p-4 uppercase font-semibold placeholder:font-light placeholder:text-primary`}
+                    className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary`}
                     value={paymentSplitting}
                     readOnly
                 ></TextInput>

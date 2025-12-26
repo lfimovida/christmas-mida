@@ -71,9 +71,9 @@ export default function ProfessionAutocomplete({
     return (
         <div className="flex flex-col" ref={dropdownRef}>
             <div className="inline-flex">
-                <span className="text-primary uppercase font-bold">{title}</span>
+                <span className="text-primary font-bold">{title}</span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">*</span>
+                    <span className="text-accent font-bold">*</span>
                 )}
             </div>
 

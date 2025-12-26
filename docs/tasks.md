@@ -213,6 +213,7 @@ SIMULADORES
 - Testar acidentes pessoais
 - Rever riscos no vida pleno
 - Rever VP
+- Rever VH
 
 Rever notificação do email de candidato: combinar email do candidato e utilizadores
 
@@ -230,7 +231,6 @@ Acesso pós formação
 
 SIMULADORES
 - Rever Saude (rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
-- Rever VH
 
 # TO DO
 Rever duração do VP com base na resposta da RVS

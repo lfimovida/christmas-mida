@@ -14,6 +14,7 @@ export default forwardRef(function NumberInput(
         errorPositionBottom = false,
         disabled = false,
         allowNegative = false,
+        noUppercase = false,
         ...props
     },
     ref
@@ -66,6 +67,7 @@ export default forwardRef(function NumberInput(
                 titleColor={titleColor}
                 hideError={errorPositionBottom}
                 disabled={disabled}
+                noUppercase={noUppercase}
             />
             <input
                 {...props}

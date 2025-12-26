@@ -101,11 +101,11 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 </span>
             </section>
 
-            <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row uppercase">
+            <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row">
                 <div className="w-full md:w-1/2 p-2 md:pl-0">
                     <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
                         <p>
-                            <b>1º PESSOA</b>
+                            <b>1º Pessoa</b>
                         </p>
                         <p>
                             <small>
@@ -123,7 +123,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             <>
                                 <br />
                                 <p>
-                                    <b>2º PESSOA</b>
+                                    <b>2º Pessoa</b>
                                 </p>
                                 <p>
                                     <small>
@@ -142,7 +142,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </div>
                     <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary">
                         <p>
-                            <b>COBERTURAS</b>
+                            <b>Coberturas</b>
                         </p>
                         {getCoverages().length > 0 ? (
                             getCoverages().map((coverage, index) => (
@@ -160,7 +160,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                 <div className="w-full md:w-1/2 p-2 md:pr-0">
                     <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
                         <p>
-                            <b>DATA DO INÍCIO DO CONTRATO</b>
+                            <b>Data do Início do Contrato</b>
                         </p>
                         <p>
                             <small>
@@ -171,7 +171,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         </p>
                         <br />
                         <p>
-                            <b>FORMA DE PAGAMENTO</b>
+                            <b>Forma de Pagamento</b>
                         </p>
                         <p>
                             <small>{getPaymentOptionName()}</small>
@@ -180,7 +180,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             <>
                                 <br />
                                 <p>
-                                    <b>CAPITAL SEGURO</b>
+                                    <b>Capital Seguro</b>
                                 </p>
                                 <p>
                                     <small>
@@ -189,7 +189,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                                 </p>
                                 <br />
                                 <p>
-                                    <b>PRAZO</b>
+                                    <b>Prazo</b>
                                 </p>
                                 <p>
                                     <small>
@@ -206,7 +206,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                                 if (!resultData || !resultData.premioTotalFrac) return "N/A";
                                 const paymentCode = formData.parcel || "";
                                 const periodLabel = getPaymentPeriodLabel(paymentCode);
-                                return `PRÊMIO: ${formatCurrency(resultData.premioTotalFrac)} €${periodLabel}`;
+                                return `Prémio: ${formatCurrency(resultData.premioTotalFrac)} €${periodLabel}`;
                             })()}
                         </Button>
                     </div>
@@ -232,10 +232,10 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         </div>
                     </section>
 
-                    <section className="mt-4 w-full uppercase">
+                    <section className="mt-4 w-full">
                         <div className="grid mb-4 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold">
-                            <div className="bg-accent p-3">CONCEITO</div>
-                            <div className="bg-accent p-3">VALOR</div>
+                            <div className="bg-accent p-3">Conceito</div>
+                            <div className="bg-accent p-3">Valor</div>
                         </div>
                         <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
                             <div className="bg-white p-3">Prémio Comercial Anual</div>
@@ -276,7 +276,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     onClick={props.onPrint}
                     className="m-2 md:m-8 bg-primary hover:bg-primary-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
-                    IMPRIMIR SIMULAÇÃO
+                    Imprimir Simulação
                 </Button>
                 <Button
                     type="button"
@@ -288,7 +288,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     }}
                     className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
-                    NOVA SIMULAÇÃO
+                    Nova Simulação
                 </Button>
             </div>
         </div>

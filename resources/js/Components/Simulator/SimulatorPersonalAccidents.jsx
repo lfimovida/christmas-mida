@@ -399,33 +399,36 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     <div className="flex-1">
                                         <NumberInput
                                             name="policyHolderNIF"
-                                            title="NIF DO TOMADOR"
+                                            title="NIF do Tomador"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             maxLength={9}
+                                            noUppercase={true}
                                         />
                                     </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="email"
-                                            title="EMAIL"
+                                            title="Email"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.email}
                                             onChange={handleInputChange}
                                             type="email"
                                             required
+                                            noUppercase={true}
                                         />
                                     </div>
                                     <div className="flex-1">
                                         <TextInput
                                             name="phone"
-                                            title="TELEFONE"
+                                            title="Telefone"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.phone}
                                             onChange={handleInputChange}
                                             type="tel"
                                             required
+                                            noUppercase={true}
                                         />
                                     </div>
                                 </div>
@@ -438,7 +441,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     <div>
                                         <DateInput
                                             name="birthday"
-                                            title="DATA DE NASCIMENTO"
+                                            title="Data de Nascimento"
                                             className={`bg-gray-200 text-primary p-4 ${
                                                 formData.birthday !== "" && "font-semibold"
                                             }`}
@@ -446,16 +449,18 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             onChange={handleInputChange}
                                             max={new Date().toISOString().split('T')[0]}
                                             required
+                                            noUppercase={true}
                                         />
                                     </div>
                                     <div>
                                         <SelectInput
                                             name="payment"
-                                            title="TIPO DE PAGAMENTO"
+                                            title="Tipo de Pagamento"
                                             value={formData.payment}
                                             onChange={handleInputChange}
-                                            className="bg-gray-200 text-primary p-4 uppercase font-semibold"
+                                            className="bg-gray-200 text-primary p-4 font-semibold"
                                             required
+                                            noUppercase={true}
                                         >
                                             <option value="">Selecione...</option>
                                             <option value="65">Anual</option>
@@ -467,11 +472,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                     <div>
                                         <SelectInput
                                             name="version"
-                                            title="VERSÃO"
+                                            title="Versão"
                                             value={formData.version}
                                             onChange={handleInputChange}
-                                            className="bg-gray-200 text-primary p-4 uppercase font-semibold"
+                                            className="bg-gray-200 text-primary p-4 font-semibold"
                                             required
+                                            noUppercase={true}
                                         >
                                             <option value="">Selecione...</option>
                                             <option value="30">Profissional e Extra Profissional</option>
@@ -489,7 +495,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                         options={professions}
                                         value={selectedProfession}
                                         onChange={handleProfessionChange}
-                                        title="PROFISSÃO"
+                                        title="Profissão"
                                         placeholder="Selecione ou pesquise uma profissão..."
                                         loading={loadingProfessions}
                                         optional={false}
@@ -502,8 +508,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         {selectedProfession && questions.length > 0 && !loadingQuestions && (
                             <section className="mb-6 md:mb-8">
                                 <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                    <div className="w-full pb-4 uppercase text-primary">
-                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
+                                    <div className="w-full pb-4 text-primary">
+                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">Questões</div>
                                         <div className="space-y-6">
                                             {questions.map((question) => {
                                                 const questionNumber =
@@ -567,8 +573,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         {selectedProfession && loadingQuestions && (
                             <section className="mb-6 md:mb-8">
                                 <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                    <div className="w-full pb-4 uppercase text-primary">
-                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">QUESTÕES</div>
+                                    <div className="w-full pb-4 text-primary">
+                                        <div className="pt-2 md:pt-4 pb-2 md:pb-4 font-bold">Questões</div>
                                         <div className="text-center py-4">A carregar questões...</div>
                                     </div>
                                 </div>
@@ -581,7 +587,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                 disabled={(formData.version !== "29" && !selectedProfession) || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
                                 className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                                SIMULAR
+                                Simular
                             </Button>
                         </div>
                     </form>
@@ -605,7 +611,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                             {/* Results Display - Plan Sizes */}
                             {resultData.results && resultData.results.length > 0 && (
                                 <div className="space-y-6">
-                                    <h3 className="text-lg md:text-xl font-bold text-primary uppercase mb-4">
+                                    <h3 className="text-lg md:text-xl font-bold text-primary mb-4">
                                         Planos Disponíveis
                                     </h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -628,7 +634,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                 >
                                                     {/* Plan Name (S, M, L, XL) */}
                                                     <div className="text-center mb-4">
-                                                        <h4 className="text-2xl md:text-3xl font-bold text-primary uppercase mb-2">
+                                                        <h4 className="text-2xl md:text-3xl font-bold text-primary mb-2">
                                                             {plan.name}
                                                         </h4>
                                                         <div className="text-3xl md:text-4xl font-bold text-accent">
@@ -641,7 +647,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                     {/* Optional Guarantees */}
                                                     {plan.options && plan.options.length > 0 && (
                                                         <div className="mt-4 pt-4 border-t border-gray-200">
-                                                            <div className="text-xs md:text-sm font-semibold text-primary uppercase mb-3">
+                                                            <div className="text-xs md:text-sm font-semibold text-primary mb-3">
                                                                 Garantias Complementares:
                                                             </div>
                                                             <div className="space-y-4">
