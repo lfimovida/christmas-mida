@@ -298,10 +298,21 @@ class SimulateController extends Controller
         // DO NOT include award field - removed per user request
         $finalPayload = $filteredFormData;
         
+        // Ensure deadLine is definitely an integer (numeric type in JSON)
+        if (isset($finalPayload['deadLine'])) {
+            $finalPayload['deadLine'] = (int)$finalPayload['deadLine'];
+        }
+        
         // Log the final payload to verify it matches working format
         Log::info("VP Filtered Data (Final Payload):", $finalPayload);
         $jsonPayload = json_encode($finalPayload, JSON_PRETTY_PRINT);
         Log::info("VP Payload JSON: " . $jsonPayload);
+        
+        // Verify deadLine is a number in JSON (not a string)
+        if (isset($finalPayload['deadLine'])) {
+            $deadLineInJson = json_encode($finalPayload['deadLine']);
+            Log::info("VP deadLine JSON representation: " . $deadLineInJson . " (should be a number, not quoted)");
+        }
         
         $url = "https://sims.realvidaseguros.pt/sims/fulllife/8/{$version}";
         Log::info("VP API URL: " . $url);

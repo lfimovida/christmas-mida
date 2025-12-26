@@ -226,6 +226,29 @@ export default function SimulatorVP({
             risks: [...new Set([...mandatoryCoverages, ...formData.risks])]
         };
 
+        // Convert numeric fields to numbers (API expects numbers, not strings)
+        if (updatedFormData.capital) {
+            updatedFormData.capital = Number(updatedFormData.capital);
+        }
+        if (updatedFormData.deadLine) {
+            updatedFormData.deadLine = Number(updatedFormData.deadLine);
+        }
+        if (updatedFormData.parcel) {
+            updatedFormData.parcel = Number(updatedFormData.parcel);
+        }
+        if (updatedFormData.paymentType) {
+            updatedFormData.paymentType = Number(updatedFormData.paymentType);
+        }
+        if (updatedFormData.risks && Array.isArray(updatedFormData.risks)) {
+            updatedFormData.risks = updatedFormData.risks.map(risk => Number(risk));
+        }
+        if (updatedFormData.risk18value) {
+            updatedFormData.risk18value = Number(updatedFormData.risk18value);
+        }
+        if (updatedFormData.risk52Value) {
+            updatedFormData.risk52Value = Number(updatedFormData.risk52Value);
+        }
+
         // Convert the date field to ISO 8601 format
         if (updatedFormData.birthDay1Insurance) {
             updatedFormData.birthDay1Insurance = new Date(
@@ -673,15 +696,15 @@ export default function SimulatorVP({
                                         PRAZO DO SEGURO
                                     </div>
                                     <div className="w-full md:w-2/4 relative">
-                                        <span className="absolute right-8 top-2/4 transform -translate-y-2/4 text-primary font-bold lowercase">
+                                        <span className="absolute right-10 top-2/4 transform -translate-y-2/4 text-primary font-bold lowercase z-10">
                                             anos
                                         </span>
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold">
+                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-accent font-bold z-10">
                                             <BiChevronDown></BiChevronDown>
                                         </span>
                                         <NumberInput
                                             name="deadLine"
-                                            className={`bg-gray-200 text-primary p-4 uppercase font-semibold`}
+                                            className={`bg-gray-200 text-primary p-4 pr-16 uppercase font-semibold`}
                                             value={formData.deadLine}
                                             onChange={handleInputChange}
                                         ></NumberInput>
@@ -759,46 +782,62 @@ export default function SimulatorVP({
                                         );
                                     })}
                                 </div>
-                                <div className="w-full mt-2 pb-2 uppercase text-primary flex justify-between ">
-                                    <div>
-                                        <>
-                                            <Checkbox
-                                                className="bg-gray-100 p-3 checked:bg-primary"
-                                                onChange={() =>
-                                                    handleCoveragesChange(
-                                                        getValueFromCoverage(
-                                                            "Invalidez Total e Permanente 60%"
-                                                        )
-                                                    )
-                                                }
-                                                checked={isCoverageChecked(
+                                <div className="w-full mt-2 pb-2 uppercase text-primary flex flex-col gap-2">
+                                    <div 
+                                        className="flex items-center cursor-pointer"
+                                        onClick={() =>
+                                            handleCoveragesChange(
+                                                getValueFromCoverage(
+                                                    "Invalidez Total e Permanente 60%"
+                                                )
+                                            )
+                                        }
+                                    >
+                                        <Checkbox
+                                            className="bg-gray-100 p-3 checked:bg-primary cursor-pointer"
+                                            onChange={() =>
+                                                handleCoveragesChange(
                                                     getValueFromCoverage(
                                                         "Invalidez Total e Permanente 60%"
                                                     )
-                                                )}
-                                            />
-                                            <span className="p-4">60%</span>
-                                        </>
-                                        <>
-                                            <Checkbox
-                                                className="bg-gray-100 p-3 checked:bg-primary"
-                                                onChange={() =>
-                                                    handleCoveragesChange(
-                                                        getValueFromCoverage(
-                                                            "Invalidez Total e Permanente 65%"
-                                                        )
-                                                    )
-                                                }
-                                                checked={isCoverageChecked(
+                                                )
+                                            }
+                                            checked={isCoverageChecked(
+                                                getValueFromCoverage(
+                                                    "Invalidez Total e Permanente 60%"
+                                                )
+                                            )}
+                                        />
+                                        <span className="p-4 cursor-pointer">60%</span>
+                                    </div>
+                                    <div 
+                                        className="flex items-center cursor-pointer"
+                                        onClick={() =>
+                                            handleCoveragesChange(
+                                                getValueFromCoverage(
+                                                    "Invalidez Total e Permanente 65%"
+                                                )
+                                            )
+                                        }
+                                    >
+                                        <Checkbox
+                                            className="bg-gray-100 p-3 checked:bg-primary cursor-pointer"
+                                            onChange={() =>
+                                                handleCoveragesChange(
                                                     getValueFromCoverage(
                                                         "Invalidez Total e Permanente 65%"
                                                     )
-                                                )}
-                                            />
-                                            <span className="p-4">
-                                                65% Invalidez total e permanente
-                                            </span>
-                                        </>
+                                                )
+                                            }
+                                            checked={isCoverageChecked(
+                                                getValueFromCoverage(
+                                                    "Invalidez Total e Permanente 65%"
+                                                )
+                                            )}
+                                        />
+                                        <span className="p-4 cursor-pointer">
+                                            65% Invalidez total e permanente
+                                        </span>
                                     </div>
                                 </div>
 
@@ -824,7 +863,7 @@ export default function SimulatorVP({
 
                                 <div className="text-primary pb-2 uppercase flex flex-col md:flex-row justify-between items-start md:items-center gap-2 md:gap-0">
                                     <CheckBoxItem item="Subsídio Diário por Hospitalização por Acidente" />
-                                    <div className="relative w-full md:w-1/5 flex items-center">
+                                    <div className="relative w-full md:w-1/3 flex items-center">
                                         <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-lf-bold font-bold">
                                             €
                                         </span>

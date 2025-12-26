@@ -210,7 +210,10 @@ Geral
 Rever url feito (retirar app/public)
 SIMULADORES
 - Mostrar valores acidentes pessoais
+- Testar acidentes pessoais
 - Rever riscos no vida pleno
+- Rever VP
+
 Rever notificação do email de candidato: combinar email do candidato e utilizadores
 
 ACADEMIA
@@ -226,12 +229,11 @@ EMITIR PROPOSTAS
 Acesso pós formação
 
 SIMULADORES
-- Testar acidentes pessoais
-- Rever VH
-- Rever VP
 - Rever Saude (rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
+- Rever VH
 
 # TO DO
+Rever duração do VP com base na resposta da RVS
 Criar modo "coming soon"
 
 Geral
