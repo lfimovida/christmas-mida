@@ -221,6 +221,8 @@ SIMULADORES
 - Rever Saude (rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO
+Criar modo "coming soon"
+
 (Gestão da Academia)
 Candidatura e Formação:
 - Após a submissão, o candidato recebe notificação, mas os utilizadores internos não

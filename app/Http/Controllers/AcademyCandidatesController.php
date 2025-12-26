@@ -18,9 +18,10 @@ class AcademyCandidatesController extends Controller
     {
         $query = AcademyCandidate::query();
 
-        // Filter by status
-        if ($request->has('status') && $request->status) {
-            $query->where('status', $request->status);
+        // Filter by status - default to 'pending' if no status is provided
+        $status = $request->has('status') ? $request->input('status') : 'pending';
+        if ($status) {
+            $query->where('status', $status);
         }
 
         // Search
@@ -38,7 +39,10 @@ class AcademyCandidatesController extends Controller
 
         return Inertia::render('Academy/Candidates/Index', [
             'candidates' => $candidates,
-            'filters' => $request->only(['status', 'search']),
+            'filters' => [
+                'status' => $status,
+                'search' => $request->input('search', ''),
+            ],
         ]);
     }
 

@@ -7,7 +7,7 @@ import TextInput from '@/Components/TextInput';
 
 export default function Index({ auth, candidates, filters }) {
     const [search, setSearch] = useState(filters?.search || '');
-    const [status, setStatus] = useState(filters?.status || '');
+    const [status, setStatus] = useState(filters?.status || 'pending');
 
     const handleSearch = (e) => {
         e.preventDefault();
