@@ -30,7 +30,8 @@ Additional testing DB data:
 ### Deploy
 
 **Local (Development):**
-- Build the frontend: `npm run build` (for local testing)
+1. Build the frontend: `npm run build`
+2. Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
 
 **Server (Production):**
 
@@ -40,17 +41,14 @@ cd /public_html/app
 chmod +x deploy.sh  # First time only - make script executable
 ./deploy.sh
 ```
-This automatically handles: git pull, dependencies, frontend build, migrations, cache clearing, and syncing public folder to root.
+This automatically handles: git pull, migrations, cache clearing, and syncing public folder to root.
 
-**Note:** Requires Node.js on server. If `node` command not found, contact your host or install Node.js.
+**Note:** Frontend must be built locally and committed before deploying.
 
 **Option 2 - Manual deployment:**
 ```bash
 cd /public_html/app
 git pull origin main
-composer install --no-dev --optimize-autoloader
-npm install
-npm run build
 php artisan migrate --force
 php artisan config:clear
 php artisan cache:clear
