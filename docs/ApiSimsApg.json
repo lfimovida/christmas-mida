@@ -1,0 +1,2454 @@
+{
+    "openapi": "3.0.1",
+    "info": {
+      "title": "Acidentes Pessoais Global Api",
+      "description": "MySite .Net Core",
+      "version": "v2"
+    },
+    "paths": {
+      "/sims/apg/profession": {
+        "get": {
+          "tags": [
+            "Profession"
+          ],
+          "summary": "Endpoint to get list of professions.",
+          "responses": {
+            "200": {
+              "description": "Returns list of profissions.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Profession.ProfessionDto"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Profession.ProfessionDto"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Profession.ProfessionDto"
+                  }
+                }
+              }
+            },
+            "204": {
+              "description": "Content not found, if it's null."
+            },
+            "400": {
+              "description": "Bad request.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized."
+            },
+            "405": {
+              "description": "Method not alowed."
+            },
+            "500": {
+              "description": "Error occurs.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/sims/apg/question/{id}": {
+        "get": {
+          "tags": [
+            "Question"
+          ],
+          "summary": "Endpoint to get list of questions by profession id.",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "description": "CÃ³digo da profissÃ£o.",
+              "required": true,
+              "schema": {
+                "type": "integer",
+                "format": "int32"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Returns list of questions.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "type": "boolean"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "type": "boolean"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            },
+            "204": {
+              "description": "Content not found, if it's null."
+            },
+            "400": {
+              "description": "Bad request.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized"
+            },
+            "405": {
+              "description": "Method not alowed."
+            },
+            "500": {
+              "description": "Error occurs.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/sims/apg/quote": {
+        "post": {
+          "tags": [
+            "Quote"
+          ],
+          "summary": "Endpoint to get quote.",
+          "description": "<b> The payment enumeration: </b>\r\n<br />\r\n                65  - Yearly <br />\r\n                83  - Semester <br />\r\n                84  - Quarterly <br />\r\n                77  - Mensaly <br /><br /><b> The version enumeration: </b><br />\r\n                29  - Extra Profissional <br />\r\n                30  - Profissional e Extra Profissional <br /><br />",
+          "requestBody": {
+            "description": "The quote request.",
+            "content": {
+              "application/json-patch+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteRequestV2Dto"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteRequestV2Dto"
+                }
+              },
+              "text/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteRequestV2Dto"
+                }
+              },
+              "application/*+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteRequestV2Dto"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Returns the quote result.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteDto"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteDto"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteDto"
+                  }
+                }
+              }
+            },
+            "204": {
+              "description": "Content not found, if it's null."
+            },
+            "400": {
+              "description": "Bad request.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+                    }
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "Unauthorized"
+            },
+            "405": {
+              "description": "Method not alowed."
+            },
+            "500": {
+              "description": "Error occurs.",
+              "content": {
+                "text/plain": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                },
+                "text/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Real.Vida.Seguros.Base.Models.Error.ErrorDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "components": {
+      "schemas": {
+        "Microsoft.AspNetCore.Mvc.ModelBinding.ModelError": {
+          "type": "object",
+          "properties": {
+            "exception": {
+              "$ref": "#/components/schemas/System.Exception"
+            },
+            "errorMessage": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry": {
+          "type": "object",
+          "properties": {
+            "rawValue": {
+              "nullable": true
+            },
+            "attemptedValue": {
+              "type": "string",
+              "nullable": true
+            },
+            "errors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelError"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "validationState": {
+              "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelValidationState"
+            },
+            "isContainerNode": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Microsoft.AspNetCore.Mvc.ModelBinding.ModelStateEntry"
+              },
+              "nullable": true,
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Microsoft.AspNetCore.Mvc.ModelBinding.ModelValidationState": {
+          "enum": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "Real.Vida.Seguros.Base.Models.Error.ErrorDto": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "message": {
+              "type": "string",
+              "nullable": true
+            },
+            "requestId": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.Base.Models.Profession.ProfessionDto": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true
+            },
+            "risk": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.Payment.PaymentEnumDto": {
+          "enum": [
+            65,
+            77,
+            83,
+            84
+          ],
+          "type": "integer",
+          "description": "The payment enumeration.",
+          "format": "int32"
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteDto": {
+          "type": "object",
+          "properties": {
+            "results": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteResultDto"
+              },
+              "nullable": true
+            },
+            "message": {
+              "type": "string",
+              "nullable": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteQuestionDto": {
+          "type": "object",
+          "properties": {
+            "questionNumber": {
+              "type": "string",
+              "nullable": true
+            },
+            "answer": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteRequestV2Dto": {
+          "required": [
+            "birthday",
+            "payment",
+            "version"
+          ],
+          "type": "object",
+          "properties": {
+            "version": {
+              "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.VersionEnumDto"
+            },
+            "professionCode": {
+              "maximum": 999,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "nullable": true
+            },
+            "professionRisk": {
+              "type": "integer",
+              "format": "int32"
+            },
+            "birthday": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "payment": {
+              "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Payment.PaymentEnumDto"
+            },
+            "quoteQuestions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteQuestionDto"
+              },
+              "nullable": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteResultDto": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true
+            },
+            "value": {
+              "type": "number",
+              "format": "double"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/Real.Vida.Seguros.WebApi.Apg.Models.Quote.QuoteResultDto"
+              },
+              "nullable": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "Real.Vida.Seguros.WebApi.Apg.Models.VersionEnumDto": {
+          "enum": [
+            0,
+            29,
+            30
+          ],
+          "type": "integer",
+          "description": "The version 2 enumeration.",
+          "format": "int32"
+        },
+        "System.Exception": {
+          "type": "object",
+          "properties": {
+            "targetSite": {
+              "$ref": "#/components/schemas/System.Reflection.MethodBase"
+            },
+            "stackTrace": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "message": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "data": {
+              "type": "object",
+              "additionalProperties": {},
+              "nullable": true,
+              "readOnly": true
+            },
+            "innerException": {
+              "$ref": "#/components/schemas/System.Exception"
+            },
+            "helpLink": {
+              "type": "string",
+              "nullable": true
+            },
+            "source": {
+              "type": "string",
+              "nullable": true
+            },
+            "hResult": {
+              "type": "integer",
+              "format": "int32"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.IntPtr": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "System.ModuleHandle": {
+          "type": "object",
+          "properties": {
+            "mdStreamVersion": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.Assembly": {
+          "type": "object",
+          "properties": {
+            "definedTypes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.TypeInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "exportedTypes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Type"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "codeBase": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "entryPoint": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            },
+            "fullName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "imageRuntimeVersion": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "isDynamic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "location": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "reflectionOnly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFullyTrusted": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "escapedCodeBase": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "manifestModule": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "modules": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.Module"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "globalAssemblyCache": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "hostContext": {
+              "type": "integer",
+              "format": "int64",
+              "readOnly": true
+            },
+            "securityRuleSet": {
+              "$ref": "#/components/schemas/System.Security.SecurityRuleSet"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.CallingConventions": {
+          "enum": [
+            1,
+            2,
+            3,
+            32,
+            64
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.ConstructorInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.MethodAttributes"
+            },
+            "methodImplementationFlags": {
+              "$ref": "#/components/schemas/System.Reflection.MethodImplAttributes"
+            },
+            "callingConvention": {
+              "$ref": "#/components/schemas/System.Reflection.CallingConventions"
+            },
+            "isAbstract": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructor": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFinal": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isHideBySig": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isStatic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVirtual": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyAndAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyOrAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructedGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethodDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "containsGenericParameters": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "methodHandle": {
+              "$ref": "#/components/schemas/System.RuntimeMethodHandle"
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.CustomAttributeData": {
+          "type": "object",
+          "properties": {
+            "attributeType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "constructor": {
+              "$ref": "#/components/schemas/System.Reflection.ConstructorInfo"
+            },
+            "constructorArguments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeTypedArgument"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "namedArguments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeNamedArgument"
+              },
+              "nullable": true,
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.CustomAttributeNamedArgument": {
+          "type": "object",
+          "properties": {
+            "memberInfo": {
+              "$ref": "#/components/schemas/System.Reflection.MemberInfo"
+            },
+            "typedValue": {
+              "$ref": "#/components/schemas/System.Reflection.CustomAttributeTypedArgument"
+            },
+            "memberName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "isField": {
+              "type": "boolean",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.CustomAttributeTypedArgument": {
+          "type": "object",
+          "properties": {
+            "argumentType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "value": {
+              "nullable": true,
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.EventAttributes": {
+          "enum": [
+            0,
+            512,
+            1024
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.EventInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.EventAttributes"
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "addMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            },
+            "removeMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            },
+            "raiseMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            },
+            "isMulticast": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "eventHandlerType": {
+              "$ref": "#/components/schemas/System.Type"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.FieldAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            16,
+            32,
+            64,
+            128,
+            256,
+            512,
+            1024,
+            4096,
+            8192,
+            32768,
+            38144
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.FieldInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.FieldAttributes"
+            },
+            "fieldType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "isInitOnly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isLiteral": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNotSerialized": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPinvokeImpl": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isStatic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyAndAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyOrAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "fieldHandle": {
+              "$ref": "#/components/schemas/System.RuntimeFieldHandle"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.GenericParameterAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            8,
+            16,
+            28
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.ICustomAttributeProvider": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "System.Reflection.MemberInfo": {
+          "type": "object",
+          "properties": {
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.MemberTypes": {
+          "enum": [
+            1,
+            2,
+            4,
+            8,
+            16,
+            32,
+            64,
+            128,
+            191
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.MethodAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            16,
+            32,
+            64,
+            128,
+            256,
+            512,
+            1024,
+            2048,
+            4096,
+            8192,
+            16384,
+            32768,
+            53248
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.MethodBase": {
+          "type": "object",
+          "properties": {
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.MethodAttributes"
+            },
+            "methodImplementationFlags": {
+              "$ref": "#/components/schemas/System.Reflection.MethodImplAttributes"
+            },
+            "callingConvention": {
+              "$ref": "#/components/schemas/System.Reflection.CallingConventions"
+            },
+            "isAbstract": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructor": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFinal": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isHideBySig": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isStatic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVirtual": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyAndAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyOrAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructedGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethodDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "containsGenericParameters": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "methodHandle": {
+              "$ref": "#/components/schemas/System.RuntimeMethodHandle"
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.MethodImplAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            8,
+            16,
+            32,
+            64,
+            128,
+            256,
+            512,
+            4096,
+            65535
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.MethodInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.MethodAttributes"
+            },
+            "methodImplementationFlags": {
+              "$ref": "#/components/schemas/System.Reflection.MethodImplAttributes"
+            },
+            "callingConvention": {
+              "$ref": "#/components/schemas/System.Reflection.CallingConventions"
+            },
+            "isAbstract": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructor": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFinal": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isHideBySig": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isStatic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVirtual": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyAndAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isFamilyOrAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructedGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethod": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethodDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "containsGenericParameters": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "methodHandle": {
+              "$ref": "#/components/schemas/System.RuntimeMethodHandle"
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "returnParameter": {
+              "$ref": "#/components/schemas/System.Reflection.ParameterInfo"
+            },
+            "returnType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "returnTypeCustomAttributes": {
+              "$ref": "#/components/schemas/System.Reflection.ICustomAttributeProvider"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.Module": {
+          "type": "object",
+          "properties": {
+            "assembly": {
+              "$ref": "#/components/schemas/System.Reflection.Assembly"
+            },
+            "fullyQualifiedName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "mdStreamVersion": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "moduleVersionId": {
+              "type": "string",
+              "format": "uuid",
+              "readOnly": true
+            },
+            "scopeName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "moduleHandle": {
+              "$ref": "#/components/schemas/System.ModuleHandle"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.ParameterAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            4,
+            8,
+            16,
+            4096,
+            8192,
+            16384,
+            32768,
+            61440
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.ParameterInfo": {
+          "type": "object",
+          "properties": {
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.ParameterAttributes"
+            },
+            "member": {
+              "$ref": "#/components/schemas/System.Reflection.MemberInfo"
+            },
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "parameterType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "position": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "isIn": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isLcid": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isOptional": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isOut": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isRetval": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "defaultValue": {
+              "nullable": true,
+              "readOnly": true
+            },
+            "rawDefaultValue": {
+              "nullable": true,
+              "readOnly": true
+            },
+            "hasDefaultValue": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.PropertyAttributes": {
+          "enum": [
+            0,
+            512,
+            1024,
+            4096,
+            8192,
+            16384,
+            32768,
+            62464
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.PropertyInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "propertyType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.PropertyAttributes"
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "canRead": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "canWrite": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "getMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            },
+            "setMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Reflection.TypeAttributes": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            16,
+            24,
+            32,
+            128,
+            256,
+            1024,
+            2048,
+            4096,
+            8192,
+            16384,
+            65536,
+            131072,
+            196608,
+            262144,
+            264192,
+            1048576,
+            12582912
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Reflection.TypeInfo": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "isInterface": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "namespace": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "assemblyQualifiedName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "fullName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "assembly": {
+              "$ref": "#/components/schemas/System.Reflection.Assembly"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "isNested": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "declaringMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodBase"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "underlyingSystemType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "isTypeDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isByRef": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPointer": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructedGenericType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericTypeParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethodParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericTypeDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSZArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVariableBoundArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isByRefLike": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "hasElementType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "genericTypeArguments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Type"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "genericParameterPosition": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "genericParameterAttributes": {
+              "$ref": "#/components/schemas/System.Reflection.GenericParameterAttributes"
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.TypeAttributes"
+            },
+            "isAbstract": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isImport": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSealed": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamANDAssem": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamORAssem": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNotPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAutoLayout": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isExplicitLayout": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isLayoutSequential": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAnsiClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAutoClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isUnicodeClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isCOMObject": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isContextful": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isEnum": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isMarshalByRef": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrimitive": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isValueType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSignatureType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "structLayoutAttribute": {
+              "$ref": "#/components/schemas/System.Runtime.InteropServices.StructLayoutAttribute"
+            },
+            "typeInitializer": {
+              "$ref": "#/components/schemas/System.Reflection.ConstructorInfo"
+            },
+            "typeHandle": {
+              "$ref": "#/components/schemas/System.RuntimeTypeHandle"
+            },
+            "guid": {
+              "type": "string",
+              "format": "uuid",
+              "readOnly": true
+            },
+            "baseType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "isSerializable": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "containsGenericParameters": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVisible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "genericTypeParameters": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Type"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredConstructors": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.ConstructorInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredEvents": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.EventInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredFields": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.FieldInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredMembers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.MemberInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredMethods": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.MethodInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredNestedTypes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.TypeInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "declaredProperties": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.PropertyInfo"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "implementedInterfaces": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Type"
+              },
+              "nullable": true,
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Runtime.InteropServices.LayoutKind": {
+          "enum": [
+            0,
+            2,
+            3
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Runtime.InteropServices.StructLayoutAttribute": {
+          "type": "object",
+          "properties": {
+            "typeId": {
+              "nullable": true,
+              "readOnly": true
+            },
+            "value": {
+              "$ref": "#/components/schemas/System.Runtime.InteropServices.LayoutKind"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.RuntimeFieldHandle": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/components/schemas/System.IntPtr"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.RuntimeMethodHandle": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/components/schemas/System.IntPtr"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.RuntimeTypeHandle": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/components/schemas/System.IntPtr"
+            }
+          },
+          "additionalProperties": false
+        },
+        "System.Security.SecurityRuleSet": {
+          "enum": [
+            0,
+            1,
+            2
+          ],
+          "type": "integer",
+          "format": "int32"
+        },
+        "System.Type": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "customAttributes": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Reflection.CustomAttributeData"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "isCollectible": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "metadataToken": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "isInterface": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "memberType": {
+              "$ref": "#/components/schemas/System.Reflection.MemberTypes"
+            },
+            "namespace": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "assemblyQualifiedName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "fullName": {
+              "type": "string",
+              "nullable": true,
+              "readOnly": true
+            },
+            "assembly": {
+              "$ref": "#/components/schemas/System.Reflection.Assembly"
+            },
+            "module": {
+              "$ref": "#/components/schemas/System.Reflection.Module"
+            },
+            "isNested": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "declaringType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "declaringMethod": {
+              "$ref": "#/components/schemas/System.Reflection.MethodBase"
+            },
+            "reflectedType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "underlyingSystemType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "isTypeDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isByRef": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPointer": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isConstructedGenericType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericTypeParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericMethodParameter": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isGenericTypeDefinition": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSZArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVariableBoundArray": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isByRefLike": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "hasElementType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "genericTypeArguments": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/System.Type"
+              },
+              "nullable": true,
+              "readOnly": true
+            },
+            "genericParameterPosition": {
+              "type": "integer",
+              "format": "int32",
+              "readOnly": true
+            },
+            "genericParameterAttributes": {
+              "$ref": "#/components/schemas/System.Reflection.GenericParameterAttributes"
+            },
+            "attributes": {
+              "$ref": "#/components/schemas/System.Reflection.TypeAttributes"
+            },
+            "isAbstract": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isImport": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSealed": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSpecialName": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedAssembly": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamANDAssem": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamily": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedFamORAssem": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedPrivate": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNestedPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isNotPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPublic": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAutoLayout": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isExplicitLayout": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isLayoutSequential": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAnsiClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isAutoClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isUnicodeClass": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isCOMObject": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isContextful": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isEnum": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isMarshalByRef": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isPrimitive": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isValueType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSignatureType": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecuritySafeCritical": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isSecurityTransparent": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "structLayoutAttribute": {
+              "$ref": "#/components/schemas/System.Runtime.InteropServices.StructLayoutAttribute"
+            },
+            "typeInitializer": {
+              "$ref": "#/components/schemas/System.Reflection.ConstructorInfo"
+            },
+            "typeHandle": {
+              "$ref": "#/components/schemas/System.RuntimeTypeHandle"
+            },
+            "guid": {
+              "type": "string",
+              "format": "uuid",
+              "readOnly": true
+            },
+            "baseType": {
+              "$ref": "#/components/schemas/System.Type"
+            },
+            "isSerializable": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "containsGenericParameters": {
+              "type": "boolean",
+              "readOnly": true
+            },
+            "isVisible": {
+              "type": "boolean",
+              "readOnly": true
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "securitySchemes": {
+        "Bearer": {
+          "type": "http",
+          "description": "Specify the authorization token.",
+          "scheme": "bearer",
+          "bearerFormat": "JWT"
+        }
+      }
+    },
+    "security": [
+      {
+        "Bearer": []
+      }
+    ]
+  }
