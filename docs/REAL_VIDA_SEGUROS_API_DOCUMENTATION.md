@@ -14,7 +14,7 @@ This document lists all Real Vida Seguros APIs used in the application for polic
 | `/authentication/authenticate` | POST | Get authentication token | ✅ Active | N/A (internal) |
 | `/sims/fulllife/8/71` | POST | Vida Pleno (VP) simulation | ✅ Active | ✅ Yes (full response) |
 | `/sims/health/aggregate/ext` | POST | Health (Saúde) simulation | ✅ Active | ✅ Yes (full response) |
-| `/sims/personal_accidents` | POST | Acidentes Pessoais simulation | ✅ Active | ✅ Yes (full response) |
+| `/sims/apg/quote` | POST | Acidentes Pessoais simulation (APG) | ✅ Active | ✅ Yes (full response) |
 | VH WebService | SOAP | Vida Habitação simulation | ✅ Active | ✅ Yes (full response) |
 
 ---
@@ -212,13 +212,13 @@ Simulates a Health insurance policy (Saúde) for household members.
 
 ---
 
-## 4. Personal Accidents (Acidentes Pessoais) Simulation API
+## 4. Personal Accidents (Acidentes Pessoais) Simulation API - APG
 
 ### Endpoint
-**POST** `https://sims.realvidaseguros.pt/sims/personal_accidents`
+**POST** `https://sims.realvidaseguros.pt/sims/apg/quote`
 
 ### Purpose
-Simulates a Personal Accidents insurance policy (Acidentes Pessoais).
+Simulates a Personal Accidents insurance policy (Acidentes Pessoais) using the APG (Real Vida Seguros Gateway Sims) API.
 
 ### Authentication
 - **Type**: Bearer Token
@@ -227,47 +227,80 @@ Simulates a Personal Accidents insurance policy (Acidentes Pessoais).
 
 ### Request Parameters
 
-**Request Payload Structure:**
+**Request Payload Structure (QuoteRequestV2Dto):**
 ```json
 {
-  "idade": number,
-  "capital": string,
-  "prazo": string,
-  "dataInicio": string,
-  "tipoPagamento": string,
-  "riscos": array
+  "birthday": "string (date-time)",
+  "payment": "integer (enum)",
+  "version": "integer (enum)",
+  "professionCode": "integer (optional, nullable, 1-999)",
+  "professionRisk": "integer (optional)",
+  "quoteQuestions": "array (optional, nullable)"
 }
 ```
 
 **Parameter Details:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `idade` | number | Yes | Age of the insured person |
-| `capital` | string | Yes | Insured capital amount |
-| `prazo` | string | Yes | Policy term in years |
-| `dataInicio` | string | Yes | Contract start date (ISO 8601 format) |
-| `tipoPagamento` | string | Yes | Payment type code |
-| `riscos` | array | Yes | Array of risk/coverage IDs |
+| `birthday` | string (date-time) | Yes | Policy holder's birth date in ISO 8601 format |
+| `payment` | integer (enum) | Yes | Payment frequency: 65=Yearly, 77=Monthly, 83=Semester, 84=Quarterly |
+| `version` | integer (enum) | Yes | Version type: 29=Extra Profissional, 30=Profissional e Extra Profissional |
+| `professionCode` | integer | No | Code of the profession (1-999) |
+| `professionRisk` | integer | No | Risk level of the profession |
+| `quoteQuestions` | array | No | Array of `{questionNumber: string, answer: boolean}` objects |
+
+**QuoteQuestionDto Structure:**
+```json
+{
+  "questionNumber": "string",
+  "answer": "boolean"
+}
+```
+
+### Supporting Endpoints
+
+#### Get Professions
+- **Endpoint**: `GET https://sims.realvidaseguros.pt/sims/apg/profession`
+- **Method**: GET
+- **Response**: Array of `ProfessionDto` objects with `code`, `name`, and `risk` properties
+
+#### Get Questions by Profession
+- **Endpoint**: `GET https://sims.realvidaseguros.pt/sims/apg/question/{id}`
+- **Method**: GET
+- **Path Parameter**: `id` (integer) - Profession code
+- **Response**: Boolean (indicating if questions exist) or array of questions
 
 ### Request Format
 - **Content-Type**: `application/json`
 - **Method**: POST
-- **Body**: JSON object with simulation parameters
+- **Body**: JSON object matching `QuoteRequestV2Dto` schema
 
 ### Response Format
-**Success Response (200 OK):**
+**Success Response (200 OK) - QuoteDto:**
 ```json
 {
-  // Personal Accidents simulation results
+  "results": [
+    {
+      "name": "string",
+      "value": "number (double)",
+      "options": ["QuoteResultDto array (optional)"]
+    }
+  ],
+  "message": "string (optional)"
 }
 ```
 
 **Error Response:**
-- Returns error message with error codes (900-915)
+- 400: Bad request (validation errors)
+- 401: Unauthorized
+- 500: Server error (ErrorDto structure)
 
 ### Implementation Location
 - **File**: `app/Http/Controllers/SimulateController.php`
-- **Method**: `getSimulationResultForPersonalAccidents()`
+- **Methods**: 
+  - `getSimulationResultForPersonalAccidents()` - Quote endpoint
+  - `getPersonalAccidentsProfessions()` - Professions endpoint
+  - `getPersonalAccidentsQuestions($professionId)` - Questions endpoint
 - **Route**: `POST /simulate/acidentes-pessoais`
 - **Frontend**: `resources/js/Components/Simulator/SimulatorPersonalAccidents.jsx`
 

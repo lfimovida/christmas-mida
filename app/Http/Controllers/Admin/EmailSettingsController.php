@@ -70,6 +70,7 @@ class EmailSettingsController extends Controller
             'creator_id' => 'Criador da Proposta/Processo',
             'user_id' => 'Utilizador Associado',
             'assigned_to_id' => 'Atribuído a',
+            'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
         return Inertia::render('Admin/EmailSettings', [
@@ -89,7 +90,7 @@ class EmailSettingsController extends Controller
 
         $validated = $request->validate([
             'is_enabled' => 'required|boolean',
-            'recipient_type' => 'required|in:roles,emails,user_related,mixed,form_email',
+            'recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'recipient_roles' => 'nullable|array',
             'recipient_roles.*' => 'string',
             'recipient_emails' => 'nullable|array',
@@ -287,7 +288,7 @@ class EmailSettingsController extends Controller
             'settings' => 'required|array',
             'settings.*.id' => 'required|exists:email_notification_types,id',
             'settings.*.is_enabled' => 'required|boolean',
-            'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed,form_email',
+            'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',
             'settings.*.user_related_field' => 'nullable|string',

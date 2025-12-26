@@ -21,13 +21,21 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         const initialSettings = {};
         const original = {};
         notificationTypes.forEach((type) => {
-            const settingData = {
+            let settingData = {
                 is_enabled: type.setting?.is_enabled ?? false,
                 recipient_type: type.setting?.recipient_type ?? "roles",
                 recipient_roles: type.setting?.recipient_roles ?? [],
                 recipient_emails: type.setting?.recipient_emails ?? [],
                 user_related_field: type.setting?.user_related_field ?? null,
             };
+            
+            // Auto-convert old form_email recipient_type to new format (user_related with form_email field)
+            // This handles cases where migration hasn't run yet or there's old data
+            if (settingData.recipient_type === "form_email") {
+                settingData.recipient_type = "user_related";
+                settingData.user_related_field = "form_email";
+            }
+            
             initialSettings[type.id] = settingData;
             original[type.id] = JSON.parse(JSON.stringify(settingData)); // Deep copy
         });
@@ -398,7 +406,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         <option value="roles">Por Funções</option>
                                                                         <option value="emails">Por Emails Específicos</option>
                                                                         <option value="user_related">Por Utilizador Relacionado</option>
-                                                                        <option value="form_email">Email do Formulário (dinâmico)</option>
                                                                         <option value="mixed">Misto (Funções + Emails + Utilizador)</option>
                                                                     </select>
                                                                 </div>
@@ -467,7 +474,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* User Related Field */}
                                                                 {(setting.recipient_type === "user_related" ||
-                                                                    setting.recipient_type === "mixed") && (
+                                                                    setting.recipient_type === "mixed" ||
+                                                                    setting.user_related_field === "form_email") && (
                                                                     <div>
                                                                         <label className="block text-sm font-medium text-gray-700 mb-2">
                                                                             Campo do Utilizador Relacionado
@@ -484,11 +492,17 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
                                                                         >
                                                                             <option value="">Selecione um campo...</option>
-                                                                            {Object.entries(userRelatedFields).map(([key, label]) => (
-                                                                                <option key={key} value={key}>
-                                                                                    {label}
-                                                                                </option>
-                                                                            ))}
+                                                                            {Object.entries(userRelatedFields).map(([key, label]) => {
+                                                                                // Only show form_email option for recruitment_candidate_confirmation
+                                                                                if (key === "form_email" && type.key !== "recruitment_candidate_confirmation") {
+                                                                                    return null;
+                                                                                }
+                                                                                return (
+                                                                                    <option key={key} value={key}>
+                                                                                        {label}
+                                                                                    </option>
+                                                                                );
+                                                                            })}
                                                                         </select>
                                                                     </div>
                                                                 )}

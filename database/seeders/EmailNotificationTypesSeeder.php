@@ -287,10 +287,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Sends to the email from the form
+                    'recipient_type' => 'user_related', // Uses form_email as user_related_field to allow mixing with roles
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // Sends to the email from the form
                 ],
             ],
 

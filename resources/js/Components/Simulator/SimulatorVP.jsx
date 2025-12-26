@@ -188,6 +188,7 @@ export default function SimulatorVP({
         }
         
         // Validate risk52Value if risk 52 is selected
+        // API expects codes 1-6, not percentage values
         if (formData.risks.includes('52') || formData.risks.includes(52)) {
             if (!formData.risk52Value) {
                 handleToast({
@@ -197,9 +198,9 @@ export default function SimulatorVP({
                 });
                 return;
             }
-            const validPercentages = getValidRisk52Percentages();
-            const risk52Value = formData.risk52Value === 'max' ? 'max' : parseFloat(formData.risk52Value);
-            if (!validPercentages.includes(risk52Value)) {
+            const validCodes = getValidRisk52Codes();
+            const risk52Code = parseInt(formData.risk52Value);
+            if (!validCodes.includes(risk52Code)) {
                 handleToast({
                     type: 'warning',
                     message: 'Percentagem inválida',
@@ -458,37 +459,61 @@ export default function SimulatorVP({
         return false;
     };
     
-    // Get valid risk52Value percentages based on capital
-    const getValidRisk52Percentages = () => {
+    // Map percentage to API code
+    // API expects: 1=10%, 2=25%, 3=50%, 4=75%, 5=100%, 6=Máx. (150.000,00€)
+    const getRisk52CodeFromPercentage = (percent) => {
+        if (percent === 'max' || percent === 'Máx. (150.000,00€)') return 6;
+        const percentNum = parseInt(percent);
+        if (percentNum === 10) return 1;
+        if (percentNum === 25) return 2;
+        if (percentNum === 50) return 3;
+        if (percentNum === 75) return 4;
+        if (percentNum === 100) return 5;
+        return null;
+    };
+
+    // Map API code to percentage for display
+    const getRisk52PercentageFromCode = (code) => {
+        const codeNum = parseInt(code);
+        if (codeNum === 1) return 10;
+        if (codeNum === 2) return 25;
+        if (codeNum === 3) return 50;
+        if (codeNum === 4) return 75;
+        if (codeNum === 5) return 100;
+        if (codeNum === 6) return 'max';
+        return null;
+    };
+
+    // Get valid risk52Value codes based on capital
+    // Returns array of valid API codes (1-6) that can be selected
+    const getValidRisk52Codes = () => {
         const capital = parseFloat(formData.capital) || 0;
-        const validPercentages = [];
+        const validCodes = [];
         
+        // API codes: 1=10%, 2=25%, 3=50%, 4=75%, 5=100%, 6=Máx. (150.000,00€)
+        // Based on capital, determine which codes are valid
         if (capital <= 150000) {
-            validPercentages.push(100);
+            validCodes.push(5); // 100%
         }
         if (capital <= 200000) {
-            validPercentages.push(75);
+            validCodes.push(4); // 75%
         }
         if (capital <= 300000) {
-            validPercentages.push(50);
+            validCodes.push(3); // 50%
         }
         if (capital <= 600000) {
-            validPercentages.push(25);
+            validCodes.push(2); // 25%
         }
         if (capital <= 1500000) {
-            validPercentages.push(10);
+            validCodes.push(1); // 10%
         }
         
-        // If capital > 150000, show max option
+        // If capital > 150000, show max option (code 6)
         if (capital > 150000) {
-            validPercentages.push('max'); // Special value for "Máx. (150.000,00€)"
+            validCodes.push(6); // Máx. (150.000,00€)
         }
         
-        return validPercentages.sort((a, b) => {
-            if (a === 'max') return 1;
-            if (b === 'max') return -1;
-            return b - a; // Descending order
-        });
+        return validCodes.sort((a, b) => b - a); // Descending order
     };
 
     const CheckBoxItem = ({ item }) => {
@@ -827,11 +852,15 @@ export default function SimulatorVP({
                                                 className="bg-gray-200 text-primary p-4 uppercase font-semibold w-full rounded-lg"
                                             >
                                                 <option value="">Selecione %</option>
-                                                {getValidRisk52Percentages().map((percent) => (
-                                                    <option key={percent} value={percent}>
-                                                        {percent === 'max' ? 'Máx. (150.000,00€)' : `${percent}%`}
-                                                    </option>
-                                                ))}
+                                                {getValidRisk52Codes().map((code) => {
+                                                    const percent = getRisk52PercentageFromCode(code);
+                                                    const displayText = percent === 'max' ? 'Máx. (150.000,00€)' : `${percent}%`;
+                                                    return (
+                                                        <option key={code} value={code}>
+                                                            {displayText}
+                                                        </option>
+                                                    );
+                                                })}
                                             </select>
                                         </div>
                                     )}

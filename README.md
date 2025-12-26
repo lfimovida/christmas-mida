@@ -34,6 +34,8 @@ Additional testing DB data:
 - Run migrations: `php artisan migrate`
 - Run seeders: `php artisan db:seed`
 
+**Note:** For root domain setup, change DocumentRoot in cPanel to `/public_html/app/public`. See `ROOT_DOMAIN_SETUP.md` for details.
+
 ### After updating .env on cPanel (IMPORTANT!)
 If you update the `.env` file and changes aren't being reflected, you need to clear Laravel caches:
 

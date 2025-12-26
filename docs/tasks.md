@@ -207,11 +207,18 @@ Geral
 
 --
 
-# IN PROGRESS
 Rever url feito (retirar app/public)
 SIMULADORES
 - Mostrar valores acidentes pessoais
-- Rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
+- Rever riscos no vida pleno
+Rever notificação do email de candidato: combinar email do candidato e utilizadores
+
+# IN PROGRESS
+SIMULADORES
+- Testar acidentes pessoais
+- Rever VH
+- Rever VP
+- Rever Saude (rever informacao em falta no simulador de saude (ex 20k da hospitalizacao)
 
 # TO DO
 (Gestão da Academia)

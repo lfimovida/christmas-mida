@@ -45,6 +45,8 @@ class SimulateController extends Controller
                 'date' => 'Data',
                 'paymentType' => 'Tipo de Pagamento',
                 'risks' => 'Riscos/Coberturas',
+                'risks 52' => 'Doenças Graves (Percentagem)',
+                'risk52Value' => 'Doenças Graves (Percentagem)',
             ];
             
             $fieldName = $fieldTranslations[$field] ?? $field;
@@ -243,18 +245,44 @@ class SimulateController extends Controller
         
         // Add risk52Value if risk 52 is in the risks array
         // Documentation: Required if Doenças Graves (52) is selected
-        // Value must be a percentage: 10, 25, 50, 75, or 100% based on capital rules
-        // Special value 'max' means "Máx. (150.000,00€)"
+        // API expects numeric codes: 1=10%, 2=25%, 3=50%, 4=75%, 5=100%, 6=Máx. (150.000,00€)
         if (isset($filteredFormData['risks']) && in_array(52, $filteredFormData['risks'])) {
             if (isset($formData['risk52Value']) && $formData['risk52Value'] !== null && $formData['risk52Value'] !== '') {
-                // If it's 'max', we might need to send a specific value or handle it differently
-                // For now, send it as-is if it's 'max', otherwise convert to int
-                if ($formData['risk52Value'] === 'max' || $formData['risk52Value'] === 'Máx. (150.000,00€)') {
-                    // API might expect a specific value for max, check documentation
-                    // For now, we'll send it as a string and let API handle it
-                    $filteredFormData['risk52Value'] = $formData['risk52Value'];
+                // Convert to integer - should be a code between 1-6
+                $risk52Code = (int)$formData['risk52Value'];
+                
+                // Validate code is in expected range (1-6)
+                if ($risk52Code >= 1 && $risk52Code <= 6) {
+                    $filteredFormData['risk52Value'] = $risk52Code;
                 } else {
-                    $filteredFormData['risk52Value'] = (int)$formData['risk52Value'];
+                    // Legacy support: if old percentage value was sent, try to convert it
+                    // This handles backward compatibility if frontend hasn't been updated yet
+                    $percentValue = $formData['risk52Value'];
+                    if ($percentValue === 'max' || $percentValue === 'Máx. (150.000,00€)') {
+                        $filteredFormData['risk52Value'] = 6; // Max option
+                    } elseif (is_numeric($percentValue)) {
+                        $percent = (int)$percentValue;
+                        // Map percentage to code
+                        if ($percent === 10) {
+                            $filteredFormData['risk52Value'] = 1;
+                        } elseif ($percent === 25) {
+                            $filteredFormData['risk52Value'] = 2;
+                        } elseif ($percent === 50) {
+                            $filteredFormData['risk52Value'] = 3;
+                        } elseif ($percent === 75) {
+                            $filteredFormData['risk52Value'] = 4;
+                        } elseif ($percent === 100) {
+                            $filteredFormData['risk52Value'] = 5;
+                        } else {
+                            Log::warning("VP: Invalid risk52Value: " . $percentValue);
+                            // Still send it, let API validate
+                            $filteredFormData['risk52Value'] = $risk52Code;
+                        }
+                    } else {
+                        Log::warning("VP: Invalid risk52Value format: " . $percentValue);
+                        // Still send it, let API validate
+                        $filteredFormData['risk52Value'] = $risk52Code;
+                    }
                 }
             }
         }
@@ -380,43 +408,85 @@ class SimulateController extends Controller
 
     /**
      * Get simulation result for Personal Accidents (Acidentes Pessoais)
-     * According to API documentation, this requires:
-     * - professionCode (numeric): Code of the profession
-     * - professionRisk (numeric): Risk of the profession
-     * - quoteQuestions (array): Array of {questionNumber, answer}
+     * Using APG API (Real Vida Seguros Gateway Sims)
+     * According to QuoteRequestV2Dto schema, required fields:
+     * - birthday (date-time): Policy holder's birth date
+     * - payment (enum): Payment frequency (65=Yearly, 77=Monthly, 83=Semester, 84=Quarterly)
+     * - version (enum): Version type (29=Extra Profissional, 30=Profissional e Extra Profissional)
+     * Optional fields:
+     * - professionCode (int, nullable, 1-999): Code of the profession
+     * - professionRisk (int): Risk of the profession
+     * - quoteQuestions (array, nullable): Array of {questionNumber, answer}
      */
     private function getSimulationResultForPersonalAccidents($formData, $token)
     {
         Log::info("Personal Accidents FORMDATA:", $formData);
 
-        // Transform data according to API requirements (QuoteRequestDto structure)
+        // Transform data according to API requirements (QuoteRequestV2Dto structure)
         $payload = [];
         
-        // professionCode is required
-        if (isset($formData['professionCode'])) {
-            $payload['professionCode'] = (int) $formData['professionCode'];
+        // Required: birthday (date-time format)
+        if (isset($formData['birthday']) && !empty($formData['birthday'])) {
+            try {
+                $date = new \DateTime($formData['birthday']);
+                $payload['birthday'] = $date->format('Y-m-d\TH:i:s.000\Z');
+            } catch (\Exception $e) {
+                Log::warning("Invalid date format for birthday: " . $formData['birthday']);
+                throw new \Exception('Invalid birthday date format. Expected ISO 8601 date-time format.');
+            }
         } else {
-            throw new \Exception('professionCode is required but was not provided');
+            throw new \Exception('birthday is required but was not provided');
         }
         
-        // professionRisk is required
+        // Required: payment (enum: 65=Yearly, 77=Monthly, 83=Semester, 84=Quarterly)
+        if (isset($formData['payment'])) {
+            $payment = (int) $formData['payment'];
+            $validPayments = [65, 77, 83, 84];
+            if (!in_array($payment, $validPayments)) {
+                throw new \Exception('Invalid payment value. Must be one of: 65 (Yearly), 77 (Monthly), 83 (Semester), 84 (Quarterly)');
+            }
+            $payload['payment'] = $payment;
+        } else {
+            throw new \Exception('payment is required but was not provided');
+        }
+        
+        // Required: version (enum: 29=Extra Profissional, 30=Profissional e Extra Profissional)
+        if (isset($formData['version'])) {
+            $version = (int) $formData['version'];
+            $validVersions = [29, 30];
+            if (!in_array($version, $validVersions)) {
+                throw new \Exception('Invalid version value. Must be one of: 29 (Extra Profissional), 30 (Profissional e Extra Profissional)');
+            }
+            $payload['version'] = $version;
+        } else {
+            throw new \Exception('version is required but was not provided');
+        }
+        
+        // Optional: professionCode (nullable, 1-999)
+        if (isset($formData['professionCode'])) {
+            $professionCode = (int) $formData['professionCode'];
+            if ($professionCode >= 1 && $professionCode <= 999) {
+                $payload['professionCode'] = $professionCode;
+            } else {
+                Log::warning("professionCode out of valid range (1-999): " . $professionCode);
+            }
+        }
+        
+        // Optional: professionRisk
         if (isset($formData['professionRisk'])) {
             $payload['professionRisk'] = (int) $formData['professionRisk'];
-        } else {
-            throw new \Exception('professionRisk is required but was not provided');
         }
         
-        // quoteQuestions is required (array of QuoteQuestionDto)
+        // Optional: quoteQuestions (array of QuoteQuestionDto)
         if (isset($formData['quoteQuestions']) && is_array($formData['quoteQuestions'])) {
             $payload['quoteQuestions'] = $formData['quoteQuestions'];
         } else {
-            // If not provided, use empty array (but API might require it)
             $payload['quoteQuestions'] = [];
         }
 
-        Log::info("Personal Accidents Payload (QuoteRequestDto):", $payload);
+        Log::info("Personal Accidents Payload (QuoteRequestV2Dto):", $payload);
 
-        $url = 'https://sims.realvidaseguros.pt/sims/personal_accidents';
+        $url = 'https://sims.realvidaseguros.pt/sims/apg/quote';
         try {
             if (empty($token)) {
                 throw new \Exception('Authentication token is required but was not provided');
@@ -883,49 +953,23 @@ class SimulateController extends Controller
                 ], 401);
             }
             
-            // Try both possible base URLs
-            $baseUrls = [
-                'https://sims.realvidaseguros.pt',
-                'https://apigatewaysims.realvida.pt',
-            ];
-            
-            $response = null;
-            $lastError = null;
-            
-            foreach ($baseUrls as $baseUrl) {
-                $url = "{$baseUrl}/sims/personal_accidents/professions";
+            // Use APG API endpoint
+            $baseUrl = 'https://sims.realvidaseguros.pt';
+            $url = "{$baseUrl}/sims/apg/profession";
                 
-                Log::info("Personal Accidents Professions Request", [
-                    'url' => $url,
-                    'token_present' => !empty($token),
-                    'token_length' => strlen($token)
-                ]);
-                
-                try {
-                    $response = Http::withToken($token)->get($url);
-                    
-                    Log::info("Personal Accidents Professions Response", [
-                        'url' => $url,
-                        'status' => $response->status(),
-                        'body' => $response->body(),
-                    ]);
-                    
-                    // If successful, use this URL
-                    if ($response->successful()) {
-                        break;
-                    }
-                    
-                    $lastError = "HTTP " . $response->status() . " - " . ($response->body() ?: "Empty response");
-                } catch (\Exception $e) {
-                    $lastError = $e->getMessage();
-                    Log::warning("Personal Accidents Professions attempt failed for {$url}: " . $e->getMessage());
-                    continue;
-                }
-            }
+            Log::info("Personal Accidents Professions Request", [
+                'url' => $url,
+                'token_present' => !empty($token),
+                'token_length' => strlen($token)
+            ]);
             
-            if (!$response) {
-                throw new \Exception('All endpoint attempts failed. Last error: ' . $lastError);
-            }
+            $response = Http::withToken($token)->get($url);
+            
+            Log::info("Personal Accidents Professions Response", [
+                'url' => $url,
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
             
             if ($response->successful()) {
                 $data = $response->json();
@@ -972,7 +1016,7 @@ class SimulateController extends Controller
                 ], 401);
             }
             
-            $url = "https://sims.realvidaseguros.pt/sims/personal_accidents/questions/{$professionId}";
+            $url = "https://sims.realvidaseguros.pt/sims/apg/question/{$professionId}";
             
             Log::info("Personal Accidents Questions Request", [
                 'url' => $url,

@@ -118,21 +118,21 @@ class EmailNotificationService
                 break;
 
             case 'user_related':
-                if ($setting->user_related_field && $relatedModel) {
-                    $userId = $relatedModel->{$setting->user_related_field};
-                    if ($userId) {
-                        $user = User::find($userId);
-                        if ($user) {
-                            $recipients[] = $user;
+                if ($setting->user_related_field) {
+                    // Handle form_email as a special case - use dynamic email instead of looking up user
+                    if ($setting->user_related_field === 'form_email') {
+                        if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
+                            $recipients[] = $dynamicEmail;
+                        }
+                    } elseif ($relatedModel) {
+                        $userId = $relatedModel->{$setting->user_related_field};
+                        if ($userId) {
+                            $user = User::find($userId);
+                            if ($user) {
+                                $recipients[] = $user;
+                            }
                         }
                     }
-                }
-                break;
-
-            case 'form_email':
-                // Dynamic email from form submission (e.g., candidate's email)
-                if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
-                    $recipients[] = $dynamicEmail;
                 }
                 break;
 
@@ -149,19 +149,21 @@ class EmailNotificationService
                 }
 
                 // Get user-related recipient
-                if ($setting->user_related_field && $relatedModel) {
-                    $userId = $relatedModel->{$setting->user_related_field};
-                    if ($userId) {
-                        $user = User::find($userId);
-                        if ($user) {
-                            $recipients[] = $user;
+                if ($setting->user_related_field) {
+                    // Handle form_email as a special case - use dynamic email instead of looking up user
+                    if ($setting->user_related_field === 'form_email') {
+                        if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
+                            $recipients[] = $dynamicEmail;
+                        }
+                    } elseif ($relatedModel) {
+                        $userId = $relatedModel->{$setting->user_related_field};
+                        if ($userId) {
+                            $user = User::find($userId);
+                            if ($user) {
+                                $recipients[] = $user;
+                            }
                         }
                     }
-                }
-
-                // Also include dynamic email if provided
-                if ($dynamicEmail && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)) {
-                    $recipients[] = $dynamicEmail;
                 }
                 break;
         }

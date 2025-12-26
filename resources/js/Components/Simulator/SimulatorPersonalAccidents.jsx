@@ -3,6 +3,8 @@ import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
+import DateInput from "../DateInput";
+import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
@@ -24,6 +26,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         policyHolderNIF: "",
         email: "",
         phone: "",
+        birthday: "",
+        payment: "",
+        version: "",
     });
 
     const handleInputChange = (e) => {
@@ -197,6 +202,34 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             }
         }
 
+        // Validate required fields
+        if (!formData.birthday) {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, preencha a data de nascimento.'
+            });
+            return;
+        }
+
+        if (!formData.payment) {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, selecione o tipo de pagamento.'
+            });
+            return;
+        }
+
+        if (!formData.version) {
+            handleToast({
+                type: 'warning',
+                message: 'Campo obrigatório',
+                description: 'Por favor, selecione a versão do seguro.'
+            });
+            return;
+        }
+
         if (!selectedProfession) {
             handleToast({
                 type: 'warning',
@@ -212,7 +245,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             answer: questionAnswers[question.questionNumber || question.QuestionNumber] ?? false,
         }));
 
+        // Convert birthday to ISO 8601 format
+        const birthdayISO = new Date(formData.birthday).toISOString();
+
         const payload = {
+            birthday: birthdayISO,
+            payment: parseInt(formData.payment),
+            version: parseInt(formData.version),
             professionCode: selectedProfession.code,
             professionRisk: selectedProfession.risk,
             quoteQuestions: quoteQuestions,
@@ -329,6 +368,56 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                 </div>
                             </section>
                         )}
+                        {/* Required Fields Section */}
+                        <section className="mb-6 md:mb-8">
+                            <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <DateInput
+                                            name="birthday"
+                                            title="DATA DE NASCIMENTO"
+                                            className={`bg-gray-200 text-primary p-4 ${
+                                                formData.birthday !== "" && "font-semibold"
+                                            }`}
+                                            value={formData.birthday}
+                                            onChange={handleInputChange}
+                                            max={new Date().toISOString().split('T')[0]}
+                                            required
+                                        />
+                                    </div>
+                                    <div>
+                                        <SelectInput
+                                            name="payment"
+                                            title="TIPO DE PAGAMENTO"
+                                            value={formData.payment}
+                                            onChange={handleInputChange}
+                                            className="bg-gray-200 text-primary p-4 uppercase font-semibold"
+                                            required
+                                        >
+                                            <option value="">Selecione...</option>
+                                            <option value="65">Anual</option>
+                                            <option value="77">Mensal</option>
+                                            <option value="83">Semestral</option>
+                                            <option value="84">Trimestral</option>
+                                        </SelectInput>
+                                    </div>
+                                    <div>
+                                        <SelectInput
+                                            name="version"
+                                            title="VERSÃO"
+                                            value={formData.version}
+                                            onChange={handleInputChange}
+                                            className="bg-gray-200 text-primary p-4 uppercase font-semibold"
+                                            required
+                                        >
+                                            <option value="">Selecione...</option>
+                                            <option value="29">Extra Profissional</option>
+                                            <option value="30">Profissional e Extra Profissional</option>
+                                        </SelectInput>
+                                    </div>
+                                </div>
+                            </div>
+                        </section>
                         {/* Profession Selection */}
                         <section className="mb-6 md:mb-8">
                             <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
@@ -424,7 +513,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         <div className="w-full pb-8 md:pb-12 flex justify-center px-4">
                             <Button
                                 type="submit"
-                                disabled={!selectedProfession || loadingQuestions}
+                                disabled={!selectedProfession || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
                                 className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 SIMULAR
@@ -439,34 +528,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                 Resultado da Simulação - Acidentes Pessoais
                             </h2>
                             
-                            {/* Risk Level Display */}
-                            {resultData.risk && (
-                                <div className="mb-6">
-                                    <div className="flex items-center gap-3 mb-2">
-                                        <span className="text-sm md:text-base font-semibold text-primary uppercase">
-                                            Nível de Risco:
-                                        </span>
-                                        <span className={`px-4 py-2 rounded-full font-bold text-white text-sm md:text-base ${
-                                            resultData.risk === 'R1' ? 'bg-green-600' :
-                                            resultData.risk === 'R2' ? 'bg-yellow-500' :
-                                            resultData.risk === 'R3' ? 'bg-orange-500' :
-                                            resultData.risk === 'R4' ? 'bg-orange-600' :
-                                            resultData.risk === 'R5' ? 'bg-red-600' :
-                                            'bg-gray-500'
-                                        }`}>
-                                            {resultData.risk}
-                                        </span>
-                                    </div>
-                                    <div className="text-sm text-gray-600 mb-4">
-                                        {resultData.risk === 'R1' && 'Risco Mínimo - Cobertura completa disponível'}
-                                        {resultData.risk === 'R2' && 'Risco Baixo - Cobertura disponível com algumas condições'}
-                                        {resultData.risk === 'R3' && 'Risco Médio - Cobertura disponível com condições específicas'}
-                                        {resultData.risk === 'R4' && 'Risco Elevado - Cobertura disponível com exclusões'}
-                                        {resultData.risk === 'R5' && 'Risco Muito Elevado - Cobertura limitada disponível'}
-                                    </div>
-                                </div>
-                            )}
-
                             {/* Message Display */}
                             {resultData.message && (
                                 <div className="mb-6 p-4 bg-blue-50 border-l-4 border-blue-500 rounded-r-lg">
@@ -476,21 +537,88 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                 </div>
                             )}
 
+                            {/* Results Display - Plan Sizes */}
+                            {resultData.results && resultData.results.length > 0 && (
+                                <div className="space-y-6">
+                                    <h3 className="text-lg md:text-xl font-bold text-primary uppercase mb-4">
+                                        Planos Disponíveis
+                                    </h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                        {resultData.results.map((plan, index) => {
+                                            const formatCurrency = (value) => {
+                                                return new Intl.NumberFormat("pt-PT", {
+                                                    style: "currency",
+                                                    currency: "EUR",
+                                                    minimumFractionDigits: 2,
+                                                    maximumFractionDigits: 2,
+                                                }).format(value);
+                                            };
+
+                                            return (
+                                                <div
+                                                    key={index}
+                                                    className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                >
+                                                    {/* Plan Name (S, M, L, XL) */}
+                                                    <div className="text-center mb-4">
+                                                        <h4 className="text-2xl md:text-3xl font-bold text-primary uppercase mb-2">
+                                                            {plan.name}
+                                                        </h4>
+                                                        <div className="text-3xl md:text-4xl font-bold text-accent">
+                                                            {formatCurrency(plan.value)}
+                                                        </div>
+                                                        <div className="text-sm text-gray-600 mt-1">Prémio Base</div>
+                                                    </div>
+
+                                                    {/* Optional Guarantees */}
+                                                    {plan.options && plan.options.length > 0 && (
+                                                        <div className="mt-4 pt-4 border-t border-gray-200">
+                                                            <div className="text-xs md:text-sm font-semibold text-primary uppercase mb-2">
+                                                                Garantias Complementares:
+                                                            </div>
+                                                            <div className="space-y-2">
+                                                                {plan.options.map((option, optIndex) => (
+                                                                    <div
+                                                                        key={optIndex}
+                                                                        className="flex justify-between items-center text-sm"
+                                                                    >
+                                                                        <span className="text-gray-700 flex-1">
+                                                                            {option.name}
+                                                                        </span>
+                                                                        <span className="font-semibold text-primary ml-2">
+                                                                            {formatCurrency(option.value)}
+                                                                        </span>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Additional Information */}
-                            {resultData.professionCode && (
+                            {selectedProfession && (
                                 <div className="mt-6 pt-6 border-t border-gray-200">
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-                                        {resultData.professionCode && (
-                                            <div>
-                                                <span className="font-semibold text-primary">Código da Profissão:</span>
-                                                <span className="ml-2 text-gray-700">{resultData.professionCode}</span>
-                                            </div>
-                                        )}
                                         {selectedProfession && (
-                                            <div>
-                                                <span className="font-semibold text-primary">Profissão:</span>
-                                                <span className="ml-2 text-gray-700">{selectedProfession.name || selectedProfession.Name}</span>
-                                            </div>
+                                            <>
+                                                <div>
+                                                    <span className="font-semibold text-primary">Profissão:</span>
+                                                    <span className="ml-2 text-gray-700">
+                                                        {selectedProfession.name || selectedProfession.Name}
+                                                    </span>
+                                                </div>
+                                                <div>
+                                                    <span className="font-semibold text-primary">Código da Profissão:</span>
+                                                    <span className="ml-2 text-gray-700">
+                                                        {selectedProfession.code || selectedProfession.Code}
+                                                    </span>
+                                                </div>
+                                            </>
                                         )}
                                     </div>
                                 </div>
