@@ -1,4 +1,5 @@
 import { Head, Link, useForm, router } from "@inertiajs/react";
+import { handleToast } from "@/Components/toast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";

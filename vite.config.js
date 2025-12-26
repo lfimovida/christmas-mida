@@ -5,7 +5,11 @@ import path from 'path';
 
 // Get base path from environment variable, default to '/'
 // This reads from .env file or process.env, and must match Laravel's BASE_PATH config
-const basePath = process.env.BASE_PATH || loadEnv('', process.cwd(), '').BASE_PATH || '/';
+const appBasePath = process.env.BASE_PATH || loadEnv('', process.cwd(), '').BASE_PATH || '/';
+
+// Vite base path must include /build/ because assets are served from /build/assets/
+// This ensures dynamic imports in built JS files reference /build/assets/... correctly
+const viteBasePath = appBasePath === '/' ? '/build/' : `${appBasePath.replace(/\/$/, '')}/build/`;
 
 export default defineConfig({
     plugins: [
@@ -20,7 +24,7 @@ export default defineConfig({
             '@': path.resolve(__dirname, 'resources/js'),
         },
     },
-    base: basePath, // Base path for routes - must match Laravel's BASE_PATH config
+    base: viteBasePath, // Base path for Vite assets - must be /build/ to match asset location
     build: {
         manifest: true,
         outDir: 'public/build',

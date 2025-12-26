@@ -229,7 +229,8 @@ EMITIR PROPOSTAS
 
 
 # IN PROGRESS
-Validar notícais
+Validar criar notícias
+Toast de resultado ao criar casa
 
 Acesso pós formação
 Criar modo "coming soon"
