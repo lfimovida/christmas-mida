@@ -10,6 +10,8 @@ import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../ui/tooltip";
+import { FaInfoCircle } from "react-icons/fa";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -37,6 +39,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             ...prev,
             [name]: value
         }));
+        
+        // Clear profession when version changes to "29" (Extra Profissional)
+        if (name === "version" && value === "29") {
+            setSelectedProfession(null);
+            setQuestions([]);
+            setQuestionAnswers({});
+        }
     };
 
     const printRef = useRef(null);
@@ -44,6 +53,59 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const handlePrint = useReactToPrint({
         contentRef: printRef,
     });
+
+    // Helper function to get payment period label
+    const getPaymentPeriodLabel = (paymentCode) => {
+        const periodMap = {
+            "65": "/anual",
+            "77": "/mensal",
+            "83": "/semestral",
+            "84": "/trimestral"
+        };
+        return periodMap[paymentCode] || "";
+    };
+
+    // Helper function to get plan-specific repatriation value
+    const getRepatriationValue = (planName) => {
+        const repatriationMap = {
+            "S": "1.750€",
+            "M": "2.500€",
+            "L": "5.000€",
+            "XL": "10.000€"
+        };
+        return repatriationMap[planName] || "";
+    };
+
+    // Helper function to get guarantee details
+    const getGuaranteeDetails = (optionName, planName) => {
+        const optionNameLower = optionName?.toLowerCase() || "";
+        
+        // Check for Garantia Complementar Internacional
+        if (optionNameLower.includes("internacional") || optionNameLower.includes("complementar internacional")) {
+            return {
+                category: "Internacional",
+                details: [
+                    { label: "Despesas de Repatriamento", value: getRepatriationValue(planName) },
+                    { label: "Assistência no Estrangeiro", value: "Incluído" },
+                    { label: "Doença Súbita no Estrangeiro", value: "Incluído" }
+                ]
+            };
+        }
+        
+        // Check for Garantia Complementar Integral
+        if (optionNameLower.includes("integral") || optionNameLower.includes("complementar integral")) {
+            return {
+                category: "Integral",
+                details: [
+                    { label: "Desportos Radicais", value: "Incluído", hasTooltip: true },
+                    { label: "Utilização de Veículos Motorizados de Duas Rodas", value: "Incluído" }
+                ]
+            };
+        }
+        
+        // If we can't categorize, return null
+        return null;
+    };
 
     // Fetch professions on component mount (both public and authenticated users need professions)
     useEffect(() => {
@@ -230,7 +292,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             return;
         }
 
-        if (!selectedProfession) {
+        // Only require profession when version is not "29" (Extra Profissional)
+        if (formData.version !== "29" && !selectedProfession) {
             handleToast({
                 type: 'warning',
                 message: 'Selecione uma profissão',
@@ -252,8 +315,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             birthday: birthdayISO,
             payment: parseInt(formData.payment),
             version: parseInt(formData.version),
-            professionCode: selectedProfession.code,
-            professionRisk: selectedProfession.risk,
+            professionCode: selectedProfession?.code,
+            professionRisk: selectedProfession?.risk,
             quoteQuestions: quoteQuestions,
             policyHolderNIF: formData.policyHolderNIF || undefined,
             email: isPublic ? formData.email : undefined,
@@ -411,27 +474,29 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             required
                                         >
                                             <option value="">Selecione...</option>
-                                            <option value="29">Extra Profissional</option>
                                             <option value="30">Profissional e Extra Profissional</option>
+                                            <option value="29">Extra Profissional</option>
                                         </SelectInput>
                                     </div>
                                 </div>
                             </div>
                         </section>
-                        {/* Profession Selection */}
-                        <section className="mb-6 md:mb-8">
-                            <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
-                                <ProfessionAutocomplete
-                                    options={professions}
-                                    value={selectedProfession}
-                                    onChange={handleProfessionChange}
-                                    title="PROFISSÃO"
-                                    placeholder="Selecione ou pesquise uma profissão..."
-                                    loading={loadingProfessions}
-                                    optional={false}
-                                />
-                            </div>
-                        </section>
+                        {/* Profession Selection - Only show when version is not "29" (Extra Profissional) */}
+                        {formData.version !== "29" && (
+                            <section className="mb-6 md:mb-8">
+                                <div className="w-full p-4 md:p-8 bg-white rounded-3xl">
+                                    <ProfessionAutocomplete
+                                        options={professions}
+                                        value={selectedProfession}
+                                        onChange={handleProfessionChange}
+                                        title="PROFISSÃO"
+                                        placeholder="Selecione ou pesquise uma profissão..."
+                                        loading={loadingProfessions}
+                                        optional={false}
+                                    />
+                                </div>
+                            </section>
+                        )}
 
                         {/* Questions Section - Only show if there are questions */}
                         {selectedProfession && questions.length > 0 && !loadingQuestions && (
@@ -513,7 +578,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         <div className="w-full pb-8 md:pb-12 flex justify-center px-4">
                             <Button
                                 type="submit"
-                                disabled={!selectedProfession || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
+                                disabled={(formData.version !== "29" && !selectedProfession) || !formData.birthday || !formData.payment || !formData.version || loadingQuestions}
                                 className="bg-accent hover:bg-lf-blue text-white p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 SIMULAR
@@ -554,6 +619,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                 }).format(value);
                                             };
 
+                                            const paymentPeriodLabel = getPaymentPeriodLabel(formData.payment);
+
                                             return (
                                                 <div
                                                     key={index}
@@ -566,6 +633,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                         </h4>
                                                         <div className="text-3xl md:text-4xl font-bold text-accent">
                                                             {formatCurrency(plan.value)}
+                                                            {paymentPeriodLabel && <span className="text-lg md:text-xl">{paymentPeriodLabel}</span>}
                                                         </div>
                                                         <div className="text-sm text-gray-600 mt-1">Prémio Base</div>
                                                     </div>
@@ -573,23 +641,62 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                     {/* Optional Guarantees */}
                                                     {plan.options && plan.options.length > 0 && (
                                                         <div className="mt-4 pt-4 border-t border-gray-200">
-                                                            <div className="text-xs md:text-sm font-semibold text-primary uppercase mb-2">
+                                                            <div className="text-xs md:text-sm font-semibold text-primary uppercase mb-3">
                                                                 Garantias Complementares:
                                                             </div>
-                                                            <div className="space-y-2">
-                                                                {plan.options.map((option, optIndex) => (
-                                                                    <div
-                                                                        key={optIndex}
-                                                                        className="flex justify-between items-center text-sm"
-                                                                    >
-                                                                        <span className="text-gray-700 flex-1">
-                                                                            {option.name}
-                                                                        </span>
-                                                                        <span className="font-semibold text-primary ml-2">
-                                                                            {formatCurrency(option.value)}
-                                                                        </span>
-                                                                    </div>
-                                                                ))}
+                                                            <div className="space-y-4">
+                                                                {plan.options.map((option, optIndex) => {
+                                                                    const guaranteeDetails = getGuaranteeDetails(option.name, plan.name);
+                                                                    
+                                                                    return (
+                                                                        <div key={optIndex} className="space-y-2">
+                                                                            {/* Option Name and Price */}
+                                                                            <div className="flex justify-between items-center text-sm">
+                                                                                <span className="text-gray-700 font-semibold flex-1">
+                                                                                    {option.name}
+                                                                                </span>
+                                                                                <span className="font-semibold text-primary ml-2">
+                                                                                    {formatCurrency(option.value)}
+                                                                                    {paymentPeriodLabel && <span className="text-xs">{paymentPeriodLabel}</span>}
+                                                                                </span>
+                                                                            </div>
+                                                                            
+                                                                            {/* Detailed Information */}
+                                                                            {guaranteeDetails && guaranteeDetails.details && (
+                                                                                <div className="ml-2 pl-2 border-l-2 border-gray-300 space-y-1.5">
+                                                                                    {guaranteeDetails.details.map((detail, detailIndex) => (
+                                                                                        <div key={detailIndex} className="flex items-start gap-2 text-xs text-gray-600">
+                                                                                            <span className="font-medium">{detail.label}:</span>
+                                                                                            <span className="flex-1">
+                                                                                                {detail.value}
+                                                                                                {detail.hasTooltip && (
+                                                                                                    <TooltipProvider>
+                                                                                                        <Tooltip>
+                                                                                                            <TooltipTrigger asChild>
+                                                                                                                <button
+                                                                                                                    type="button"
+                                                                                                                    className="ml-1.5 text-primary hover:text-primary-dark transition-colors inline-flex items-center"
+                                                                                                                    onClick={(e) => e.preventDefault()}
+                                                                                                                >
+                                                                                                                    <FaInfoCircle size={12} />
+                                                                                                                </button>
+                                                                                                            </TooltipTrigger>
+                                                                                                            <TooltipContent className="max-w-xs">
+                                                                                                                <p className="text-xs">
+                                                                                                                    A garantia do risco encontra-se limitada em cada uma das opções de subscrição, a 50% dos respectivos capitais seguros de Morte ou Invalidez Permanente.
+                                                                                                                </p>
+                                                                                                            </TooltipContent>
+                                                                                                        </Tooltip>
+                                                                                                    </TooltipProvider>
+                                                                                                )}
+                                                                                            </span>
+                                                                                        </div>
+                                                                                    ))}
+                                                                                </div>
+                                                                            )}
+                                                                        </div>
+                                                                    );
+                                                                })}
                                                             </div>
                                                         </div>
                                                     )}
