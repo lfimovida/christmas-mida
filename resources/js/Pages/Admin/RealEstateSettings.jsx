@@ -7,6 +7,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
+import { handleToast } from "@/Components/toast";
 
 export default function RealEstateSettings({ auth, settings, statistics }) {
     const { data, setData, put, processing, errors } = useForm({
@@ -18,6 +19,36 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     const [newStatistic, setNewStatistic] = useState(null);
     const [draggedIndex, setDraggedIndex] = useState(null);
     const [dragOverIndex, setDragOverIndex] = useState(null);
+
+    // File size limit: 2MB
+    const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB in bytes
+
+    // Validate file size
+    const validateImageFile = (file) => {
+        if (!file) return true; // No file is valid (optional field)
+        
+        if (file.size > MAX_FILE_SIZE) {
+            handleToast({
+                message: 'Ficheiro muito grande',
+                type: 'error',
+                description: 'O tamanho máximo permitido é 2MB. Por favor, escolha uma imagem menor.',
+            });
+            return false;
+        }
+        
+        // Validate file type
+        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
+        if (!validTypes.includes(file.type)) {
+            handleToast({
+                message: 'Tipo de ficheiro inválido',
+                type: 'error',
+                description: 'Os formatos permitidos são JPG, PNG e GIF.',
+            });
+            return false;
+        }
+        
+        return true;
+    };
 
     const submit = (e) => {
         e.preventDefault();
@@ -48,6 +79,15 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 onSuccess: () => {
                     setEditingStatistic(null);
                     router.reload();
+                },
+                onError: (errors) => {
+                    console.error('Error updating statistic:', errors);
+                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao atualizar a estatística. Por favor, tente novamente.';
+                    handleToast({
+                        message: 'Erro ao atualizar estatística',
+                        type: 'error',
+                        description: errorMessage,
+                    });
                 },
             }
         );
@@ -89,6 +129,15 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                 onSuccess: () => {
                     setNewStatistic(null);
                     router.reload();
+                },
+                onError: (errors) => {
+                    console.error('Error creating statistic:', errors);
+                    const errorMessage = errors.image?.[0] || errors.message || 'Ocorreu um erro ao criar a estatística. Por favor, tente novamente.';
+                    handleToast({
+                        message: 'Erro ao criar estatística',
+                        type: 'error',
+                        description: errorMessage,
+                    });
                 },
             }
         );
@@ -268,9 +317,20 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                             <input
                                                 type="file"
                                                 accept="image/*"
-                                                onChange={(e) => setNewStatistic({ ...newStatistic, image: e.target.files[0] })}
+                                                onChange={(e) => {
+                                                    const file = e.target.files?.[0];
+                                                    if (file && validateImageFile(file)) {
+                                                        setNewStatistic({ ...newStatistic, image: file });
+                                                    } else if (file) {
+                                                        // Reset file input if validation failed
+                                                        e.target.value = '';
+                                                    }
+                                                }}
                                                 className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
+                                            <p className="text-sm text-gray-600 mt-1">
+                                                Formatos: JPG, PNG, GIF (máx. 2MB)
+                                            </p>
                                         </div>
                                         <div className="flex gap-2">
                                             <PrimaryButton onClick={handleSaveNewStatistic}>
@@ -338,9 +398,20 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                     <input
                                                         type="file"
                                                         accept="image/*"
-                                                        onChange={(e) => setEditingStatistic({ ...editingStatistic, image: e.target.files[0] })}
+                                                        onChange={(e) => {
+                                                            const file = e.target.files?.[0];
+                                                            if (file && validateImageFile(file)) {
+                                                                setEditingStatistic({ ...editingStatistic, image: file });
+                                                            } else if (file) {
+                                                                // Reset file input if validation failed
+                                                                e.target.value = '';
+                                                            }
+                                                        }}
                                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
+                                                    <p className="text-sm text-gray-600 mt-1">
+                                                        Formatos: JPG, PNG, GIF (máx. 2MB)
+                                                    </p>
                                                 </div>
                                                 <div className="flex flex-col">
                                                     <CheckboxInput

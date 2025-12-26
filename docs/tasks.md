@@ -231,6 +231,7 @@ EMITIR PROPOSTAS
 # IN PROGRESS
 Validar criar notícias
 Toast de resultado ao criar casa
+Validação de imagem grande nas estatísticas do imobiliário
 
 Acesso pós formação
 Criar modo "coming soon"
@@ -266,8 +267,12 @@ AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
 # TO DO (low)
+Página de gestão de categorias de notícias
+
 Gestão do conteúdo dos emails em backoffice
 Gestão de conteúdos do site em backoffice
+
+Edit+rich content on imo statistics
 
 Ao criar turma, a data de fim é calculada automaticamente para 7 dias depois da data de início (por defeito)
 2FA
