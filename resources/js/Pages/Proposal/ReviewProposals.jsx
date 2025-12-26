@@ -59,7 +59,8 @@ export default function ReviewProposals({
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
     const isConsultant = userRole === "Consultant";
-    const showUserFilter = isAdministrative || isTeamRole;
+    const isCEOOrCoordinator = ["CEO", "Coordinator"].includes(userRole);
+    const showUserFilter = isAdministrative || isTeamRole || isCEOOrCoordinator;
 
     const getTargetRoute = (sector) => {
         const sectorNum = Number(sector);
@@ -272,8 +273,8 @@ export default function ReviewProposals({
                         </div>
                         {/* Filters row - responsive with flex-wrap */}
                         <div className="flex flex-wrap gap-4 items-center">
-                            {/* Date Range Picker first (only for administrative) */}
-                            {isAdministrative && (
+                            {/* Date Range Picker first (only for administrative, CEO, and Coordinator) */}
+                            {(isAdministrative || isCEOOrCoordinator) && (
                                 <DateRangePicker
                                     onRangeSelect={handleDateRangeChange}
                                     initialStartDate={startDate}

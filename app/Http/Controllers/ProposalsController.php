@@ -36,7 +36,19 @@ class ProposalsController extends Controller
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
         // This page only handles insurances
-        if ($user_role == 'AdministrativeCoordinator') {
+        if (in_array($user_role, ['CEO', 'Coordinator'])) {
+            // CEO and Coordinator can see everyone - get all users who have created insurance proposals
+            $businessSector = BusinessSector::where('slug', 'insurances')->first();
+            $statuses = ProposalStatus::insuranceStatuses();
+            // Get all distinct users who have created insurance proposals
+            $creatorIds = Proposal::where('business_sector_id', $businessSector->id)
+                ->whereNotNull('creator_id')
+                ->distinct()
+                ->pluck('creator_id')
+                ->toArray();
+            $users = \App\Models\User::whereIn('id', $creatorIds)->get(['id', 'name'])->sortBy('name')->values();
+            
+        } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
@@ -66,7 +78,12 @@ class ProposalsController extends Controller
             ->byBusinessSectorSlug($businessSector->slug);
         
         // Apply user filter
-        if ($user_role == 'AdministrativeCoordinator') {
+        if (in_array($user_role, ['CEO', 'Coordinator'])) {
+            // CEO and Coordinator can filter by everyone
+            if ($request->has('user_id') && $request->user_id) {
+                $proposalsQuery->where('creator_id', $request->user_id);
+            }
+        } else if ($user_role == 'AdministrativeCoordinator') {
             if ($request->has('user_id') && $request->user_id) {
                 $proposalsQuery->where('creator_id', $request->user_id);
             }
@@ -119,7 +136,12 @@ class ProposalsController extends Controller
             });
         
         // Apply user filter for policies
-        if ($user_role == 'AdministrativeCoordinator') {
+        if (in_array($user_role, ['CEO', 'Coordinator'])) {
+            // CEO and Coordinator can filter by everyone
+            if ($request->has('user_id') && $request->user_id) {
+                $policiesQuery->where('user_id', $request->user_id);
+            }
+        } else if ($user_role == 'AdministrativeCoordinator') {
             if ($request->has('user_id') && $request->user_id) {
                 $policiesQuery->where('user_id', $request->user_id);
             }
@@ -186,8 +208,8 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
         
-        // Allow AdministrativeCoordinator, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
-        if (!in_array($user_role, ['AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        // Allow CEO, Coordinator, AdministrativeCoordinator, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
         }
 
@@ -206,6 +228,7 @@ class ProposalsController extends Controller
             abort(404);
         }
 
+        // CEO and Coordinator can view all proposals (no restrictions)
         // Consultant can only view their own proposals
         if ($user_role == 'Consultant' && $proposal->creator_id != $user->id) {
             abort(403, 'You can only view your own proposals');

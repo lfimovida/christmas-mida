@@ -16,13 +16,13 @@ use Inertia\Response;
 class EmailSettingsController extends Controller
 {
     /**
-     * Check if user has CEO access
+     * Check if user has access to email settings
      */
     private function checkAccess(): void
     {
         $user = auth()->user();
-        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin'])) {
-            abort(403, 'Apenas o CEO tem acesso a esta página.');
+        if (!$user || !$user->hasAnyRole(['CEO', 'SuperAdmin', 'MarketingDirector'])) {
+            abort(403, 'Não tem permissão para aceder a esta página.');
         }
     }
 
