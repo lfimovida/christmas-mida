@@ -8,6 +8,7 @@ import {
     BooksIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
+import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 
 export default function AcademyDirectorResponsibilities() {
     return (
@@ -52,6 +53,7 @@ export default function AcademyDirectorResponsibilities() {
                 Icon={AcademicHatIcon}
                 onClick={route("academy.modules.index")}
             />
+            <PostTrainingFollowupCard />
         </div>
     );
 }

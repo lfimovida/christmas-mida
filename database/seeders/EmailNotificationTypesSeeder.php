@@ -366,6 +366,34 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
+            [
+                'key' => 'post_training_followup_form_sent',
+                'name' => 'Formulário de Acompanhamento Pós-Formação Enviado',
+                'description' => 'Notificação enviada quando um formulário de acompanhamento pós-formação é enviado a um formando ou consultor.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'user_id', // The user who should receive the form
+                ],
+            ],
+            [
+                'key' => 'post_training_followup_form_submitted',
+                'name' => 'Formulário de Acompanhamento Pós-Formação Submetido',
+                'description' => 'Notificação enviada ao diretor quando um formulário de acompanhamento pós-formação é submetido.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'sent_by', // The director who sent the form
+                ],
+            ],
         ];
 
         foreach ($notificationTypes as $typeData) {

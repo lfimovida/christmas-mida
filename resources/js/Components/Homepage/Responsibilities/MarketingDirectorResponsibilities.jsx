@@ -10,6 +10,7 @@ import AnnouncementsCard from "../ResponsibilityCards/Announcements";
 import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampaigns";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
+import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
 
 export default function MarketingDirectorResponsibilities({ user }) {
@@ -26,6 +27,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <AnnouncementsCard invertColors />
             <ProductivityCampaignsCard invertColors />
             <OrganizationalChartCard invertColors />
+            <PostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -27,7 +27,7 @@ import { SiTodoist } from "react-icons/si";
 import { FaHome } from "react-icons/fa";
 import { FaBell } from "react-icons/fa";
 import { MdEmail } from "react-icons/md";
-import { TbCurrencyEuro, TbReceipt } from "react-icons/tb";
+import { TbCurrencyEuro, TbReceipt, TbClipboardText } from "react-icons/tb";
 
 
 export function SimulationIcon({ ...props }) {
@@ -180,4 +180,8 @@ export function ConsultantPaymentsIcon({ ...props }) {
 
 export function InternalPaymentsIcon({ ...props }) {
     return <FaUser {...props} />;
+}
+
+export function PostTrainingFollowupIcon({ ...props }) {
+    return <TbClipboardText {...props} />;
 }
