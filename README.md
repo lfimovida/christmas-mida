@@ -28,13 +28,43 @@ Additional testing DB data:
 - `npm run dev`
 
 ### Deploy
-- Build the frontend: `npm run build`
-- Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
-- Pull the code on the server using `git pull origin main` on the path **/public_html/app**
-- Run migrations: `php artisan migrate`
-- Run seeders: `php artisan db:seed`
 
-**Note:** For root domain setup, change DocumentRoot in cPanel to `/public_html/app/public`. See `ROOT_DOMAIN_SETUP.md` for details.
+**Local (Development):**
+- Build the frontend: `npm run build` (for local testing)
+
+**Server (Production):**
+
+**Option 1 - Use deployment script (Recommended):**
+```bash
+cd /public_html/app
+./deploy.sh
+```
+This automatically handles:
+- Git pull
+- Composer & npm dependencies
+- Frontend build (`npm run build`)
+- Database migrations
+- Cache clearing
+- Syncing public folder to root
+
+**Option 2 - Manual deployment:**
+```bash
+cd /public_html/app
+git pull origin main
+composer install --no-dev --optimize-autoloader
+npm install
+npm run build
+php artisan migrate --force
+php artisan config:clear
+php artisan cache:clear
+php artisan route:clear
+php artisan view:clear
+# Sync public folder to root (required for root domain setup)
+rsync -aq --delete --exclude='storage' public/ ../
+php artisan storage:link
+```
+
+**Note:** For root domain setup on shared hosting, see `SHARED_HOSTING_SETUP.md` for one-time configuration.
 
 ### After updating .env on cPanel (IMPORTANT!)
 If you update the `.env` file and changes aren't being reflected, you need to clear Laravel caches:
