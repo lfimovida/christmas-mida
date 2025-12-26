@@ -33,6 +33,8 @@ Additional testing DB data:
 1. Build the frontend: `npm run build`
 2. Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`
 
+**Important:** After changing `vite.config.js`, you MUST rebuild and commit the new build folder.
+
 **Server (Production):**
 
 **Option 1 - Use deployment script (Recommended):**

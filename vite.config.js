@@ -16,7 +16,12 @@ export default defineConfig({
             '@': path.resolve(__dirname, 'resources/js'),
         },
     },
-    base: '/', // Set the base path for deployment
+    base: '/', // Base path for routes
+    build: {
+        manifest: true,
+        outDir: 'public/build',
+        assetsDir: 'assets',
+    },
     // Exclude docs folder from being watched during development
     server: {
         watch: {
