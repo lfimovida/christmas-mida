@@ -16,6 +16,10 @@ git pull origin main
 echo "🗄️  Running migrations..."
 php artisan migrate --force
 
+# Database seeding
+echo "🌱 Seeding database..."
+php artisan db:seed --force
+
 # Clear caches
 echo "🧹 Clearing caches..."
 php artisan config:clear
