@@ -51,5 +51,16 @@ class AppServiceProvider extends ServiceProvider
                 ]]);
             }
         }
+
+        // Configure trusted proxies for HTTPS detection behind proxy/load balancer
+        // This ensures Laravel properly detects HTTPS when behind shared hosting proxies
+        Request::setTrustedProxies(
+            ['*'], // Trust all proxies (safe for shared hosting)
+            Request::HEADER_X_FORWARDED_FOR |
+            Request::HEADER_X_FORWARDED_HOST |
+            Request::HEADER_X_FORWARDED_PORT |
+            Request::HEADER_X_FORWARDED_PROTO |
+            Request::HEADER_X_FORWARDED_AWS_ELB
+        );
     }
 }

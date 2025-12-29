@@ -60,6 +60,19 @@ return Application::configure(basePath: dirname(__DIR__))
                 ->setStatusCode(404);
         });
 
+        // Handle authentication exceptions - redirect to login instead of showing 500 error
+        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, \Illuminate\Http\Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'message' => 'Não autenticado. Por favor, inicie sessão.',
+                    'error' => 'Unauthenticated'
+                ], 401);
+            }
+
+            // Redirect to login page for web requests
+            return redirect()->route('login');
+        });
+
         // Handle database and other exceptions in production
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
             // Skip ValidationException - Laravel handles this properly (returns 422)
