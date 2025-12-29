@@ -43,14 +43,14 @@ export default forwardRef(function SelectInput(
     return (
         <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
             <TitleWithErrorInput title={title} optional={optional} errorMessage={errorMessage} noUppercase={noUppercase} />
-            
+
             <select
                 {...props}
                 ref={input}
                 value={value || ""}
                 onChange={handleChange}
                 disabled={disabled}
-                className={`border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black ${className}`}
+                className={`border-none focus:ring-0 rounded-3xl h-full block w-full bg-primary-light text-black ${className}`}
             >
                 {/* If children are provided, render them directly */}
                 {hasChildren ? (

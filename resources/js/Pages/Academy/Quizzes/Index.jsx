@@ -100,7 +100,7 @@ export default function Index({ auth, quizzes }) {
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Módulo</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Pontuação</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tempo</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
                                             </tr>
                                         </thead>

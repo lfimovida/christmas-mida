@@ -71,7 +71,7 @@ export default function Index({ auth, classes, isTrainer = false, filters }) {
                                 onChange={(e) => setStatus(e.target.value)}
                                 className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
                             >
-                                <option value="">Todos os status</option>
+                                <option value="">Todos os estados</option>
                                 <option value="scheduled">Agendada</option>
                                 <option value="in_progress">Em Curso</option>
                                 <option value="completed">Concluída</option>
@@ -146,7 +146,7 @@ export default function Index({ auth, classes, isTrainer = false, filters }) {
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipo</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data Início</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
                                             </tr>
                                         </thead>

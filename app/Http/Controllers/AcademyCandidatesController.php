@@ -52,7 +52,7 @@ class AcademyCandidatesController extends Controller
     public function findByEmail(Request $request)
     {
         $email = $request->get('email');
-        
+
         if (!$email) {
             return redirect()->route('academy.candidates.index')
                 ->withErrors(['error' => 'Email não fornecido.']);
@@ -74,7 +74,7 @@ class AcademyCandidatesController extends Controller
     {
         $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender'])
             ->findOrFail($id);
-        
+
         // Load documents separately to avoid schema caching issues
         $documents = Document::where('candidate_id', $id)->get();
         $candidate->setRelation('documents', $documents);
@@ -272,10 +272,45 @@ class AcademyCandidatesController extends Controller
     {
         $candidate = AcademyCandidate::findOrFail($id);
 
+        // Check for PHP upload errors before validation
+        if ($request->hasFile('file')) {
+            $uploadError = $request->file('file')->getError();
+            if ($uploadError !== UPLOAD_ERR_OK) {
+                $errorMessages = [
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
+                    UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
+                    UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
+                    UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
+                    UPLOAD_ERR_CANT_WRITE => 'Ocorreu um erro ao guardar o ficheiro. Por favor, tente novamente.',
+                    UPLOAD_ERR_EXTENSION => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
+                ];
+
+                return redirect()->back()->withErrors([
+                    'file' => $errorMessages[$uploadError] ?? 'Ocorreu um erro ao carregar o ficheiro. Por favor, tente novamente.'
+                ]);
+            }
+        }
+
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:5120',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:2048',
             'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_morada,other',
+        ], [
+            'file.required' => 'Por favor, selecione um ficheiro.',
+            'file.file' => 'O ficheiro enviado não é válido.',
+            'file.uploaded' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 2MB e tente novamente.',
+            'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG, PNG ou GIF.',
+            'file.max' => 'O tamanho máximo do ficheiro é 2MB. Por favor, reduza o tamanho do ficheiro e tente novamente.',
+            'document_type.required' => 'Tipo de documento é obrigatório.',
+            'document_type.in' => 'Tipo de documento inválido.',
         ]);
+
+        // Check if file was actually uploaded (PHP upload limits)
+        if (!$request->hasFile('file')) {
+            return redirect()->back()->withErrors([
+                'file' => 'O ficheiro não foi recebido. Por favor, verifique se o tamanho não excede 2MB e tente novamente.'
+            ]);
+        }
 
         $file = $request->file('file');
         $path = $file->store('academy/candidates/' . $candidate->id, 'public');

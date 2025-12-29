@@ -111,7 +111,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                 <p className="font-medium">{getCreatorDisplay()}</p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Status</p>
+                                <p className="text-sm text-gray-500">Estado</p>
                                 {getStatusBadge(classItem.status)}
                             </div>
                             <div>
@@ -197,8 +197,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 Presenças: {enrollment.attendance_count} | Faltas: {enrollment.absences_count}
                                             </p>
                                             <div className="mt-3">
-                                                <DangerButton 
-                                                    className="text-sm w-full" 
+                                                <DangerButton
+                                                    className="text-sm w-full"
                                                     onClick={() => handleUnenroll(enrollment.id)}
                                                 >
                                                     Remover
@@ -217,7 +217,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
                                             </tr>
                                         </thead>
@@ -234,8 +234,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.absences_count}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{getStatusBadge(enrollment.status)}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">
-                                                        <DangerButton 
-                                                            className="text-sm" 
+                                                        <DangerButton
+                                                            className="text-sm"
                                                             onClick={() => handleUnenroll(enrollment.id)}
                                                         >
                                                             Remover

@@ -123,7 +123,7 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
 
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                                    Status *
+                                    Estados *
                                 </label>
                                 <SelectInput
                                     value={data.status}

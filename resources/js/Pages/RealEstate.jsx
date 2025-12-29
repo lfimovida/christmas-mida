@@ -1107,9 +1107,28 @@ export default function RealEstate({ settings, statistics, houses }) {
                             Novidades
                         </h2>
 
-                        {/* Properties Grid */}
-                        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 sm:gap-8">
-                            {displayedProperties.map((property) => (
+                        {/* Empty State */}
+                        {displayedProperties.length === 0 ? (
+                            <div className="bg-white rounded-2xl shadow-sm p-8 sm:p-12 text-center">
+                                <div className="max-w-md mx-auto">
+                                    <div className="mb-6">
+                                        <svg className="w-16 h-16 sm:w-20 sm:h-20 mx-auto text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                        </svg>
+                                    </div>
+                                    <h3 className="text-xl sm:text-2xl font-bold text-neutral-900 mb-3">
+                                        Em breve teremos novidades
+                                    </h3>
+                                    <p className="text-neutral-600 text-sm sm:text-base">
+                                        Estamos a trabalhar para trazer as melhores propriedades. Volte em breve para descobrir as nossas novidades!
+                                    </p>
+                                </div>
+                            </div>
+                        ) : (
+                            <>
+                                {/* Properties Grid */}
+                                <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 sm:gap-8">
+                                    {displayedProperties.map((property) => (
                                 <div
                                     key={property.id}
                                     onClick={() => router.visit(route('property-details', property.id))}
@@ -1248,17 +1267,19 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             </div>
                                         )}
                                     </div>
+                                    </div>
+                                ))}
                                 </div>
-                            ))}
-                        </div>
 
-                        {/* Load More Button */}
-                        {hasMoreProperties && (
-                            <div className="flex justify-center mt-8 sm:mt-10 lg:mt-12">
-                                <PrimaryButton onClick={loadMore}>
-                                    Carregar mais
-                                </PrimaryButton>
-                            </div>
+                                {/* Load More Button */}
+                                {hasMoreProperties && (
+                                    <div className="flex justify-center mt-8 sm:mt-10 lg:mt-12">
+                                        <PrimaryButton onClick={loadMore}>
+                                            Carregar mais
+                                        </PrimaryButton>
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
                 </section>

@@ -259,18 +259,32 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                         value={data.trainee_ids.map(String)}
                                         onChange={(e) => {
                                             const selected = Array.from(e.target.selectedOptions, option => parseInt(option.value));
-                                            setData('trainee_ids', selected);
+                                            // Remove duplicates
+                                            const uniqueSelected = [...new Set(selected)];
+                                            setData('trainee_ids', uniqueSelected);
                                         }}
                                         required
                                         className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 min-h-[150px]"
                                     >
-                                        {trainees?.map((trainee) => (
-                                            <option key={trainee.id} value={trainee.id}>
-                                                {getTraineeName(trainee)} - {trainee.user?.email || trainee.candidate?.email}
-                                            </option>
-                                        ))}
+                                        {trainees?.map((trainee) => {
+                                            // Check if trainee is already assigned
+                                            const isAlreadyAssigned = quiz.assignments?.some(
+                                                assignment => assignment.trainee_id === trainee.id
+                                            );
+                                            return (
+                                                <option 
+                                                    key={trainee.id} 
+                                                    value={trainee.id}
+                                                    disabled={isAlreadyAssigned}
+                                                    style={isAlreadyAssigned ? { color: '#9CA3AF', fontStyle: 'italic' } : {}}
+                                                >
+                                                    {getTraineeName(trainee)} - {trainee.user?.email || trainee.candidate?.email}
+                                                    {isAlreadyAssigned && ' (já atribuído)'}
+                                                </option>
+                                            );
+                                        })}
                                     </select>
-                                    <p className="text-xs text-gray-500 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos</p>
+                                    <p className="text-xs text-gray-500 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos. Formandos já atribuídos aparecem a cinzento.</p>
                                     <InputError message={errors.trainee_ids} />
                                 </div>
                             )}

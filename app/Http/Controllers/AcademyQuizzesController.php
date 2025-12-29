@@ -127,6 +127,16 @@ class AcademyQuizzesController extends Controller
 
         $validated = $request->validate($validationRules);
 
+        // Validate that sum of question points equals maximum points (only for non-drafts with questions)
+        if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
+            $totalPoints = array_sum(array_column($validated['questions'], 'pontuacao'));
+            if ($totalPoints != $validated['pontuacao_maxima']) {
+                return redirect()->back()
+                    ->withErrors(['pontuacao_maxima' => "A soma das pontuações das perguntas ({$totalPoints}) não corresponde à pontuação máxima definida ({$validated['pontuacao_maxima']})."])
+                    ->withInput();
+            }
+        }
+
         $quiz = AcademyQuiz::create([
             'module_id' => $validated['module_id'] ?? null,
             'formador_id' => $formadorId,
@@ -311,6 +321,16 @@ class AcademyQuizzesController extends Controller
         }
 
         $validated = $request->validate($validationRules);
+
+        // Validate that sum of question points equals maximum points (only for non-drafts with questions)
+        if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
+            $totalPoints = array_sum(array_column($validated['questions'], 'pontuacao'));
+            if ($totalPoints != $validated['pontuacao_maxima']) {
+                return redirect()->back()
+                    ->withErrors(['pontuacao_maxima' => "A soma das pontuações das perguntas ({$totalPoints}) não corresponde à pontuação máxima definida ({$validated['pontuacao_maxima']})."])
+                    ->withInput();
+            }
+        }
 
         $updateData = [
             'module_id' => $validated['module_id'] ?? null,
@@ -506,16 +526,36 @@ class AcademyQuizzesController extends Controller
 
         // Assign to specific trainees
         if (!empty($validated['trainee_ids'])) {
-            foreach ($validated['trainee_ids'] as $traineeId) {
-                $assignment = AcademyQuizAssignment::create([
-                    'quiz_id' => $quiz->id,
-                    'class_id' => null,
-                    'trainee_id' => $traineeId,
-                    'assigned_by' => $user->id,
-                    'available_from' => $validated['available_from'] ?? now(),
-                    'available_until' => $validated['available_until'] ?? null,
-                ]);
-                $assignmentsCreated[] = $assignment;
+            // Remove duplicates from trainee_ids array
+            $uniqueTraineeIds = array_unique($validated['trainee_ids']);
+            
+            foreach ($uniqueTraineeIds as $traineeId) {
+                // Check if assignment already exists for this quiz and trainee
+                $existingAssignment = AcademyQuizAssignment::where('quiz_id', $quiz->id)
+                    ->where('trainee_id', $traineeId)
+                    ->whereNull('class_id')
+                    ->first();
+                
+                if ($existingAssignment) {
+                    // Update existing assignment instead of creating duplicate
+                    $existingAssignment->update([
+                        'assigned_by' => $user->id,
+                        'available_from' => $validated['available_from'] ?? now(),
+                        'available_until' => $validated['available_until'] ?? null,
+                    ]);
+                    $assignmentsCreated[] = $existingAssignment;
+                } else {
+                    // Create new assignment
+                    $assignment = AcademyQuizAssignment::create([
+                        'quiz_id' => $quiz->id,
+                        'class_id' => null,
+                        'trainee_id' => $traineeId,
+                        'assigned_by' => $user->id,
+                        'available_from' => $validated['available_from'] ?? now(),
+                        'available_until' => $validated['available_until'] ?? null,
+                    ]);
+                    $assignmentsCreated[] = $assignment;
+                }
             }
         }
 

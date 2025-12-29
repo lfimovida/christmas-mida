@@ -4,10 +4,13 @@ import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { BiX } from 'react-icons/bi';
 
 export default function Index({ auth, candidates, filters }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || 'pending');
+
+    const hasActiveFilters = search || (status && status !== 'pending');
 
     const handleSearch = (e) => {
         e.preventDefault();
@@ -15,6 +18,19 @@ export default function Index({ auth, candidates, filters }) {
             preserveState: true,
             preserveScroll: true,
         });
+    };
+
+    const handleClearFilters = () => {
+        setSearch('');
+        setStatus('pending');
+        router.get(route('academy.candidates.index'), { status: 'pending' }, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const handleClearSearch = () => {
+        setSearch('');
     };
 
     const getStatusBadge = (status) => {
@@ -53,13 +69,25 @@ export default function Index({ auth, candidates, filters }) {
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                         <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
-                            <TextInput
-                                type="text"
-                                placeholder="Pesquisar..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                className="flex-1"
-                            />
+                            <div className="flex-1 relative">
+                                <TextInput
+                                    type="text"
+                                    placeholder="Pesquisar..."
+                                    value={search}
+                                    onChange={(e) => setSearch(e.target.value)}
+                                    className="w-full pr-10"
+                                />
+                                {search && (
+                                    <button
+                                        type="button"
+                                        onClick={handleClearSearch}
+                                        className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 focus:outline-none"
+                                        aria-label="Limpar pesquisa"
+                                    >
+                                        <BiX className="w-5 h-5" />
+                                    </button>
+                                )}
+                            </div>
                             <select
                                 value={status}
                                 onChange={(e) => setStatus(e.target.value)}
@@ -72,7 +100,19 @@ export default function Index({ auth, candidates, filters }) {
                                 <option value="in_training">Em Formação</option>
                                 <option value="completed">Completo</option>
                             </select>
-                            <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
+                            <div className="flex gap-2 w-full sm:w-auto">
+                                <PrimaryButton type="submit" className="flex-1 sm:flex-none">Filtrar</PrimaryButton>
+                                {hasActiveFilters && (
+                                    <SecondaryButton 
+                                        type="button" 
+                                        onClick={handleClearFilters}
+                                        className="flex items-center gap-1.5"
+                                    >
+                                        <BiX className="w-4 h-4" />
+                                        <span className="hidden sm:inline">Limpar</span>
+                                    </SecondaryButton>
+                                )}
+                            </div>
                         </form>
                     </div>
 

@@ -247,6 +247,17 @@ Testar abrir pop up dos seguros emitidos no server
 
 Test financial, adminitsrative, coordinator, other
 
+- Cartão das noticias nao ficava centrado quando tinhamos apenas 1 ou 2 noticias.
+- Pagina "Candidatos à Academia" com a possibilidade de dar reset aos filtros.
+- Pagina "Candidatos à Academia" atualizado o tamanho maximo de carregamento de ficheiros para 2mb.
+- Alinhamento da formatação dos inputs do formulário “Detalhes do Candidato” com o formulário de recrutamento.
+- No detalhes do formando o botao "ver candidatura" só aparece para as seguintes roles: CEO, SuperAdmin, OperationsDirector, NationalCoordinator, Coordinator e AdministrativeCoordinator
+- Todas as paginas da academia agora usam "estados" em vez de "status"
+- Foi adicionada, na página do imobiliário, uma mensagem: "Estamos a trabalhar para trazer as melhores propriedades. Volte em breve para descobrir as nossas novidades!" para quando ainda não existirem propriedades adicionadas às novidades.
+- Adicionada validação automática que verifica se a soma das pontuações das perguntas corresponde à pontuação máxima do teste, com alerta visual e impedimento de guardar quando não corresponderem.
+- Corrigido bug que permitia atribuir o mesmo formando repetidamente. Formandos já atribuídos aparecem desabilitados e o sistema previne duplicados.
+- Na pagina dos "Detalhes do Formando", a secção "Avaliações por Módulo" agora mostra todos os testes avaliados agrupados por módulo, em vez de apenas o primeiro.
+
 # IN PROGRESS
 Acesso pós formação
 Update prod (e partilhar release notes)

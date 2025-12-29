@@ -4,10 +4,9 @@ import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
-import { FaUser, FaChevronDown } from "react-icons/fa";
+import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
-import PhoneInput from "react-phone-number-input";
-import "react-phone-number-input/style.css";
+import PhoneInput from "@/Components/PhoneInput";
 
 export default function RecrutamentoPage() {
     const { flash } = usePage().props;
@@ -227,22 +226,12 @@ export default function RecrutamentoPage() {
                                     <label htmlFor="contacto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
                                         Contacto <span className="text-red-500">*</span>
                                     </label>
-                                    <div className={`phone-input-wrapper ${(errors.contacto || validationErrors.contacto) ? 'phone-input-error' : ''}`}>
-                                        <PhoneInput
-                                            international
-                                            defaultCountry="PT"
-                                            value={data.contacto}
-                                            onChange={(value) => handleInputChange('contacto', value || '')}
-                                            countrySelectProps={{
-                                                arrowComponent: () => <FaChevronDown className="phone-input-arrow-icon" />
-                                            }}
-                                            numberInputProps={{
-                                                className: "w-full",
-                                                placeholder: "O seu contacto telefónico"
-                                            }}
-                                        />
-                                    </div>
-                                    <InputError message={errors.contacto || validationErrors.contacto} />
+                                    <PhoneInput
+                                        value={data.contacto}
+                                        onChange={(value) => handleInputChange('contacto', value || '')}
+                                        error={errors.contacto || validationErrors.contacto}
+                                        placeholder="O seu contacto telefónico"
+                                    />
                                 </div>
                             </div>
 

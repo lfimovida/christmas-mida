@@ -10,10 +10,8 @@ import InputError from '@/Components/InputError';
 import SelectInput from '@/Components/SelectInput';
 import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
-import { FaChevronDown } from 'react-icons/fa';
 import { isValidPhoneNumber } from 'libphonenumber-js';
-import PhoneInput from 'react-phone-number-input';
-import 'react-phone-number-input/style.css';
+import PhoneInput from '@/Components/PhoneInput';
 
 const DOCUMENT_TYPES = [
     { key: 'cc_frente', label: 'CC Frente' },
@@ -39,7 +37,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
     useEffect(() => {
         setNotes(initialNotes || []);
     }, [initialNotes]);
-    
+
     const { data, setData, patch, processing, errors, reset } = useForm({
         nome_completo: candidate.nome_completo || '',
         email: candidate.email || '',
@@ -67,10 +65,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 },
                 onError: (errors) => {
                     console.error('Registration error:', errors);
-                    handleToast({ 
-                        message: 'Erro ao registar candidato', 
-                        type: 'error', 
-                        description: errors.error || 'Por favor, tente novamente.' 
+                    handleToast({
+                        message: 'Erro ao registar candidato',
+                        type: 'error',
+                        description: errors.error || 'Por favor, tente novamente.'
                     });
                 },
             });
@@ -85,10 +83,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 },
                 onError: (errors) => {
                     console.error('Rejection error:', errors);
-                    handleToast({ 
-                        message: 'Erro ao recusar candidato', 
-                        type: 'error', 
-                        description: errors.error || 'Por favor, tente novamente.' 
+                    handleToast({
+                        message: 'Erro ao recusar candidato',
+                        type: 'error',
+                        description: errors.error || 'Por favor, tente novamente.'
                     });
                 },
             });
@@ -154,63 +152,63 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        
+
         // Clear previous validation errors
         const newErrors = {};
-        
+
         // Validate nome completo (required, min 2 characters)
         if (!data.nome_completo || !data.nome_completo.trim()) {
             newErrors.nome_completo = 'O nome completo é obrigatório.';
         } else if (data.nome_completo.trim().length < 2) {
             newErrors.nome_completo = 'O nome completo deve ter pelo menos 2 caracteres.';
         }
-        
+
         // Validate email (required, valid format)
         if (!data.email || !data.email.trim()) {
             newErrors.email = 'O email é obrigatório.';
         } else if (!validateEmail(data.email)) {
             newErrors.email = 'Por favor, introduza um endereço de email válido.';
         }
-        
+
         // Validate phone number (required)
         if (!data.contacto || !data.contacto.trim()) {
             newErrors.contacto = 'O contacto telefónico é obrigatório.';
         } else if (!validatePhone(data.contacto)) {
             newErrors.contacto = 'Por favor, introduza um número de telefone válido.';
         }
-        
+
         // Validate data de nascimento (must be in the past)
         if (data.data_nascimento && !validatePastDate(data.data_nascimento)) {
             newErrors.data_nascimento = 'A data de nascimento deve ser no passado ou hoje.';
         }
-        
+
         // Validate código postal (Portuguese format)
         if (data.codigo_postal && !validatePostalCode(data.codigo_postal)) {
             newErrors.codigo_postal = 'O código postal deve estar no formato 1234-567 ou 1234567.';
         }
-        
+
         // Validate NIF (9 digits)
         if (data.nif && !validateNIF(data.nif)) {
             newErrors.nif = 'O NIF deve ter exatamente 9 dígitos.';
         }
-        
+
         // Validate número CC (8 digits + 2 alphanumeric)
         if (data.numero_cc && !validateCCNumber(data.numero_cc)) {
             newErrors.numero_cc = 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.';
         }
-        
+
         // Validate validade CC (must be in the future)
         if (data.validade_cc && !validateFutureDate(data.validade_cc)) {
             newErrors.validade_cc = 'A validade do CC deve ser uma data futura.';
         }
-        
+
         setValidationErrors(newErrors);
-        
+
         // If there are validation errors, don't submit
         if (Object.keys(newErrors).length > 0) {
             return;
         }
-        
+
         patch(route('academy.candidates.update', candidate.id), {
             onSuccess: () => {
                 setIsEditing(false);
@@ -235,17 +233,26 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         const file = e.target.files[0];
         if (!file) return;
 
-        // Validate file size (max 5MB)
-        const maxSizeInBytes = 5 * 1024 * 1024;
+        // Validate file size (max 2MB)
+        const maxSizeInBytes = 2 * 1024 * 1024;
         if (file.size > maxSizeInBytes) {
-            alert('O ficheiro excede 5MB.');
+            handleToast({
+                message: 'O ficheiro excede 2MB.',
+                type: 'error',
+            });
+            e.target.value = ''; // Reset input
             return;
         }
 
         // Validate file type
         const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf'];
         if (!allowedTypes.includes(file.type)) {
-            alert('Tipo de ficheiro não permitido. Use imagens (JPG, PNG, GIF) ou PDF.');
+            handleToast({
+                message: 'Tipo de ficheiro não permitido.',
+                type: 'error',
+                description: 'Use imagens (JPG, PNG, GIF) ou PDF.',
+            });
+            e.target.value = ''; // Reset input
             return;
         }
 
@@ -257,12 +264,38 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
 
         router.post(route('academy.candidates.upload-document', candidate.id), formData, {
             forceFormData: true,
+            preserveState: true,
+            preserveScroll: true,
             onSuccess: () => {
                 setUploadingDoc(null);
+                handleToast({
+                    message: 'Documento carregado com sucesso!',
+                    type: 'success',
+                });
+                e.target.value = ''; // Reset input
             },
-            onError: () => {
+            onError: (errors) => {
                 setUploadingDoc(null);
-                alert('Erro ao carregar o documento.');
+                console.error('Upload error:', errors);
+
+                // Extract error message
+                let errorMessage = 'Erro ao carregar o documento.';
+                let errorDescription = 'Por favor, tente novamente.';
+
+                if (errors.file) {
+                    errorMessage = Array.isArray(errors.file) ? errors.file[0] : errors.file;
+                } else if (errors.message) {
+                    errorMessage = errors.message;
+                } else if (typeof errors === 'string') {
+                    errorMessage = errors;
+                }
+
+                handleToast({
+                    message: errorMessage,
+                    type: 'error',
+                    description: errorDescription,
+                });
+                e.target.value = ''; // Reset input
             },
         });
     };
@@ -340,7 +373,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Candidato</h2>
                         <div className="flex gap-2">
                             {!isEditing && (
-                                <SecondaryButton onClick={() => setIsEditing(true)}>Editar</SecondaryButton>
+                                <PrimaryButton onClick={() => setIsEditing(true)}>Editar</PrimaryButton>
                             )}
                             <Link href={route('academy.candidates.index')}>
                                 <SecondaryButton>Voltar</SecondaryButton>
@@ -368,9 +401,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.nome_completo || validationErrors.nome_completo) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.nome_completo || validationErrors.nome_completo) ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.nome_completo || validationErrors.nome_completo} className="mt-2" />
+                                        <InputError message={errors.nome_completo || validationErrors.nome_completo} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="email" value="Email *" />
@@ -388,28 +421,18 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.email || validationErrors.email) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.email || validationErrors.email) ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.email || validationErrors.email} className="mt-2" />
+                                        <InputError message={errors.email || validationErrors.email} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="contacto" value="Contacto Telefónico *" />
-                                        <div className={`mt-1 phone-input-wrapper ${(errors.contacto || validationErrors.contacto) ? 'phone-input-error' : ''}`}>
-                                            <PhoneInput
-                                                international
-                                                defaultCountry="PT"
-                                                value={data.contacto}
-                                                onChange={handlePhoneChange}
-                                                countrySelectProps={{
-                                                    arrowComponent: () => <FaChevronDown className="phone-input-arrow-icon" />
-                                                }}
-                                                numberInputProps={{
-                                                    className: "w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500",
-                                                    placeholder: "Contacto telefónico"
-                                                }}
-                                            />
-                                        </div>
-                                        <InputError message={errors.contacto || validationErrors.contacto} className="mt-2" />
+                                        <PhoneInput
+                                            value={data.contacto}
+                                            onChange={handlePhoneChange}
+                                            error={errors.contacto || validationErrors.contacto}
+                                            placeholder="Contacto telefónico"
+                                        />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="data_nascimento" value="Data de Nascimento" />
@@ -427,9 +450,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.data_nascimento || validationErrors.data_nascimento) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.data_nascimento || validationErrors.data_nascimento) ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.data_nascimento || validationErrors.data_nascimento} className="mt-2" />
+                                        <InputError message={errors.data_nascimento || validationErrors.data_nascimento} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nif" value="NIF" />
@@ -446,10 +469,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.nif || validationErrors.nif) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.nif || validationErrors.nif) ? 'ring-2 ring-red-500' : ''}`}
                                             placeholder="123456789"
                                         />
-                                        <InputError message={errors.nif || validationErrors.nif} className="mt-2" />
+                                        <InputError message={errors.nif || validationErrors.nif} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="numero_cc" value="Número CC" />
@@ -466,10 +489,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.numero_cc || validationErrors.numero_cc) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.numero_cc || validationErrors.numero_cc) ? 'ring-2 ring-red-500' : ''}`}
                                             placeholder="12345678AB"
                                         />
-                                        <InputError message={errors.numero_cc || validationErrors.numero_cc} className="mt-2" />
+                                        <InputError message={errors.numero_cc || validationErrors.numero_cc} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="validade_cc" value="Validade CC" />
@@ -487,17 +510,17 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.validade_cc || validationErrors.validade_cc) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.validade_cc || validationErrors.validade_cc) ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.validade_cc || validationErrors.validade_cc} className="mt-2" />
+                                        <InputError message={errors.validade_cc || validationErrors.validade_cc} />
                                     </div>
                                     <div>
-                                        <InputLabel htmlFor="status" value="Status" />
+                                        <InputLabel htmlFor="status" value="Estado" />
                                         <SelectInput
                                             id="status"
                                             value={data.status}
                                             onChange={(e) => setData('status', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.status ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="pending">Pendente</option>
                                             <option value="registered">Registado</option>
@@ -505,7 +528,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             <option value="in_training">Em Formação</option>
                                             <option value="completed">Completo</option>
                                         </SelectInput>
-                                        <InputError message={errors.status} className="mt-2" />
+                                        <InputError message={errors.status} />
                                     </div>
                                 </div>
                             </div>
@@ -519,9 +542,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="morada"
                                             value={data.morada}
                                             onChange={(e) => setData('morada', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.morada ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.morada} className="mt-2" />
+                                        <InputError message={errors.morada} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="codigo_postal" value="Código Postal" />
@@ -538,10 +561,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     });
                                                 }
                                             }}
-                                            className={`mt-1 block w-full ${(errors.codigo_postal || validationErrors.codigo_postal) ? 'border-red-500' : ''}`}
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${(errors.codigo_postal || validationErrors.codigo_postal) ? 'ring-2 ring-red-500' : ''}`}
                                             placeholder="0000-000"
                                         />
-                                        <InputError message={errors.codigo_postal || validationErrors.codigo_postal} className="mt-2" />
+                                        <InputError message={errors.codigo_postal || validationErrors.codigo_postal} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="localidade" value="Localidade" />
@@ -549,9 +572,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="localidade"
                                             value={data.localidade}
                                             onChange={(e) => setData('localidade', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.localidade ? 'ring-2 ring-red-500' : ''}`}
                                         />
-                                        <InputError message={errors.localidade} className="mt-2" />
+                                        <InputError message={errors.localidade} />
                                     </div>
                                 </div>
                             </div>
@@ -565,14 +588,14 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="cargo_pretendido"
                                             value={data.cargo_pretendido}
                                             onChange={(e) => setData('cargo_pretendido', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.cargo_pretendido ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="">Selecionar...</option>
                                             <option value="Consultor">Consultor</option>
                                             <option value="Diretor de Equipa">Diretor de Equipa</option>
                                             <option value="Diretor Distrito Júnior">Diretor Distrito Júnior</option>
                                         </SelectInput>
-                                        <InputError message={errors.cargo_pretendido} className="mt-2" />
+                                        <InputError message={errors.cargo_pretendido} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nome_de" value="DE (Diretor de Equipa)" />
@@ -580,7 +603,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="nome_de"
                                             value={data.nome_de}
                                             onChange={(e) => setData('nome_de', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.nome_de ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="">Selecionar DE...</option>
                                             {teamDirectors.map((user) => (
@@ -593,7 +616,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 <option value={data.nome_de}>{data.nome_de}</option>
                                             )}
                                         </SelectInput>
-                                        <InputError message={errors.nome_de} className="mt-2" />
+                                        <InputError message={errors.nome_de} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nome_ddj" value="DDJ (Diretor Distrito Júnior)" />
@@ -601,7 +624,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="nome_ddj"
                                             value={data.nome_ddj}
                                             onChange={(e) => setData('nome_ddj', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.nome_ddj ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="">Selecionar DDJ...</option>
                                             {juniorDistrictDirectors.map((user) => (
@@ -614,7 +637,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 <option value={data.nome_ddj}>{data.nome_ddj}</option>
                                             )}
                                         </SelectInput>
-                                        <InputError message={errors.nome_ddj} className="mt-2" />
+                                        <InputError message={errors.nome_ddj} />
                                     </div>
                                     <div>
                                         <InputLabel htmlFor="nome_coordenador" value="Coordenador" />
@@ -622,7 +645,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             id="nome_coordenador"
                                             value={data.nome_coordenador}
                                             onChange={(e) => setData('nome_coordenador', e.target.value)}
-                                            className="mt-1 block w-full"
+                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.nome_coordenador ? 'ring-2 ring-red-500' : ''}`}
                                         >
                                             <option value="">Selecionar Coordenador...</option>
                                             {coordinators.map((user) => (
@@ -635,7 +658,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 <option value={data.nome_coordenador}>{data.nome_coordenador}</option>
                                             )}
                                         </SelectInput>
-                                        <InputError message={errors.nome_coordenador} className="mt-2" />
+                                        <InputError message={errors.nome_coordenador} />
                                     </div>
                                 </div>
                             </div>
@@ -668,7 +691,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <p className="font-medium">{candidate.contacto || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Status</p>
+                                        <p className="text-sm text-gray-500">Estado</p>
                                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                                             candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                             candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
@@ -683,7 +706,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     <div>
                                         <p className="text-sm text-gray-500">Data de Nascimento</p>
                                         <p className="font-medium">
-                                            {candidate.data_nascimento 
+                                            {candidate.data_nascimento
                                                 ? new Date(candidate.data_nascimento).toLocaleDateString('pt-PT')
                                                 : '-'}
                                         </p>
@@ -699,7 +722,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     <div>
                                         <p className="text-sm text-gray-500">Validade CC</p>
                                         <p className="font-medium">
-                                            {candidate.validade_cc 
+                                            {candidate.validade_cc
                                                 ? new Date(candidate.validade_cc).toLocaleDateString('pt-PT')
                                                 : '-'}
                                         </p>
@@ -765,13 +788,13 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     {DOCUMENT_TYPES.map((docType) => {
                                         const existingDoc = getDocumentByType(docType.key);
                                         const isUploading = uploadingDoc === docType.key;
-                                        
+
                                         return (
-                                            <div 
-                                                key={docType.key} 
+                                            <div
+                                                key={docType.key}
                                                 className={`border-2 rounded-lg p-4 transition-colors ${
-                                                    existingDoc 
-                                                        ? 'border-green-300 bg-green-50' 
+                                                    existingDoc
+                                                        ? 'border-green-300 bg-green-50'
                                                         : 'border-gray-200 hover:border-primary'
                                                 }`}
                                             >
@@ -781,11 +804,11 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         <MdCheckCircle className="text-green-500" size={20} />
                                                     )}
                                                 </div>
-                                                
+
                                                 {existingDoc ? (
                                                     <div className="flex flex-col gap-2">
-                                                        <a 
-                                                            href={existingDoc.url || `/storage/${existingDoc.path}`} 
+                                                        <a
+                                                            href={existingDoc.url || `/storage/${existingDoc.path}`}
                                                             target="_blank"
                                                             className="text-xs text-blue-600 hover:underline truncate"
                                                         >
@@ -827,7 +850,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         );
                                     })}
                                 </div>
-                                
+
                                 {/* Other documents */}
                                 {candidate.documents?.filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type)).length > 0 && (
                                     <div className="mt-6">
@@ -838,9 +861,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 .map((doc) => (
                                                     <li key={doc.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 bg-gray-50 rounded">
                                                         <span className="text-sm">{doc.name || doc.document_type}</span>
-                                                        <a 
-                                                            href={doc.url || `/storage/${doc.path}`} 
-                                                            target="_blank" 
+                                                        <a
+                                                            href={doc.url || `/storage/${doc.path}`}
+                                                            target="_blank"
                                                             className="text-blue-600 hover:underline text-sm"
                                                         >
                                                             Descarregar
@@ -855,7 +878,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                             {/* Notes Section */}
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
                                 <h3 className="text-lg font-semibold mb-4">Notas</h3>
-                                
+
                                 {/* Add Note Form */}
                                 <div className="mb-6">
                                     <div className="flex flex-col gap-3">
@@ -885,8 +908,8 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         </p>
                                     ) : (
                                         notes.map((note) => (
-                                            <div 
-                                                key={note.id} 
+                                            <div
+                                                key={note.id}
                                                 className="bg-gray-50 rounded-lg p-4 border border-gray-200"
                                             >
                                                 <div className="flex justify-between items-start mb-2">

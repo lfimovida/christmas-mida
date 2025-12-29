@@ -5,7 +5,7 @@ import { FaChevronLeft, FaChevronRight } from "react-icons/fa";
 function NewsContainer() {
 
     const [newsArr, setNewsArr] = useState(null);
-    const [centerIndex, setCenterIndex] = useState(2);
+    const [centerIndex, setCenterIndex] = useState(0);
     const [leavingIndex, setLeavingIndex] = useState(null);
     const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
 
@@ -37,7 +37,19 @@ function NewsContainer() {
         // Fetch data from the API using axios (which has proper credentials/headers configured)
         // Using web.news route which is in web.php and has proper session auth
         window.axios.get(route("web.news"))
-            .then((response) => setNewsArr(response.data))
+            .then((response) => {
+                const data = response.data;
+                setNewsArr(data);
+                // Set center index to middle item if we have multiple items, otherwise 0
+                if (data && data.length > 0) {
+                    // For single item, always center at index 0
+                    // For multiple items, center at index 2 if available, otherwise middle
+                    const initialCenterIndex = data.length === 1
+                        ? 0
+                        : Math.min(2, Math.floor((data.length - 1) / 2));
+                    setCenterIndex(initialCenterIndex);
+                }
+            })
             .catch((error) => console.error("Error fetching news:", error));
     }, []);
 
@@ -55,8 +67,15 @@ function NewsContainer() {
         return "10%"; // Desktop
     };
 
+    const getCarouselPadding = () => {
+        if (windowWidth < 640) return "40px"; // Mobile - account for chevron + spacing
+        if (windowWidth < 768) return "44px"; // Small tablets
+        return "10%"; // Desktop - match chevron position
+    };
+
     const baseSpacing = getBaseSpacing();
     const chevronPosition = getChevronPosition();
+    const carouselPadding = getCarouselPadding();
     const chevronSize = windowWidth < 640 ? 20 : 24;
 
     return (
@@ -76,7 +95,13 @@ function NewsContainer() {
             />
 
             {/* Carousel */}
-            <div className="relative flex justify-center items-center w-full h-48 sm:h-56 md:h-64 overflow-hidden bg-transparent">
+            <div
+                className="relative flex justify-center items-center w-full h-48 sm:h-56 md:h-64 overflow-hidden bg-transparent"
+                style={{
+                    paddingLeft: carouselPadding,
+                    paddingRight: carouselPadding,
+                }}
+            >
                 <div className="relative w-full h-full flex items-center justify-center">
                     {newsArr.map((news, index) => {
                         const offset = index - centerIndex;

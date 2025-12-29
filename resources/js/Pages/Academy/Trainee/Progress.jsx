@@ -151,33 +151,57 @@ export default function Progress({ auth, trainee }) {
 
                     {/* Evaluations */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
-                        <h3 className="text-lg font-semibold mb-4">Avaliações</h3>
-                        {trainee.enrollments && trainee.enrollments.length > 0 ? (
-                            <div className="space-y-4">
-                                {trainee.enrollments.map((enrollment) => (
-                                    <div key={enrollment.id} className="border-b pb-4">
-                                        <h4 className="font-medium mb-2">{enrollment.academy_class?.nome || enrollment.academyClass?.nome || 'Sem turma'}</h4>
-                                        {enrollment.evaluations && enrollment.evaluations.length > 0 ? (
-                                            <div className="ml-4">
-                                                {enrollment.evaluations.map((evaluation) => (
-                                                    <div key={evaluation.id} className="text-sm mb-2">
-                                                        {evaluation.module && (
-                                                            <p className="text-xs text-gray-500 mb-1">Módulo: {evaluation.module.nome}</p>
+                        <h3 className="text-lg font-semibold mb-4">Avaliações por Módulo</h3>
+                        {(() => {
+                            // Group quiz attempts by module
+                            const attemptsByModule = {};
+                            
+                            const quizAttempts = trainee.quiz_attempts || trainee.quizAttempts || [];
+                            
+                            if (quizAttempts.length > 0) {
+                                quizAttempts.forEach((attempt) => {
+                                    // Only show graded attempts
+                                    if (attempt.status === 'graded' && attempt.quiz?.module) {
+                                        const moduleId = attempt.quiz.module.id;
+                                        const moduleName = attempt.quiz.module.nome;
+                                        
+                                        if (!attemptsByModule[moduleId]) {
+                                            attemptsByModule[moduleId] = {
+                                                module: attempt.quiz.module,
+                                                moduleName: moduleName,
+                                                attempts: []
+                                            };
+                                        }
+                                        attemptsByModule[moduleId].attempts.push(attempt);
+                                    }
+                                });
+                            }
+                            
+                            const modules = Object.values(attemptsByModule);
+                            
+                            return modules.length > 0 ? (
+                                <div className="space-y-4">
+                                    {modules.map((moduleData) => (
+                                        <div key={moduleData.module.id} className="border-b pb-4 last:border-b-0">
+                                            <h4 className="font-medium mb-2">{moduleData.moduleName}</h4>
+                                            <div className="ml-4 space-y-2">
+                                                {moduleData.attempts.map((attempt) => (
+                                                    <div key={attempt.id} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:gap-4">
+                                                        <span><strong>Tipo:</strong> Teste de avaliação</span>
+                                                        <span><strong>Nota:</strong> {attempt.score ?? 'N/A'}</span>
+                                                        {attempt.completed_at && (
+                                                            <span><strong>Data:</strong> {new Date(attempt.completed_at).toLocaleDateString('pt-PT')}</span>
                                                         )}
-                                                        <span className="font-medium">Nota: {evaluation.grade ?? 'N/A'}</span>
-                                                        {evaluation.notes && <p className="text-gray-600 mt-1">{evaluation.notes}</p>}
                                                     </div>
                                                 ))}
                                             </div>
-                                        ) : (
-                                            <p className="text-sm text-gray-500 ml-4">Sem avaliações</p>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <p className="text-gray-500">Nenhuma avaliação disponível</p>
-                        )}
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-gray-500">Nenhuma avaliação disponível</p>
+                            );
+                        })()}
                     </div>
                 </div>
             </div>

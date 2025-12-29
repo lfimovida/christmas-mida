@@ -72,7 +72,7 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
                                 onChange={(e) => setStatus(e.target.value)}
                                 className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
                             >
-                                <option value="">Todos os status</option>
+                                <option value="">Todos os estados</option>
                                 <option value="registered">Registado</option>
                                 <option value="in_training">Em Formação</option>
                                 <option value="completed">Completo</option>
@@ -118,7 +118,7 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
                                         <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
                                         <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
                                         <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data Registo</th>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                         <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
                                     </tr>
                                 </thead>

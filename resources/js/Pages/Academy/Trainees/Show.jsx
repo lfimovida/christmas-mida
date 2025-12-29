@@ -15,6 +15,19 @@ export default function Show({ auth, trainee }) {
         });
     };
 
+    // Check if user can view candidate details
+    const canViewCandidate = () => {
+        const allowedRoles = [
+            'CEO',
+            'SuperAdmin',
+            'OperationsDirector',
+            'NationalCoordinator',
+            'Coordinator',
+            'AdministrativeCoordinator'
+        ];
+        return allowedRoles.some(role => hasRole(role));
+    };
+
     // Helper function to check if user is AcademyDirector or other allowed roles
     const isAcademyDirector = () => {
         const user = auth.user;
@@ -92,9 +105,9 @@ export default function Show({ auth, trainee }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Formando</h2>
                         <div className="flex gap-2">
-                            {trainee.candidate?.id && !isTrainer && (
+                            {trainee.candidate?.id && !isTrainer && canViewCandidate() && (
                                 <Link href={route('academy.candidates.show', trainee.candidate.id)}>
-                                    <SecondaryButton>Ver Candidatura</SecondaryButton>
+                                    <PrimaryButton>Ver Candidatura</PrimaryButton>
                                 </Link>
                             )}
                             <Link href={getTraineesIndexRoute()}>
@@ -122,7 +135,7 @@ export default function Show({ auth, trainee }) {
                                 </p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Status</p>
+                                <p className="text-sm text-gray-500">Estado</p>
                                 {getStatusBadge(trainee.status)}
                             </div>
                         </div>
@@ -158,7 +171,7 @@ export default function Show({ auth, trainee }) {
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Módulo</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                             </tr>
                                         </thead>
                                         <tbody className="bg-white divide-y divide-gray-200">
@@ -187,7 +200,7 @@ export default function Show({ auth, trainee }) {
                             <div className="space-y-4">
                                 {trainee.quiz_attempts.map((attempt) => {
                                     const quiz = attempt.quiz;
-                                    
+
                                     // Helper function to get score badge color based on percentage
                                     const getScoreBadgeColor = (percentage) => {
                                         if (percentage >= 80) {
@@ -198,15 +211,15 @@ export default function Show({ auth, trainee }) {
                                             return 'bg-red-100 text-red-800'; // 0-49% = Vermelho (nota baixa)
                                         }
                                     };
-                                    
+
                                     const getStatusBadge = () => {
                                         switch (attempt.status) {
                                             case 'completed':
                                                 return { label: 'Submetido', color: 'bg-yellow-100 text-yellow-800' };
                                             case 'graded':
                                                 const score = attempt.score || 0;
-                                                return { 
-                                                    label: `Avaliado: ${score}%`, 
+                                                return {
+                                                    label: `Avaliado: ${score}%`,
                                                     color: getScoreBadgeColor(score)
                                                 };
                                             case 'in_progress':
@@ -292,32 +305,54 @@ export default function Show({ auth, trainee }) {
                     {/* Evaluations */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
                         <h3 className="text-lg font-semibold mb-4">Avaliações por Módulo</h3>
-                        {trainee.enrollments && trainee.enrollments.length > 0 ? (
-                            <div className="space-y-4">
-                                {trainee.enrollments.map((enrollment) => (
-                                    <div key={enrollment.id} className="border-b pb-4 last:border-b-0">
-                                        <h4 className="font-medium mb-2">{enrollment.academy_class?.nome || enrollment.academyClass?.nome || 'Sem turma'}</h4>
-                                        {enrollment.evaluations && enrollment.evaluations.length > 0 ? (
+                        {(() => {
+                            // Group quiz attempts by module
+                            const attemptsByModule = {};
+                            
+                            if (trainee.quiz_attempts && trainee.quiz_attempts.length > 0) {
+                                trainee.quiz_attempts.forEach((attempt) => {
+                                    // Only show graded attempts
+                                    if (attempt.status === 'graded' && attempt.quiz?.module) {
+                                        const moduleId = attempt.quiz.module.id;
+                                        const moduleName = attempt.quiz.module.nome;
+                                        
+                                        if (!attemptsByModule[moduleId]) {
+                                            attemptsByModule[moduleId] = {
+                                                module: attempt.quiz.module,
+                                                moduleName: moduleName,
+                                                attempts: []
+                                            };
+                                        }
+                                        attemptsByModule[moduleId].attempts.push(attempt);
+                                    }
+                                });
+                            }
+                            
+                            const modules = Object.values(attemptsByModule);
+                            
+                            return modules.length > 0 ? (
+                                <div className="space-y-4">
+                                    {modules.map((moduleData) => (
+                                        <div key={moduleData.module.id} className="border-b pb-4 last:border-b-0">
+                                            <h4 className="font-medium mb-2">{moduleData.moduleName}</h4>
                                             <div className="ml-4 space-y-2">
-                                                {enrollment.evaluations.map((evaluation) => (
-                                                    <div key={evaluation.id} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:gap-4">
-                                                        <span><strong>Tipo:</strong> {getEvaluationTypeLabel(evaluation.evaluation_type)}</span>
-                                                        <span><strong>Nota:</strong> {evaluation.grade ?? 'N/A'}</span>
-                                                        {evaluation.evaluation_date && (
-                                                            <span><strong>Data:</strong> {new Date(evaluation.evaluation_date).toLocaleDateString('pt-PT')}</span>
+                                                {moduleData.attempts.map((attempt) => (
+                                                    <div key={attempt.id} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:gap-4">
+                                                        <span><strong>Tipo:</strong> {getEvaluationTypeLabel('quiz')}</span>
+                                                        <span><strong>Nota:</strong> {attempt.score ?? 'N/A'}</span>
+                                                        {attempt.completed_at && (
+                                                            <span><strong>Data:</strong> {new Date(attempt.completed_at).toLocaleDateString('pt-PT')}</span>
                                                         )}
                                                     </div>
                                                 ))}
                                             </div>
-                                        ) : (
-                                            <p className="text-sm text-gray-500 ml-4">Sem avaliações</p>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <p className="text-gray-500">Nenhuma avaliação disponível</p>
-                        )}
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-gray-500">Nenhuma avaliação disponível</p>
+                            );
+                        })()}
                     </div>
                 </div>
             </div>

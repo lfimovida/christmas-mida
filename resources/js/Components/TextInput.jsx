@@ -40,7 +40,7 @@ export default forwardRef(function TextInput(
                 type={type}
                 className={
                     className +
-                    " rounded-3xl h-full mt-1 w-full bg-primary-light text-black " +
+                    " rounded-3xl h-full w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
                         : "border-none focus:border-none focus:ring-0 ")

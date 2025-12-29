@@ -30,9 +30,9 @@ export default function Public404() {
                                 </PrimaryButton>
                             </Link>
                             <Link href={route("about")}>
-                                <PrimaryButton className="px-8 py-3 text-lg bg-transparent border-2 border-accent text-accent hover:bg-accent hover:text-white">
-                                    Sobre nós
-                                </PrimaryButton>
+                               <SecondaryButton className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
+                                Sobre nós
+                                </SecondaryButton>
                             </Link>
                         </div>
                     </div>

@@ -1,6 +1,7 @@
 import { Link, Head } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 
 export default function Private404({ auth }) {
     return (
@@ -37,9 +38,9 @@ export default function Private404({ auth }) {
                                     </PrimaryButton>
                                 </Link>
                                 <Link href={route("dashboard")}>
-                                    <PrimaryButton className="px-8 py-3 text-lg bg-transparent border-2 border-accent text-accent hover:bg-accent hover:text-white">
+                                    <SecondaryButton className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
                                         Ir para o painel
-                                    </PrimaryButton>
+                                    </SecondaryButton>
                                 </Link>
                             </div>
                         </div>

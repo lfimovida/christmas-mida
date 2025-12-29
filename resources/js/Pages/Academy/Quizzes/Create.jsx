@@ -780,6 +780,17 @@ export default function Create({ auth, modules, trainer }) {
         setQuestion({ ...question, options: newOptions.map((opt, i) => ({ ...opt, ordem: i })) });
     };
 
+    // Calculate total points from all questions
+    const calculateTotalPoints = () => {
+        return data.questions.reduce((total, question) => {
+            return total + (parseFloat(question.pontuacao) || 0);
+        }, 0);
+    };
+
+    const totalPoints = calculateTotalPoints();
+    const maxPoints = parseFloat(data.pontuacao_maxima) || 0;
+    const pointsMatch = totalPoints === maxPoints;
+
     const handleSubmit = (e) => {
         e.preventDefault();
         if (data.questions.length === 0) {
@@ -791,6 +802,12 @@ export default function Create({ auth, modules, trainer }) {
             if (!confirm('Tem uma pergunta por adicionar. Deseja continuar sem ela?')) {
                 return;
             }
+        }
+        // Validate points match
+        const currentTotal = calculateTotalPoints();
+        if (currentTotal !== maxPoints) {
+            alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
+            return;
         }
         post(route(`${routePrefix}.store`));
     };
@@ -881,6 +898,19 @@ export default function Create({ auth, modules, trainer }) {
                                         required
                                     />
                                     <InputError message={errors.pontuacao_maxima} />
+                                    {data.questions.length > 0 && (
+                                        <div className={`mt-2 text-sm ${pointsMatch ? 'text-green-600' : 'text-red-600'}`}>
+                                            <span className="font-medium">
+                                                Soma das pontuações: {totalPoints} / {maxPoints}
+                                            </span>
+                                            {!pointsMatch && (
+                                                <span className="ml-2">⚠️ As pontuações não correspondem!</span>
+                                            )}
+                                            {pointsMatch && (
+                                                <span className="ml-2">✓</span>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                                 <div className="sm:col-span-2">
                                     <label className="block text-sm font-medium text-gray-700 mb-2">Descrição</label>
