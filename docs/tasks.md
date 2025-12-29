@@ -258,18 +258,18 @@ Test financial, adminitsrative, coordinator, other
 - Corrigido bug que permitia atribuir o mesmo formando repetidamente. Formandos já atribuídos aparecem desabilitados e o sistema previne duplicados.
 - Na pagina dos "Detalhes do Formando", a secção "Avaliações por Módulo" agora mostra todos os testes avaliados agrupados por módulo, em vez de apenas o primeiro.
 
-- Banner image atualizado
-- Administrativa com acesso aos registos internos
-- Criar documento como adminstrativa, a caixa de seleção mostra o texto e alternar corretamente.
-- Removido "gerir vouchers" na administrativa
-- Mostrar validações(ex: tamanho maximo -> 2mb) ao dar upload do ficheiro ao criar documento
-- "Atribuir a função (opcional)" no criar documento não estava funcional
-- Correção de bugs no criar/editar documentos
-- Melhorias de responsividade na pagina dos documentos
-- Bug corrigido na página dos documentos da Academia. Neste momento, já conseguimos ver e descarregar os documentos sem qualquer problema.
-- Configurações de email: notícias deixam de aparecer
-- Adicionar vouchers também à financeira e remover da administrativa
-- Upload files para 2mb de tamanho maximo. Depois vamos se for preciso mais mb em casos especificos.
+- Imagem do banner atualizada
+- Perfil administrativa com acesso aos registos internos
+- Criação de documentos como administrativa: a caixa de seleção passa a mostrar o texto e alterna corretamente
+- Removida a opção “Gerir vouchers” do perfil administrativa
+- Apresentação de validações no upload de ficheiros (ex.: tamanho máximo de 2 MB) ao criar documentos
+- Correção da funcionalidade “Atribuir a função (opcional)” na criação de documentos
+- Correção de bugs na criação e edição de documentos
+- Melhorias de responsividade na página dos documentos
+- Bug corrigido na página dos documentos da Academia: já é possível visualizar e descarregar os documentos sem qualquer problema
+- Configurações de e-mail: as notícias deixam de aparecer
+- Vouchers adicionados ao perfil financeira e removidos do perfil administrativa
+- Limite de upload de ficheiros definido para 2 MB (poderá ser aumentado no futuro para casos específicos)
 
 # IN PROGRESS
 Acesso pós formação
