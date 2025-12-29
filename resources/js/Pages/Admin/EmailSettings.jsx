@@ -274,7 +274,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             <Head title="Configurações de Email" />
             <AuthenticatedLayout
                 user={auth.user}
-                news={false}
+                news={true}
                 header={
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">
                         Configurações de Email e Notificações

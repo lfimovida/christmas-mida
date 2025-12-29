@@ -13,11 +13,14 @@ export default function SearchableMultiSelect({
 }) {
     const [isOpen, setIsOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState("");
+    const [openUpward, setOpenUpward] = useState(false);
     const dropdownRef = useRef(null);
     const searchInputRef = useRef(null);
+    const containerRef = useRef(null);
+    const dropdownContentRef = useRef(null);
 
     // Convert value to array of strings for consistency
-    const selectedIds = Array.isArray(value) 
+    const selectedIds = Array.isArray(value)
         ? value.map(v => String(v)).filter(v => v && v !== 'undefined' && v !== 'null')
         : [];
 
@@ -35,6 +38,30 @@ export default function SearchableMultiSelect({
             document.removeEventListener("mousedown", handleClickOutside);
         };
     }, []);
+
+    // Calculate dropdown position when it opens
+    useEffect(() => {
+        if (isOpen && containerRef.current) {
+            // Use setTimeout to ensure dropdown is rendered before calculating
+            setTimeout(() => {
+                if (containerRef.current && dropdownContentRef.current) {
+                    const container = containerRef.current;
+                    const rect = container.getBoundingClientRect();
+                    const dropdownRect = dropdownContentRef.current.getBoundingClientRect();
+                    const dropdownHeight = dropdownRect.height || 200; // Use actual height or fallback
+                    const spaceBelow = window.innerHeight - rect.bottom;
+                    const spaceAbove = rect.top;
+
+                    // If not enough space below but enough space above, open upward
+                    if (spaceBelow < dropdownHeight && spaceAbove > spaceBelow) {
+                        setOpenUpward(true);
+                    } else {
+                        setOpenUpward(false);
+                    }
+                }
+            }, 10);
+        }
+    }, [isOpen, searchTerm, options.length]);
 
     // Focus search input when dropdown opens
     useEffect(() => {
@@ -94,7 +121,7 @@ export default function SearchableMultiSelect({
                 <InputError className="mt-1" message={errorMessage} />
             )}
 
-            <div className="relative mt-2">
+            <div className="relative mt-2" ref={containerRef}>
                 {/* Selected users display */}
                 <div
                     onClick={() => setIsOpen(!isOpen)}
@@ -140,7 +167,12 @@ export default function SearchableMultiSelect({
 
                 {/* Dropdown */}
                 {isOpen && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-80 overflow-hidden">
+                    <div
+                        ref={dropdownContentRef}
+                        className={`absolute z-50 w-full bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden ${
+                            openUpward ? 'bottom-full mb-1' : 'top-full mt-1'
+                        }`}
+                    >
                         <div className="p-2 border-b border-gray-200">
                             <input
                                 ref={searchInputRef}

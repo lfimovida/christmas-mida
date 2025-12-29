@@ -7,12 +7,12 @@ import Modal from "@/Components/Modal";
 
 export default function DocumentsIndex({ auth, documents, users }) {
     const [previewDoc, setPreviewDoc] = useState(null);
-    
+
     const isPreviewable = (doc) => {
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
         return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(ext);
     };
-    
+
     const isPdfFile = (doc) => {
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
         return ext === 'pdf';
@@ -72,11 +72,11 @@ export default function DocumentsIndex({ auth, documents, users }) {
                 }
             >
                 <div className="py-12">
-                    <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
-                        <div className="mb-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                            <span className="uppercase font-black text-5xl text-primary">Documentos</span>
-                            <div className="flex gap-4 items-center">
-                                <div className="w-64">
+                    <div className="max-w-7xl mx-auto sm:px-6 lg:px-8 px-4">
+                        <div className="mb-6 flex flex-col gap-4">
+                            <span className="uppercase font-black text-3xl sm:text-4xl lg:text-5xl text-primary">Documentos</span>
+                            <div className="flex flex-col sm:flex-row gap-4 items-stretch sm:items-end">
+                                <div className="w-full sm:w-64 flex-shrink-0">
                                     <SearchableUserSelect
                                         title="Filtrar por utilizador"
                                         options={userOptions}
@@ -86,29 +86,29 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                         optional
                                     />
                                 </div>
-                                <Link href={route("documents.create")}>
-                                    <PrimaryButton>Criar Novo Documento</PrimaryButton>
+                                <Link href={route("documents.create")} className="w-full sm:w-auto">
+                                    <PrimaryButton className="w-full sm:w-auto">Criar Novo Documento</PrimaryButton>
                                 </Link>
                             </div>
                         </div>
 
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                            <div className="p-6">
+                            <div className="p-4 sm:p-6">
                                 {documents && documents.length > 0 ? (
                                     <div className="space-y-4">
                                         {documents.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-gray-200 rounded-lg p-3 sm:p-4 hover:border-primary transition-colors"
                                             >
-                                                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                                                    <div className="flex-1">
-                                                        <div className="flex items-center gap-3 mb-2">
-                                                            <h3 className="font-bold text-lg text-primary">
+                                                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 sm:gap-4">
+                                                    <div className="flex-1 min-w-0">
+                                                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 mb-2">
+                                                            <h3 className="font-bold text-base sm:text-lg text-primary break-words">
                                                                 {item.name}
                                                             </h3>
                                                             <span
-                                                                className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                className={`px-2 py-1 rounded text-xs font-semibold whitespace-nowrap ${
                                                                     item.is_public
                                                                         ? "bg-green-100 text-green-800"
                                                                         : "bg-blue-100 text-blue-800"
@@ -117,48 +117,48 @@ export default function DocumentsIndex({ auth, documents, users }) {
                                                                 {item.is_public ? "Público" : "Privado"}
                                                             </span>
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-4 text-xs text-gray-500">
                                                             {item.creator && (
-                                                                <span>Criado por: {item.creator}</span>
+                                                                <span className="break-words">Criado por: {item.creator}</span>
                                                             )}
                                                             {item.assigned_role && (
-                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded">
+                                                                <span className="px-2 py-0.5 bg-purple-100 text-purple-800 rounded whitespace-nowrap">
                                                                     Função: {item.assigned_role}
                                                                 </span>
                                                             )}
                                                             {item.assigned_users && item.assigned_users.length > 0 && (
-                                                                <span>
+                                                                <span className="break-words">
                                                                     Atribuído a: {item.assigned_users.map(u => u.name).join(", ")}
                                                                 </span>
                                                             )}
-                                                            <span>Tamanho: {formatFileSize(item.size)}</span>
-                                                            <span>Criado em: {formatDate(item.created_at)}</span>
+                                                            <span className="whitespace-nowrap">Tamanho: {formatFileSize(item.size)}</span>
+                                                            <span className="whitespace-nowrap">Criado em: {formatDate(item.created_at)}</span>
                                                         </div>
                                                     </div>
-                                                    <div className="flex flex-col sm:flex-row gap-2">
+                                                    <div className="flex flex-col sm:flex-row gap-2 flex-shrink-0 w-full sm:w-auto">
                                                         {isPreviewable(item) && (
                                                             <button
                                                                 onClick={() => setPreviewDoc(item)}
-                                                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                             >
                                                                 Pré-visualizar
                                                             </button>
                                                         )}
                                                         <a
-                                                            href={route("documents.download", item.id)}
-                                                            className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            href={route('documents.download', item.id)}
+                                                            className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Download
                                                         </a>
                                                         <Link
                                                             href={route("documents.edit", item.id)}
-                                                            className="bg-lf-blue hover:bg-lf-orange text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Editar
                                                         </Link>
                                                         <button
                                                             onClick={() => handleDelete(item.id, item.name)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Eliminar
                                                         </button>
@@ -181,7 +181,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                         </div>
                     </div>
                 </div>
-                
+
                 {/* Preview Modal */}
                 <Modal show={!!previewDoc} onClose={() => setPreviewDoc(null)} maxWidth="2xl">
                     {previewDoc && (
@@ -200,13 +200,13 @@ export default function DocumentsIndex({ auth, documents, users }) {
                             <div className="flex justify-center">
                                 {isPdfFile(previewDoc) ? (
                                     <iframe
-                                        src={previewDoc.url}
+                                        src={route('documents.view', previewDoc.id)}
                                         className="w-full h-[70vh] border rounded"
                                         title={previewDoc.name}
                                     />
                                 ) : (
                                     <img
-                                        src={previewDoc.url}
+                                        src={route('documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
                                         className="max-w-full max-h-[70vh] object-contain rounded"
                                     />
@@ -214,7 +214,7 @@ export default function DocumentsIndex({ auth, documents, users }) {
                             </div>
                             <div className="mt-4 flex justify-end gap-2">
                                 <a
-                                    href={route("documents.download", previewDoc.id)}
+                                    href={route('documents.download', previewDoc.id)}
                                     className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Download

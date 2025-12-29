@@ -191,13 +191,13 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     <h3 className="font-medium text-gray-900 truncate">{doc.name}</h3>
                                                     <p className="text-sm text-gray-500">{doc.category || '-'}</p>
                                                 </div>
-                                                <div className="flex gap-2">
+                                                <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
                                                     {isPreviewable(doc) && (
                                                         <button
                                                             onClick={() => setPreviewDoc(doc)}
-                                                            className="text-gray-600 hover:text-gray-800 text-xs underline"
+                                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
-                                                            Ver
+                                                            Pré-visualizar
                                                         </button>
                                                     )}
                                                     {isExternalLink(doc) ? (
@@ -205,28 +205,30 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             href={doc.url}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
-                                                            className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Abrir Link
                                                         </a>
                                                     ) : (
-                                                        <Link href={route('academy.documents.download', doc.id)}>
-                                                            <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                                                                Download
-                                                            </button>
-                                                        </Link>
+                                                        <a
+                                                            href={route('academy.documents.download', doc.id)}
+                                                            className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                        >
+                                                            Download
+                                                        </a>
                                                     )}
                                                     {canEditDocument(doc) && (
-                                                        <Link href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}>
-                                                            <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-xs font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                                                                Editar
-                                                            </button>
+                                                        <Link
+                                                            href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}
+                                                            className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
+                                                        >
+                                                            Editar
                                                         </Link>
                                                     )}
                                                     {canEditDocument(doc) && (
                                                         <button
                                                             onClick={() => setDeleteDoc(doc)}
-                                                            className="inline-flex items-center px-3 py-1.5 border border-transparent text-xs font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                         >
                                                             Eliminar
                                                         </button>
@@ -328,13 +330,13 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                         {formatDate(doc.created_at)}
                                                     </td>
                                                     <td className="px-6 py-4 whitespace-nowrap">
-                                                        <div className="flex gap-2">
+                                                        <div className="flex flex-col sm:flex-row gap-2">
                                                             {isPreviewable(doc) && (
                                                                 <button
                                                                     onClick={() => setPreviewDoc(doc)}
-                                                                    className="text-gray-600 hover:text-gray-800 text-sm underline"
+                                                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
-                                                                    Ver
+                                                                    Pré-visualizar
                                                                 </button>
                                                             )}
                                                             {isExternalLink(doc) ? (
@@ -342,28 +344,30 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                                     href={doc.url}
                                                                     target="_blank"
                                                                     rel="noopener noreferrer"
-                                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Abrir Link
                                                                 </a>
                                                             ) : (
-                                                                <Link href={route('academy.documents.download', doc.id)}>
-                                                                    <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                                                                        Download
-                                                                    </button>
-                                                                </Link>
+                                                                <a
+                                                                    href={route('academy.documents.download', doc.id)}
+                                                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                >
+                                                                    Download
+                                                                </a>
                                                             )}
                                                             {canEditDocument(doc) && (
-                                                                <Link href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}>
-                                                                    <button className="inline-flex items-center px-3 py-1.5 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                                                                        Editar
-                                                                    </button>
+                                                                <Link
+                                                                    href={isTrainer ? route('academy.trainer.documents.edit', doc.id) : route('academy.documents.edit', doc.id)}
+                                                                    className="bg-accent text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                >
+                                                                    Editar
                                                                 </Link>
                                                             )}
                                                             {canEditDocument(doc) && (
                                                                 <button
                                                                     onClick={() => setDeleteDoc(doc)}
-                                                                    className="inline-flex items-center px-3 py-1.5 border border-transparent text-sm font-medium rounded-md text-white bg-red-600 hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500"
+                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Eliminar
                                                                 </button>
@@ -406,15 +410,29 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 </button>
                             </div>
                             <div className="flex justify-center">
-                                {isPdfFile(previewDoc) ? (
+                                {isExternalLink(previewDoc) ? (
+                                    <div className="w-full h-[70vh] flex items-center justify-center border rounded bg-gray-50">
+                                        <div className="text-center">
+                                            <p className="text-gray-600 mb-4">Este é um link externo</p>
+                                            <a
+                                                href={previewDoc.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center px-4 py-2 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest bg-gray-600 hover:bg-gray-700"
+                                            >
+                                                Abrir Link
+                                            </a>
+                                        </div>
+                                    </div>
+                                ) : isPdfFile(previewDoc) ? (
                                     <iframe
-                                        src={previewDoc.url}
+                                        src={route('academy.documents.view', previewDoc.id)}
                                         className="w-full h-[70vh] border rounded"
                                         title={previewDoc.name}
                                     />
                                 ) : (
                                     <img
-                                        src={previewDoc.url}
+                                        src={route('academy.documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
                                         className="max-w-full max-h-[70vh] object-contain rounded"
                                     />
@@ -426,18 +444,21 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                         href={previewDoc.url}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="inline-flex items-center px-4 py-2 border border-transparent rounded-md font-semibold text-xs text-white uppercase tracking-widest bg-gray-600 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-gray-500"
+                                        className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                     >
                                         Abrir Link
                                     </a>
                                 ) : (
-                                    <Link href={route('academy.documents.download', previewDoc.id)}>
-                                        <SecondaryButton>Download</SecondaryButton>
-                                    </Link>
+                                    <a
+                                        href={route('academy.documents.download', previewDoc.id)}
+                                        className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                    >
+                                        Download
+                                    </a>
                                 )}
                                 <button
                                     onClick={() => setPreviewDoc(null)}
-                                    className="px-4 py-2 bg-gray-500 hover:bg-gray-600 text-white rounded-md text-sm"
+                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                 >
                                     Fechar
                                 </button>

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
@@ -5,19 +6,67 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SearchableMultiSelect from "@/Components/SearchableMultiSelect";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import InputError from "@/Components/InputError";
+import SelectInput from "@/Components/SelectInput";
+import Modal from "@/Components/Modal";
 
-export default function DocumentsEdit({ auth, document, users }) {
-    const { data, setData, patch, processing, errors } = useForm({
+export default function DocumentsEdit({ auth, document, users, roles = [] }) {
+    const [showPreview, setShowPreview] = useState(false);
+
+    const { data, setData, processing, errors } = useForm({
         name: document.name || "",
         is_public: document.is_public || false,
+        assigned_role: document.assigned_role || "",
         assigned_user_ids: document.assigned_user_ids || [],
         file: null,
     });
 
+    const isPreviewable = (doc) => {
+        const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
+        return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(ext);
+    };
+
+    const isPdfFile = (doc) => {
+        const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
+        return ext === 'pdf';
+    };
+
     const submit = (e) => {
         e.preventDefault();
-        patch(route("documents.update", document.id), {
+
+        // Get file from the form input directly if provided
+        const form = e.target;
+        const fileInput = form.querySelector('input[type="file"]');
+        const file = fileInput?.files?.[0];
+
+        // Create FormData manually to ensure boolean values are sent correctly
+        const formData = new FormData();
+
+        if (file) {
+            formData.append('file', file);
+        }
+
+        formData.append('name', data.name || '');
+        formData.append('is_public', data.is_public ? '1' : '0');
+
+        if (data.assigned_role) {
+            formData.append('assigned_role', data.assigned_role);
+        }
+
+        if (Array.isArray(data.assigned_user_ids) && data.assigned_user_ids.length > 0) {
+            data.assigned_user_ids.forEach((id, index) => {
+                formData.append(`assigned_user_ids[${index}]`, id);
+            });
+        }
+
+        formData.append('_method', 'PATCH');
+
+        // Use Inertia's router to post with FormData
+        router.post(route("documents.update", document.id), formData, {
             forceFormData: true,
+            onSuccess: () => {
+                router.visit(route("documents.manage"));
+            },
         });
     };
 
@@ -52,25 +101,40 @@ export default function DocumentsEdit({ auth, document, users }) {
                                 <label className="text-primary uppercase font-bold mb-2">
                                     Ficheiro (deixe vazio para manter o atual)
                                 </label>
-                                {document.url && (
+                                {document.path && isPreviewable(document) && (
+                                    <div className="mb-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowPreview(true)}
+                                            className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                        >
+                                            Pré-visualizar ficheiro atual
+                                        </button>
+                                    </div>
+                                )}
+                                {document.path && !isPreviewable(document) && (
                                     <div className="mb-2">
                                         <a
-                                            href={document.url}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-blue-600 hover:underline text-sm"
+                                            href={route('documents.download', document.id)}
+                                            className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm inline-block"
                                         >
-                                            Ver ficheiro atual
+                                            Descarregar ficheiro atual
                                         </a>
                                     </div>
                                 )}
                                 <input
                                     type="file"
                                     onChange={handleFileChange}
-                                    className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    className={`rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${errors.file ? 'border-red-500' : ''}`}
                                 />
-                                {errors.file && (
-                                    <span className="text-red-500 text-xs mt-1">{errors.file}</span>
+                                <InputError
+                                    message={errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null}
+                                    className="mt-2"
+                                />
+                                {!errors.file && (
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Tamanho máximo: 2MB
+                                    </p>
                                 )}
                                 {data.file && (
                                     <div className="mt-2">
@@ -90,27 +154,47 @@ export default function DocumentsEdit({ auth, document, users }) {
                             />
 
                             <CheckboxInput
-                                title="Documento público (visível para todos os utilizadores autenticados)"
+                                labelName="Documento público (visível para todos os utilizadores autenticados)"
                                 checked={data.is_public}
-                                onChange={(checked) => setData("is_public", checked)}
+                                onChange={(e) => setData("is_public", e.target.checked)}
                             />
 
                             {!data.is_public && (
-                                <SearchableMultiSelect
-                                    title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
-                                    options={userOptions}
-                                    value={data.assigned_user_ids}
-                                    onChange={(value) => {
-                                        // Convert to integers
-                                        const intValues = Array.isArray(value) 
-                                            ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
-                                            : [];
-                                        setData("assigned_user_ids", intValues);
-                                    }}
-                                    errorMessage={errors.assigned_user_ids}
-                                    optional
-                                    placeholder="Pesquisar e selecionar utilizadores..."
-                                />
+                                <>
+                                    <SelectInput
+                                        title="Atribuir a função (opcional)"
+                                        value={data.assigned_role}
+                                        onChange={(e) => {
+                                            setData("assigned_role", e);
+                                        }}
+                                        optional
+                                    >
+                                        <option value="">Sem função específica</option>
+                                        {roles.map((role) => (
+                                            <option key={role.id} value={role.name}>
+                                                {role.display_name || role.name}
+                                            </option>
+                                        ))}
+                                    </SelectInput>
+
+                                    {!data.assigned_role && (
+                                        <SearchableMultiSelect
+                                            title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
+                                            options={userOptions}
+                                            value={data.assigned_user_ids}
+                                            onChange={(value) => {
+                                                // Convert to integers
+                                                const intValues = Array.isArray(value)
+                                                    ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
+                                                    : [];
+                                                setData("assigned_user_ids", intValues);
+                                            }}
+                                            errorMessage={errors.assigned_user_ids}
+                                            optional
+                                            placeholder="Pesquisar e selecionar utilizadores..."
+                                        />
+                                    )}
+                                </>
                             )}
 
                             <div className="flex gap-4 justify-end">
@@ -127,6 +211,52 @@ export default function DocumentsEdit({ auth, document, users }) {
                         </form>
                     </div>
                 </div>
+
+                {/* Preview Modal */}
+                <Modal show={showPreview} onClose={() => setShowPreview(false)} maxWidth="2xl">
+                    <div className="p-6">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="text-lg font-semibold text-gray-900">{document.name}</h3>
+                            <button
+                                onClick={() => setShowPreview(false)}
+                                className="text-gray-400 hover:text-gray-600"
+                            >
+                                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div className="flex justify-center">
+                            {isPdfFile(document) ? (
+                                <iframe
+                                    src={route('documents.view', document.id)}
+                                    className="w-full h-[70vh] border rounded"
+                                    title={document.name}
+                                />
+                            ) : (
+                                <img
+                                    src={route('documents.view', document.id)}
+                                    alt={document.name}
+                                    className="max-w-full max-h-[70vh] object-contain rounded"
+                                />
+                            )}
+                        </div>
+                        <div className="mt-4 flex justify-end gap-2">
+                            <a
+                                href={route('documents.download', document.id)}
+                                className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                            >
+                                Download
+                            </a>
+                            <button
+                                onClick={() => setShowPreview(false)}
+                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                            >
+                                Fechar
+                            </button>
+                        </div>
+                    </div>
+                </Modal>
             </AuthenticatedLayout>
         </>
     );

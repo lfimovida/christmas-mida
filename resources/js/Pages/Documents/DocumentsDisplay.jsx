@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import { IoDocumentTextSharp } from "react-icons/io5";
 import { IoMdFolder } from "react-icons/io";
 import { IoDownloadOutline } from "react-icons/io5";
+import { IoChevronForward } from "react-icons/io5";
 import { router } from "@inertiajs/react";
 
 const capitalizeFirstLetter = (str) => {
@@ -11,11 +12,13 @@ const capitalizeFirstLetter = (str) => {
 };
 
 const getFileExtension = (filePath) => {
+    if (!filePath) return ""; // Handle null or undefined paths
     const parts = filePath.split(".");
     return parts.length > 1 ? capitalizeFirstLetter(parts.pop()) : ""; // Get the last part after the dot
 };
 
 const getFileNameWithoutExtension = (filePath) => {
+    if (!filePath) return ""; // Handle null or undefined paths
     const lastDotIndex = filePath.lastIndexOf(".");
     const lastSlashIndex = filePath.lastIndexOf("/");
 
@@ -36,6 +39,23 @@ const buildFileTree = (files) => {
     const tree = {};
 
     files.forEach((file) => {
+        // Skip files with null or undefined paths (e.g., external links)
+        if (!file.path) {
+            // If there's no path but there's a name, add it directly to root
+            if (file.name) {
+                tree[file.name] = {
+                    type: "file",
+                    id: file.id,
+                    size: file.size,
+                    url: file.url,
+                    updated_date: formatDate(file.updated_at),
+                    extension: getFileExtension(file.name), // Try to get extension from name
+                    name: file.name,
+                };
+            }
+            return; // Skip files without paths
+        }
+
         const parts = file.path.split("/"); // Split the path by '/'
         let current = tree;
 
@@ -70,7 +90,7 @@ const DocumentDisplay = ({ auth, documents }) => {
     useEffect(() => {
         const tree = buildFileTree(documents); // Build file tree from file paths
         setFileTree(tree);
-        
+
         // If there's only one folder at the root level and no files at root, automatically enter it
         const rootKeys = Object.keys(tree);
         const rootFolders = rootKeys.filter(key => {
@@ -81,7 +101,7 @@ const DocumentDisplay = ({ auth, documents }) => {
             const item = tree[key];
             return item && item.type === "file"; // Files have type "file"
         });
-        
+
         // If there's exactly one folder and no files at root, auto-enter it to show files directly
         if (rootFolders.length === 1 && rootFiles.length === 0) {
             setCurrentPath([rootFolders[0]]);
@@ -98,6 +118,11 @@ const DocumentDisplay = ({ auth, documents }) => {
         setCurrentPath(currentPath.slice(0, -1));
     };
 
+    // Helper to navigate to a specific path level
+    const navigateToPath = (index) => {
+        setCurrentPath(currentPath.slice(0, index + 1));
+    };
+
     // Function to retrieve the current folder contents based on the path
     const getCurrentFolderContents = () => {
         let folder = fileTree;
@@ -112,7 +137,7 @@ const DocumentDisplay = ({ auth, documents }) => {
     const handleDownload = (documentId, fileName) => {
         // Create a temporary link to trigger download
         const link = document.createElement('a');
-        link.href = route('documents.download', documentId);
+        link.href = `/documentos/${documentId}/descarregar`;
         link.download = fileName;
         document.body.appendChild(link);
         link.click();
@@ -135,12 +160,30 @@ const DocumentDisplay = ({ auth, documents }) => {
         >
             <div className="mt-5">
                 {currentPath.length > 0 && (
-                    <div className="inline-flex text-sm text-accent space-x-1">
-                        <span onClick={goUpOneLevel} className="cursor-pointer underline">
-                            Documentos
-                        </span>
-                        <span>{"<<"}</span>
-                        <span>{currentPath.join("/")}</span>
+                    <div className="mb-4 bg-gray-50 rounded-lg px-4 py-3 border border-gray-200">
+                        <nav className="flex items-center space-x-2 text-sm">
+                            <button
+                                onClick={goUpOneLevel}
+                                className="text-accent hover:text-primary font-semibold transition-colors duration-200 flex items-center"
+                            >
+                                Documentos
+                            </button>
+                            {currentPath.map((folder, index) => (
+                                <React.Fragment key={index}>
+                                    <IoChevronForward className="text-gray-400 flex-shrink-0" size={16} />
+                                    <button
+                                        onClick={() => navigateToPath(index)}
+                                        className={`${
+                                            index === currentPath.length - 1
+                                                ? 'text-gray-700 font-semibold'
+                                                : 'text-accent hover:text-primary'
+                                        } transition-colors duration-200`}
+                                    >
+                                        {folder}
+                                    </button>
+                                </React.Fragment>
+                            ))}
+                        </nav>
                     </div>
                 )}
                 <div className="px-20 py-12 bg-white rounded-3xl">

@@ -40,7 +40,7 @@ export default function GeneralSettings({ auth, settings }) {
             <Head title="Configurações Gerais" />
             <AuthenticatedLayout
                 user={auth.user}
-                news={false}
+                news={true}
             >
                 <div className="py-6 sm:py-12">
                     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">

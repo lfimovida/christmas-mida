@@ -1,5 +1,5 @@
-import { 
-    CalendarIcon, 
+import {
+    CalendarIcon,
     DocumentsIcon,
     BooksIcon,
     PersonIcon
@@ -14,21 +14,25 @@ export default function TraineeResponsibilities() {
                 title="Meu Progresso"
                 Icon={PersonIcon}
                 onClick={route("academy.trainee.progress")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Meus Testes de Avaliação"
                 Icon={BooksIcon}
                 onClick={route("academy.trainee.quizzes")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Meus Documentos"
                 Icon={DocumentsIcon}
                 onClick={route("academy.trainee.documents")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Meu Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainee.schedule")}
+                invertColors
             />
             <MyPostTrainingFollowupCard />
         </div>

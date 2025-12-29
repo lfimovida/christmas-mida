@@ -8,6 +8,7 @@ import InternalPaymentsCard from "../ResponsibilityCards/InternalPayments";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import VouchersAndAwardsCard from "../ResponsibilityCards/VouchersAndAwards";
+import VouchersManagementCard from "../ResponsibilityCards/VouchersManagement";
 import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
@@ -71,6 +72,7 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="payments.internal" 
             />
             <DocumentsCard invertColors />
+            <VouchersManagementCard invertColors />
             {isGodMode() && <StaffEvaluationCard invertColors />}
             {isGodMode() && <VouchersAndAwardsCard 
                 invertColors 

@@ -95,7 +95,7 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
     Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
     Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
-    
+
     // Public view to check simulations
     Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
     Route::get('/simulacoes/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
@@ -125,13 +125,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/utilizadores/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getUsers'])->name('users.list');
         Route::get('/submissoes/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getSubmissions'])->name('submissions.list');
         Route::post('/{id}/marcar-revisado', [\App\Http\Controllers\PostTrainingFollowupController::class, 'markAsReviewed'])->name('mark-reviewed');
-        
+
         // Notes routes
         Route::post('/notas', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'store'])->name('notes.store');
         Route::put('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'update'])->name('notes.update');
         Route::delete('/notas/{id}', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'destroy'])->name('notes.destroy');
     });
-    
+
     // User routes (Consultant, Trainee, TeamDirector, JuniorDistrictDirector) - Access checked in controller
     Route::prefix('meu-acompanhamento-pos-formacao')->name('my-post-training-followup.')->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'index'])->name('index');
@@ -176,6 +176,7 @@ Route::middleware('auth')->group(function () {
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
+    Route::get('/documentos/{id}/ver', [DocumentsController::class, 'view'])->name('documents.view');
     Route::get('/documentos/{id}/descarregar', [DocumentsController::class, 'download'])->name('documents.download');
 
     // Vouchers routes (accessible to all authenticated users)
@@ -226,7 +227,7 @@ Route::middleware('auth')->group(function () {
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
         Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->name('proposals.cc-documents.delete');
-        
+
         Route::post('/{proposalId}/documents', [\App\Http\Controllers\ProcessManagementController::class, 'uploadDocument'])
             ->name('process.upload-document');
 
@@ -335,8 +336,8 @@ Route::middleware('auth')->group(function () {
     });
 
     // Secure CC document view/download routes (authenticated users with proposal access)
-    Route::get('/documentos/{id}/visualizar', [\App\Http\Controllers\CCDocumentController::class, 'view'])->name('documents.cc.view');
-    Route::get('/documentos/{id}/descarregar', [\App\Http\Controllers\CCDocumentController::class, 'download'])->name('documents.cc.download');
+    Route::get('/documentos/cc/{id}/visualizar', [\App\Http\Controllers\CCDocumentController::class, 'view'])->name('documents.cc.view');
+    Route::get('/documentos/cc/{id}/descarregar', [\App\Http\Controllers\CCDocumentController::class, 'download'])->name('documents.cc.download');
 
     // Vouchers management routes (protected by DocumentsManagementAccess middleware)
     Route::group(['prefix' => 'admin/vales', 'middleware' => [\App\Http\Middleware\DocumentsManagementAccess::class]], function () {

@@ -104,7 +104,7 @@ class HouseController extends Controller
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:5120',
+            'images.*' => 'image|max:2048', // 2MB max
         ]);
 
         $houseData = $validated;
@@ -231,7 +231,7 @@ class HouseController extends Controller
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:5120',
+            'images.*' => 'image|max:2048', // 2MB max
             'deleted_images' => 'nullable|array',
             'deleted_images.*' => 'integer|exists:house_images,id',
             'image_orders' => 'nullable|array',

@@ -258,6 +258,19 @@ Test financial, adminitsrative, coordinator, other
 - Corrigido bug que permitia atribuir o mesmo formando repetidamente. Formandos já atribuídos aparecem desabilitados e o sistema previne duplicados.
 - Na pagina dos "Detalhes do Formando", a secção "Avaliações por Módulo" agora mostra todos os testes avaliados agrupados por módulo, em vez de apenas o primeiro.
 
+- Banner image atualizado
+- Administrativa com acesso aos registos internos
+- Criar documento como adminstrativa, a caixa de seleção mostra o texto e alternar corretamente.
+- Removido "gerir vouchers" na administrativa
+- Mostrar validações(ex: tamanho maximo -> 2mb) ao dar upload do ficheiro ao criar documento
+- "Atribuir a função (opcional)" no criar documento não estava funcional
+- Correção de bugs no criar/editar documentos
+- Melhorias de responsividade na pagina dos documentos
+- Bug corrigido na página dos documentos da Academia. Neste momento, já conseguimos ver e descarregar os documentos sem qualquer problema.
+- Configurações de email: notícias deixam de aparecer
+- Adicionar vouchers também à financeira e remover da administrativa
+- Upload files para 2mb de tamanho maximo. Depois vamos se for preciso mais mb em casos especificos.
+
 # IN PROGRESS
 Acesso pós formação
 Update prod (e partilhar release notes)

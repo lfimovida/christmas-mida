@@ -66,6 +66,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::post('/documentos', [AcademyDocumentsController::class, 'store'])->name('academy.documents.store');
     Route::get('/documentos/{id}/editar', [AcademyDocumentsController::class, 'edit'])->name('academy.documents.edit');
     Route::put('/documentos/{id}', [AcademyDocumentsController::class, 'update'])->name('academy.documents.update');
+    Route::get('/documentos/{id}/ver', [AcademyDocumentsController::class, 'view'])->name('academy.documents.view');
     Route::get('/documentos/{id}/descarregar', [AcademyDocumentsController::class, 'download'])->name('academy.documents.download');
     Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.documents.destroy');
     

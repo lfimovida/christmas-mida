@@ -6,13 +6,15 @@ import SearchableMultiSelect from "@/Components/SearchableMultiSelect";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import SelectInput from "@/Components/SelectInput";
+import InputError from "@/Components/InputError";
 import { handleToast } from "@/Components/toast";
 import { useState } from "react";
 
 export default function DocumentsCreate({ auth, users, roles = [] }) {
     const [filePreview, setFilePreview] = useState(null);
     const [isPdf, setIsPdf] = useState(false);
-    
+    const [fileError, setFileError] = useState(null);
+
     const { data, setData, post, processing, errors } = useForm({
         file: null,
         name: "",
@@ -23,17 +25,37 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
 
     const submit = (e) => {
         e.preventDefault();
-        
+        setFileError(null);
+
         // Get file from the form input directly (more reliable than state)
         const form = e.target;
         const fileInput = form.querySelector('input[type="file"]');
         const file = fileInput?.files?.[0];
-        
+
         if (!file) {
-            alert("Por favor, selecione um ficheiro.");
+            setFileError("Por favor, selecione um ficheiro.");
+            handleToast({
+                type: 'error',
+                message: 'Ficheiro obrigatório',
+                description: 'Por favor, selecione um ficheiro para fazer upload.',
+            });
             return;
         }
-        
+
+        // Validate file size (2MB max - matches backend validation)
+        const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+        if (file.size > maxSizeInBytes) {
+            const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
+            const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`;
+            setFileError(errorMsg);
+            handleToast({
+                type: 'error',
+                message: 'Ficheiro demasiado grande',
+                description: errorMsg,
+            });
+            return;
+        }
+
         // Don't call setData during submission - it causes infinite loops
         // Instead, submit with the file directly from the input
         // Create a new form data object with the file
@@ -41,17 +63,17 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
         formData.append('file', file);
         formData.append('name', data.name || file.name);
         formData.append('is_public', data.is_public ? '1' : '0');
-        
+
         if (data.assigned_role) {
             formData.append('assigned_role', data.assigned_role);
         }
-        
+
         if (Array.isArray(data.assigned_user_ids) && data.assigned_user_ids.length > 0) {
             data.assigned_user_ids.forEach((id, index) => {
                 formData.append(`assigned_user_ids[${index}]`, id);
             });
         }
-        
+
         // Use Inertia's router to post with FormData
         router.post(route("documents.store"), formData, {
             forceFormData: true,
@@ -68,10 +90,25 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
             },
             onError: (errors) => {
                 console.error("Form errors:", errors);
+
+                // Extract error message - handle both string and array formats
+                let errorMessage = 'Ocorreu um erro ao carregar o ficheiro. Por favor, tente novamente.';
+                if (errors.file) {
+                    if (Array.isArray(errors.file)) {
+                        errorMessage = errors.file[0];
+                    } else if (typeof errors.file === 'string') {
+                        errorMessage = errors.file;
+                    }
+                } else if (errors.message) {
+                    errorMessage = errors.message;
+                }
+
+                setFileError(errorMessage);
+
                 handleToast({
                     type: 'error',
                     message: 'Erro ao criar documento',
-                    description: errors.file?.[0] || errors.message || 'Ocorreu um erro. Por favor, tente novamente.',
+                    description: errorMessage,
                 });
             },
         });
@@ -79,14 +116,34 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
 
     const handleFileChange = (e) => {
         const file = e.target.files?.[0];
+        setFileError(null); // Clear any previous errors
+
         if (file) {
+            // Validate file size (2MB max)
+            const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+            if (file.size > maxSizeInBytes) {
+                const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
+                const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`;
+                setFileError(errorMsg);
+                e.target.value = ''; // Reset input
+                setData("file", null);
+                setFilePreview(null);
+                setIsPdf(false);
+                handleToast({
+                    type: 'error',
+                    message: 'Ficheiro demasiado grande',
+                    description: errorMsg,
+                });
+                return;
+            }
+
             setData("file", file);
             // Auto-fill name if empty (without extension)
             if (!data.name) {
                 const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
                 setData("name", fileNameWithoutExtension);
             }
-            
+
             // Create preview for images
             if (file.type.startsWith('image/')) {
                 setFilePreview(URL.createObjectURL(file));
@@ -134,11 +191,17 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                     type="file"
                                     name="file"
                                     onChange={handleFileChange}
-                                    className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    className={`rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${(fileError || errors.file) ? 'border-red-500' : ''}`}
                                     required
                                 />
-                                {errors.file && (
-                                    <span className="text-red-500 text-xs mt-1">{errors.file}</span>
+                                <InputError
+                                    message={fileError || (errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null)}
+                                    className="mt-2"
+                                />
+                                {!fileError && !errors.file && (
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Tamanho máximo: 2MB
+                                    </p>
                                 )}
                                 {data.file && (
                                     <div className="mt-2">
@@ -176,9 +239,9 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                             />
 
                             <CheckboxInput
-                                title="Documento público (visível para todos os utilizadores autenticados)"
+                                labelName="Documento público (visível para todos os utilizadores autenticados)"
                                 checked={data.is_public}
-                                onChange={(checked) => setData("is_public", checked)}
+                                onChange={(e) => setData("is_public", e.target.checked)}
                             />
 
                             {!data.is_public && (
@@ -187,11 +250,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                         title="Atribuir a função (opcional)"
                                         value={data.assigned_role}
                                         onChange={(e) => {
-                                            setData("assigned_role", e.target.value);
-                                            // Clear user selection when role is selected
-                                            if (e.target.value) {
-                                                setData("assigned_user_ids", []);
-                                            }
+                                            setData("assigned_role", e);
                                         }}
                                         optional
                                     >
@@ -202,7 +261,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                             </option>
                                         ))}
                                     </SelectInput>
-                                    
+
                                     {!data.assigned_role && (
                                         <SearchableMultiSelect
                                             title="Atribuir a utilizadores (deixe vazio para documento privado sem atribuições)"
@@ -210,7 +269,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                             value={data.assigned_user_ids}
                                             onChange={(value) => {
                                                 // Convert to integers
-                                                const intValues = Array.isArray(value) 
+                                                const intValues = Array.isArray(value)
                                                     ? value.map(id => parseInt(id)).filter(id => !isNaN(id))
                                                     : [];
                                                 setData("assigned_user_ids", intValues);

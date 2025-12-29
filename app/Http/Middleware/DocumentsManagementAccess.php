@@ -16,7 +16,7 @@ class DocumentsManagementAccess
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        
+
         if (!$user) {
             return redirect()->route('login');
         }
@@ -31,16 +31,16 @@ class DocumentsManagementAccess
 
         // Check if accessing documents or vouchers route
         $isDocumentsRoute = str_contains($request->path(), 'documentos');
-        $isVouchersRoute = str_contains($request->path(), 'vouchers');
+        $isVouchersRoute = str_contains($request->path(), 'vouchers') || str_contains($request->path(), 'vales');
 
         // Build allowed roles based on route
         $allowedRoles = $baseRoles;
-        
+
         if ($isDocumentsRoute) {
             // Add MarketingDirector for documents management
             $allowedRoles[] = 'MarketingDirector';
         }
-        
+
         if ($isVouchersRoute) {
             // Add FinancialDirector for vouchers management
             $allowedRoles[] = 'FinancialDirector';
@@ -51,9 +51,9 @@ class DocumentsManagementAccess
 
         if (!$hasAccess) {
             // Redirect unauthorized users to homepage with error message
-            $message = $isDocumentsRoute 
+            $message = $isDocumentsRoute
                 ? 'Não tem permissão para aceder à gestão de documentos.'
-                : ($isVouchersRoute 
+                : ($isVouchersRoute
                     ? 'Não tem permissão para aceder à gestão de vouchers.'
                     : 'Não tem permissão para aceder à gestão de documentos e vouchers.');
             return redirect()->route('homepage')->with('error', $message);

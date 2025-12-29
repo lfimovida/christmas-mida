@@ -26,7 +26,7 @@ class CCDocumentController extends Controller
                 'required',
                 'file',
                 'mimes:pdf,jpg,jpeg,png',
-                'max:5120', // 5MB max
+                'max:2048', // 2MB max
             ],
             'titular_type' => 'required|in:account_holder,policyholder,insured_person',
             'titular_index' => 'required|integer|min:0',
@@ -35,7 +35,7 @@ class CCDocumentController extends Controller
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O tamanho máximo do ficheiro é 5MB.',
+            'file.max' => 'O tamanho máximo do ficheiro é 2MB.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
             'titular_index.required' => 'Índice do titular é obrigatório.',
@@ -223,7 +223,7 @@ class CCDocumentController extends Controller
                 'required',
                 'file',
                 'mimes:pdf,jpg,jpeg,png',
-                'max:5120', // 5MB max
+                'max:2048', // 2MB max
             ],
             'titular_type' => 'required|in:account_holder,policyholder,insured_person',
             'titular_id' => 'required|integer|min:1',
@@ -232,7 +232,7 @@ class CCDocumentController extends Controller
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O tamanho máximo do ficheiro é 5MB.',
+            'file.max' => 'O tamanho máximo do ficheiro é 2MB.',
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
             'titular_id.required' => 'ID do titular é obrigatório.',

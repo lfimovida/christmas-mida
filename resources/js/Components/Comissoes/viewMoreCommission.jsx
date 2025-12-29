@@ -93,8 +93,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
         return;
       }
-      if (file.size > 5 * 1024 * 1024) {
-        handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 5MB', type: 'error' });
+      if (file.size > 2 * 1024 * 1024) {
+        handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 2MB', type: 'error' });
         return;
       }
       setPreviewFile(file);
@@ -108,7 +108,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       'image/jpeg': ['.jpg', '.jpeg'],
       'image/png': ['.png'],
     },
-    maxSize: 5 * 1024 * 1024,
+    maxSize: 2 * 1024 * 1024, // 2MB
     multiple: false,
   });
 
@@ -416,8 +416,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                               handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
                               return;
                             }
-                            if (file.size > 5 * 1024 * 1024) {
-                              handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 5MB', type: 'error' });
+                            if (file.size > 2 * 1024 * 1024) {
+                              handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 2MB', type: 'error' });
                               return;
                             }
                             setPreviewFile(file);
@@ -454,7 +454,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
                         </p>
                         <p className="text-xs text-gray-500">
-                          PDF, JPG ou PNG (máx. 5MB)
+                          PDF, JPG ou PNG (máx. 2MB)
                         </p>
                       </div>
                     </div>

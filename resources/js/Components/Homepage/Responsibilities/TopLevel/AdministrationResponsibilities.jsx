@@ -14,14 +14,14 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             Dashboard<br></br>Administrativa
         </>
     );
-    
+
     const isCEO = user?.roles?.some(role => {
         const roleName = typeof role === 'string' ? role : role?.name;
         return roleName === 'CEO' || roleName === 'SuperAdmin';
     });
-    
+
     const isAdministrativeCoordinator = userRole === 'AdministrativeCoordinator';
-    
+
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {isGodMode() && <DashboardCard

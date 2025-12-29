@@ -11,7 +11,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
     const [filePreview, setFilePreview] = useState(null);
     const [isPdf, setIsPdf] = useState(false);
     const [uploadFile, setUploadFile] = useState(false); // Checkbox state
-    
+
     const { data, setData, post, processing, errors, progress } = useForm({
         file: null,
         url: '',
@@ -24,7 +24,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        
+
         // Validation: must have either URL or file
         if (!uploadFile && !data.url?.trim()) {
             setData('url', '');
@@ -33,7 +33,17 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
         if (uploadFile && !data.file) {
             return; // Error will be shown by backend validation
         }
-        
+
+        // Validate file size before submit (2MB max)
+        if (uploadFile && data.file) {
+            const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+            if (data.file.size > maxSizeInBytes) {
+                const fileSizeMB = (data.file.size / (1024 * 1024)).toFixed(2);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`);
+                return;
+            }
+        }
+
         // Build form data with current values including selectedUsers
         const formData = new FormData();
         if (uploadFile && data.file) {
@@ -57,6 +67,18 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
     const handleFileChange = (e) => {
         const file = e.target.files[0];
         if (file) {
+            // Validate file size (2MB max)
+            const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+            if (file.size > maxSizeInBytes) {
+                const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`);
+                e.target.value = ''; // Reset input
+                setData('file', null);
+                setFilePreview(null);
+                setIsPdf(false);
+                return;
+            }
+
             // Set both file and name together to avoid race condition
             const newName = !data.name ? file.name.replace(/\.[^/.]+$/, '') : data.name;
             setData(prevData => ({
@@ -64,7 +86,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                 file: file,
                 name: newName,
             }));
-            
+
             // Create preview for images
             if (file.type.startsWith('image/')) {
                 setFilePreview(URL.createObjectURL(file));
@@ -195,7 +217,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                                 <p className="text-sm text-gray-600">
                                                     Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                 </p>
-                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 10MB</p>
+                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 2MB</p>
                                             </>
                                         )}
                                         <input
@@ -208,13 +230,18 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                 </div>
                                 {progress && (
                                     <div className="mt-2 bg-gray-200 rounded-full h-2">
-                                        <div 
+                                        <div
                                             className="bg-blue-600 h-2 rounded-full transition-all"
                                             style={{ width: `${progress.percentage}%` }}
                                         />
                                     </div>
                                 )}
                                     <InputError message={errors.file} />
+                                    {!errors.file && (
+                                        <p className="mt-1 text-xs text-gray-500">
+                                            Tamanho máximo: 2MB
+                                        </p>
+                                    )}
                                 </div>
                             )}
 

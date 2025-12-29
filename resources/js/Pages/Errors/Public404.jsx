@@ -1,6 +1,7 @@
 import { Link, Head } from "@inertiajs/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 
 export default function Public404() {

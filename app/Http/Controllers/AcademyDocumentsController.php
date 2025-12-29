@@ -121,13 +121,18 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'required|file|max:10240',
+                'file' => 'required|file|max:2048',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
                 'assigned_user_ids' => 'nullable|array',
                 'assigned_user_ids.*' => 'exists:users,id',
                 'document_type' => 'nullable|string',
+            ], [
+                'file.required' => 'Por favor, selecione um ficheiro.',
+                'file.file' => 'O ficheiro não foi carregado corretamente.',
+                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+                'category.required' => 'Por favor, selecione uma categoria.',
             ]);
 
             $file = $request->file('file');
@@ -208,7 +213,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'nullable|file|max:10240',
+                'file' => 'nullable|file|max:2048',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -287,6 +292,57 @@ class AcademyDocumentsController extends Controller
 
         $redirectRoute = $isTrainerContext ? 'academy.trainer.documents.index' : 'academy.documents.index';
         return redirect()->route($redirectRoute)->with('success', 'Documento atualizado com sucesso.');
+    }
+
+    /**
+     * View a document inline (for preview)
+     */
+    public function view($id)
+    {
+        try {
+            $user = Auth::user();
+            $document = Document::where('academy_specific', true)
+                ->with('assignedUsers')
+                ->findOrFail($id);
+
+            // Check access: assigned to user, assigned role, or admin
+            $isAdmin = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+            $hasAccess = $isAdmin ||
+                         $document->assignedUsers->contains('id', $user->id) ||
+                         ($document->assigned_role && $user->hasRole($document->assigned_role)) ||
+                         (!$document->assigned_role && $document->assignedUsers->isEmpty()); // Documents visible to all
+
+            if (!$hasAccess) {
+                abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
+            // If it's an external link, redirect to the URL
+            if (!$document->path && $document->url) {
+                return redirect($document->url);
+            }
+
+            // Check if file exists
+            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+                abort(404, 'Ficheiro não encontrado.');
+            }
+
+            // Get file content and mime type
+            $filePath = Storage::disk('public')->path($document->path);
+            $mimeType = Storage::disk('public')->mimeType($document->path);
+
+            // Return inline response for preview
+            return response()->file($filePath, [
+                'Content-Type' => $mimeType,
+                'Content-Disposition' => 'inline; filename="' . addslashes($document->name) . '"',
+            ]);
+        } catch (\Exception $e) {
+            \Log::error('Academy document view error: ' . $e->getMessage(), [
+                'document_id' => $id,
+                'user_id' => Auth::id(),
+                'trace' => $e->getTraceAsString()
+            ]);
+            abort(500, 'Erro ao visualizar o documento. Por favor, tente novamente.');
+        }
     }
 
     public function download($id)

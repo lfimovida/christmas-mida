@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Spatie\Permission\Models\Role;
@@ -18,21 +19,21 @@ class DocumentsController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        
+
         // Check if user is admin (can manage documents)
         $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
-        
+
         if ($isAdmin) {
             // Admins see all documents
             $query = Document::with(['creator', 'assignedUsers']);
-            
+
             // Filter by user if requested
             if ($request->has('user_id') && $request->user_id) {
                 $query->whereHas('assignedUsers', function ($q) use ($request) {
                     $q->where('users.id', $request->user_id);
                 });
             }
-            
+
             $documents = $query->orderBy('created_at', 'desc')->get();
         } else {
             // Regular users see only public documents or documents assigned to them
@@ -69,38 +70,90 @@ class DocumentsController extends Controller
     }
 
     /**
+     * View a document inline (for preview)
+     */
+    public function view($id)
+    {
+        try {
+            $user = Auth::user();
+            $document = Document::with('assignedUsers')->findOrFail($id);
+
+            // Check access: public or assigned to user or admin
+            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
+            $hasAccess = $document->is_public ||
+                         $document->assignedUsers->contains('id', $user->id) ||
+                         $isAdmin;
+
+            if (!$hasAccess) {
+                abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
+            // Check if file exists
+            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+                abort(404, 'Ficheiro não encontrado.');
+            }
+
+            // Get file content and mime type
+            $filePath = Storage::disk('public')->path($document->path);
+            $mimeType = Storage::disk('public')->mimeType($document->path);
+
+            // Return inline response for preview
+            return response()->file($filePath, [
+                'Content-Type' => $mimeType,
+                'Content-Disposition' => 'inline; filename="' . addslashes($document->name) . '"',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Document view error: ' . $e->getMessage(), [
+                'document_id' => $id,
+                'user_id' => Auth::id(),
+                'trace' => $e->getTraceAsString()
+            ]);
+            abort(500, 'Erro ao visualizar o documento. Por favor, tente novamente.');
+        }
+    }
+
+    /**
      * Download a document
      */
     public function download($id)
     {
-        $user = Auth::user();
-        $document = Document::findOrFail($id);
-        
-        // Check access: public or assigned to user or admin
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
-        $hasAccess = $document->is_public || 
-                     $document->assignedUsers->contains('id', $user->id) ||
-                     $isAdmin;
+        try {
+            $user = Auth::user();
+            $document = Document::with('assignedUsers')->findOrFail($id);
 
-        if (!$hasAccess) {
-            abort(403, 'Não tem permissão para descarregar este documento.');
+            // Check access: public or assigned to user or admin
+            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
+            $hasAccess = $document->is_public ||
+                         $document->assignedUsers->contains('id', $user->id) ||
+                         $isAdmin;
+
+            if (!$hasAccess) {
+                abort(403, 'Não tem permissão para descarregar este documento.');
+            }
+
+            // Check if file exists
+            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+                abort(404, 'Ficheiro não encontrado.');
+            }
+
+            // Get extension from the stored file path
+            $extension = pathinfo($document->path, PATHINFO_EXTENSION);
+            $downloadName = $document->name;
+
+            // Append extension if it's not already in the name
+            if ($extension && !str_ends_with(strtolower($downloadName), '.' . strtolower($extension))) {
+                $downloadName .= '.' . $extension;
+            }
+
+            return Storage::disk('public')->download($document->path, $downloadName);
+        } catch (\Exception $e) {
+            Log::error('Document download error: ' . $e->getMessage(), [
+                'document_id' => $id,
+                'user_id' => Auth::id(),
+                'trace' => $e->getTraceAsString()
+            ]);
+            abort(500, 'Erro ao descarregar o documento. Por favor, tente novamente.');
         }
-
-        // Check if file exists
-        if (!Storage::disk('public')->exists($document->path)) {
-            abort(404, 'Ficheiro não encontrado.');
-        }
-
-        // Get extension from the stored file path
-        $extension = pathinfo($document->path, PATHINFO_EXTENSION);
-        $downloadName = $document->name;
-        
-        // Append extension if it's not already in the name
-        if ($extension && !str_ends_with(strtolower($downloadName), '.' . strtolower($extension))) {
-            $downloadName .= '.' . $extension;
-        }
-
-        return Storage::disk('public')->download($document->path, $downloadName);
     }
 
     /**
@@ -109,16 +162,16 @@ class DocumentsController extends Controller
     public function manage(Request $request)
     {
         $query = Document::with(['creator', 'assignedUsers']);
-        
+
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
             $query->whereHas('assignedUsers', function ($q) use ($request) {
                 $q->where('users.id', $request->user_id);
             });
         }
-        
+
         $documents = $query->orderBy('created_at', 'desc')->get();
-        
+
         // Get all users for filter dropdown
         $users = User::orderBy('name')->get(['id', 'name']);
 
@@ -155,7 +208,7 @@ class DocumentsController extends Controller
     public function create()
     {
         $users = User::orderBy('name')->get(['id', 'name']);
-        
+
         // Get available roles for assignment (excluding some system roles)
         $excludedRoles = ['SuperAdmin'];
         $roles = Role::whereNotIn('name', $excludedRoles)
@@ -173,13 +226,40 @@ class DocumentsController extends Controller
      */
     public function store(Request $request)
     {
+        // Check for PHP upload errors before validation
+        if ($request->hasFile('file')) {
+            $uploadError = $request->file('file')->getError();
+            if ($uploadError !== UPLOAD_ERR_OK) {
+                $errorMessages = [
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
+                    UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
+                    UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
+                    UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
+                    UPLOAD_ERR_CANT_WRITE => 'Ocorreu um erro ao guardar o ficheiro. Por favor, tente novamente.',
+                    UPLOAD_ERR_EXTENSION => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
+                ];
+
+                return redirect()->back()->withErrors([
+                    'file' => $errorMessages[$uploadError] ?? 'Ocorreu um erro ao carregar o ficheiro. Por favor, tente novamente.'
+                ]);
+            }
+        }
+
         $validated = $request->validate([
-            'file' => 'required|file|max:10240', // 10MB max
+            'file' => 'required|file|max:2048', // 2MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
             'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
+        ], [
+            'file.required' => 'Por favor, selecione um ficheiro.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 2MB e tente novamente.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+            'name.max' => 'O nome do documento não pode exceder 255 caracteres.',
+            'assigned_user_ids.array' => 'Os utilizadores atribuídos devem ser uma lista válida.',
+            'assigned_user_ids.*.exists' => 'Um ou mais utilizadores selecionados são inválidos.',
         ]);
 
         $file = $request->file('file');
@@ -216,7 +296,7 @@ class DocumentsController extends Controller
     {
         $document = Document::with('assignedUsers')->findOrFail($id);
         $users = User::orderBy('name')->get(['id', 'name']);
-        
+
         // Get available roles for assignment (excluding some system roles)
         $excludedRoles = ['SuperAdmin'];
         $roles = Role::whereNotIn('name', $excludedRoles)
@@ -251,7 +331,7 @@ class DocumentsController extends Controller
             'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
-            'file' => 'nullable|file|max:10240',
+            'file' => 'nullable|file|max:2048',
         ]);
 
         // Update file if provided
@@ -274,21 +354,30 @@ class DocumentsController extends Controller
         if (isset($validated['name'])) {
             $document->name = $validated['name'];
         }
-        $document->is_public = $validated['is_public'] ?? false;
-        $document->assigned_role = $validated['assigned_role'] ?? null;
+        // Ensure is_public is properly converted to boolean
+        $isPublic = filter_var($validated['is_public'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $document->is_public = $isPublic;
+        
+        // If document is public, clear role and user assignments
+        if ($isPublic) {
+            $document->assigned_role = null;
+            $document->assignedUsers()->detach();
+        } else {
+            $document->assigned_role = $validated['assigned_role'] ?? null;
+            
+            // Update user assignments only if document is not public
+            if (isset($validated['assigned_user_ids']) && !empty($validated['assigned_user_ids'])) {
+                $document->assignedUsers()->sync($validated['assigned_user_ids']);
+            } elseif (!empty($validated['assigned_role'])) {
+                // Assign to all users with the role
+                $users = User::role($validated['assigned_role'])->get();
+                $document->assignedUsers()->sync($users->pluck('id'));
+            } else {
+                $document->assignedUsers()->detach();
+            }
+        }
 
         $document->save();
-
-        // Update user assignments
-        if (isset($validated['assigned_user_ids']) && !empty($validated['assigned_user_ids'])) {
-            $document->assignedUsers()->sync($validated['assigned_user_ids']);
-        } elseif (!empty($validated['assigned_role'])) {
-            // Assign to all users with the role
-            $users = User::role($validated['assigned_role'])->get();
-            $document->assignedUsers()->sync($users->pluck('id'));
-        } else {
-            $document->assignedUsers()->detach();
-        }
 
         return redirect()->route('documents.manage')->with('success', 'Documento atualizado com sucesso.');
     }

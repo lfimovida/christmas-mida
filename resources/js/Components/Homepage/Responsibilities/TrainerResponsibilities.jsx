@@ -1,6 +1,6 @@
-import { 
+import {
     DashboardIcon,
-    PersonIcon, 
+    PersonIcon,
     BooksIcon,
     HandPointIcon,
     CalendarIcon,
@@ -16,31 +16,37 @@ export default function TrainerResponsibilities() {
                 title="Dashboard"
                 Icon={DashboardIcon}
                 onClick={route("academy.trainer.dashboard")}
+                invertColors
             />}
             <ResponsibilityCard
                 title="Turmas"
                 Icon={PersonIcon}
                 onClick={route("academy.trainer.classes.index")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Formandos"
                 Icon={HandPointIcon}
                 onClick={route("academy.trainer.trainees.index")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Testes de Avaliação"
                 Icon={BooksIcon}
                 onClick={route("academy.trainer.quizzes.index")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainer.schedule.index")}
+                invertColors
             />
             <ResponsibilityCard
                 title="Documentos"
                 Icon={DocumentsIcon}
                 onClick={route("academy.trainer.documents.index")}
+                invertColors
             />
         </div>
     );
