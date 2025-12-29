@@ -23,3 +23,4 @@ class NewInsuranceProposalNotification extends BaseNotification
 
 
 
+

@@ -655,7 +655,8 @@ class SimulateController extends Controller
         
         // Prazo (term in years, required)
         $prazoAnos = (int)($formData['prazo'] ?? 1);
-        $prazoProjeccao = $prazoAnos; // Same as prazoAnos for now
+        // Projeccao (projection term in years, required)
+        $prazoProjeccao = (int)($formData['projeccao'] ?? $prazoAnos); // Use projeccao if provided, otherwise fallback to prazoAnos
         
         // Euribor (required, double, nullable)
         $euribor = $formData['euribor'] ?? '0';

@@ -27,3 +27,4 @@ If `public/build/` is already tracked in git, you need to remove it from trackin
 - `deploy.sh` will build on the server automatically
 - No need to commit build artifacts anymore
 
+

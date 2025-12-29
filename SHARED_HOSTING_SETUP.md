@@ -130,3 +130,4 @@ php artisan storage:link
 - Check `.env` has correct `APP_URL=https://lfimovida.pt`
 - Check Laravel logs: `/public_html/app/storage/logs/laravel.log`
 
+

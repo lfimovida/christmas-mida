@@ -10,3 +10,4 @@ export function isGodMode() {
     return urlParams.get('mode') === 'god';
 }
 
+

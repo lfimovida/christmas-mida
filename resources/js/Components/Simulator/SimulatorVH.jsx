@@ -10,6 +10,8 @@ import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import { FaInfoCircle } from "react-icons/fa";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -24,6 +26,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         numPessoas: 1,
         capitalEmDivida: "",
         prazo: "",
+        projeccao: "",
         dataInicio: "",
         spread: "",
         euribor: defaultEuribor,
@@ -309,8 +312,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="flex gap-2">
                                     {["Sim", "Não"].map((label, index) => {
                                         const isActive =
-                                            (label === "SIM" && capitalAtualizado) ||
-                                            (label === "NÃO" && !capitalAtualizado);
+                                            (label === "Sim" && capitalAtualizado) ||
+                                            (label === "Não" && !capitalAtualizado);
                                         return (
                                             <ButtonStyle1
                                                 key={label}
@@ -419,9 +422,25 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 />
                             </div>
                             <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
-                                <div className="pt-2 md:pt-4 pb-2 md:pb-4">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
                                     Prazo{" "}
                                     <span className="text-red-500">*</span>
+                                    <TooltipProvider>
+                                        <Tooltip>
+                                            <TooltipTrigger asChild>
+                                                <button
+                                                    type="button"
+                                                    className="text-primary hover:text-primary-dark transition-colors"
+                                                    onClick={(e) => e.preventDefault()}
+                                                >
+                                                    <FaInfoCircle size={14} />
+                                                </button>
+                                            </TooltipTrigger>
+                                            <TooltipContent className="max-w-xs">
+                                                <p>Insira o periodo até termo do contrato de crédito habitação</p>
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </TooltipProvider>
                                 </div>
                                 <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
@@ -431,6 +450,39 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         name="prazo"
                                         className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
                                         value={formData.prazo}
+                                        onChange={handleInputChange}
+                                    ></NumberInput>
+                                </div>
+                            </div>
+                            <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0 mt-4">
+                                <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
+                                    Projeção{" "}
+                                    <span className="text-red-500">*</span>
+                                    <TooltipProvider>
+                                        <Tooltip>
+                                            <TooltipTrigger asChild>
+                                                <button
+                                                    type="button"
+                                                    className="text-primary hover:text-primary-dark transition-colors"
+                                                    onClick={(e) => e.preventDefault()}
+                                                >
+                                                    <FaInfoCircle size={14} />
+                                                </button>
+                                            </TooltipTrigger>
+                                            <TooltipContent className="max-w-xs">
+                                                <p>Número de anos do Seguro</p>
+                                            </TooltipContent>
+                                        </Tooltip>
+                                    </TooltipProvider>
+                                </div>
+                                <div className="w-full md:w-3/4 relative">
+                                    <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
+                                        anos
+                                    </span>
+                                    <NumberInput
+                                        name="projeccao"
+                                        className={`bg-gray-200 text-primary p-4 font-semibold placeholder:font-light placeholder:text-primary pr-12`}
+                                        value={formData.projeccao}
                                         onChange={handleInputChange}
                                     ></NumberInput>
                                 </div>
@@ -565,6 +617,26 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     return;
                                 }
 
+                                // Validate prazo (required)
+                                if (!formData.prazo || formData.prazo === "") {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Campo obrigatório',
+                                        description: 'Por favor, preencha o campo Prazo.'
+                                    });
+                                    return;
+                                }
+
+                                // Validate projeccao (required)
+                                if (!formData.projeccao || formData.projeccao === "") {
+                                    handleToast({
+                                        type: 'warning',
+                                        message: 'Campo obrigatório',
+                                        description: 'Por favor, preencha o campo Projeção.'
+                                    });
+                                    return;
+                                }
+
                                 setLoading(true);
                                 const csrfToken = document
                                     .querySelector('meta[name="csrf-token"]')
@@ -690,7 +762,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                                 : "Data de nascimento não fornecida"}
                                         </small>
                                     </p>
-                                    {formData.numPessoas === 2 && (
+                                    {numPessoas === 2 && (
                                         <>
                                             <br />
                                             <p className="text-gray-900">

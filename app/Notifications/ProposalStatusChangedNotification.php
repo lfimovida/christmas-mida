@@ -24,3 +24,4 @@ class ProposalStatusChangedNotification extends BaseNotification
 
 
 
+
