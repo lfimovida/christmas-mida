@@ -1,1 +1,0 @@
-import{j as i}from"./app-va7OXSjR.js";import{t as o}from"./AuthenticatedLayout-MXnXHkzG.js";import{R as r}from"./ResponsibilityCard-DFpk_VDG.js";function n({...t}){return i.jsx(r,{Icon:o,title:"Simular",onClick:route("simulate"),...t})}export{n as S};
