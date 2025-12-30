@@ -5,7 +5,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
-import { FaUser } from "react-icons/fa";
+import { FaUser, FaHandshake, FaChartLine, FaShieldAlt } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
 
@@ -113,6 +113,14 @@ export default function RecrutamentoPage() {
         }
     };
 
+    // Scroll to form section
+    const scrollToForm = () => {
+        const formSection = document.getElementById('form-section');
+        if (formSection) {
+            formSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    };
+
     return (
         <>
             <SeoHead
@@ -152,28 +160,82 @@ export default function RecrutamentoPage() {
                     </div>
                 </section>
 
-                {/* Content */}
-                <section className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12">
-                    <div className="max-w-4xl mx-auto">
-                        {/* Form Title */}
-                        <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-4 sm:mb-6 text-center">
-                            Candidata-te
-                        </h2>
+                {/* Hero Section - Two Column Layout */}
+                <section className="py-12 sm:py-16 md:py-20 lg:py-24 px-4 sm:px-6 md:px-8 lg:px-12 bg-neutral-50">
+                    <div className="max-w-7xl mx-auto">
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-12 items-center">
+                            {/* Left Column - Text Content */}
+                            <div className="space-y-6 sm:space-y-8">
+                                {/* Main Title */}
+                                <h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-black text-neutral-900 leading-tight">
+                                    Ser consultor da L&F
+                                </h1>
 
-                        {/* Position Explanation */}
-                        <div className="bg-accent/5 border border-accent/30 rounded-lg p-4 sm:p-5 mb-6 sm:mb-8">
-                            <div className="flex items-start gap-3 mb-3">
-                                <div className="flex-shrink-0 w-1.5 h-1.5 rounded-full bg-accent mt-2.5"></div>
-                                <div className="flex-1">
-                                    <p className="text-sm sm:text-base text-neutral-700 leading-relaxed">
-                                        Está a candidatar-se à <strong className="text-neutral-900">Academia LF Seguros</strong> para a posição de <strong className="text-accent">Consultor(a)</strong> - Mediação de seguros e atendimento ao cliente.
-                                    </p>
+                                {/* Subtitle */}
+                                <h2 className="text-xl sm:text-2xl md:text-3xl font-bold text-neutral-900 leading-relaxed">
+                                    Na L&F, o nosso foco é simples: ajudar pessoas a poupar.
+                                </h2>
+
+                                {/* Main Text */}
+                                <p className="text-base sm:text-lg text-neutral-700 leading-relaxed">
+                                    Muitos clientes acabam por pagar mais do que deveriam simplesmente por não dominarem o tema ou por não serem devidamente informados. Tu vais estar lá para clarificar, orientar e apresentar as melhores soluções, sempre com foco no que é realmente melhor para o cliente. E enquanto o cliente, também ganhas com isso.
+                                </p>
+
+                                {/* CTA Button */}
+                                <div className="pt-4">
+                                    <button
+                                        onClick={scrollToForm}
+                                        className="inline-flex items-center justify-center px-8 py-4 bg-accent hover:bg-accent-hover border border-transparent rounded-3xl font-semibold text-lg text-white focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out hover:scale-105"
+                                    >
+                                        Quero candidatar-me
+                                    </button>
                                 </div>
                             </div>
-                            <p className="text-xs sm:text-sm text-neutral-500 italic ml-4.5">
-                                Após a submissão, entraremos em contacto para dar seguimento ao processo.
-                            </p>
+
+                            {/* Right Column - Visual Element */}
+                            <div className="relative h-[400px] sm:h-[500px] lg:h-[600px] rounded-2xl overflow-hidden bg-gradient-to-br from-neutral-100 via-white to-neutral-50 shadow-2xl border border-neutral-200">
+                                {/* Subtle Background Elements */}
+                                <div className="absolute inset-0">
+                                    {/* Large accent circle */}
+                                    <div className="absolute top-0 right-0 w-72 h-72 bg-accent/20 rounded-full -mr-36 -mt-36 blur-3xl"></div>
+                                    <div className="absolute bottom-0 left-0 w-64 h-64 bg-accent/15 rounded-full -ml-32 -mb-32 blur-3xl"></div>
+                                </div>
+                                
+                                {/* Main Visual Content */}
+                                <div className="absolute inset-0 flex items-center justify-center p-8">
+                                    <div className="relative z-10 w-full h-full flex flex-col items-center justify-center">
+                                        {/* Professional Icons Grid */}
+                                        <div className="grid grid-cols-3 gap-6 w-full max-w-sm">
+                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
+                                                <FaHandshake className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
+                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Ajudar</span>
+                                            </div>
+                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
+                                                <FaChartLine className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
+                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Crescer</span>
+                                            </div>
+                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
+                                                <FaShieldAlt className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
+                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Proteger</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
+                    </div>
+                </section>
+
+                {/* Form Section */}
+                <section 
+                    id="form-section" 
+                    className="py-12 sm:py-16 md:py-20 px-4 sm:px-6 md:px-8 lg:px-12 bg-white"
+                >
+                    <div className="max-w-4xl mx-auto">
+                        {/* Form Title */}
+                        <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-4 sm:mb-6 text-center">
+                            Candidata-te
+                        </h1>
 
                         {/* Success Message */}
                         {flash?.success && (
