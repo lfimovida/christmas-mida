@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from "react";
 import InputError from "@/Components/InputError";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, useForm, router } from "@inertiajs/react";
+import { Head, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import ProposalsLayout from "@/Layouts/ProposalsLayout";
 import CheckboxInput from "@/Components/CheckboxInput";
@@ -11,7 +11,7 @@ import { FaSearch } from "react-icons/fa";
 export default function SelectCreator({ auth, users, currentUser }) {
     const [searchQuery, setSearchQuery] = useState("");
     const { data, setData, post, processing, errors } = useForm({
-        creator_id: currentUser?.id ? parseInt(currentUser.id) : null,
+        creator_id: null, // Coordinator must select someone else, not themselves
     });
 
     // Filter users based on search query
@@ -43,17 +43,13 @@ export default function SelectCreator({ auth, users, currentUser }) {
         }
         console.log('Submitting with creator_id:', data.creator_id, typeof data.creator_id);
         // useForm automatically sends data as-is
+        // Controller handles redirect, so we don't need manual redirect here
         post(route("proposal.select-creator-post"), {
-            onSuccess: () => {
-                // Manually redirect after successful POST
-                router.visit(route('proposal.business-sector'), {
-                    method: 'get',
-                    preserveScroll: false,
-                    preserveState: false,
-                });
-            },
             onError: (errors) => {
-                console.error('Error:', errors);
+                console.error('Error submitting creator selection:', errors);
+            },
+            onSuccess: (page) => {
+                console.log('Successfully submitted creator selection');
             },
         });
     };

@@ -292,17 +292,19 @@ SEO improvements
 - Agente imobiliário: submeter casas (associadas a ele) em rascunho, marketing publica
 - Rever texto da candidatura: "Ainda assim o texto “Está a candidatar-se à Academia LF Seguros…” deve ser alterado para o seguinte: “Ser consultor da L&F” (H1 - Título principal) “Na L&F, o nosso foco é simples: ajudar pessoas a poupar.” (H2 – Subtítulo) “Muitos clientes acabam por pagar mais do que deveriam simplesmente por não dominarem o tema ou por não serem devidamente informados. Tu vais estar lá para clarificar, orientar e apresentar as melhores soluções, sempre com foco no que é realmente melhor para o cliente. E enquanto o cliente, também ganhas com isso. “(texto normal) Só depois é que aparece o “Candidata-te” (h1 - título principal) e o formulário. Podes verificar no Adobe XD “Rebranding BOM” a secção de candidatura. Está lá o esboço ideal dessa página, sendo que na primeira fase as últimas alterações serão apenas a nível deste copy. Não deixes o retangulo laranja com a bolinha. Insere esse texto como se fosse um texto normal."
 
-# IN PROGRESS
+Alterar nome emissor dos emails para Grupo L&F
+
 Rever perfis
 - Coordenador: têm acesso à produção mas anonamizado (manter nome); coordenador poder fazer em nome de alguém; acesso à carteira de clientes
 - DDJ: só faz simulações, não faz emissões (o DE faz os dois)
 - Administrativo: falta simuladores e emitir propostas
 - Financeira: god mode carteira
 
+# IN PROGRESS
+Validate documents: "Ter atenção aos documentos. Cada user tem os seus, se não estiver correto, mais vale não aparecer. Mas o mais importante e obrigatório para a primeira fase é o da parte comercial. Os restantes podem ficar em stand by."
+
 # TO DO (HIGH)
 Carregar dados dos utilizadores
-Alterar nome emissor dos emails para Grupo L&F
-Validate documents: "Ter atenção aos documentos. Cada user tem os seus, se não estiver correto, mais vale não aparecer. Mas o mais importante e obrigatório para a primeira fase é o da parte comercial. Os restantes podem ficar em stand by."
 
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
