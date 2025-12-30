@@ -37,9 +37,9 @@ export default function Private404({ auth }) {
                                         Voltar à página inicial
                                     </PrimaryButton>
                                 </Link>
-                                <Link href={route("dashboard")}>
+                                <Link href={route("homepage")}>
                                     <SecondaryButton className="px-8 py-3 text-lg bg-transparent border-2 !bg-primary text-white">
-                                        Ir para o painel
+                                        Ir para a página inicial
                                     </SecondaryButton>
                                 </Link>
                             </div>
