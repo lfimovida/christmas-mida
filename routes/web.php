@@ -74,11 +74,13 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
     Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
     Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+    Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
     Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
     Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
     Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+    Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
     Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
     Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
 });
@@ -90,10 +92,12 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/simular/vida-pleno', [SimulateController::class, 'vpPublic'])->name('simulate.vp.public');
     Route::get('/simular/vida-habitacao', [SimulateController::class, 'vhPublic'])->name('simulate.vh.public');
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
+    Route::get('/simular/saude-rvs', [SimulateController::class, 'healthPublicRVS'])->name('simulate.health.rvs.public');
     Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
     Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
     Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
     Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
+    Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
     Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
 
     // Public view to check simulations

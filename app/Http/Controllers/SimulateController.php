@@ -1212,6 +1212,29 @@ class SimulateController extends Controller
         return Inertia::render('Simulate/Index', $props);
     }
 
+    public function healthRVS()
+    {
+        $props = [
+            'title' => 'Simular health',
+            'type' => 'health-rvs',
+            'familyRelationships' => FamilyRelationship::all()
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
+    public function healthPublicRVS()
+    {
+        $props = [
+            'title' => 'Simular health',
+            'type' => 'health-rvs',
+            'isPublic' => true,
+            'familyRelationships' => FamilyRelationship::all()
+        ];
+
+        return Inertia::render('Simulate/Index', $props);
+    }
+
     public function personalAccidentsPublic()
     {
         $props = [
@@ -1362,6 +1385,85 @@ class SimulateController extends Controller
             ], 200);
         } catch (\Exception $e) {
             Log::error("Health Public Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function simulateHealthRVS(Request $request)
+    {
+        Log::info("Health RVS Simulation Request:", $request->all());
+
+        // Validate NIF format if provided (must be exactly 9 characters) - optional field
+        if ($request->filled('policyHolderNIF')) {
+            $nif = trim($request->input('policyHolderNIF'));
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
+        try {
+            $token = $this->getRVToken('health');
+            $result = $this->getSimulationResultForHealth($request->all(), $token);
+
+            // Save simulation
+            $simulation = $this->saveSimulation('health', $request->all(), $result, false);
+            
+            $response = is_array($result) ? $result : ['data' => $result];
+            $response['simulation_id'] = $simulation ? $simulation->id : null;
+            
+            return response()->json($response, 200);
+        } catch (\Exception $e) {
+            Log::error("Health RVS Simulation Error: " . $e->getMessage());
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function simulateHealthPublicRVS(Request $request)
+    {
+        Log::info("Health Public RVS Simulation Request:", $request->all());
+
+        // Validate NIF format if provided (must be exactly 9 characters) - optional field
+        if ($request->filled('policyHolderNIF')) {
+            $nif = trim($request->input('policyHolderNIF'));
+            if (strlen($nif) !== 9) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
+                ], 422);
+            }
+        }
+
+        try {
+            $token = $this->getRVToken('health');
+            $result = $this->getSimulationResultForHealth($request->all(), $token);
+
+            // Save simulation
+            $simulation = $this->saveSimulation(
+                'health',
+                $request->all(),
+                $result,
+                true,
+                $request->input('email'),
+                $request->input('phone')
+            );
+
+            return response()->json([
+                'success' => true,
+                'data' => $result,
+                'simulation_token' => $simulation ? $simulation->public_token : null,
+                'simulation_id' => $simulation ? $simulation->id : null,
+            ], 200);
+        } catch (\Exception $e) {
+            Log::error("Health Public RVS Simulation Error: " . $e->getMessage());
             return response()->json([
                 'success' => false,
                 'error' => $e->getMessage(),

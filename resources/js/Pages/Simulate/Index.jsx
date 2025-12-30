@@ -1,5 +1,6 @@
-import { Link, usePage } from "@inertiajs/react";
+import { Link, usePage, Head } from "@inertiajs/react";
 import SimulatorHealth from "@/Components/Simulator/SimulatorHealth";
+import SimulatorHealthRVS from "@/Components/Simulator/SimulatorHealthRVS";
 import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
 import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonalAccidents";
@@ -94,7 +95,7 @@ export default function Simulate({ title, type, ...props }) {
 
                                     {/* Seguro de Saúde */}
                                     <Link
-                                        href={route("simulate.health")}
+                                        href={route("simulate.health.rvs.public")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -167,7 +168,7 @@ export default function Simulate({ title, type, ...props }) {
 
                                 {/* Seguro de Saúde */}
                                 <Link
-                                    href={route("simulate.health")}
+                                    href={route("simulate.health.rvs")}
                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                 >
                                     <GiHealthNormal className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -231,6 +232,12 @@ export default function Simulate({ title, type, ...props }) {
                     description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
                     canonical: `${fullBaseUrl}/publico/simular/saude`,
                 };
+            case 'health-rvs':
+                return {
+                    title: 'Simular Seguro de Saúde',
+                    description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
+                    canonical: `${fullBaseUrl}/publico/simular/saude-rvs`,
+                };
             case 'personal-accidents':
                 return {
                     title: 'Simular Seguro de Acidentes Pessoais',
@@ -261,6 +268,7 @@ export default function Simulate({ title, type, ...props }) {
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
                     {(type === 'health') && <SimulatorHealth {...props} />}
+                    {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
                     {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
                     <GuestFooter />
                 </div>
@@ -280,6 +288,7 @@ export default function Simulate({ title, type, ...props }) {
             {(type === 'vh') && <SimulatorVH {...props} />}
             {(type === 'vp') && <SimulatorVP {...props} />}
             {(type === 'health') && <SimulatorHealth {...props} />}
+            {(type === 'health-rvs') && <SimulatorHealthRVS {...props} />}
             {(type === 'personal-accidents') && <SimulatorPersonalAccidents {...props} />}
         </>
     );
