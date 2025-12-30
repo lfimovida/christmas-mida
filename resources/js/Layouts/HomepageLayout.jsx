@@ -25,8 +25,8 @@ export default function Homepage({ auth, children }) {
                     </div>
                 </section>
 
-                <section className="mt-10 py-10 flex flex-col md:flex-row bg-white rounded-lg gap-6">
-                    <div className="px-6 md:px-10 flex flex-col space-y-6 w-full md:w-1/2">
+                <section className="mt-10 py-10 flex flex-col lg:flex-row bg-white rounded-lg gap-6">
+                    <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2">
                         <span className="text-accent text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
@@ -42,8 +42,8 @@ export default function Homepage({ auth, children }) {
                             mundo que nos rodeia!
                         </span>
                     </div>
-                    <div className="w-full md:w-1/2 flex justify-center md:justify-end">
-                        <img src="img/BannerHomepage.png" className="h-auto w-auto max-w-full object-contain" alt="Homepage Banner"></img>
+                    <div className="w-full lg:w-1/2 flex justify-center lg:justify-end">
+                        <img src="img/BannerHomepage.png" className="h-auto w-auto max-w-sm md:max-w-md lg:max-w-lg object-contain" alt="Homepage Banner"></img>
                     </div>
                 </section>
 
@@ -58,9 +58,9 @@ export default function Homepage({ auth, children }) {
                             As nossas novidades
                         </span>
                         <span className="text-sm sm:text-base font-normal">
-                            Mantém-te atualizado com as últimas notícias e novidades da L&F Seguros e Financiamentos. 
-                            Aqui encontrarás informações importantes sobre a empresa, novos produtos, eventos, 
-                            campanhas e muito mais. Fica a par de tudo o que acontece na nossa organização e 
+                            Mantém-te atualizado com as últimas notícias e novidades da L&F Seguros e Financiamentos.
+                            Aqui encontrarás informações importantes sobre a empresa, novos produtos, eventos,
+                            campanhas e muito mais. Fica a par de tudo o que acontece na nossa organização e
                             não percas nenhuma oportunidade de crescimento e desenvolvimento profissional.
                         </span>
                     </div>

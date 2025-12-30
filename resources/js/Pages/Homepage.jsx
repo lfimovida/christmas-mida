@@ -49,7 +49,7 @@ export default function Homepage({ auth }) {
                         </span>
                     </div>
                     <div className="w-full md:w-1/2 mt-4 md:mt-0 flex justify-center md:justify-end">
-                        <img src="img/BannerHomepage.png" className="w-full max-w-md md:max-w-none h-auto object-contain" alt="Banner" />
+                        <img src="img/BannerHomepage.png" className="w-full max-w-sm md:max-w-md lg:max-w-lg h-auto object-contain" alt="Banner" />
                     </div>
                 </section>
 
@@ -79,7 +79,7 @@ export default function Homepage({ auth }) {
                         </span>
                     </div>
                     <div className="w-full md:flex-1 flex justify-end items-center">
-                        <a 
+                        <a
                             href="https://www.facebook.com/groups/570707111381801/"
                             target="_blank"
                             rel="noopener noreferrer"
