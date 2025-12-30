@@ -302,11 +302,12 @@ Rever perfis
 
 Validate documents: "Ter atenção aos documentos. Cada user tem os seus, se não estiver correto, mais vale não aparecer. Mas o mais importante e obrigatório para a primeira fase é o da parte comercial. Os restantes podem ficar em stand by."
 
-# IN PROGRESS
 Carregar dados dos utilizadores
 
-# TO DO (HIGH)
+# IN PROGRESS
+Prod monitoring
 
+# TO DO (HIGH)
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
 - Rever duração do VP com base na resposta da RVS
@@ -329,6 +330,7 @@ Rever dashboards
 - Rankings
 
 # TO DO (low)
+Review files (encryption + public access + organize by folder + bulk upload)
 Coordinator North+South
 
 AVALIAÇAO DE PERFORMANCE
