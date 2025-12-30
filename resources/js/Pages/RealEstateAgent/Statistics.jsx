@@ -1,0 +1,106 @@
+import { Head } from "@inertiajs/react";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Link } from "@inertiajs/react";
+import { route } from "ziggy-js";
+
+export default function Statistics({ auth, statistics }) {
+    const stats = statistics || {};
+    
+    return (
+        <AuthenticatedLayout
+            user={auth.user}
+            header={
+                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    Estatísticas
+                </h2>
+            }
+        >
+            <Head title="Estatísticas - Agente Imobiliário" />
+
+            <div className="py-12">
+                <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
+                    <div className="mb-6">
+                        <Link
+                            href={route('homepage')}
+                            className="text-primary hover:text-accent font-semibold"
+                        >
+                            ← Voltar à Página Inicial
+                        </Link>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        {/* Total Houses Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Total de Casas</h3>
+                            <p className="text-4xl font-black text-primary">{stats.total_houses || 0}</p>
+                        </div>
+
+                        {/* Pending Houses Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm border-l-4 border-yellow-500">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Pendentes</h3>
+                            <p className="text-4xl font-black text-yellow-600">{stats.pending_houses || 0}</p>
+                            <p className="text-sm text-gray-500 mt-2">Aguardando aprovação</p>
+                        </div>
+
+                        {/* Approved Houses Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm border-l-4 border-green-500">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Aprovadas</h3>
+                            <p className="text-4xl font-black text-green-600">{stats.approved_houses || 0}</p>
+                        </div>
+
+                        {/* Active Houses Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm border-l-4 border-blue-500">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Ativas</h3>
+                            <p className="text-4xl font-black text-blue-600">{stats.active_houses || 0}</p>
+                            <p className="text-sm text-gray-500 mt-2">Visíveis no site</p>
+                        </div>
+
+                        {/* Total Inquiries Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm border-l-4 border-purple-500">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Total de Inquéritos</h3>
+                            <p className="text-4xl font-black text-purple-600">{stats.total_inquiries || 0}</p>
+                            <Link
+                                href={route('real-estate-agent.leads')}
+                                className="text-sm text-primary hover:text-accent font-semibold mt-2 inline-block"
+                            >
+                                Ver Leads →
+                            </Link>
+                        </div>
+
+                        {/* Recent Inquiries Card */}
+                        <div className="bg-white rounded-3xl p-6 shadow-sm border-l-4 border-orange-500">
+                            <h3 className="text-lg font-bold text-gray-600 mb-2">Inquéritos Recentes</h3>
+                            <p className="text-4xl font-black text-orange-600">{stats.recent_inquiries || 0}</p>
+                            <p className="text-sm text-gray-500 mt-2">Últimos 30 dias</p>
+                        </div>
+                    </div>
+
+                    <div className="mt-8 bg-white rounded-3xl p-6 shadow-sm">
+                        <h3 className="text-xl font-bold text-primary mb-4">Ações Rápidas</h3>
+                        <div className="flex flex-wrap gap-4">
+                            <Link
+                                href={route('admin.houses.create')}
+                                className="bg-primary text-white px-6 py-3 rounded-lg font-bold hover:bg-accent transition-colors"
+                            >
+                                Criar Nova Casa
+                            </Link>
+                            <Link
+                                href={route('admin.houses.index')}
+                                className="bg-gray-200 text-primary px-6 py-3 rounded-lg font-bold hover:bg-gray-300 transition-colors"
+                            >
+                                Gerir Casas
+                            </Link>
+                            <Link
+                                href={route('real-estate-agent.leads')}
+                                className="bg-accent text-white px-6 py-3 rounded-lg font-bold hover:bg-primary transition-colors"
+                            >
+                                Gerir Leads
+                            </Link>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </AuthenticatedLayout>
+    );
+}
+

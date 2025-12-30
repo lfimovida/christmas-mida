@@ -1905,10 +1905,32 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
+    /**
+     * Anonymize user data - keep only first name, hide all other personal details
+     */
+    private function anonymizeUserData($user)
+    {
+        if (!$user) {
+            return null;
+        }
+        
+        // Extract first name only
+        $nameParts = explode(' ', $user->name ?? '');
+        $firstName = $nameParts[0] ?? 'N/A';
+        
+        return [
+            'id' => $user->id,
+            'name' => $firstName,
+            'email' => null, // Hide email
+            'avatar' => null, // Hide avatar/photo
+        ];
+    }
+
     public function production()
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
+        $isCoordinator = $user_role === 'Coordinator';
 
         // Get user_id from request (for linking from wallets page)
         $selectedUserId = request()->get('user_id');
@@ -2020,6 +2042,21 @@ class DashboardController extends Controller
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
 
+        // Anonymize user data for Coordinator
+        $selectedUserData = null;
+        if ($user) {
+            if ($isCoordinator) {
+                $selectedUserData = $this->anonymizeUserData($user);
+            } else {
+                $selectedUserData = [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'avatar' => $user->photo
+                ];
+            }
+        }
+
         $resultados = [
             'production' => [
                 'insurance' => [
@@ -2035,12 +2072,8 @@ class DashboardController extends Controller
                 'monthly' => $monthlyProductionInsurance
             ],
             'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
-            'selected_user' => $user ? [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'avatar' => $user->photo
-            ] : null
+            'selected_user' => $selectedUserData,
+            'is_anonymized' => $isCoordinator // Flag to indicate data is anonymized
         ];
 
         $props = [
@@ -2056,6 +2089,10 @@ class DashboardController extends Controller
     {
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
+        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        
+        // No access lock - just allow access (god mode is handled on homepage)
+        $godModeEnabled = request()->get('mode') === 'god';
 
         // Get user_id from request (for linking from policies page)
         $selectedUserId = request()->get('user_id');
@@ -2077,7 +2114,7 @@ class DashboardController extends Controller
             ->with('user.roles')
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) {
+            ->map(function($policies, $userId) use ($isCoordinator) {
                 $user = $policies->first()->user;
                 $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
                 $policyCount = $policies->count();
@@ -2093,6 +2130,25 @@ class DashboardController extends Controller
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
                 $requiredAPI = config("commissions.insurances.api_for_wallet_unlock.{$userRole}", 20000);
+                
+                // Anonymize data for Coordinator
+                if ($isCoordinator) {
+                    $nameParts = explode(' ', $user->name ?? '');
+                    $firstName = $nameParts[0] ?? 'N/A';
+                    return [
+                        'id' => $userId,
+                        'name' => $firstName,
+                        'email' => null, // Hide email
+                        'wallet_value' => round($walletValue, 2),
+                        'policy_count' => $policyCount,
+                        'avatar' => null, // Hide avatar
+                        'wallet_unlocked' => $walletUnlocked,
+                        'unlock_start_date' => $unlockStartDate,
+                        'current_api' => round($currentAPI, 2),
+                        'required_api' => $requiredAPI,
+                        'api_percentage' => $requiredAPI > 0 ? round(($currentAPI / $requiredAPI) * 100, 1) : 0
+                    ];
+                }
                 
                 return [
                     'id' => $userId,
@@ -2129,7 +2185,7 @@ class DashboardController extends Controller
             ->with(['user', 'commission'])
             ->get()
             ->groupBy('user_id')
-            ->map(function($policies, $userId) {
+            ->map(function($policies, $userId) use ($isCoordinator) {
                 $user = $policies->first()->user;
                 $totalExpected = $policies->sum('total_commission');
                 
@@ -2140,6 +2196,20 @@ class DashboardController extends Controller
                            $commission->year == now()->year && 
                            $commission->month == now()->month;
                 })->sum('total_commission');
+                
+                // Anonymize data for Coordinator
+                if ($isCoordinator) {
+                    $nameParts = explode(' ', $user->name ?? '');
+                    $firstName = $nameParts[0] ?? 'N/A';
+                    return [
+                        'id' => $userId,
+                        'name' => $firstName,
+                        'email' => null, // Hide email
+                        'total_expected' => round($totalExpected, 2),
+                        'current_month_expected' => round($currentMonthExpected, 2),
+                        'avatar' => null // Hide avatar
+                    ];
+                }
                 
                 return [
                     'id' => $userId,
@@ -2171,6 +2241,24 @@ class DashboardController extends Controller
             $walletPaymentsArray[] = round($walletPaymentsByMonth[$i] ?? 0, 2);
         }
 
+        // Get selected user data (anonymized if Coordinator)
+        $selectedUserData = null;
+        if ($selectedUserId) {
+            $selectedUser = User::find($selectedUserId);
+            if ($selectedUser) {
+                if ($isCoordinator) {
+                    $selectedUserData = $this->anonymizeUserData($selectedUser);
+                } else {
+                    $selectedUserData = [
+                        'id' => $selectedUser->id,
+                        'name' => $selectedUser->name,
+                        'email' => $selectedUser->email,
+                        'avatar' => $selectedUser->photo
+                    ];
+                }
+            }
+        }
+
         $resultados = [
             'global' => [
                 'wallet_value' => round($globalWalletValue, 2),
@@ -2184,7 +2272,11 @@ class DashboardController extends Controller
                 'data' => $walletPaymentsArray,
                 'labels' => ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
             ],
-            'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null
+            'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
+            'selected_user' => $selectedUserData,
+            'requires_god_mode' => true, // All roles require god mode
+            'god_mode_enabled' => $godModeEnabled,
+            'is_anonymized' => $isCoordinator
         ];
 
         $props = [

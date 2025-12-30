@@ -1,10 +1,11 @@
-import { Head, Link, router } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import { useState } from "react";
 import { FaUser, FaChevronLeft, FaChevronRight, FaHeart } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SeoHead from "@/Components/SeoHead";
 import PropertyMap from "@/Components/PropertyMap";
 import ImageLightbox from "@/Components/ImageLightbox";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
@@ -102,9 +103,32 @@ export default function PropertyDetails({ property }) {
         locationDescription: property.location_description || `Situada em ${property.location}, esta propriedade oferece um estilo de vida tranquilo e familiar, rodeado pela natureza e com vistas desimpedidas.`,
     };
 
+    // Dynamic SEO data
+    const propertyType = property.property_type || property.type || "Propriedade";
+    const propertyLocation = property.location || "";
+    const propertyPrice = property.formatted_price || property.price || "";
+    const propertyTitle = `${propertyType}${propertyLocation ? ` em ${propertyLocation}` : ""}${propertyPrice ? ` - ${propertyPrice}` : ""}`;
+    const propertyDescription = property.description 
+        ? `${property.description.substring(0, 150)}...`
+        : `${propertyType}${propertyLocation ? ` localizada em ${propertyLocation}` : ""}${property.formatted_area ? ` com ${property.formatted_area}` : ""}. ${property.bedrooms ? `${property.bedrooms} quartos` : ""}${property.bathrooms ? `, ${property.bathrooms} casas de banho` : ""}. Contacte-nos para mais informações.`;
+    const propertyOgImage = currentImage && currentImage.startsWith('http') 
+        ? currentImage 
+        : (currentImage && currentImage.startsWith('/') 
+            ? currentImage 
+            : `/img/house/house-2.png`);
+    const propertyCanonical = typeof window !== 'undefined' 
+        ? window.location.pathname 
+        : `/imobiliario/${property.id}`;
+
     return (
         <>
-            <Head title={`${property.property_type || property.type} - ${property.location}`} />
+            <SeoHead
+                title={propertyTitle}
+                description={propertyDescription}
+                canonical={propertyCanonical}
+                ogImage={propertyOgImage}
+                ogType="article"
+            />
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}
                 <header className="z-20 flex justify-between items-center px-4 sm:px-6 lg:px-8 xl:px-[50px] pt-6 sm:pt-8 lg:pt-10 pb-4">
@@ -374,6 +398,38 @@ export default function PropertyDetails({ property }) {
                                                 <p className="text-neutral-700 text-sm sm:text-base leading-relaxed whitespace-pre-line">
                                                     {property.location_description}
                                                 </p>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Documents Section */}
+                                    {property.public_documents && property.public_documents.length > 0 && (
+                                        <div>
+                                            <h3 className="text-2xl sm:text-3xl font-bold text-neutral-900 mb-6">
+                                                Documentos
+                                            </h3>
+                                            <div className="space-y-3">
+                                                {property.public_documents.map((document) => (
+                                                    <a
+                                                        key={document.id}
+                                                        href={document.url}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-md transition-all group"
+                                                    >
+                                                        <div className="flex items-center gap-3">
+                                                            <svg className="w-6 h-6 text-primary group-hover:text-accent transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
+                                                            </svg>
+                                                            <span className="text-neutral-700 font-medium group-hover:text-primary transition-colors">
+                                                                {document.name}
+                                                            </span>
+                                                        </div>
+                                                        <svg className="w-5 h-5 text-neutral-400 group-hover:text-primary transition-colors" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                                        </svg>
+                                                    </a>
+                                                ))}
                                             </div>
                                         </div>
                                     )}

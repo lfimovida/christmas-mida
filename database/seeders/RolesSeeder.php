@@ -33,6 +33,7 @@ class RolesSeeder extends Seeder
                 'NorthCoordinator' => 'Coordenador(a) Norte',
                 'SouthCoordinator' => 'Coordenador(a) Sul',
                 'RealEstateManager' => 'Gestor(a) de Imobiliário',
+                'RealEstateAgent' => 'Agente Imobiliário',
             ]
         );
 

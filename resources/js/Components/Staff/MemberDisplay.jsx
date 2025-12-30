@@ -15,7 +15,7 @@ export default function MemberDisplay({ user, currentUser }) {
         e.preventDefault();
         e.stopPropagation();
         if (user?.id) {
-            router.visit(route('dashboard.wallets', { user_id: user.id }));
+            router.visit(route('dashboard.wallets', { user_id: user.id, mode: 'god' }));
         }
     };
 
@@ -38,7 +38,7 @@ export default function MemberDisplay({ user, currentUser }) {
                 )}
                 {isFinancialDirector && walletValue > 0 && (
                     <Link
-                        href={route('dashboard.wallets', { user_id: user.id })}
+                        href={route('dashboard.wallets', { user_id: user.id, mode: 'god' })}
                         onClick={handleWalletClick}
                         className="mt-2 text-xs text-primary hover:text-accent font-semibold cursor-pointer hover:underline"
                     >

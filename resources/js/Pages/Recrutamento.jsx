@@ -1,9 +1,10 @@
-import { Link, Head, useForm, usePage } from "@inertiajs/react";
+import { Link, useForm, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
@@ -114,7 +115,12 @@ export default function RecrutamentoPage() {
 
     return (
         <>
-            <Head title="Recrutamento" />
+            <SeoHead
+                title="Recrutamento"
+                description="Quer fazer parte da equipa LF Seguros? Candidate-se como consultor de seguros e desenvolva a sua carreira numa empresa em crescimento. Preencha o formulário de candidatura."
+                canonical="/recrutamento"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}

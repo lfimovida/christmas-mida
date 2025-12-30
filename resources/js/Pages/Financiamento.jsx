@@ -1,8 +1,9 @@
-import { Link, Head, useForm } from "@inertiajs/react";
+import { Link, useForm } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser, FaSpinner } from "react-icons/fa";
 
 export default function FinanciamentoPage({ flash }) {
@@ -24,7 +25,12 @@ export default function FinanciamentoPage({ flash }) {
 
     return (
         <>
-            <Head title="Financiamento" />
+            <SeoHead
+                title="Financiamento"
+                description="Solicite um financiamento personalizado através da LF Seguros. Preencha o formulário e receba uma proposta adaptada às suas necessidades."
+                canonical="/financiamento"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}

@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Models\House;
 use App\Models\HouseImage;
 use App\Models\User;
+use App\Models\Document;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 class HouseController extends Controller
@@ -17,8 +19,18 @@ class HouseController extends Controller
      */
     public function index()
     {
-        $houses = House::with(['images', 'agent'])
-            ->orderBy('created_at', 'desc')
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        $isRealEstateAgent = $userRole === 'RealEstateAgent';
+        
+        $query = House::with(['images', 'agent']);
+        
+        // RealEstateAgent can only see their own houses
+        if ($isRealEstateAgent) {
+            $query->where('agent_id', $user->id);
+        }
+        
+        $houses = $query->orderBy('created_at', 'desc')
             ->get()
             ->map(function ($house) {
                 return [
@@ -37,11 +49,13 @@ class HouseController extends Controller
                     'highlight_message' => $house->highlight_message,
                     'main_image' => $house->images->first()?->image_path,
                     'agent_name' => $house->agent_name,
+                    'status' => $house->status ?? 'approved', // Default to approved for existing houses
+                    'has_pending_changes' => $house->hasPendingChanges(),
                     'created_at' => $house->created_at->format('Y-m-d H:i:s'),
                 ];
             });
 
-        $agents = User::role('RealEstateManager')->get()->map(function ($user) {
+        $agents = User::role('RealEstateAgent')->get()->map(function ($user) {
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -60,7 +74,7 @@ class HouseController extends Controller
      */
     public function create()
     {
-        $agents = User::role('RealEstateManager')->get()->map(function ($user) {
+        $agents = User::role('RealEstateAgent')->get()->map(function ($user) {
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -105,11 +119,31 @@ class HouseController extends Controller
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
             'images.*' => 'image|max:2048', // 2MB max
+            'documents' => 'nullable|array',
+            'documents.*' => 'file|max:2048', // 2MB max
+            'document_names' => 'nullable|array',
+            'document_names.*' => 'nullable|string|max:255',
+            'document_public' => 'nullable|array',
+            'document_public.*' => 'boolean',
         ]);
 
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        $isRealEstateAgent = $userRole === 'RealEstateAgent';
+        
         $houseData = $validated;
         unset($houseData['images']);
         unset($houseData['agent_photo']); // Handle separately
+        unset($houseData['documents']);
+        unset($houseData['document_names']);
+        unset($houseData['document_public']);
+        
+        // For RealEstateAgent: set agent_id, status to pending, and is_active to false
+        if ($isRealEstateAgent) {
+            $houseData['agent_id'] = $user->id;
+            $houseData['status'] = 'pending';
+            $houseData['is_active'] = false;
+        }
 
         $house = House::create($houseData);
 
@@ -133,6 +167,27 @@ class HouseController extends Controller
             }
         }
 
+        // Handle document uploads
+        if ($request->hasFile('documents')) {
+            $documentNames = $request->input('document_names', []);
+            $documentPublic = $request->input('document_public', []);
+            
+            foreach ($request->file('documents') as $index => $file) {
+                $path = $file->store('houses/' . $house->id . '/documents', 'public');
+                $url = asset('storage/' . $path);
+                
+                Document::create([
+                    'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
+                    'path' => $path,
+                    'size' => $file->getSize(),
+                    'url' => $url,
+                    'is_public' => isset($documentPublic[$index]) ? (bool)$documentPublic[$index] : false,
+                    'house_id' => $house->id,
+                    'created_by' => Auth::id(),
+                ]);
+            }
+        }
+
         return redirect()->route('admin.houses.index')->with('success', 'Casa criada com sucesso.');
     }
 
@@ -141,9 +196,9 @@ class HouseController extends Controller
      */
     public function edit($id)
     {
-        $house = House::with(['images', 'agent'])->findOrFail($id);
+        $house = House::with(['images', 'agent', 'documents'])->findOrFail($id);
 
-        $agents = User::role('RealEstateManager')->get()->map(function ($user) {
+        $agents = User::role('RealEstateAgent')->get()->map(function ($user) {
             return [
                 'id' => $user->id,
                 'name' => $user->name,
@@ -187,6 +242,19 @@ class HouseController extends Controller
                         'order' => $image->order,
                     ];
                 })->sortBy('order')->values(),
+                'documents' => $house->documents->map(function ($document) {
+                    return [
+                        'id' => $document->id,
+                        'name' => $document->name,
+                        'url' => $document->url,
+                        'is_public' => $document->is_public,
+                        'size' => $document->size,
+                    ];
+                })->values(),
+                'status' => $house->status ?? 'approved',
+                'pending_changes' => $house->pending_changes ?? null,
+                'private_notes' => $house->private_notes ?? '',
+                'rejection_reason' => $house->rejection_reason ?? null,
             ],
             'agents' => $agents,
         ]);
@@ -237,12 +305,161 @@ class HouseController extends Controller
             'image_orders' => 'nullable|array',
             'image_orders.*.id' => 'required|integer|exists:house_images,id',
             'image_orders.*.order' => 'required|integer|min:0',
+            'documents' => 'nullable|array',
+            'documents.*' => 'file|max:2048', // 2MB max
+            'document_names' => 'nullable|array',
+            'document_names.*' => 'nullable|string|max:255',
+            'document_public' => 'nullable|array',
+            'document_public.*' => 'nullable|in:0,1,true,false',
+            'deleted_documents' => 'nullable|array',
+            'deleted_documents.*' => 'integer|exists:documents,id',
+            'document_updates' => 'nullable|array',
+            'document_updates.*.id' => 'required|integer|exists:documents,id',
+            'document_updates.*.is_public' => 'boolean',
         ]);
 
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        $isRealEstateAgent = $userRole === 'RealEstateAgent';
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        
         $houseData = $validated;
-        unset($houseData['images'], $houseData['deleted_images'], $houseData['agent_photo'], $houseData['image_orders']); // Handle separately
+        // Only managers and the agent who owns the house can update private_notes
+        if (!($isManager || ($isRealEstateAgent && $house->agent_id === $user->id))) {
+            unset($houseData['private_notes']);
+        }
+        unset($houseData['images'], $houseData['deleted_images'], $houseData['agent_photo'], $houseData['image_orders'], 
+              $houseData['documents'], $houseData['document_names'], $houseData['document_public'], 
+              $houseData['deleted_documents'], $houseData['document_updates']); // Handle separately
+        
+        // Handle documents FIRST (they should always be processed regardless of approval status)
+        // Handle deleted documents
+        if ($request->has('deleted_documents')) {
+            foreach ($request->deleted_documents as $documentId) {
+                $document = Document::find($documentId);
+                if ($document && $document->house_id === $house->id) {
+                    // Delete file from storage
+                    if ($document->path && Storage::disk('public')->exists($document->path)) {
+                        Storage::disk('public')->delete($document->path);
+                    }
+                    $document->delete();
+                }
+            }
+        }
 
-        $house->update($houseData);
+        // Handle document updates (public/private toggle and name changes)
+        if ($request->has('document_updates')) {
+            foreach ($request->document_updates as $update) {
+                $document = Document::find($update['id']);
+                if ($document && $document->house_id === $house->id) {
+                    $updateData = [];
+                    if (isset($update['is_public'])) {
+                        $updateData['is_public'] = $update['is_public'] ?? false;
+                    }
+                    if (isset($update['name']) && !empty($update['name'])) {
+                        $updateData['name'] = $update['name'];
+                    }
+                    if (!empty($updateData)) {
+                        $document->update($updateData);
+                    }
+                }
+            }
+        }
+
+        // Handle new document uploads
+        // Laravel expects array files as documents[0], documents[1], etc.
+        // Check all files in the request to find document files
+        $allFiles = $request->allFiles();
+        $documentFiles = [];
+        
+        // Look for files with keys like "documents[0]", "documents[1]", etc.
+        foreach ($allFiles as $key => $file) {
+            if (preg_match('/^documents\[\d+\]$/', $key)) {
+                if ($file && $file->isValid()) {
+                    // Extract index from key like "documents[0]" -> 0
+                    preg_match('/\[(\d+)\]$/', $key, $matches);
+                    $index = isset($matches[1]) ? (int)$matches[1] : count($documentFiles);
+                    $documentFiles[$index] = $file;
+                }
+            }
+        }
+        
+        // Also try the direct approach (in case Laravel normalizes it)
+        if (empty($documentFiles) && $request->hasFile('documents')) {
+            $files = $request->file('documents');
+            if (is_array($files)) {
+                $documentFiles = $files;
+            } elseif ($files) {
+                $documentFiles = [0 => $files];
+            }
+        }
+        
+        // Sort by index to maintain order
+        ksort($documentFiles);
+        
+        if (!empty($documentFiles)) {
+            $documentNames = $request->input('document_names', []);
+            $documentPublic = $request->input('document_public', []);
+            
+            foreach ($documentFiles as $index => $file) {
+                if ($file && $file->isValid()) {
+                    $path = $file->store('houses/' . $house->id . '/documents', 'public');
+                    $url = asset('storage/' . $path);
+                    
+                    $docName = isset($documentNames[$index]) && !empty($documentNames[$index]) 
+                        ? $documentNames[$index] 
+                        : $file->getClientOriginalName();
+                    
+                    $isPublic = false;
+                    if (isset($documentPublic[$index])) {
+                        $publicValue = $documentPublic[$index];
+                        $isPublic = ($publicValue === '1' || $publicValue === 1 || $publicValue === true || $publicValue === 'true');
+                    }
+                    
+                    Document::create([
+                        'name' => $docName,
+                        'path' => $path,
+                        'size' => $file->getSize(),
+                        'url' => $url,
+                        'is_public' => $isPublic,
+                        'house_id' => $house->id,
+                        'created_by' => Auth::id(),
+                    ]);
+                }
+            }
+        }
+        
+        // For RealEstateAgent: if house is approved, store changes in pending_changes
+        if ($isRealEstateAgent && $house->status === 'approved') {
+            // Store current values and new values in pending_changes
+            $pendingChanges = [];
+            foreach ($houseData as $key => $value) {
+                if ($house->$key != $value) {
+                    $pendingChanges[$key] = [
+                        'old' => $house->$key,
+                        'new' => $value
+                    ];
+                }
+            }
+            
+            if (!empty($pendingChanges)) {
+                $house->update([
+                    'pending_changes' => $pendingChanges,
+                    'status' => 'pending'
+                ]);
+                return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
+            }
+        }
+        
+        // For managers or if house is not approved, apply changes directly
+        if ($isManager || $house->status !== 'approved') {
+            $house->update($houseData);
+        } else {
+            // RealEstateAgent can only update pending houses directly
+            if ($house->status === 'pending' && $house->agent_id === $user->id) {
+                $house->update($houseData);
+            }
+        }
 
         // Handle agent photo removal
         if ($request->has('remove_agent_photo') && $request->remove_agent_photo) {
@@ -320,6 +537,13 @@ class HouseController extends Controller
             Storage::disk('public')->delete($path);
         }
 
+        // Delete documents
+        foreach ($house->documents as $document) {
+            if ($document->path && Storage::disk('public')->exists($document->path)) {
+                Storage::disk('public')->delete($document->path);
+            }
+        }
+
         // Delete directory
         Storage::disk('public')->deleteDirectory('houses/' . $house->id);
 
@@ -338,5 +562,154 @@ class HouseController extends Controller
         $house->save();
 
         return redirect()->back()->with('success', 'Estado atualizado com sucesso.');
+    }
+
+    /**
+     * Upload a document for a house
+     */
+    public function uploadDocument(Request $request, $id)
+    {
+        $house = House::findOrFail($id);
+
+        $validated = $request->validate([
+            'file' => 'required|file|max:2048', // 2MB max
+            'name' => 'nullable|string|max:255',
+            'is_public' => 'boolean',
+        ], [
+            'file.required' => 'Por favor, selecione um ficheiro.',
+            'file.file' => 'O ficheiro não foi carregado corretamente.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+        ]);
+
+        $file = $request->file('file');
+        $path = $file->store('houses/' . $house->id . '/documents', 'public');
+        $url = asset('storage/' . $path);
+
+        $document = Document::create([
+            'name' => $validated['name'] ?? $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => $url,
+            'is_public' => $validated['is_public'] ?? false,
+            'house_id' => $house->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Documento carregado com sucesso.',
+            'document' => [
+                'id' => $document->id,
+                'name' => $document->name,
+                'url' => $document->url,
+                'is_public' => $document->is_public,
+                'size' => $document->size,
+            ],
+        ]);
+    }
+
+    /**
+     * Delete a document
+     */
+    public function deleteDocument(Request $request, $id, $documentId)
+    {
+        $house = House::findOrFail($id);
+        $document = Document::findOrFail($documentId);
+
+        if ($document->house_id !== $house->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Documento não pertence a esta casa.',
+            ], 403);
+        }
+
+        // Delete file from storage
+        if ($document->path && Storage::disk('public')->exists($document->path)) {
+            Storage::disk('public')->delete($document->path);
+        }
+
+        $document->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Documento eliminado com sucesso.',
+        ]);
+    }
+    
+    /**
+     * Approve a pending house or pending changes
+     */
+    public function approve(Request $request, $id)
+    {
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        
+        if (!$isManager) {
+            abort(403, 'Apenas gestores podem aprovar casas.');
+        }
+        
+        $house = House::findOrFail($id);
+        
+        // If there are pending changes, apply them
+        if ($house->hasPendingChanges()) {
+            $pendingChanges = $house->pending_changes;
+            $updates = [];
+            foreach ($pendingChanges as $key => $change) {
+                $updates[$key] = $change['new'];
+            }
+            $house->update($updates);
+            $house->update([
+                'pending_changes' => null,
+                'status' => 'approved',
+                'is_active' => true
+            ]);
+        } else {
+            // Approve new house
+            $house->update([
+                'status' => 'approved',
+                'is_active' => true
+            ]);
+        }
+        
+        return redirect()->back()->with('success', 'Casa aprovada com sucesso.');
+    }
+    
+    /**
+     * Reject a pending house or pending changes
+     */
+    public function reject(Request $request, $id)
+    {
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        
+        if (!$isManager) {
+            abort(403, 'Apenas gestores podem rejeitar casas.');
+        }
+        
+        $house = House::findOrFail($id);
+        
+        $validated = $request->validate([
+            'rejection_reason' => 'nullable|string|max:500',
+        ]);
+        
+        // If there are pending changes, clear them and keep house approved
+        if ($house->hasPendingChanges()) {
+            $house->update([
+                'pending_changes' => null,
+                'status' => 'approved',
+                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+            ]);
+        } else {
+            // Reject new house
+            $house->update([
+                'status' => 'rejected',
+                'is_active' => false,
+                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+            ]);
+        }
+        
+        return redirect()->back()->with('success', 'Casa rejeitada.');
     }
 }

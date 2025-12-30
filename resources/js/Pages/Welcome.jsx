@@ -1,4 +1,4 @@
-import { Link, Head } from "@inertiajs/react";
+import { Link } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 
 import ApplicationLogo from "@/Components/ApplicationLogo";
@@ -6,6 +6,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import TitleWithUnderline from "@/Components/TitleWithUnderline";
 import PrimaryButton from "@/Components/PrimaryButton";
 import NeutralButton from "@/Components/NeutralButton";
+import SeoHead from "@/Components/SeoHead";
 import { AiOutlineMenu } from "react-icons/ai";
 import { FaUser, FaWhatsapp } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
@@ -49,7 +50,12 @@ export default function WelcomePage() {
     }, [serviceToShow]);
     return (
         <>
-            <Head title="Welcome" />
+            <SeoHead
+                title="Início"
+                description="LF Seguros - Proteção para a sua vida e dos seus entes queridos. Oferecemos seguros de vida, saúde, acidentes pessoais e soluções imobiliárias. Simule já o seu seguro personalizado."
+                canonical="/inicio"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col overflow-x-hidden">
                 <section

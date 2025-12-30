@@ -30,9 +30,15 @@ export default forwardRef(function SelectInput(
 
     const handleChange = (e) => {
         if (disabled) return;
-        // Extract value from event and pass to onChange
+        // Create synthetic event with name and value to match standard input behavior
         if (onChange) {
-            onChange(e.target.value);
+            const syntheticEvent = {
+                target: {
+                    name: props.name || '',
+                    value: e.target.value
+                }
+            };
+            onChange(syntheticEvent);
         }
     };
 

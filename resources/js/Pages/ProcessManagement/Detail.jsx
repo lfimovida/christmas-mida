@@ -1011,7 +1011,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
 
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [] }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], isCoordinator = false }) {
     // Use real data from backend
     const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
@@ -1034,7 +1034,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Check if this is a public submission (no creator)
     const isPublicSubmission = !proposal?.creator;
 
-    // Get real data from proposal prop
+    // Get real data from proposal prop - don't anonymize creator/supervisor
     const consultantData = proposal?.creator || {
         name: "N/A",
         phone: "N/A",
@@ -1305,35 +1305,37 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             />
                         </section>
 
-                        {/* Holders Section */}
-                        <section className="mb-6 sm:mb-8">
-                            <div className="flex flex-col gap-4 sm:gap-6">
-                                <HolderCard
-                                    holderNumber={1}
-                                    holderName={holder1Data.holderName || holder1Data.name}
-                                    email={holder1Data.email}
-                                    phone={holder1Data.phone || holder1Data.phone_number}
-                                    holderId={holder1Data.id}
-                                    proposalId={proposal?.id}
-                                    documents={holder1Data.documents || []}
-                                    canEdit={effectivePermissions.canEditAccountHolder}
-                                    canDeleteDocuments={effectivePermissions.canDeleteDocuments}
-                                />
-                                {holder2Data.id && (
+                        {/* Holders Section - Hide for Coordinator */}
+                        {!isCoordinator && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="flex flex-col gap-4 sm:gap-6">
                                     <HolderCard
-                                        holderNumber={2}
-                                        holderName={holder2Data.holderName || holder2Data.name}
-                                        email={holder2Data.email}
-                                        phone={holder2Data.phone || holder2Data.phone_number}
-                                        holderId={holder2Data.id}
+                                        holderNumber={1}
+                                        holderName={holder1Data.holderName || holder1Data.name}
+                                        email={holder1Data.email}
+                                        phone={holder1Data.phone || holder1Data.phone_number}
+                                        holderId={holder1Data.id}
                                         proposalId={proposal?.id}
-                                        documents={holder2Data.documents || []}
+                                        documents={holder1Data.documents || []}
                                         canEdit={effectivePermissions.canEditAccountHolder}
                                         canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                     />
-                                )}
-                            </div>
-                        </section>
+                                    {holder2Data.id && (
+                                        <HolderCard
+                                            holderNumber={2}
+                                            holderName={holder2Data.holderName || holder2Data.name}
+                                            email={holder2Data.email}
+                                            phone={holder2Data.phone || holder2Data.phone_number}
+                                            holderId={holder2Data.id}
+                                            proposalId={proposal?.id}
+                                            documents={holder2Data.documents || []}
+                                            canEdit={effectivePermissions.canEditAccountHolder}
+                                            canDeleteDocuments={effectivePermissions.canDeleteDocuments}
+                                        />
+                                    )}
+                                </div>
+                            </section>
+                        )}
 
                         {/* CC Documents Section */}
                         {ccDocuments && ccDocuments.length > 0 && (

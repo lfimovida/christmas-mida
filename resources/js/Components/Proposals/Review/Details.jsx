@@ -24,7 +24,7 @@ export default function DetailsProposal({ proposal }) {
                 <div className="space-y-6">
                     <InputReadOnly
                         title="NOME DE AGENTE"
-                        value={proposal.creator.name}
+                        value={proposal.creator?.name || 'N/A'}
                     />
                     <InputReadOnly
                         title={
@@ -60,27 +60,10 @@ export default function DetailsProposal({ proposal }) {
 
                     <InputReadOnly
                         title="NOME COMPLETO DO TOMADOR"
-                        value={proposal.proposal_details.policy_holder.name}
+                        value={proposal.proposal_details.policy_holder?.anonymized_name || (proposal.proposal_details.policy_holder?.name ? proposal.proposal_details.policy_holder.name.split(' ')[0] + ' (Anónimo)' : 'N/A')}
                     />
                 </div>
-                <div className="mt-6 flex justify-center">
-                    <button
-                        onClick={(e) => {
-                            e.target.blur();
-                            openModal();
-                        }}
-                        className="px-6 py-2 text-white font-bold rounded-full bg-accent transition"
-                    >
-                        Ver mais
-                    </button>
-                </div>
             </div>
-
-            <DetailModal
-                proposal={proposal}
-                isOpen={isModalOpen}
-                onClose={closeModal}
-            />
         </div>
     );
 }

@@ -12,6 +12,16 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Exclude public simulation routes from CSRF protection
+        $middleware->validateCsrfTokens(except: [
+            'publico/simular/vida-pleno',
+            'publico/simular/vida-habitacao',
+            'publico/simular/saude',
+            'publico/simular/acidentes-pessoais',
+            'publico/simulacoes',
+            'publico/simulacoes/*',
+        ]);
+
         $middleware->web(append: [
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,

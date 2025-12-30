@@ -7,6 +7,7 @@ import { IoCaretUpOutline } from "react-icons/io5";
 export default function ProductionDashboard({ resultados }) {
     const selectedUser = resultados?.selected_user;
     const selectedUserId = resultados?.selected_user_id;
+    const isAnonymized = resultados?.is_anonymized || false;
     const urlParams = new URLSearchParams(window.location.search);
     
     const handleYearChange = (newYear) => {
@@ -58,8 +59,11 @@ export default function ProductionDashboard({ resultados }) {
                     <h2 className="text-2xl sm:text-3xl font-black text-primary mb-2">
                         Produção: {selectedUser.name}
                     </h2>
-                    {selectedUser.email && (
+                    {selectedUser.email && !isAnonymized && (
                         <p className="text-sm text-gray-600">{selectedUser.email}</p>
+                    )}
+                    {isAnonymized && (
+                        <p className="text-sm text-gray-500 italic">Dados anonimizados</p>
                     )}
                 </div>
             )}

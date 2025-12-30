@@ -519,7 +519,8 @@ class InsuranceProposalEmissionController extends Controller
     private function storeGenericInsuranceInformation($proposalDB, $steps)
     {
         $proposalDB->business_sector_id = $steps['proposal.business-sector']['business_sector'];
-        $proposalDB->creator_id = Auth::user()->id;
+        // Use creator_id from session if set (for Coordinator creating on behalf), otherwise use current user
+        $proposalDB->creator_id = session()->get('proposal.creator_id', Auth::user()->id);
         $proposalDB->proposal_status_id = ProposalStatus::where('business_sector_id', $proposalDB->business_sector_id)->where('slug', 'insurance-pending-validation')->first()->id;
         $proposalDB->save();
         $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([

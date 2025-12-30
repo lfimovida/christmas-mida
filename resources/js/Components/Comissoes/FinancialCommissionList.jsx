@@ -433,6 +433,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                 hasReceipt={commission.has_receipt}
                                                 receiptFileName={commission.receipt_file_name}
                                                 canDelete={!commission.is_paid}
+                                                isPaid={commission.is_paid || commission.status === 'paid'}
                                                 onUploadSuccess={() => {
                                                     // Reload the page to refresh commission data
                                                     router.reload({ 

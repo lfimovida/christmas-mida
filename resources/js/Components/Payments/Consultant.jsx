@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import SearchInput from "./SearchInput";
 import ConsultantCommissionList from "./ConsultantCommissionList";
 import { X } from "lucide-react";
@@ -8,6 +8,18 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
     const [selectedGroup, setSelectedGroup] = useState('internos');
     const [searchQuery, setSearchQuery] = useState('');
     const [selectedUser, setSelectedUser] = useState(null);
+
+    // Set default selected group based on available groups
+    useEffect(() => {
+        const availableGroups = Object.keys(resultados?.groups || {});
+        if (availableGroups.length > 0) {
+            // If 'internos' is available, use it; otherwise use the first available group
+            const defaultGroup = availableGroups.includes('internos') 
+                ? 'internos' 
+                : availableGroups[0];
+            setSelectedGroup(defaultGroup);
+        }
+    }, [resultados]);
 
     const groupLabels = {
         'internos': 'INTERNOS',
@@ -79,19 +91,21 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
             </p>
             
             <div className="flex flex-wrap gap-2 sm:gap-3 md:gap-4 mb-6 sm:mb-8">
-                {Object.entries(groupLabels).map(([key, label]) => (
-                    <button
-                        key={key}
-                        onClick={() => setSelectedGroup(key)}
-                        className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 ${
-                            selectedGroup === key
-                                ? 'text-white bg-accent border-accent shadow-lg scale-105'
-                                : 'text-primary bg-white border-gray-300 hover:border-accent hover:bg-accent/10 hover:scale-105'
-                        }`}
-                    >
-                        {label}
-                    </button>
-                ))}
+                {Object.entries(groupLabels)
+                    .filter(([key]) => resultados?.groups?.[key] !== undefined)
+                    .map(([key, label]) => (
+                        <button
+                            key={key}
+                            onClick={() => setSelectedGroup(key)}
+                            className={`px-3 py-2 sm:px-4 sm:py-2 md:px-6 md:py-3 cursor-pointer font-bold text-sm sm:text-base md:text-lg rounded-2xl sm:rounded-3xl border-2 transition-all duration-300 ${
+                                selectedGroup === key
+                                    ? 'text-white bg-accent border-accent shadow-lg scale-105'
+                                    : 'text-primary bg-white border-gray-300 hover:border-accent hover:bg-accent/10 hover:scale-105'
+                            }`}
+                        >
+                            {label}
+                        </button>
+                    ))}
             </div>
             
             <p className="text-accent mb-2 sm:mb-4 text-xs sm:text-sm">SELECIONAR PESSOAS DE</p>

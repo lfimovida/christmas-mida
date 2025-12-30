@@ -1,12 +1,18 @@
-import { Link, Head } from "@inertiajs/react";
+import { Link } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 
 export default function CookiesPage() {
     return (
         <>
-            <Head title="Cookies" />
+            <SeoHead
+                title="Política de Cookies"
+                description="Política de cookies da LF Seguros. Saiba como utilizamos cookies e tecnologias similares no nosso website e como pode gerir as suas preferências."
+                canonical="/cookies"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}

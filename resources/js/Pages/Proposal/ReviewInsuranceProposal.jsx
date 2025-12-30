@@ -24,6 +24,7 @@ export default function ReviewInsuranceProposal({
     canEditCC = false,
     ccDocuments = [],
     titularsForCC = [],
+    isCoordinator = false,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
@@ -81,53 +82,55 @@ export default function ReviewInsuranceProposal({
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} />
                         
-                        {/* CC Documents Section */}
-                        <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
-                            <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                Cartões de Cidadão
-                            </h2>
-                            
-                            {/* Show upload interface - it will display existing files with view/download buttons */}
-                            {canEditCC && titularsForCC.length > 0 ? (
-                                <div className="space-y-4">
-                                    {titularsForCC.map((titular, index) => (
-                                        <CCUploader
-                                            key={`${titular.type}_${titular.id}`}
-                                            titularName={titular.name}
-                                            titularType={titular.type}
-                                            titularIndex={index}
-                                            proposalId={proposal.id}
-                                            titularId={titular.id}
-                                            existingFront={titular.front || null}
-                                            existingBack={titular.back || null}
-                                            canDelete={canEditCC && !policy}
-                                            onUploadSuccess={() => {
-                                                router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                            }}
-                                            onRemove={() => {
-                                                router.reload({ only: ['ccDocuments', 'titularsForCC'] });
-                                            }}
-                                        />
-                                    ))}
-                                </div>
-                            ) : ccDocuments && ccDocuments.length > 0 ? (
-                                // Show display only if user can't edit
-                                <div className="space-y-4">
-                                    {ccDocuments.map((ccDocGroup, index) => (
-                                        <CCDocumentDisplay
-                                            key={index}
-                                            documents={ccDocGroup.documents}
-                                            titularName={ccDocGroup.titular_name}
-                                            titularType={ccDocGroup.titular_type}
-                                            canDelete={false}
-                                            proposalId={proposal.id}
-                                        />
-                                    ))}
-                                </div>
-                            ) : (
-                                <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
-                            )}
-                        </div>
+                        {/* CC Documents Section - Hide for Coordinator */}
+                        {!isCoordinator && (
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                                <h2 className="text-xl font-bold text-primary mb-6 uppercase">
+                                    Cartões de Cidadão
+                                </h2>
+                                
+                                {/* Show upload interface - it will display existing files with view/download buttons */}
+                                {canEditCC && titularsForCC.length > 0 ? (
+                                    <div className="space-y-4">
+                                        {titularsForCC.map((titular, index) => (
+                                            <CCUploader
+                                                key={`${titular.type}_${titular.id}`}
+                                                titularName={titular.name}
+                                                titularType={titular.type}
+                                                titularIndex={index}
+                                                proposalId={proposal.id}
+                                                titularId={titular.id}
+                                                existingFront={titular.front || null}
+                                                existingBack={titular.back || null}
+                                                canDelete={canEditCC && !policy}
+                                                onUploadSuccess={() => {
+                                                    router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                                }}
+                                                onRemove={() => {
+                                                    router.reload({ only: ['ccDocuments', 'titularsForCC'] });
+                                                }}
+                                            />
+                                        ))}
+                                    </div>
+                                ) : ccDocuments && ccDocuments.length > 0 ? (
+                                    // Show display only if user can't edit
+                                    <div className="space-y-4">
+                                        {ccDocuments.map((ccDocGroup, index) => (
+                                            <CCDocumentDisplay
+                                                key={index}
+                                                documents={ccDocGroup.documents}
+                                                titularName={ccDocGroup.titular_name}
+                                                titularType={ccDocGroup.titular_type}
+                                                canDelete={false}
+                                                proposalId={proposal.id}
+                                            />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                                )}
+                            </div>
+                        )}
                     </div>
 
                     <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">

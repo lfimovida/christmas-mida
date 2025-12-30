@@ -24,6 +24,7 @@ class HousingManagementAccess
         // Define roles that have access to housing management
         $allowedRoles = [
             'RealEstateManager',
+            'RealEstateAgent',
             'CEO',
             'SuperAdmin',
             'AdministrativeCoordinator',

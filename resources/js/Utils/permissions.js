@@ -85,6 +85,7 @@ export function hasHousingManagementAccess(user) {
 	
 	const allowedRoles = [
 		'RealEstateManager',
+		'RealEstateAgent',
 		'CEO',
 		'SuperAdmin',
 		'AdministrativeCoordinator',

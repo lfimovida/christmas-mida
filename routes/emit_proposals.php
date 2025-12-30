@@ -12,6 +12,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::get('/sector-de-negocio', [ProposalEmissionController::class, 'businessSector'])->name('proposal.business-sector');
 
+        Route::post('/selecionar-criador', [ProposalEmissionController::class, 'selectCreatorPost'])->name('proposal.select-creator-post');
+
         Route::post('/sector-de-negocio-post', [ProposalEmissionController::class, 'businessSectorPost'])->name('proposal.business-sector-post');
 
         Route::get('/resetar-e-redirecionar', [ProposalEmissionController::class, 'resetProposalAndRedirect'])->name('proposal.reset-and-redirect');

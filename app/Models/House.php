@@ -16,7 +16,8 @@ class House extends Model
         'lot_size', 'year_built', 'energy_rating', 'description',
         'location_description', 'is_highlighted', 'highlight_message',
         'is_active', 'agent_id', 'agent_photo', 'agent_name',
-        'agent_rating', 'agent_max_rating', 'latitude', 'longitude'
+        'agent_rating', 'agent_max_rating', 'latitude', 'longitude',
+        'status', 'pending_changes', 'private_notes'
     ];
     
     protected $casts = [
@@ -31,6 +32,7 @@ class House extends Model
         'year_built' => 'integer',
         'bedrooms' => 'integer',
         'bathrooms' => 'integer',
+        'pending_changes' => 'array',
     ];
     
     // Relationships
@@ -42,6 +44,21 @@ class House extends Model
     public function images()
     {
         return $this->hasMany(HouseImage::class)->orderBy('order');
+    }
+    
+    public function leads()
+    {
+        return $this->hasMany(RealEstateLead::class);
+    }
+    
+    public function documents()
+    {
+        return $this->hasMany(Document::class)->orderBy('created_at', 'desc');
+    }
+    
+    public function publicDocuments()
+    {
+        return $this->hasMany(Document::class)->where('is_public', true)->orderBy('created_at', 'desc');
     }
     
     // Accessors
@@ -69,5 +86,20 @@ class House extends Model
     public function scopeHighlighted($query)
     {
         return $query->where('is_highlighted', true);
+    }
+    
+    public function scopePending($query)
+    {
+        return $query->where('status', 'pending');
+    }
+    
+    public function scopeApproved($query)
+    {
+        return $query->where('status', 'approved');
+    }
+    
+    public function hasPendingChanges()
+    {
+        return !empty($this->pending_changes);
     }
 }

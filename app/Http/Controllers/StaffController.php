@@ -72,7 +72,8 @@ class StaffController extends Controller
             'SouthCoordinator',
             'Trainer',
             'Trainee',
-            'RealEstateManager'
+            'RealEstateManager',
+            'RealEstateAgent'
         ])->orderBy('display_name', 'asc')->get();
         return $roles;
     }

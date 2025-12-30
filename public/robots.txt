@@ -1,2 +1,5 @@
 User-agent: *
-Disallow:
+Allow: /
+
+# Public pages are allowed to be indexed
+# Authenticated pages use noindex meta tags to prevent indexing

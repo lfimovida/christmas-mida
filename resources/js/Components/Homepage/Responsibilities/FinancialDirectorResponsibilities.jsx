@@ -79,10 +79,10 @@ export default function FinancialDirectorResponsibilities() {
                 onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers e Prémios")}`}
             />}
             {isGodMode() && <CalendarCard invertColors />}
-            <WalletsCard 
+            {isGodMode() && <WalletsCard 
                 invertColors 
                 specificRoute="dashboard.wallets"
-            />
+            />}
             <GenerateCommissionsCard invertColors />
         </ResponsibilityContainer>
     );

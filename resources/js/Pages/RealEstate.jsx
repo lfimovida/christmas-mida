@@ -1,10 +1,11 @@
-import { Head, Link, router } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
 import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 
 export default function RealEstate({ settings, statistics, houses }) {
@@ -398,7 +399,12 @@ export default function RealEstate({ settings, statistics, houses }) {
 
     return (
         <>
-            <Head title="Imobiliário" />
+            <SeoHead
+                title="Imobiliário"
+                description="Explore propriedades para compra e arrendamento através da LF Seguros. Encontre a casa dos seus sonhos com a ajuda dos nossos consultores imobiliários especializados."
+                canonical="/imobiliario"
+                ogImage="/img/logo.png"
+            />
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Hero Section */}
                 <section className="relative min-h-[100dvh] flex flex-col">

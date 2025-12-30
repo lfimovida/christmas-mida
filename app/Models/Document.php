@@ -92,6 +92,14 @@ class Document extends Model
     }
 
     /**
+     * Get the house this document belongs to
+     */
+    public function house()
+    {
+        return $this->belongsTo(House::class);
+    }
+
+    /**
      * Scope a query to only include public documents
      */
     public function scopePublic($query)

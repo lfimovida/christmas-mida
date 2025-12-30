@@ -1,4 +1,4 @@
-import { Head, Link, usePage } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import SimulatorHealth from "@/Components/Simulator/SimulatorHealth";
 import SimulatorVP from "@/Components/Simulator/SimulatorVP";
 import SimulatorVH from "@/Components/Simulator/SimulatorVH";
@@ -6,6 +6,7 @@ import SimulatorPersonalAccidents from "@/Components/Simulator/SimulatorPersonal
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 import { BsFillHouseFill } from "react-icons/bs";
 import { FaCloudRain } from "react-icons/fa";
@@ -22,7 +23,12 @@ export default function Simulate({ title, type, ...props }) {
         if (!isAuthenticated) {
             return (
                 <>
-                    <Head title="Simuladores" />
+                    <SeoHead
+                        title="Simuladores de Seguros"
+                        description="Simule o seu seguro personalizado. Escolha entre Seguro de Vida Habitação, Vida Pleno, Seguro de Saúde ou Acidentes Pessoais. Obtenha uma cotação rápida e sem compromisso."
+                        canonical="/simular"
+                        ogImage="/img/logo.png"
+                    />
                     <div className="relative min-h-screen flex flex-col bg-white">
                         {/* Header */}
                         <section
@@ -191,10 +197,66 @@ export default function Simulate({ title, type, ...props }) {
     // If type is provided, show the specific simulator
     const isPublic = props.isPublic === true;
     
+    // Get SEO data based on simulator type
+    const getSeoData = () => {
+        const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
+        const getBasePath = () => {
+            if (typeof window === 'undefined') return '';
+            const baseTag = document.querySelector('base');
+            const baseHref = baseTag ? baseTag.getAttribute('href') : '/';
+            if (baseHref && baseHref !== '/' && baseHref !== '') {
+                return baseHref.replace(/\/$/, '');
+            }
+            return '';
+        };
+        const basePath = getBasePath();
+        const fullBaseUrl = basePath ? `${baseUrl}${basePath}` : baseUrl;
+
+        switch (type) {
+            case 'vh':
+                return {
+                    title: 'Simular Seguro de Vida Habitação',
+                    description: 'Simule o seu seguro de vida para crédito habitação. Proteja a sua família e o seu empréstimo com coberturas personalizadas. Obtenha uma cotação gratuita e sem compromisso.',
+                    canonical: `${fullBaseUrl}/publico/simular/vida-habitacao`,
+                };
+            case 'vp':
+                return {
+                    title: 'Simular Seguro de Vida Pleno',
+                    description: 'Simule o seu seguro de vida pleno com coberturas flexíveis para diferentes fases da vida. Inclui proteção contra doenças graves, invalidez e morte. Cotação gratuita.',
+                    canonical: `${fullBaseUrl}/publico/simular/vida-pleno`,
+                };
+            case 'health':
+                return {
+                    title: 'Simular Seguro de Saúde',
+                    description: 'Simule o seu seguro de saúde com acesso a uma ampla rede de prestadores médicos. Coberturas personalizadas para consultas, exames e tratamentos. Cotação sem compromisso.',
+                    canonical: `${fullBaseUrl}/publico/simular/saude`,
+                };
+            case 'personal-accidents':
+                return {
+                    title: 'Simular Seguro de Acidentes Pessoais',
+                    description: 'Simule o seu seguro de acidentes pessoais global. Proteção contra invalidez, despesas médicas e morte acidental. Cotação personalizada e gratuita.',
+                    canonical: `${fullBaseUrl}/publico/simular/acidentes-pessoais`,
+                };
+            default:
+                return {
+                    title: title ?? 'Simular Seguro',
+                    description: 'Simule o seu seguro personalizado com a LF Seguros. Obtenha uma cotação rápida e sem compromisso.',
+                    canonical: typeof window !== 'undefined' ? window.location.pathname : '/simular',
+                };
+        }
+    };
+
+    const seoData = getSeoData();
+    
     if (isPublic) {
         return (
             <>
-                <Head title={title ?? 'Simular'} />
+                <SeoHead
+                    title={seoData.title}
+                    description={seoData.description}
+                    canonical={seoData.canonical}
+                    ogImage="/img/logo.png"
+                />
                 <div className="relative min-h-screen flex flex-col">
                     {(type === 'vh') && <SimulatorVH {...props} />}
                     {(type === 'vp') && <SimulatorVP {...props} />}
@@ -208,7 +270,12 @@ export default function Simulate({ title, type, ...props }) {
     
     return (
         <>
-            <Head title={title ?? 'Simular'} />
+            <SeoHead
+                title={seoData.title}
+                description={seoData.description}
+                canonical={seoData.canonical}
+                noindex={true}
+            />
 
             {(type === 'vh') && <SimulatorVH {...props} />}
             {(type === 'vp') && <SimulatorVP {...props} />}

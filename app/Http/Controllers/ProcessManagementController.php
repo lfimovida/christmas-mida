@@ -556,11 +556,12 @@ class ProcessManagementController extends Controller
 
         $proposal->loadProposalDetails();
 
-        // Get supervisor info
+        // Get supervisor info - don't anonymize
         $supervisor = $proposal->creator ? $proposal->creator->supervisor : null;
         $supervisorData = null;
         if ($supervisor) {
             $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
+            
             $supervisorData = [
                 'id' => $supervisor->id,
                 'name' => $supervisor->name,
@@ -569,6 +570,13 @@ class ProcessManagementController extends Controller
                 'role' => $supervisorRole ? $supervisorRole->display_name : null,
             ];
         }
+        
+        // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
+        $user_role = Auth::user()->getRoleNames()->first();
+        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        $creatorName = $proposal->creator ? $proposal->creator->name : null;
+        $creatorEmail = $proposal->creator ? $proposal->creator->email : null;
+        $creatorPhone = $proposal->creator ? $proposal->creator->phone_number : null;
 
         // Load process notes (comments)
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
@@ -598,9 +606,9 @@ class ProcessManagementController extends Controller
             'process_notes' => $processNotes,
             'creator' => $proposal->creator ? [
                 'id' => $proposal->creator->id,
-                'name' => $proposal->creator->name,
-                'email' => $proposal->creator->email,
-                'phone' => $proposal->creator->phone_number,
+                'name' => $creatorName,
+                'email' => $creatorEmail,
+                'phone' => $creatorPhone,
             ] : null,
             'supervisor' => $supervisorData,
             'fundingProposal' => [
@@ -610,12 +618,18 @@ class ProcessManagementController extends Controller
                 'notes' => $proposal->proposalDetails->notes ?? null,
                 'down_payment' => $proposal->proposalDetails->down_payment ?? null,
                 'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
-                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments) {
+                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $isCoordinator) {
+                    // Anonymize holder name for Coordinator
+                    $holderName = $holder->name;
+                    if ($isCoordinator) {
+                        $firstName = explode(' ', $holderName)[0];
+                        $holderName = $firstName . ' (Anónimo)';
+                    }
                     return [
                         'id' => $holder->id,
-                        'name' => $holder->name,
-                        'email' => $holder->email,
-                        'phone' => $holder->phone_number,
+                        'name' => $holderName,
+                        'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
+                        'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'first_holder' => $holder->first_holder,
                         'documents' => $holderDocuments[$holder->id] ?? [],
                     ];
@@ -671,6 +685,7 @@ class ProcessManagementController extends Controller
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
             'permissions' => $permissions,
             'ccDocuments' => $ccDocuments,
+            'isCoordinator' => $isCoordinator, // Pass flag to frontend
         ]);
     }
 

@@ -166,6 +166,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         maxLength={9}
+                                        optional
                                         noUppercase={true}
                                     />
                                 </div>
@@ -556,19 +557,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         setIsResult(false);
                                         return;
                                     }
-                                    if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
-                                        handleToast({
-                                            type: 'warning',
-                                            message: 'NIF inválido',
-                                            description: 'O NIF deve ter exatamente 9 caracteres.'
-                                        });
-                                        setIsResult(false);
-                                        return;
-                                    }
                                 }
 
-                                // Validate NIF if provided (must be exactly 9 characters) for authenticated users
-                                if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+                                // Validate NIF format if provided (must be exactly 9 characters) - optional field
+                                if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
                                     handleToast({
                                         type: 'warning',
                                         message: 'NIF inválido',
@@ -866,7 +858,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                             </div>
                         </section>
                         <section className="text-white p-4 mt-4 w-full">
-                            <div className="grid mb-4 grid-cols-3 text-center gap-1 font-bold">
+                            {/* Desktop Table Header - Hidden on mobile */}
+                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold">
                                 <div className="bg-accent p-3">Anos</div>
                                 <div className="bg-accent p-3">Capital</div>
                                 <div className="bg-accent p-3">
@@ -883,29 +876,55 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     const fractionedPremium = validation.adjustedPremium || calculateFractionedPremium(annualPremium, paymentCode);
                                     
                                     return (
-                                        <div
-                                            key={index}
-                                            className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base"
-                                        >
-                                            <div className="bg-white p-3">{item.ano}</div>
-                                            <div className="bg-white p-3">
-                                                {new Intl.NumberFormat("pt-PT", {
-                                                    minimumFractionDigits: 2,
-                                                    maximumFractionDigits: 2,
-                                                }).format(item.capital)} €
+                                        <div key={index}>
+                                            {/* Mobile Card Layout */}
+                                            <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                                <div className="flex justify-between items-center mb-2">
+                                                    <span className="font-bold text-sm">Ano:</span>
+                                                    <span className="font-semibold">{item.ano}</span>
+                                                </div>
+                                                <div className="flex justify-between items-center mb-2">
+                                                    <span className="font-bold text-sm">Capital:</span>
+                                                    <span className="font-semibold">
+                                                        {new Intl.NumberFormat("pt-PT", {
+                                                            minimumFractionDigits: 2,
+                                                            maximumFractionDigits: 2,
+                                                        }).format(item.capital)} €
+                                                    </span>
+                                                </div>
+                                                <div className="flex justify-between items-center">
+                                                    <span className="font-bold text-sm">Prémio Total Fracionado:</span>
+                                                    <span className="font-semibold">
+                                                        {new Intl.NumberFormat("pt-PT", {
+                                                            minimumFractionDigits: 2,
+                                                            maximumFractionDigits: 2,
+                                                        }).format(fractionedPremium)} €
+                                                    </span>
+                                                </div>
                                             </div>
-                                            <div className="bg-white p-3">
-                                                {new Intl.NumberFormat("pt-PT", {
-                                                    minimumFractionDigits: 2,
-                                                    maximumFractionDigits: 2,
-                                                }).format(fractionedPremium)} €
+                                            
+                                            {/* Desktop Table Row */}
+                                            <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
+                                                <div className="bg-white p-3">{item.ano}</div>
+                                                <div className="bg-white p-3">
+                                                    {new Intl.NumberFormat("pt-PT", {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                    }).format(item.capital)} €
+                                                </div>
+                                                <div className="bg-white p-3">
+                                                    {new Intl.NumberFormat("pt-PT", {
+                                                        minimumFractionDigits: 2,
+                                                        maximumFractionDigits: 2,
+                                                    }).format(fractionedPremium)} €
+                                                </div>
                                             </div>
                                         </div>
                                     );
                                 })
                             ) : (
-                                <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base">
-                                    <div className="bg-white p-2 md:p-3 col-span-1 md:col-span-3">Sem dados disponíveis</div>
+                                <div className="bg-white p-2 md:p-3 text-center font-bold text-primary text-xs md:text-base rounded-lg">
+                                    Sem dados disponíveis
                                 </div>
                             )}
                         </section>
@@ -924,7 +943,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         </section>
 
                         <section className="text-white p-2 md:p-4 mt-4 w-full">
-                            <div className="grid mb-4 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-xs md:text-base">
+                            {/* Desktop Table Header - Hidden on mobile */}
+                            <div className="hidden md:grid mb-4 grid-cols-3 text-center gap-1 font-bold text-base">
                                 <div className="bg-accent p-3">
                                     Opções Disponíveis
                                 </div>
@@ -933,21 +953,69 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 </div>
                                 <div className="bg-accent p-3">Desconto</div>
                             </div>
-                            <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base">
-                                <div className="bg-white p-2 md:p-3">
-                                    Caso subscreva 3 tipos de produtos
-                                    <span className="text-red-400">*</span>
+                            
+                            {/* Discount Row 1 */}
+                            <div>
+                                {/* Mobile Card Layout */}
+                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                    <div className="mb-3">
+                                        <span className="font-bold text-sm">Opção:</span>
+                                        <p className="font-semibold mt-1">
+                                            Caso subscreva 3 tipos de produtos
+                                            <span className="text-red-400">*</span>
+                                        </p>
+                                    </div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
+                                        <span className="font-semibold">15,37 €</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold text-sm">Desconto:</span>
+                                        <span className="font-semibold">7,50 €</span>
+                                    </div>
                                 </div>
-                                <div className="bg-white p-2 md:p-3">15,37 €</div>
-                                <div className="bg-white p-2 md:p-3">7,50 €</div>
+                                
+                                {/* Desktop Table Row */}
+                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
+                                    <div className="bg-white p-3">
+                                        Caso subscreva 3 tipos de produtos
+                                        <span className="text-red-400">*</span>
+                                    </div>
+                                    <div className="bg-white p-3">15,37 €</div>
+                                    <div className="bg-white p-3">7,50 €</div>
+                                </div>
                             </div>
-                            <div className="grid mb-1 grid-cols-1 md:grid-cols-3 text-center gap-1 font-bold text-primary text-xs md:text-base">
-                                <div className="bg-white p-2 md:p-3">
-                                    Caso subscreva 4 tipos de produtos
-                                    <span className="text-red-400">*</span>
+                            
+                            {/* Discount Row 2 */}
+                            <div>
+                                {/* Mobile Card Layout */}
+                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                    <div className="mb-3">
+                                        <span className="font-bold text-sm">Opção:</span>
+                                        <p className="font-semibold mt-1">
+                                            Caso subscreva 4 tipos de produtos
+                                            <span className="text-red-400">*</span>
+                                        </p>
+                                    </div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <span className="font-bold text-sm">Prémio Total Fracionado:</span>
+                                        <span className="font-semibold">14,95 €</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold text-sm">Desconto:</span>
+                                        <span className="font-semibold">11,50 €</span>
+                                    </div>
                                 </div>
-                                <div className="bg-white p-2 md:p-3">14,95 €</div>
-                                <div className="bg-white p-2 md:p-3">11,50 €</div>
+                                
+                                {/* Desktop Table Row */}
+                                <div className="hidden md:grid mb-1 grid-cols-3 text-center gap-1 font-bold text-primary text-base">
+                                    <div className="bg-white p-3">
+                                        Caso subscreva 4 tipos de produtos
+                                        <span className="text-red-400">*</span>
+                                    </div>
+                                    <div className="bg-white p-3">14,95 €</div>
+                                    <div className="bg-white p-3">11,50 €</div>
+                                </div>
                             </div>
                         </section>
                         <div className="mt-4 pb-8 md:pb-12 text-center px-4">

@@ -370,66 +370,70 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       <Download size={16} />
                       Descarregar Recibo
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={async () => {
-                        if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
-                          return;
-                        }
-                        try {
-                          const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
-                            method: 'DELETE',
-                            headers: {
-                              'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                              'X-Requested-With': 'XMLHttpRequest',
-                            },
-                          });
-                          const result = await response.json();
-                          if (result.success) {
-                            handleToast({ message: 'Recibo eliminado com sucesso!', type: 'success' });
-                            router.reload({ only: ['monthlySummaries'] });
-                          } else {
-                            throw new Error(result.message);
-                          }
-                        } catch (error) {
-                          handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
-                        }
-                      }}
-                      className="flex items-center justify-center gap-2 w-full text-red-600 hover:text-red-700 hover:bg-red-50"
-                    >
-                      <MdDelete size={16} />
-                      Eliminar Recibo
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        const input = document.createElement('input');
-                        input.type = 'file';
-                        input.accept = '.pdf,.jpg,.jpeg,.png';
-                        input.onchange = (e) => {
-                          const file = e.target.files[0];
-                          if (file) {
-                            const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-                            if (!validTypes.includes(file.type)) {
-                              handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
+                    {commissionSummary?.status !== 'paid' && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={async () => {
+                            if (!confirm('Tem a certeza que deseja eliminar este recibo?')) {
                               return;
                             }
-                            if (file.size > 2 * 1024 * 1024) {
-                              handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 2MB', type: 'error' });
-                              return;
+                            try {
+                              const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
+                                method: 'DELETE',
+                                headers: {
+                                  'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+                                  'X-Requested-With': 'XMLHttpRequest',
+                                },
+                              });
+                              const result = await response.json();
+                              if (result.success) {
+                                handleToast({ message: 'Recibo eliminado com sucesso!', type: 'success' });
+                                router.reload({ only: ['monthlySummaries'] });
+                              } else {
+                                throw new Error(result.message);
+                              }
+                            } catch (error) {
+                              handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
                             }
-                            setPreviewFile(file);
-                          }
-                        };
-                        input.click();
-                      }}
-                      className="flex items-center justify-center gap-2 w-full"
-                    >
-                      <MdOutlineFileUpload size={16} />
-                      Substituir Recibo
-                    </Button>
+                          }}
+                          className="flex items-center justify-center gap-2 w-full text-red-600 hover:text-red-700 hover:bg-red-50"
+                        >
+                          <MdDelete size={16} />
+                          Eliminar Recibo
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const input = document.createElement('input');
+                            input.type = 'file';
+                            input.accept = '.pdf,.jpg,.jpeg,.png';
+                            input.onchange = (e) => {
+                              const file = e.target.files[0];
+                              if (file) {
+                                const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
+                                if (!validTypes.includes(file.type)) {
+                                  handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
+                                  return;
+                                }
+                                if (file.size > 2 * 1024 * 1024) {
+                                  handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 2MB', type: 'error' });
+                                  return;
+                                }
+                                setPreviewFile(file);
+                              }
+                            };
+                            input.click();
+                          }}
+                          className="flex items-center justify-center gap-2 w-full"
+                        >
+                          <MdOutlineFileUpload size={16} />
+                          Substituir Recibo
+                        </Button>
+                      </>
+                    )}
                   </div>
                 </div>
               ) : (

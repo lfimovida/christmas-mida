@@ -233,37 +233,109 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </section>
 
                     <section className="mt-4 w-full">
-                        <div className="grid mb-4 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold">
+                        {/* Desktop Table Header - Hidden on mobile */}
+                        <div className="hidden md:grid mb-4 grid-cols-2 text-center gap-1 font-bold">
                             <div className="bg-accent p-3">Conceito</div>
                             <div className="bg-accent p-3">Valor</div>
                         </div>
-                        <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
-                            <div className="bg-white p-3">Prémio Comercial Anual</div>
-                            <div className="bg-white p-3">
-                                {formatCurrency(resultData.premioComercialAnual)} €
+                        
+                        {/* Prémio Comercial Anual */}
+                        <div>
+                            {/* Mobile Card Layout */}
+                            <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                <div className="flex justify-between items-center">
+                                    <span className="font-bold text-sm">Conceito:</span>
+                                    <span className="font-semibold">Prémio Comercial Anual</span>
+                                </div>
+                                <div className="flex justify-between items-center mt-2">
+                                    <span className="font-bold text-sm">Valor:</span>
+                                    <span className="font-semibold">
+                                        {formatCurrency(resultData.premioComercialAnual)} €
+                                    </span>
+                                </div>
+                            </div>
+                            
+                            {/* Desktop Table Row */}
+                            <div className="hidden md:grid mb-1 grid-cols-2 text-center gap-1 font-bold text-primary">
+                                <div className="bg-white p-3">Prémio Comercial Anual</div>
+                                <div className="bg-white p-3">
+                                    {formatCurrency(resultData.premioComercialAnual)} €
+                                </div>
                             </div>
                         </div>
+                        
                         {resultData.premioTotal && (
-                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
-                                <div className="bg-white p-3">Prémio Total</div>
-                                <div className="bg-white p-3">
-                                    {formatCurrency(resultData.premioTotal)} €
+                            <div>
+                                {/* Mobile Card Layout */}
+                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold text-sm">Conceito:</span>
+                                        <span className="font-semibold">Prémio Total</span>
+                                    </div>
+                                    <div className="flex justify-between items-center mt-2">
+                                        <span className="font-bold text-sm">Valor:</span>
+                                        <span className="font-semibold">
+                                            {formatCurrency(resultData.premioTotal)} €
+                                        </span>
+                                    </div>
+                                </div>
+                                
+                                {/* Desktop Table Row */}
+                                <div className="hidden md:grid mb-1 grid-cols-2 text-center gap-1 font-bold text-primary">
+                                    <div className="bg-white p-3">Prémio Total</div>
+                                    <div className="bg-white p-3">
+                                        {formatCurrency(resultData.premioTotal)} €
+                                    </div>
                                 </div>
                             </div>
                         )}
                         {resultData.custpApolice && (
-                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
-                                <div className="bg-white p-3">Custo Apólice</div>
-                                <div className="bg-white p-3">
-                                    {formatCurrency(resultData.custpApolice)} €
+                            <div>
+                                {/* Mobile Card Layout */}
+                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold text-sm">Conceito:</span>
+                                        <span className="font-semibold">Custo Apólice</span>
+                                    </div>
+                                    <div className="flex justify-between items-center mt-2">
+                                        <span className="font-bold text-sm">Valor:</span>
+                                        <span className="font-semibold">
+                                            {formatCurrency(resultData.custpApolice)} €
+                                        </span>
+                                    </div>
+                                </div>
+                                
+                                {/* Desktop Table Row */}
+                                <div className="hidden md:grid mb-1 grid-cols-2 text-center gap-1 font-bold text-primary">
+                                    <div className="bg-white p-3">Custo Apólice</div>
+                                    <div className="bg-white p-3">
+                                        {formatCurrency(resultData.custpApolice)} €
+                                    </div>
                                 </div>
                             </div>
                         )}
                         {resultData.inem && (
-                            <div className="grid mb-1 grid-cols-1 md:grid-cols-2 text-center gap-1 font-bold text-primary">
-                                <div className="bg-white p-3">INEM</div>
-                                <div className="bg-white p-3">
-                                    {formatCurrency(resultData.inem)} €
+                            <div>
+                                {/* Mobile Card Layout */}
+                                <div className="md:hidden bg-white rounded-lg p-4 mb-3 text-primary">
+                                    <div className="flex justify-between items-center">
+                                        <span className="font-bold text-sm">Conceito:</span>
+                                        <span className="font-semibold">INEM</span>
+                                    </div>
+                                    <div className="flex justify-between items-center mt-2">
+                                        <span className="font-bold text-sm">Valor:</span>
+                                        <span className="font-semibold">
+                                            {formatCurrency(resultData.inem)} €
+                                        </span>
+                                    </div>
+                                </div>
+                                
+                                {/* Desktop Table Row */}
+                                <div className="hidden md:grid mb-1 grid-cols-2 text-center gap-1 font-bold text-primary">
+                                    <div className="bg-white p-3">INEM</div>
+                                    <div className="bg-white p-3">
+                                        {formatCurrency(resultData.inem)} €
+                                    </div>
                                 </div>
                             </div>
                         )}

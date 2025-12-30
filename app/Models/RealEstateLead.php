@@ -4,12 +4,11 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class RealEstateLead extends Model
 {
     use HasFactory;
-
+    
     protected $fillable = [
         'house_id',
         'agent_id',
@@ -17,28 +16,32 @@ class RealEstateLead extends Model
         'source',
         'ip_address',
         'user_agent',
+        'name',
+        'email',
+        'phone',
+        'inquiry_date',
+        'status',
+        'notes',
+        'follow_up_date',
     ];
-
-    /**
-     * Get the house that this lead is for.
-     */
-    public function house(): BelongsTo
+    
+    protected $casts = [
+        'inquiry_date' => 'date',
+        'follow_up_date' => 'date',
+    ];
+    
+    // Relationships
+    public function house()
     {
         return $this->belongsTo(House::class);
     }
-
-    /**
-     * Get the agent (creator) of this lead.
-     */
-    public function agent(): BelongsTo
+    
+    public function agent()
     {
         return $this->belongsTo(User::class, 'agent_id');
     }
-
-    /**
-     * Get the user this lead is assigned to.
-     */
-    public function assignedTo(): BelongsTo
+    
+    public function assignedTo()
     {
         return $this->belongsTo(User::class, 'assigned_id');
     }

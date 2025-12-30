@@ -103,6 +103,14 @@ class CommissionReceiptController extends Controller
             abort(403, 'You can only upload receipts for your own commissions');
         }
 
+        // Prevent editing receipt if commission is already paid
+        if ($commission->isPaid()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Não é possível editar o recibo de uma comissão já paga.',
+            ], 400);
+        }
+
         $validated = $request->validate([
             'file' => [
                 'required',

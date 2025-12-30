@@ -4,6 +4,7 @@ import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
 import NewsContainer from "@/Components/NewsContainer";
+import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
@@ -28,6 +29,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
     return (
         <div className={`outline w-full min-h-screen ${bgColor}`}>
+            <SeoHead noindex={true} />
             <header
                 style={{
                     backgroundImage: "url(img/background.png)",

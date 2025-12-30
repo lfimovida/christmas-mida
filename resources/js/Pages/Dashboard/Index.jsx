@@ -1,4 +1,5 @@
 import DashboardLayout from "@/Layouts/DashboardLayout";
+import SeoHead from "@/Components/SeoHead";
 import ConsultantDashboard from "@/Components/Dashboard/Consultant";
 import TeamDirectorDashboard from "@/Components/Dashboard/TeamDirectorDashboard";
 import CoordinatorDashboard from "@/Components/Dashboard/CoordinatorDashboard";
@@ -12,7 +13,12 @@ import CreditManagerDashboard from "@/Components/Dashboard/CreditManagerDashboar
 
 export default function Dashboard({ auth, role, reference, resultados }) {
     return (
-        <DashboardLayout auth={auth} news={true}>
+        <>
+            <SeoHead
+                title="Dashboard"
+                noindex={true}
+            />
+            <DashboardLayout auth={auth} news={true}>
             {role === "Consultant" && (
                 <ConsultantDashboard
                     role={role}
@@ -96,5 +102,6 @@ export default function Dashboard({ auth, role, reference, resultados }) {
                 />
             )}
         </DashboardLayout>
+        </>
     );
 }

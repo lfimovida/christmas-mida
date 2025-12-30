@@ -1,6 +1,6 @@
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
-import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
+import SimulateCard from "../ResponsibilityCards/Simulate";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import RecruitmentCard from "../ResponsibilityCards/Recruitment";
@@ -20,7 +20,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
         <ResponsibilityContainer isOpen>
             {isGodMode() && <DashboardCard invertColors />}
             {isGodMode() && <NationalRankingCard invertColors />}
-            <EmitProposalsCard invertColors />
+            <SimulateCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />

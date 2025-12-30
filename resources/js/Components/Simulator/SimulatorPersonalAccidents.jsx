@@ -254,14 +254,16 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 });
                 return;
             }
-            if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
-                handleToast({
-                    type: 'warning',
-                    message: 'NIF inválido',
-                    description: 'O NIF deve ter exatamente 9 caracteres.'
-                });
-                return;
-            }
+        }
+
+        // Validate NIF format if provided (must be exactly 9 characters) - optional field
+        if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+            handleToast({
+                type: 'warning',
+                message: 'NIF inválido',
+                description: 'O NIF deve ter exatamente 9 caracteres.'
+            });
+            return;
         }
 
         // Validate required fields
@@ -404,6 +406,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             maxLength={9}
+                                            optional
                                             noUppercase={true}
                                         />
                                     </div>

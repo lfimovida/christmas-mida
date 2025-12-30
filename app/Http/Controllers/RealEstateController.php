@@ -26,7 +26,9 @@ class RealEstateController extends Controller
 
         // Get newest houses for "Novidades" section
         $houses = House::active()
-            ->with(['images', 'agent'])
+            ->with(['images', 'agent', 'documents' => function ($query) {
+                $query->where('is_public', true);
+            }])
             ->orderBy('created_at', 'desc')
             ->take(12)
             ->get()
@@ -50,7 +52,9 @@ class RealEstateController extends Controller
     public function show($id)
     {
         $house = House::active()
-            ->with(['images', 'agent'])
+            ->with(['images', 'agent', 'documents' => function ($query) {
+                $query->where('is_public', true);
+            }])
             ->findOrFail($id);
 
         // If request wants JSON (for API calls), return JSON
@@ -76,7 +80,9 @@ class RealEstateController extends Controller
             return response()->json(['error' => 'Search not available in simplified mode'], 403);
         }
 
-        $query = House::active()->with(['images', 'agent']);
+        $query = House::active()->with(['images', 'agent', 'documents' => function ($query) {
+            $query->where('is_public', true);
+        }]);
 
         // Apply filters
         if ($request->has('listing_type')) {
@@ -152,7 +158,9 @@ class RealEstateController extends Controller
             $houses = [];
             if (!empty($favoriteIds)) {
                 $houses = House::active()
-                    ->with(['images', 'agent'])
+                    ->with(['images', 'agent', 'documents' => function ($query) {
+                        $query->where('is_public', true);
+                    }])
                     ->whereIn('id', $favoriteIds)
                     ->get()
                     ->map(function ($house) {
@@ -206,10 +214,18 @@ class RealEstateController extends Controller
             'highlight_message' => $house->highlight_message,
             'agent_photo' => $house->agent_photo,
             'agent_name' => $agentName,
-            'agent_rating' => $agentRating,
-            'agent_max_rating' => $agentMaxRating,
-            'agent_phone' => $house->agent ? $house->agent->phone_number : null,
-        ];
+                'agent_rating' => $agentRating,
+                'agent_max_rating' => $agentMaxRating,
+                'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+                'public_documents' => $house->documents->map(function ($document) {
+                    return [
+                        'id' => $document->id,
+                        'name' => $document->name,
+                        'url' => $document->url,
+                        'size' => $document->size,
+                    ];
+                })->toArray(),
+            ];
 
         if ($fullDetails) {
             $data = array_merge($data, [
@@ -227,6 +243,14 @@ class RealEstateController extends Controller
                 ],
                 'agent_id' => $house->agent_id,
                 'agent_phone' => $house->agent ? $house->agent->phone_number : null,
+                'public_documents' => $house->documents->map(function ($document) {
+                    return [
+                        'id' => $document->id,
+                        'name' => $document->name,
+                        'url' => $document->url,
+                        'size' => $document->size,
+                    ];
+                })->toArray(),
             ]);
         }
 

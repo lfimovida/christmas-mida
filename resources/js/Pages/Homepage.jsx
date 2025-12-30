@@ -1,5 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
 import ResponsibilitiesContainer from "@/Components/Homepage/ResponsibilitiesContainer";
 import SearchInput from "@/Components/SearchInput";
 import { FaFacebook } from "react-icons/fa";
@@ -14,7 +14,10 @@ export default function Homepage({ auth }) {
                 </h2>
             }
         >
-            <Head title="Dashboard" />
+            <SeoHead
+                title="Dashboard"
+                noindex={true}
+            />
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">

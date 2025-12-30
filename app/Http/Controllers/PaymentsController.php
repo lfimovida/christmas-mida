@@ -302,7 +302,13 @@ class PaymentsController extends Controller
 
     public function consultant()
     {
+        $user = Auth::user();
         $resultados = $this->getUsersByGroups();
+
+        // If user has FinancialDirector role, exclude 'internos' group
+        if ($user->hasRole('FinancialDirector')) {
+            unset($resultados['groups']['internos']);
+        }
 
         return Inertia::render('Payments/consultant', [
             'resultados' => $resultados

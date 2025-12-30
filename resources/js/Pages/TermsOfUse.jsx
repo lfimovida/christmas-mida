@@ -1,12 +1,18 @@
-import { Link, Head } from "@inertiajs/react";
+import { Link } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 
 export default function TermsOfUsePage() {
     return (
         <>
-            <Head title="Condições gerais de utilização" />
+            <SeoHead
+                title="Condições Gerais de Utilização"
+                description="Consulte as condições gerais de utilização do site da LF Seguros. Informações sobre termos de uso, responsabilidades e direitos dos utilizadores."
+                canonical="/condicoes-gerais"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}

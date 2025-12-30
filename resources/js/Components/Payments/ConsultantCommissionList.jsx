@@ -214,6 +214,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
                                     commissionId={commission.id}
                                     hasReceipt={commission.has_receipt}
                                     receiptFileName={commission.receipt_file_name}
+                                    isPaid={commission.status === 'paid'}
                                 />
                             </CardContent>
                         </Card>

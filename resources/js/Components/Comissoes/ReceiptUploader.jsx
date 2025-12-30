@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { router } from '@inertiajs/react';
 import { Button } from '@/Components/ui/button';
-import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
+import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose, MdEdit } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/Components/ui/dialog';
 import { apiUrl } from '@/utils/apiUrl';
@@ -14,11 +14,13 @@ export default function ReceiptUploader({
     onUploadSuccess,
     onDeleteSuccess,
     canDelete = true,
+    isPaid = false,
 }) {
     const [isUploading, setIsUploading] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [previewFile, setPreviewFile] = useState(null);
     const [showPreviewDialog, setShowPreviewDialog] = useState(false);
+    const [isEditing, setIsEditing] = useState(false);
 
     const uploadFile = useCallback(async (file) => {
         setIsUploading(true);
@@ -40,9 +42,10 @@ export default function ReceiptUploader({
 
             if (result.success) {
                 handleToast({
-                    message: 'Recibo carregado com sucesso!',
+                    message: hasReceipt ? 'Recibo substituído com sucesso!' : 'Recibo carregado com sucesso!',
                     type: 'success',
                 });
+                setIsEditing(false);
                 if (onUploadSuccess) {
                     onUploadSuccess(result.receipt);
                 } else {
@@ -162,8 +165,10 @@ export default function ReceiptUploader({
         }
     };
 
-    // If receipt exists, show status only (buttons are handled by parent)
-    if (hasReceipt && receiptFileName) {
+    const canEdit = hasReceipt && !isPaid;
+
+    // If receipt exists and not in edit mode, show status with edit button (if allowed)
+    if (hasReceipt && receiptFileName && !isEditing) {
         return (
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-green-100 rounded-lg">
@@ -171,6 +176,17 @@ export default function ReceiptUploader({
                     <span className="text-sm font-medium text-green-700">Recibo carregado</span>
                     <span className="text-xs text-green-600 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
+                {canEdit && (
+                    <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setIsEditing(true)}
+                        className="h-8"
+                    >
+                        <MdEdit size={16} className="mr-1" />
+                        Editar
+                    </Button>
+                )}
             </div>
         );
     }
@@ -194,12 +210,17 @@ export default function ReceiptUploader({
                         disabled={isUploading}
                         className="h-8 bg-blue-600 text-white hover:bg-blue-700"
                     >
-                        {isUploading ? 'A carregar...' : 'Confirmar'}
+                        {isUploading ? 'A carregar...' : hasReceipt ? 'Substituir' : 'Confirmar'}
                     </Button>
                     <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => setPreviewFile(null)}
+                        onClick={() => {
+                            setPreviewFile(null);
+                            if (isEditing) {
+                                setIsEditing(false);
+                            }
+                        }}
                         disabled={isUploading}
                         className="h-8"
                     >
@@ -207,28 +228,45 @@ export default function ReceiptUploader({
                     </Button>
                 </div>
             ) : (
-                <div
-                    {...getRootProps()}
-                    className={`
-                        border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
-                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
-                        ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
-                    `}
-                >
-                    <input {...getInputProps()} disabled={isUploading} />
-                    <div className="flex flex-col items-center justify-center gap-2">
-                        <MdOutlineFileUpload
-                            size={32}
-                            className={isDragActive ? 'text-accent' : 'text-gray-400'}
-                        />
-                        <p className="text-sm text-center text-gray-600">
-                            {isDragActive
-                                ? 'Solte o ficheiro aqui'
-                                : 'Clique ou arraste o recibo aqui'}
-                        </p>
-                        <p className="text-xs text-gray-500">
-                            PDF, JPG ou PNG (máx. 2MB)
-                        </p>
+                <div className="space-y-2">
+                    {isEditing && (
+                        <div className="flex items-center justify-between mb-2">
+                            <p className="text-sm text-gray-600">Substituir recibo existente</p>
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setIsEditing(false)}
+                                className="h-7"
+                            >
+                                Cancelar
+                            </Button>
+                        </div>
+                    )}
+                    <div
+                        {...getRootProps()}
+                        className={`
+                            border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
+                            ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                            ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
+                        `}
+                    >
+                        <input {...getInputProps()} disabled={isUploading} />
+                        <div className="flex flex-col items-center justify-center gap-2">
+                            <MdOutlineFileUpload
+                                size={32}
+                                className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                            />
+                            <p className="text-sm text-center text-gray-600">
+                                {isDragActive
+                                    ? 'Solte o ficheiro aqui'
+                                    : isEditing
+                                    ? 'Clique ou arraste o novo recibo aqui'
+                                    : 'Clique ou arraste o recibo aqui'}
+                            </p>
+                            <p className="text-xs text-gray-500">
+                                PDF, JPG ou PNG (máx. 2MB)
+                            </p>
+                        </div>
                     </div>
                 </div>
             )}

@@ -141,6 +141,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
                                         maxLength={9}
+                                        optional
                                         noUppercase={true}
                                     />
                                 </div>
@@ -300,7 +301,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                     <div className="w-full pb-6 md:pb-8 text-center px-4">
                         <Button
                             onClick={async () => {
-                                // Validate email, phone, and NIF for public simulators
+                                // Validate email and phone for public simulators
                                 if (isPublic) {
                                     if (!formData.email || !formData.phone) {
                                         handleToast({
@@ -311,19 +312,10 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         setIsResult(false);
                                         return;
                                     }
-                                    if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
-                                        handleToast({
-                                            type: 'warning',
-                                            message: 'NIF inválido',
-                                            description: 'O NIF deve ter exatamente 9 caracteres.'
-                                        });
-                                        setIsResult(false);
-                                        return;
-                                    }
                                 }
                                 
-                                // Validate NIF if provided (must be exactly 9 characters) for authenticated users
-                                if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+                                // Validate NIF format if provided (must be exactly 9 characters) - optional field
+                                if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
                                     handleToast({
                                         type: 'warning',
                                         message: 'NIF inválido',

@@ -1,12 +1,27 @@
-import { Head, Link, router } from "@inertiajs/react";
+import { Head, Link, router, useForm } from "@inertiajs/react";
 import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
+import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
+import { hasHousingManagementAccess } from "@/Utils/permissions";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents }) {
-    const [activeTab, setActiveTab] = useState("ativas"); // "ativas" or "inativas"
+    const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
+    const [showRejectModal, setShowRejectModal] = useState(false);
+    const [rejectingHouseId, setRejectingHouseId] = useState(null);
+    
+    const { data: rejectData, setData: setRejectData, patch: rejectPatch, processing: rejecting, reset: resetReject } = useForm({
+        rejection_reason: '',
+    });
+    
+    const isManager = hasHousingManagementAccess(auth.user) && 
+        auth.user?.roles?.some(role => {
+            const roleName = typeof role === 'string' ? role : role?.name;
+            return ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector', 'RealEstateManager'].includes(roleName);
+        });
     const [searchTerm, setSearchTerm] = useState("");
     const [filterListingType, setFilterListingType] = useState("");
     const [filterCity, setFilterCity] = useState("");
@@ -40,11 +55,36 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         return type === 'buy' ? 'Para Comprar' : 'Para Arrendar';
     };
 
+    const handleApprove = (id) => {
+        if (confirm('Tem certeza que deseja aprovar esta casa?')) {
+            router.patch(route('admin.houses.approve', id), {}, {
+                preserveScroll: true,
+            });
+        }
+    };
+
+    const handleReject = (id) => {
+        setRejectingHouseId(id);
+        setShowRejectModal(true);
+    };
+
+    const submitReject = (e) => {
+        e.preventDefault();
+        rejectPatch(route('admin.houses.reject', rejectingHouseId), {
+            onSuccess: () => {
+                setShowRejectModal(false);
+                setRejectingHouseId(null);
+                resetReject();
+            },
+        });
+    };
+
     // Filter houses based on tab and filters
     const filteredHouses = initialHouses.filter(house => {
         // Tab filter
-        if (activeTab === "ativas" && !house.is_active) return false;
+        if (activeTab === "ativas" && (!house.is_active || house.status !== 'approved')) return false;
         if (activeTab === "inativas" && house.is_active) return false;
+        if (activeTab === "pendentes" && house.status !== 'pending' && house.status !== 'pending_changes') return false;
 
         // Search filter
         if (searchTerm) {
@@ -121,7 +161,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                         : "text-gray-600 hover:text-gray-900"
                                 }`}
                             >
-                                Ativas ({initialHouses.filter(h => h.is_active).length})
+                                Ativas ({initialHouses.filter(h => h.is_active && h.status === 'approved').length})
                             </button>
                             <button
                                 onClick={() => setActiveTab("inativas")}
@@ -133,6 +173,18 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                             >
                                 Inativas ({initialHouses.filter(h => !h.is_active).length})
                             </button>
+                            {isManager && (
+                                <button
+                                    onClick={() => setActiveTab("pendentes")}
+                                    className={`px-4 py-2 font-medium transition-colors ${
+                                        activeTab === "pendentes"
+                                            ? "border-b-2 border-primary text-primary"
+                                            : "text-gray-600 hover:text-gray-900"
+                                    }`}
+                                >
+                                    Pendentes ({initialHouses.filter(h => h.status === 'pending' || h.status === 'pending_changes').length})
+                                </button>
+                            )}
                         </div>
 
                         {/* Filters */}
@@ -207,6 +259,20 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
+                                                            {house.status && (
+                                                                <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                    house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
+                                                                    house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
+                                                                    house.status === 'approved' ? 'bg-green-100 text-green-800' :
+                                                                    house.status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                                                    'bg-gray-100 text-gray-800'
+                                                                }`}>
+                                                                    {house.status === 'pending' ? 'Pendente' :
+                                                                     house.status === 'pending_changes' ? 'Alterações Pendentes' :
+                                                                     house.status === 'approved' ? 'Aprovada' :
+                                                                     house.status === 'rejected' ? 'Rejeitada' : house.status}
+                                                                </span>
+                                                            )}
                                                         </div>
                                                         <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
                                                             <span>{house.property_type}</span>
@@ -222,22 +288,40 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                     </Link>
                                                     <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
+                                                        {isManager && (house.status === 'pending' || house.status === 'pending_changes') && (
+                                                            <>
+                                                                <button
+                                                                    onClick={() => handleApprove(house.id)}
+                                                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                >
+                                                                    Aprovar
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => handleReject(house.id)}
+                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                                >
+                                                                    Rejeitar
+                                                                </button>
+                                                            </>
+                                                        )}
                                                         <Link
                                                             href={route("admin.houses.edit", house.id)}
                                                             className="bg-lf-blue hover:bg-lf-orange text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>
-                                                        <button
-                                                            onClick={() => handleToggleActive(house.id)}
-                                                            className={`px-4 py-2 rounded-full font-bold transition-colors text-center text-sm ${
-                                                                house.is_active
-                                                                    ? "bg-yellow-500 hover:bg-yellow-600 text-white"
-                                                                    : "bg-green-500 hover:bg-green-600 text-white"
-                                                            }`}
-                                                        >
-                                                            {house.is_active ? "Desativar" : "Ativar"}
-                                                        </button>
+                                                        {house.status === 'approved' && (
+                                                            <button
+                                                                onClick={() => handleToggleActive(house.id)}
+                                                                className={`px-4 py-2 rounded-full font-bold transition-colors text-center text-sm ${
+                                                                    house.is_active
+                                                                        ? "bg-yellow-500 hover:bg-yellow-600 text-white"
+                                                                        : "bg-green-500 hover:bg-green-600 text-white"
+                                                                }`}
+                                                            >
+                                                                {house.is_active ? "Desativar" : "Ativar"}
+                                                            </button>
+                                                        )}
                                                         <button
                                                             onClick={() => handleDelete(house.id, house.location)}
                                                             className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
@@ -254,7 +338,9 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                         <p className="text-gray-500 text-lg">
                                             {activeTab === "ativas" 
                                                 ? "Não há casas ativas com os filtros selecionados."
-                                                : "Não há casas inativas com os filtros selecionados."}
+                                                : activeTab === "inativas"
+                                                ? "Não há casas inativas com os filtros selecionados."
+                                                : "Não há casas pendentes de aprovação."}
                                         </p>
                                         {(searchTerm || filterListingType || filterCity || filterPropertyType) && (
                                             <button
@@ -276,6 +362,45 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                     </div>
                 </div>
             </AuthenticatedLayout>
+
+            {/* Reject Modal */}
+            {showRejectModal && (
+                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+                        <div className="mt-3">
+                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+                            <form onSubmit={submitReject}>
+                                <div className="mb-4">
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Motivo da Rejeição *
+                                    </label>
+                                    <TextAreaInput
+                                        value={rejectData.rejection_reason}
+                                        onChange={(e) => setRejectData('rejection_reason', e.target.value)}
+                                        rows={4}
+                                        required
+                                    />
+                                </div>
+                                <div className="flex justify-end gap-3">
+                                    <SecondaryButton
+                                        type="button"
+                                        onClick={() => {
+                                            setShowRejectModal(false);
+                                            setRejectingHouseId(null);
+                                            resetReject();
+                                        }}
+                                    >
+                                        Cancelar
+                                    </SecondaryButton>
+                                    <PrimaryButton type="submit" disabled={rejecting || !rejectData.rejection_reason}>
+                                        Rejeitar
+                                    </PrimaryButton>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
         </>
     );
 }

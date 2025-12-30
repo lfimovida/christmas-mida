@@ -39,12 +39,16 @@ export default function HousesCreate({ auth, agents }) {
         latitude: "",
         longitude: "",
         images: [],
+        documents: [],
+        document_names: [],
+        document_public: [],
     });
 
     const [imagePreviews, setImagePreviews] = useState([]);
     const [agentPhotoPreview, setAgentPhotoPreview] = useState(null);
     const [draggedImageIndex, setDraggedImageIndex] = useState(null);
     const [dragOverImageIndex, setDragOverImageIndex] = useState(null);
+    const [documentPreviews, setDocumentPreviews] = useState([]);
     
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
@@ -101,6 +105,19 @@ export default function HousesCreate({ auth, agents }) {
             data.images.forEach((image, index) => {
                 if (image instanceof File) {
                     formData.append(`images[${index}]`, image);
+                }
+            });
+        }
+        
+        // Append documents array
+        if (data.documents && Array.isArray(data.documents)) {
+            data.documents.forEach((document, index) => {
+                if (document instanceof File) {
+                    formData.append(`documents[${index}]`, document);
+                    if (data.document_names && data.document_names[index]) {
+                        formData.append(`document_names[${index}]`, data.document_names[index]);
+                    }
+                    formData.append(`document_public[${index}]`, data.document_public && data.document_public[index] ? '1' : '0');
                 }
             });
         }
@@ -202,6 +219,62 @@ export default function HousesCreate({ auth, agents }) {
         const newPreviews = imagePreviews.filter((_, i) => i !== index);
         setData("images", newFiles);
         setImagePreviews(newPreviews);
+    };
+
+    const handleDocumentChange = (e) => {
+        const newFiles = Array.from(e.target.files || []);
+        if (newFiles.length === 0) return;
+        
+        const currentFiles = data.documents || [];
+        const allFiles = [...currentFiles, ...newFiles];
+        setData("documents", allFiles);
+        
+        const currentNames = data.document_names || [];
+        const newNames = newFiles.map(file => file.name);
+        const allNames = [...currentNames, ...newNames];
+        setData("document_names", allNames);
+        
+        const currentPublic = data.document_public || [];
+        const newPublic = newFiles.map(() => false);
+        const allPublic = [...currentPublic, ...newPublic];
+        setData("document_public", allPublic);
+        
+        const currentPreviews = documentPreviews || [];
+        const newPreviews = newFiles.map(file => ({
+            name: file.name,
+            size: file.size,
+        }));
+        const allPreviews = [...currentPreviews, ...newPreviews];
+        setDocumentPreviews(allPreviews);
+        
+        e.target.value = '';
+    };
+
+    const handleRemoveDocument = (index) => {
+        const newFiles = data.documents.filter((_, i) => i !== index);
+        const newNames = data.document_names.filter((_, i) => i !== index);
+        const newPublic = data.document_public.filter((_, i) => i !== index);
+        const newPreviews = documentPreviews.filter((_, i) => i !== index);
+        setData("documents", newFiles);
+        setData("document_names", newNames);
+        setData("document_public", newPublic);
+        setDocumentPreviews(newPreviews);
+    };
+
+    const handleDocumentNameChange = (index, value) => {
+        const newNames = [...(data.document_names || [])];
+        newNames[index] = value;
+        setData("document_names", newNames);
+        
+        const newPreviews = [...documentPreviews];
+        newPreviews[index] = { ...newPreviews[index], name: value };
+        setDocumentPreviews(newPreviews);
+    };
+
+    const handleDocumentPublicChange = (index, checked) => {
+        const newPublic = [...(data.document_public || [])];
+        newPublic[index] = checked;
+        setData("document_public", newPublic);
     };
 
     const listingTypeOptions = [
@@ -420,17 +493,22 @@ export default function HousesCreate({ auth, agents }) {
                                 </div>
                             </div>
 
-                            <div className="border-t pt-6">
-                                <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <SelectInput
-                                        title="Agente"
-                                        options={agentOptions}
-                                        value={data.agent_id}
-                                        onChange={(value) => setData("agent_id", value)}
-                                        errorMessage={errors.agent_id}
-                                        optional
-                                    />
+                            {/* Hide Agente field for RealEstateAgent - it's always assigned to them */}
+                            {!(auth.user?.roles?.some(role => {
+                                const roleName = typeof role === 'string' ? role : role?.name;
+                                return roleName === 'RealEstateAgent';
+                            })) && (
+                                <div className="border-t pt-6">
+                                    <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <SelectInput
+                                            title="Agente"
+                                            options={agentOptions}
+                                            value={data.agent_id}
+                                            onChange={(value) => setData("agent_id", value)}
+                                            errorMessage={errors.agent_id}
+                                            optional
+                                        />
 
                                     <TextInput
                                         title="Nome do Agente (Opcional)"
@@ -498,8 +576,10 @@ export default function HousesCreate({ auth, agents }) {
                                         errorMessage={errors.agent_max_rating}
                                         optional
                                     />
-                                </div>
-                            </div>
+                                        </div>
+                                    </div>
+                                </>
+                            )}
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Coordenadas (Opcional)</h3>
@@ -579,6 +659,68 @@ export default function HousesCreate({ auth, agents }) {
                                                     </div>
                                                 ))}
                                             </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="border-t pt-6">
+                                <h3 className="text-lg font-bold text-primary mb-4">Documentos</h3>
+                                <div className="flex flex-col">
+                                    <label className="text-primary uppercase font-bold mb-2">
+                                        Documentos da Propriedade
+                                    </label>
+                                    <input
+                                        type="file"
+                                        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                                        multiple
+                                        onChange={handleDocumentChange}
+                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
+                                    </p>
+                                    {errors.documents && (
+                                        <span className="text-red-500 text-xs mt-1">{errors.documents}</span>
+                                    )}
+                                    {documentPreviews.length > 0 && (
+                                        <div className="mt-4 space-y-3">
+                                            {documentPreviews.map((preview, index) => (
+                                                <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                    <div className="flex items-start justify-between gap-4">
+                                                        <div className="flex-1">
+                                                            <TextInput
+                                                                title="Nome do Documento"
+                                                                value={data.document_names && data.document_names[index] ? data.document_names[index] : preview.name}
+                                                                onChange={(e) => handleDocumentNameChange(index, e.target.value)}
+                                                                placeholder={preview.name}
+                                                            />
+                                                            <p className="text-xs text-gray-500 mt-1">
+                                                                {(preview.size / 1024).toFixed(2)} KB
+                                                            </p>
+                                                        </div>
+                                                        <div className="flex items-center gap-4">
+                                                            <CheckboxInput
+                                                                name="Público"
+                                                                checked={data.document_public && data.document_public[index] ? true : false}
+                                                                onChange={(e) => handleDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleRemoveDocument(index)}
+                                                                className="bg-red-500 text-white rounded-full w-8 h-8 flex items-center justify-center text-sm hover:bg-red-600"
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <p className="text-xs text-gray-600 mt-2">
+                                                        {data.document_public && data.document_public[index] 
+                                                            ? "Este documento será visível no site público" 
+                                                            : "Este documento será privado (apenas visível no backoffice)"}
+                                                    </p>
+                                                </div>
+                                            ))}
                                         </div>
                                     )}
                                 </div>

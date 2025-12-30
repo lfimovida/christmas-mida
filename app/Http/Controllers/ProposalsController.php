@@ -268,6 +268,16 @@ class ProposalsController extends Controller
         if ($proposal['supervisor']) {
             $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
         }
+        
+        // Anonymize data for Coordinator - only policyholder (tomador)
+        $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+        if ($isCoordinator) {
+            // Anonymize policyholder name only
+            if ($proposal->proposalDetails && $proposal->proposalDetails->policyHolder) {
+                $firstName = explode(' ', $proposal->proposalDetails->policyHolder->name)[0];
+                $proposal->proposalDetails->policyHolder->anonymized_name = $firstName . ' (Anónimo)';
+            }
+        }
 
         $proposalStatusHistories = $proposal->proposalStatusHistory()
             ->with([
@@ -448,8 +458,9 @@ class ProposalsController extends Controller
             'userRole' => $user_role,
             'canEdit' => $user_role == 'AdministrativeCoordinator' && !$policy,
             'canEditCC' => $canEditCC,
-            'ccDocuments' => $ccDocuments,
-            'titularsForCC' => $titularsForCC,
+            'ccDocuments' => $isCoordinator ? [] : $ccDocuments, // Hide CC documents for Coordinator
+            'titularsForCC' => $isCoordinator ? [] : $titularsForCC, // Hide CC upload for Coordinator
+            'isCoordinator' => $isCoordinator, // Pass flag to frontend
         ]);
     }
 

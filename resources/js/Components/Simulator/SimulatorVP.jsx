@@ -137,18 +137,10 @@ export default function SimulatorVP({
                 });
                 return;
             }
-            if (!formData.policyHolderNIF || formData.policyHolderNIF.length !== 9) {
-                handleToast({
-                    type: 'warning',
-                    message: 'NIF inválido',
-                    description: 'O NIF deve ter exatamente 9 caracteres.'
-                });
-                return;
-            }
         }
         
-        // Validate NIF if provided (must be exactly 9 characters) for authenticated users
-        if (!isPublic && formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+        // Validate NIF format if provided (must be exactly 9 characters) - optional field
+        if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
             handleToast({
                 type: 'warning',
                 message: 'NIF inválido',
@@ -616,6 +608,7 @@ export default function SimulatorVP({
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
                                             maxLength={9}
+                                            optional
                                             noUppercase={true}
                                         />
                                     </div>

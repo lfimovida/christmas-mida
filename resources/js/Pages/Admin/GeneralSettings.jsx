@@ -3,6 +3,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NumberInput from "@/Components/NumberInput";
+import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
@@ -12,6 +13,8 @@ export default function GeneralSettings({ auth, settings }) {
     const { data, setData, put, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
+        homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
+        homepage_simulate_url_god: settings?.homepage_simulate_url_god?.value ?? 'simulate',
     });
 
     useEffect(() => {
@@ -106,6 +109,46 @@ export default function GeneralSettings({ auth, settings }) {
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.vh_default_euribor?.description || 
                                                      'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Homepage Simulate Redirect Section */}
+                                <div className="border-b border-gray-200 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-4">Botão "Simular" na Página Inicial</h3>
+                                    
+                                    <div className="flex flex-col space-y-4">
+                                        <div className="flex items-start gap-4">
+                                            <div className="flex-1">
+                                                <TextInput
+                                                    name="homepage_simulate_url_normal"
+                                                    title="URL de Redirecionamento (Modo Normal)"
+                                                    value={data.homepage_simulate_url_normal}
+                                                    onChange={(e) => setData("homepage_simulate_url_normal", e.target.value)}
+                                                    className="bg-white text-primary p-4"
+                                                    noUppercase={true}
+                                                />
+                                                <p className="text-sm text-gray-600 mt-1">
+                                                    {settings?.homepage_simulate_url_normal?.description || 
+                                                     'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo normal). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
+                                                </p>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-start gap-4">
+                                            <div className="flex-1">
+                                                <TextInput
+                                                    name="homepage_simulate_url_god"
+                                                    title="URL de Redirecionamento (Modo God)"
+                                                    value={data.homepage_simulate_url_god}
+                                                    onChange={(e) => setData("homepage_simulate_url_god", e.target.value)}
+                                                    className="bg-white text-primary p-4"
+                                                    noUppercase={true}
+                                                />
+                                                <p className="text-sm text-gray-600 mt-1">
+                                                    {settings?.homepage_simulate_url_god?.description || 
+                                                     'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo god). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
                                                 </p>
                                             </div>
                                         </div>

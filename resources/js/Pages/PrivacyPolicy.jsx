@@ -1,12 +1,18 @@
-import { Link, Head } from "@inertiajs/react";
+import { Link } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 
 export default function PrivacyPolicyPage() {
     return (
         <>
-            <Head title="Política de Privacidade" />
+            <SeoHead
+                title="Política de Privacidade"
+                description="Política de privacidade da LF Seguros. Saiba como protegemos e tratamos os seus dados pessoais em conformidade com o RGPD e a legislação portuguesa."
+                canonical="/politica-privacidade"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}

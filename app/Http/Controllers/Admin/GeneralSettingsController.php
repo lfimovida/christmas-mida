@@ -50,12 +50,22 @@ class GeneralSettingsController extends Controller
         $validated = $request->validate([
             'cc_upload_mandatory' => 'required|boolean',
             'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
+            'homepage_simulate_url_normal' => 'nullable|string|max:500',
+            'homepage_simulate_url_god' => 'nullable|string|max:500',
         ]);
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         
         if (isset($validated['vh_default_euribor'])) {
             GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
+        }
+
+        if (isset($validated['homepage_simulate_url_normal'])) {
+            GeneralSetting::setValue('homepage_simulate_url_normal', $validated['homepage_simulate_url_normal']);
+        }
+
+        if (isset($validated['homepage_simulate_url_god'])) {
+            GeneralSetting::setValue('homepage_simulate_url_god', $validated['homepage_simulate_url_god']);
         }
 
         return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');

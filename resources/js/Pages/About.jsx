@@ -1,10 +1,11 @@
-import { Link, Head, useForm, usePage } from "@inertiajs/react";
+import { Link, useForm, usePage } from "@inertiajs/react";
 import { useRef, useEffect, useState } from "react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import TitleWithUnderline from "@/Components/TitleWithUnderline";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
+import SeoHead from "@/Components/SeoHead";
 import { FaUser } from "react-icons/fa";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
@@ -117,7 +118,12 @@ export default function AboutUsPage() {
 
     return (
         <>
-            <Head title="Welcome" />
+            <SeoHead
+                title="Sobre Nós"
+                description="Conheça a LF Seguros - uma equipa experiente dedicada a cuidar do que é mais importante: a sua vida e a segurança dos seus entes queridos. Oferecemos soluções personalizadas de seguros."
+                canonical="/sobre"
+                ogImage="/img/logo.png"
+            />
 
             <div className="relative min-h-screen flex flex-col">
                 <section

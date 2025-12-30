@@ -26,7 +26,7 @@ export default function FinancialDirectorDashboard({ role, reference, resultados
                     <NavButton label="Total" path="dashboard.total" active={reference === 'total'} />
                     <NavButton label="Despesas" path="dashboard.expenses" active={reference === 'expenses'} />
                     <NavButton label="Pagamentos" path="dashboard.payments" active={reference === 'payments'} />
-                    <NavButton label="Carteiras" path="dashboard.wallets" active={reference === 'wallets'} />
+                    <NavButton label="Carteiras" path="dashboard.wallets" params={{ mode: 'god' }} active={reference === 'wallets'} />
                     <NavButton label="Produção" path="dashboard.production" active={reference === 'production'} />
                 </div>
             </div>

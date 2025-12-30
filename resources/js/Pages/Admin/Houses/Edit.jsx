@@ -43,12 +43,22 @@ export default function HousesEdit({ auth, house, agents }) {
         deleted_images: [],
         remove_agent_photo: false,
         image_orders: [],
+        documents: [],
+        document_names: [],
+        document_public: [],
+        deleted_documents: [],
+        document_updates: [],
+        private_notes: house.private_notes || "",
     });
 
     const [imagePreviews, setImagePreviews] = useState([]);
     const [existingImages, setExistingImages] = useState(house.images || []);
     const [draggedImageIndex, setDraggedImageIndex] = useState(null);
     const [dragOverImageIndex, setDragOverImageIndex] = useState(null);
+    const [existingDocuments, setExistingDocuments] = useState(house.documents || []);
+    const [documentPreviews, setDocumentPreviews] = useState([]);
+    // Store document files separately since Inertia useForm might not handle File arrays well
+    const [documentFiles, setDocumentFiles] = useState([]);
     
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
@@ -67,18 +77,98 @@ export default function HousesEdit({ auth, house, agents }) {
         e.preventDefault();
         
         // Prepare form data ensuring all required fields are set
-        const formData = {
-            ...data,
-            listing_type: data.listing_type || house.listing_type || "buy",
-            location: data.location || house.location || "",
-            city: data.city || house.city || "",
-            property_type: data.property_type || house.property_type || "",
-            price: data.price || house.price || "",
-            bedrooms: data.bedrooms || house.bedrooms || "",
-            bathrooms: data.bathrooms || house.bathrooms || "",
-            area: data.area || house.area || "",
-            _method: 'PUT',
-        };
+        const formData = new FormData();
+        
+        // Append all form fields
+        if (data.title) formData.append('title', data.title);
+        formData.append('listing_type', data.listing_type || house.listing_type || "buy");
+        formData.append('location', data.location || house.location || "");
+        formData.append('city', data.city || house.city || "");
+        if (data.district) formData.append('district', data.district);
+        formData.append('property_type', data.property_type || house.property_type || "");
+        formData.append('price', data.price || house.price || "");
+        formData.append('bedrooms', data.bedrooms || house.bedrooms || "");
+        formData.append('bathrooms', data.bathrooms || house.bathrooms || "");
+        formData.append('area', data.area || house.area || "");
+        if (data.lot_size) formData.append('lot_size', data.lot_size);
+        if (data.year_built) formData.append('year_built', data.year_built);
+        if (data.energy_rating) formData.append('energy_rating', data.energy_rating);
+        if (data.description) formData.append('description', data.description);
+        if (data.location_description) formData.append('location_description', data.location_description);
+        if (data.private_notes !== undefined) formData.append('private_notes', data.private_notes || '');
+        formData.append('is_active', data.is_active ? '1' : '0');
+        formData.append('is_highlighted', data.is_highlighted ? '1' : '0');
+        if (data.highlight_message) formData.append('highlight_message', data.highlight_message);
+        if (data.agent_id) formData.append('agent_id', data.agent_id);
+        if (data.agent_name) formData.append('agent_name', data.agent_name);
+        if (data.agent_rating) formData.append('agent_rating', data.agent_rating);
+        if (data.agent_max_rating) formData.append('agent_max_rating', data.agent_max_rating);
+        if (data.latitude) formData.append('latitude', data.latitude);
+        if (data.longitude) formData.append('longitude', data.longitude);
+        formData.append('remove_agent_photo', data.remove_agent_photo ? '1' : '0');
+        formData.append('_method', 'PUT');
+        
+        // Append images
+        if (data.images && Array.isArray(data.images)) {
+            data.images.forEach((image, index) => {
+                if (image instanceof File) {
+                    formData.append(`images[${index}]`, image);
+                }
+            });
+        }
+        
+        // Append deleted images
+        if (data.deleted_images && Array.isArray(data.deleted_images)) {
+            data.deleted_images.forEach((id) => {
+                formData.append('deleted_images[]', id);
+            });
+        }
+        
+        // Append image orders
+        if (data.image_orders && Array.isArray(data.image_orders)) {
+            data.image_orders.forEach((order, index) => {
+                formData.append(`image_orders[${index}][id]`, order.id);
+                formData.append(`image_orders[${index}][order]`, order.order);
+            });
+        }
+        
+        // Append agent photo
+        if (data.agent_photo) {
+            formData.append('agent_photo', data.agent_photo);
+        }
+        
+        // Append documents - use documentFiles state instead of data.documents
+        if (documentFiles && Array.isArray(documentFiles) && documentFiles.length > 0) {
+            documentFiles.forEach((document, index) => {
+                if (document instanceof File) {
+                    formData.append(`documents[${index}]`, document);
+                    if (data.document_names && data.document_names[index]) {
+                        formData.append(`document_names[${index}]`, data.document_names[index]);
+                    }
+                    formData.append(`document_public[${index}]`, data.document_public && data.document_public[index] ? '1' : '0');
+                }
+            });
+        }
+        
+        // Append deleted documents
+        if (data.deleted_documents && Array.isArray(data.deleted_documents)) {
+            data.deleted_documents.forEach((id) => {
+                formData.append('deleted_documents[]', id);
+            });
+        }
+        
+        // Append document updates
+        if (data.document_updates && Array.isArray(data.document_updates)) {
+            data.document_updates.forEach((update, index) => {
+                formData.append(`document_updates[${index}][id]`, update.id);
+                if (update.hasOwnProperty('is_public')) {
+                    formData.append(`document_updates[${index}][is_public]`, update.is_public ? '1' : '0');
+                }
+                if (update.hasOwnProperty('name') && update.name) {
+                    formData.append(`document_updates[${index}][name]`, update.name);
+                }
+            });
+        }
         
         // Use post with _method=PUT for FormData compatibility
         // Laravel doesn't parse FormData body correctly with PUT method
@@ -127,6 +217,107 @@ export default function HousesEdit({ auth, house, agents }) {
             setExistingImages(existingImages.filter(img => img.id !== imageId));
             setData("deleted_images", [...data.deleted_images, imageId]);
         }
+    };
+
+    const handleDocumentChange = (e) => {
+        const newFiles = Array.from(e.target.files || []);
+        if (newFiles.length === 0) return;
+        
+        // Store files in separate state
+        const currentFiles = documentFiles || [];
+        const allFiles = [...currentFiles, ...newFiles];
+        setDocumentFiles(allFiles);
+        
+        // Also update form data for names and public flags
+        const currentNames = data.document_names || [];
+        const newNames = newFiles.map(file => file.name);
+        const allNames = [...currentNames, ...newNames];
+        setData("document_names", allNames);
+        
+        const currentPublic = data.document_public || [];
+        const newPublic = newFiles.map(() => false);
+        const allPublic = [...currentPublic, ...newPublic];
+        setData("document_public", allPublic);
+        
+        const currentPreviews = documentPreviews || [];
+        const newPreviews = newFiles.map(file => ({
+            name: file.name,
+            size: file.size,
+        }));
+        const allPreviews = [...currentPreviews, ...newPreviews];
+        setDocumentPreviews(allPreviews);
+        
+        e.target.value = '';
+    };
+
+    const handleDeleteDocument = (documentId) => {
+        if (confirm("Tem certeza que deseja eliminar este documento?")) {
+            setExistingDocuments(existingDocuments.filter(doc => doc.id !== documentId));
+            setData("deleted_documents", [...(data.deleted_documents || []), documentId]);
+        }
+    };
+
+    const handleRemoveNewDocument = (index) => {
+        const newFiles = documentFiles.filter((_, i) => i !== index);
+        const newNames = data.document_names.filter((_, i) => i !== index);
+        const newPublic = data.document_public.filter((_, i) => i !== index);
+        const newPreviews = documentPreviews.filter((_, i) => i !== index);
+        setDocumentFiles(newFiles);
+        setData("document_names", newNames);
+        setData("document_public", newPublic);
+        setDocumentPreviews(newPreviews);
+    };
+
+    const handleNewDocumentNameChange = (index, value) => {
+        const newNames = [...(data.document_names || [])];
+        newNames[index] = value;
+        setData("document_names", newNames);
+        
+        const newPreviews = [...documentPreviews];
+        newPreviews[index] = { ...newPreviews[index], name: value };
+        setDocumentPreviews(newPreviews);
+    };
+
+    const handleDocumentPublicChange = (documentId, checked) => {
+        const updates = data.document_updates || [];
+        const existingIndex = updates.findIndex(u => u.id === documentId);
+        
+        if (existingIndex >= 0) {
+            updates[existingIndex].is_public = checked;
+        } else {
+            updates.push({ id: documentId, is_public: checked });
+        }
+        
+        setData("document_updates", updates);
+        
+        // Update local state for immediate UI feedback
+        setExistingDocuments(existingDocuments.map(doc => 
+            doc.id === documentId ? { ...doc, is_public: checked } : doc
+        ));
+    };
+
+    const handleDocumentNameChange = (documentId, newName) => {
+        const updates = data.document_updates || [];
+        const existingIndex = updates.findIndex(u => u.id === documentId);
+        
+        if (existingIndex >= 0) {
+            updates[existingIndex].name = newName;
+        } else {
+            updates.push({ id: documentId, name: newName });
+        }
+        
+        setData("document_updates", updates);
+        
+        // Update local state for immediate UI feedback
+        setExistingDocuments(existingDocuments.map(doc => 
+            doc.id === documentId ? { ...doc, name: newName } : doc
+        ));
+    };
+
+    const handleNewDocumentPublicChange = (index, checked) => {
+        const newPublic = [...(data.document_public || [])];
+        newPublic[index] = checked;
+        setData("document_public", newPublic);
     };
 
     const handleImageDragStart = (e, index) => {
@@ -227,6 +418,47 @@ export default function HousesEdit({ auth, house, agents }) {
             >
                 <div className="py-12">
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
+                        {/* Status and Pending Changes Display */}
+                        {(house.status || house.pending_changes) && (
+                            <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
+                                <h3 className="text-lg font-bold text-primary mb-4">Estado da Casa</h3>
+                                {house.status && (
+                                    <div className="mb-4">
+                                        <span className={`px-3 py-1 rounded-full text-sm font-semibold ${
+                                            house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
+                                            house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
+                                            house.status === 'approved' ? 'bg-green-100 text-green-800' :
+                                            house.status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                            'bg-gray-100 text-gray-800'
+                                        }`}>
+                                            {house.status === 'pending' ? 'Pendente de Aprovação' :
+                                             house.status === 'pending_changes' ? 'Alterações Pendentes' :
+                                             house.status === 'approved' ? 'Aprovada' :
+                                             house.status === 'rejected' ? 'Rejeitada' : house.status}
+                                        </span>
+                                    </div>
+                                )}
+                                {house.rejection_reason && (
+                                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded">
+                                        <p className="text-sm font-semibold text-red-800 mb-1">Motivo da Rejeição:</p>
+                                        <p className="text-sm text-red-700">{house.rejection_reason}</p>
+                                    </div>
+                                )}
+                                {house.pending_changes && (
+                                    <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded">
+                                        <p className="text-sm font-semibold text-orange-800 mb-2">Alterações Pendentes:</p>
+                                        <ul className="text-sm text-orange-700 list-disc list-inside">
+                                            {Object.keys(house.pending_changes).map((field) => (
+                                                <li key={field}>
+                                                    <strong>{field}:</strong> {JSON.stringify(house.pending_changes[field])}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
                         <form onSubmit={submit} className="bg-white rounded-lg shadow-sm p-6 space-y-6">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <SelectInput
@@ -356,6 +588,28 @@ export default function HousesEdit({ auth, house, agents }) {
                                 rows={4}
                             />
 
+                            {/* Private Notes - Only visible to agent and managers */}
+                            {(hasHousingManagementAccess(auth.user) && 
+                              (auth.user?.roles?.some(role => {
+                                  const roleName = typeof role === 'string' ? role : role?.name;
+                                  return ['RealEstateAgent', 'RealEstateManager', 'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector'].includes(roleName);
+                              }) || (house.agent_id && auth.user?.id === house.agent_id))) && (
+                                <div className="border-t pt-6">
+                                    <h3 className="text-lg font-bold text-primary mb-4">Notas Privadas</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        Estas notas são visíveis apenas para si e para os gestores. Use-as para comunicar alterações necessárias ou informações importantes.
+                                    </p>
+                                    <TextAreaInput
+                                        title="Notas Privadas"
+                                        value={data.private_notes}
+                                        onChange={(e) => setData("private_notes", e.target.value)}
+                                        errorMessage={errors.private_notes}
+                                        optional
+                                        rows={5}
+                                    />
+                                </div>
+                            )}
+
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Estado</h3>
                                 <div className="space-y-4">
@@ -395,17 +649,22 @@ export default function HousesEdit({ auth, house, agents }) {
                                 </div>
                             </div>
 
-                            <div className="border-t pt-6">
-                                <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <SelectInput
-                                        title="Agente"
-                                        options={agentOptions}
-                                        value={data.agent_id}
-                                        onChange={(value) => setData("agent_id", value)}
-                                        errorMessage={errors.agent_id}
-                                        optional
-                                    />
+                            {/* Hide Agente field for RealEstateAgent - it's always assigned to them */}
+                            {!(auth.user?.roles?.some(role => {
+                                const roleName = typeof role === 'string' ? role : role?.name;
+                                return roleName === 'RealEstateAgent';
+                            })) && (
+                                <div className="border-t pt-6">
+                                    <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                        <SelectInput
+                                            title="Agente"
+                                            options={agentOptions}
+                                            value={data.agent_id}
+                                            onChange={(value) => setData("agent_id", value)}
+                                            errorMessage={errors.agent_id}
+                                            optional
+                                        />
 
                                     <TextInput
                                         title="Nome do Agente (Opcional)"
@@ -480,6 +739,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         optional
                                     />
                                 </div>
+                            )}
                             </div>
 
                             <div className="border-t pt-6">
@@ -590,6 +850,121 @@ export default function HousesEdit({ auth, house, agents }) {
                                                     </div>
                                                 ))}
                                             </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="border-t pt-6">
+                                <h3 className="text-lg font-bold text-primary mb-4">Documentos</h3>
+                                
+                                {existingDocuments.length > 0 && (
+                                    <div className="mb-4">
+                                        <p className="text-sm text-gray-600 mb-2">Documentos Existentes:</p>
+                                        <div className="space-y-3">
+                                            {existingDocuments.map((document) => (
+                                                <div key={document.id} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                    <div className="flex items-start justify-between gap-4">
+                                                        <div className="flex-1">
+                                                            <TextInput
+                                                                title="Nome do Documento"
+                                                                value={document.name}
+                                                                onChange={(e) => handleDocumentNameChange(document.id, e.target.value)}
+                                                                className="mb-2"
+                                                            />
+                                                            <p className="text-xs text-gray-500 mt-1">
+                                                                {(document.size / 1024).toFixed(2)} KB
+                                                            </p>
+                                                            <a 
+                                                                href={document.url} 
+                                                                target="_blank" 
+                                                                rel="noopener noreferrer"
+                                                                className="text-primary hover:text-accent text-sm mt-2 inline-block"
+                                                            >
+                                                                Ver documento
+                                                            </a>
+                                                        </div>
+                                                        <div className="flex items-center gap-4">
+                                                            <CheckboxInput
+                                                                name="Público"
+                                                                checked={document.is_public}
+                                                                onChange={(e) => handleDocumentPublicChange(document.id, e.target.checked)}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeleteDocument(document.id)}
+                                                                className="bg-red-500 text-white rounded-full w-8 h-8 flex items-center justify-center text-sm hover:bg-red-600"
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <p className="text-xs text-gray-600 mt-2">
+                                                        {document.is_public 
+                                                            ? "Este documento será visível no site público" 
+                                                            : "Este documento será privado (apenas visível no backoffice)"}
+                                                    </p>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex flex-col">
+                                    <label className="text-primary uppercase font-bold mb-2">
+                                        Adicionar Novos Documentos
+                                    </label>
+                                    <input
+                                        type="file"
+                                        accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                                        multiple
+                                        onChange={handleDocumentChange}
+                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
+                                    </p>
+                                    {errors.documents && (
+                                        <span className="text-red-500 text-xs mt-1">{errors.documents}</span>
+                                    )}
+                                    {documentPreviews.length > 0 && (
+                                        <div className="mt-4 space-y-3">
+                                            {documentPreviews.map((preview, index) => (
+                                                <div key={index} className="border border-gray-200 rounded-lg p-4 bg-gray-50">
+                                                    <div className="flex items-start justify-between gap-4">
+                                                        <div className="flex-1">
+                                                            <TextInput
+                                                                title="Nome do Documento"
+                                                                value={data.document_names && data.document_names[index] ? data.document_names[index] : preview.name}
+                                                                onChange={(e) => handleNewDocumentNameChange(index, e.target.value)}
+                                                                placeholder={preview.name}
+                                                            />
+                                                            <p className="text-xs text-gray-500 mt-1">
+                                                                {(preview.size / 1024).toFixed(2)} KB
+                                                            </p>
+                                                        </div>
+                                                        <div className="flex items-center gap-4">
+                                                            <CheckboxInput
+                                                                name="Público"
+                                                                checked={data.document_public && data.document_public[index] ? true : false}
+                                                                onChange={(e) => handleNewDocumentPublicChange(index, e.target.checked)}
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleRemoveNewDocument(index)}
+                                                                className="bg-red-500 text-white rounded-full w-8 h-8 flex items-center justify-center text-sm hover:bg-red-600"
+                                                            >
+                                                                ×
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <p className="text-xs text-gray-600 mt-2">
+                                                        {data.document_public && data.document_public[index] 
+                                                            ? "Este documento será visível no site público" 
+                                                            : "Este documento será privado (apenas visível no backoffice)"}
+                                                    </p>
+                                                </div>
+                                            ))}
                                         </div>
                                     )}
                                 </div>
