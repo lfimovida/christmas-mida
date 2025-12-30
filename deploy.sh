@@ -31,8 +31,26 @@ php artisan cache:clear
 echo "📂 Syncing public folder..."
 # Copy all files and folders from public/ to root (overwrites existing)
 cp -r public/* ../
-# Copy hidden files like .htaccess
-cp public/.htaccess ../ 2>/dev/null || true
+# Copy hidden files (cp -r doesn't copy hidden files starting with .)
+# Check if maintenance mode is active by looking for maintenance.html redirect in current .htaccess
+MAINTENANCE_ACTIVE=false
+if [ -f ../.htaccess ]; then
+    if grep -q "MAINTENANCE MODE" ../.htaccess 2>/dev/null; then
+        MAINTENANCE_ACTIVE=true
+    fi
+fi
+
+if [ "$MAINTENANCE_ACTIVE" = true ]; then
+    echo "⚠️  Maintenance mode is active - preserving current .htaccess"
+    # Don't overwrite .htaccess if maintenance mode is active
+else
+    # Copy normal .htaccess if maintenance mode is not active
+    cp public/.htaccess ../ 2>/dev/null || true
+fi
+# Copy maintenance mode files (these are hidden files, so copy explicitly)
+cp public/maintenance.html ../ 2>/dev/null || true
+cp public/.htaccess.normal ../ 2>/dev/null || true
+cp public/.htaccess.maintenance ../ 2>/dev/null || true
 
 # Recreate storage symlink
 echo "🔗 Creating storage symlink..."
