@@ -250,7 +250,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                         title="Atribuir a função (opcional)"
                                         value={data.assigned_role}
                                         onChange={(e) => {
-                                            setData("assigned_role", e);
+                                            setData("assigned_role", e.target.value);
                                         }}
                                         optional
                                     >
