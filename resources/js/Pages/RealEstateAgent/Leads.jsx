@@ -6,7 +6,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
-import { route } from "ziggy-js";
+//import { route } from "ziggy-js";
 
 export default function Leads({ auth, leads, houses, filters: initialFilters }) {
     const [showCreateModal, setShowCreateModal] = useState(false);

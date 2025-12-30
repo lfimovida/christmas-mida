@@ -8,7 +8,7 @@ import NumberInput from "@/Components/NumberInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 export default function HousesCreate({ auth, agents }) {
     const { errors: pageErrors } = usePage().props;
@@ -35,11 +35,10 @@ export default function HousesCreate({ auth, agents }) {
         agent_photo: null,
         agent_name: "",
         agent_rating: "",
-        agent_max_rating: 6,
+        agent_max_rating: "",
         latitude: "",
         longitude: "",
         images: [],
-        documents: [],
         document_names: [],
         document_public: [],
     });
@@ -49,10 +48,12 @@ export default function HousesCreate({ auth, agents }) {
     const [draggedImageIndex, setDraggedImageIndex] = useState(null);
     const [dragOverImageIndex, setDragOverImageIndex] = useState(null);
     const [documentPreviews, setDocumentPreviews] = useState([]);
-    
+    // Store document files separately since Inertia useForm might not handle File arrays well
+    const [documentFiles, setDocumentFiles] = useState([]);
+
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
-    
+
     // Process errors to remove field names from messages for display
     const errors = Object.entries(rawErrors).reduce((acc, [field, messages]) => {
         const message = Array.isArray(messages) ? messages[0] : messages;
@@ -65,10 +66,10 @@ export default function HousesCreate({ auth, agents }) {
 
     const submit = (e) => {
         e.preventDefault();
-        
+
         // Create FormData manually to avoid circular reference issues with file arrays
         const formData = new FormData();
-        
+
         // Append all form fields
         if (data.title) formData.append('title', data.title);
         formData.append('listing_type', data.listing_type || 'buy');
@@ -88,18 +89,24 @@ export default function HousesCreate({ auth, agents }) {
         formData.append('is_active', data.is_active ? '1' : '0');
         formData.append('is_highlighted', data.is_highlighted ? '1' : '0');
         if (data.highlight_message) formData.append('highlight_message', data.highlight_message);
-        if (data.agent_id) formData.append('agent_id', data.agent_id);
+        // Always append agent_id if it's set (required for MarketingDirector/RealEstateManager)
+        if (data.agent_id && data.agent_id !== "") {
+            formData.append('agent_id', data.agent_id);
+        }
         if (data.agent_name) formData.append('agent_name', data.agent_name);
         if (data.agent_rating) formData.append('agent_rating', data.agent_rating);
         if (data.agent_max_rating) formData.append('agent_max_rating', data.agent_max_rating);
         if (data.latitude) formData.append('latitude', data.latitude);
         if (data.longitude) formData.append('longitude', data.longitude);
-        
-        // Append agent photo if present
-        if (data.agent_photo) {
-            formData.append('agent_photo', data.agent_photo);
+
+        // Get agent photo from input element directly (more reliable than state)
+        const form = e.target;
+        const agentPhotoInput = form.querySelector('input[type="file"][name="agent_photo"]');
+        const agentPhotoFile = agentPhotoInput?.files?.[0];
+        if (agentPhotoFile) {
+            formData.append('agent_photo', agentPhotoFile);
         }
-        
+
         // Append images array
         if (data.images && Array.isArray(data.images)) {
             data.images.forEach((image, index) => {
@@ -108,10 +115,10 @@ export default function HousesCreate({ auth, agents }) {
                 }
             });
         }
-        
-        // Append documents array
-        if (data.documents && Array.isArray(data.documents)) {
-            data.documents.forEach((document, index) => {
+
+        // Append documents - use documentFiles state instead of data.documents
+        if (documentFiles && Array.isArray(documentFiles) && documentFiles.length > 0) {
+            documentFiles.forEach((document, index) => {
                 if (document instanceof File) {
                     formData.append(`documents[${index}]`, document);
                     if (data.document_names && data.document_names[index]) {
@@ -121,7 +128,7 @@ export default function HousesCreate({ auth, agents }) {
                 }
             });
         }
-        
+
         // Use router.post instead of useForm's post method to avoid circular reference issues
         router.post(route("admin.houses.store"), formData, {
             forceFormData: true,
@@ -148,20 +155,40 @@ export default function HousesCreate({ auth, agents }) {
     };
 
     const handleImageChange = (e) => {
-        const newFiles = Array.from(e.target.files || []);
+        let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
-        
+
+        // Validate file sizes (2MB = 2 * 1024 * 1024 bytes)
+        const maxSize = 2 * 1024 * 1024; // 2MB in bytes
+        const invalidFiles = newFiles.filter(file => file.size > maxSize);
+
+        if (invalidFiles.length > 0) {
+            const fileNames = invalidFiles.map(f => f.name).join(', ');
+            handleToast({
+                message: 'Ficheiros demasiado grandes',
+                type: 'error',
+                description: `Os seguintes ficheiros excedem 2MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+            });
+            // Only process valid files
+            const validFiles = newFiles.filter(file => file.size <= maxSize);
+            if (validFiles.length === 0) {
+                e.target.value = '';
+                return;
+            }
+            newFiles = validFiles;
+        }
+
         // Append new files to existing ones
         const currentFiles = data.images || [];
         const allFiles = [...currentFiles, ...newFiles];
         setData("images", allFiles);
-        
+
         // Create previews for new files and append to existing previews
         const currentPreviews = imagePreviews || [];
         const newPreviews = newFiles.map(file => URL.createObjectURL(file));
         const allPreviews = [...currentPreviews, ...newPreviews];
         setImagePreviews(allPreviews);
-        
+
         // Reset the input so the same file can be selected again if needed
         e.target.value = '';
     };
@@ -186,7 +213,7 @@ export default function HousesCreate({ auth, agents }) {
     const handleImageDrop = (e, dropIndex) => {
         e.preventDefault();
         e.stopPropagation();
-        
+
         if (draggedImageIndex === null || draggedImageIndex === dropIndex) {
             setDraggedImageIndex(null);
             setDragOverImageIndex(null);
@@ -197,7 +224,7 @@ export default function HousesCreate({ auth, agents }) {
         const newPreviews = [...imagePreviews];
         const draggedItem = newFiles[draggedImageIndex];
         const draggedPreview = newPreviews[draggedImageIndex];
-        
+
         newFiles.splice(draggedImageIndex, 1);
         newPreviews.splice(draggedImageIndex, 1);
         newFiles.splice(dropIndex, 0, draggedItem);
@@ -222,23 +249,44 @@ export default function HousesCreate({ auth, agents }) {
     };
 
     const handleDocumentChange = (e) => {
-        const newFiles = Array.from(e.target.files || []);
+        let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
-        
-        const currentFiles = data.documents || [];
+
+        // Validate file sizes (2MB = 2 * 1024 * 1024 bytes)
+        const maxSize = 2 * 1024 * 1024; // 2MB in bytes
+        const invalidFiles = newFiles.filter(file => file.size > maxSize);
+
+        if (invalidFiles.length > 0) {
+            const fileNames = invalidFiles.map(f => f.name).join(', ');
+            handleToast({
+                message: 'Ficheiros demasiado grandes',
+                type: 'error',
+                description: `Os seguintes ficheiros excedem 2MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+            });
+            // Only process valid files
+            const validFiles = newFiles.filter(file => file.size <= maxSize);
+            if (validFiles.length === 0) {
+                e.target.value = '';
+                return;
+            }
+            newFiles = validFiles;
+        }
+
+        // Store files in separate state
+        const currentFiles = documentFiles || [];
         const allFiles = [...currentFiles, ...newFiles];
-        setData("documents", allFiles);
-        
+        setDocumentFiles(allFiles);
+
         const currentNames = data.document_names || [];
         const newNames = newFiles.map(file => file.name);
         const allNames = [...currentNames, ...newNames];
         setData("document_names", allNames);
-        
+
         const currentPublic = data.document_public || [];
         const newPublic = newFiles.map(() => false);
         const allPublic = [...currentPublic, ...newPublic];
         setData("document_public", allPublic);
-        
+
         const currentPreviews = documentPreviews || [];
         const newPreviews = newFiles.map(file => ({
             name: file.name,
@@ -246,16 +294,16 @@ export default function HousesCreate({ auth, agents }) {
         }));
         const allPreviews = [...currentPreviews, ...newPreviews];
         setDocumentPreviews(allPreviews);
-        
+
         e.target.value = '';
     };
 
     const handleRemoveDocument = (index) => {
-        const newFiles = data.documents.filter((_, i) => i !== index);
+        const newFiles = documentFiles.filter((_, i) => i !== index);
         const newNames = data.document_names.filter((_, i) => i !== index);
         const newPublic = data.document_public.filter((_, i) => i !== index);
         const newPreviews = documentPreviews.filter((_, i) => i !== index);
-        setData("documents", newFiles);
+        setDocumentFiles(newFiles);
         setData("document_names", newNames);
         setData("document_public", newPublic);
         setDocumentPreviews(newPreviews);
@@ -265,7 +313,7 @@ export default function HousesCreate({ auth, agents }) {
         const newNames = [...(data.document_names || [])];
         newNames[index] = value;
         setData("document_names", newNames);
-        
+
         const newPreviews = [...documentPreviews];
         newPreviews[index] = { ...newPreviews[index], name: value };
         setDocumentPreviews(newPreviews);
@@ -293,13 +341,29 @@ export default function HousesCreate({ auth, agents }) {
         { id: "G", name: "G" },
     ];
 
-    const agentOptions = [
-        { id: "", name: "Nenhum" },
-        ...agents.map((agent) => ({
-            id: agent.id,
-            name: `${agent.name} (${agent.email})`,
-        })),
-    ];
+    const agentOptions = agents.map((agent) => ({
+        id: agent.id,
+        name: `${agent.name} (${agent.email})`,
+    }));
+
+    // Check if user is RealEstateAgent
+    const isRealEstateAgent = auth.user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return roleName === 'RealEstateAgent';
+    });
+
+    // Set default agent_id to first agent if available and user is not RealEstateAgent
+    useEffect(() => {
+        const shouldSetDefault = !isRealEstateAgent &&
+                                 agents &&
+                                 agents.length > 0 &&
+                                 (!data.agent_id || data.agent_id === "");
+
+        if (shouldSetDefault) {
+            setData("agent_id", agents[0].id.toString());
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [agents, isRealEstateAgent]); // Run when agents or user role changes
 
     return (
         <>
@@ -331,7 +395,7 @@ export default function HousesCreate({ auth, agents }) {
                                     title="Tipo de Anúncio"
                                     options={listingTypeOptions}
                                     value={data.listing_type}
-                                    onChange={(value) => setData("listing_type", value)}
+                                    onChange={(e) => setData("listing_type", e.target.value)}
                                     errorMessage={errors.listing_type}
                                 />
 
@@ -431,7 +495,7 @@ export default function HousesCreate({ auth, agents }) {
                                 title="Certificado Energético (Opcional)"
                                 options={energyRatingOptions}
                                 value={data.energy_rating}
-                                onChange={(value) => setData("energy_rating", value)}
+                                onChange={(e) => setData("energy_rating", e.target.value)}
                                 errorMessage={errors.energy_rating}
                                 optional
                             />
@@ -498,6 +562,7 @@ export default function HousesCreate({ auth, agents }) {
                                 const roleName = typeof role === 'string' ? role : role?.name;
                                 return roleName === 'RealEstateAgent';
                             })) && (
+                                <>
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -505,9 +570,8 @@ export default function HousesCreate({ auth, agents }) {
                                             title="Agente"
                                             options={agentOptions}
                                             value={data.agent_id}
-                                            onChange={(value) => setData("agent_id", value)}
+                                            onChange={(e) => setData("agent_id", e.target.value)}
                                             errorMessage={errors.agent_id}
-                                            optional
                                         />
 
                                     <TextInput
@@ -519,48 +583,7 @@ export default function HousesCreate({ auth, agents }) {
                                     />
                                 </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
-                                    <div className="flex flex-col">
-                                        <label className="text-primary uppercase font-bold mb-2">
-                                            Foto do Agente (Opcional)
-                                        </label>
-                                        {agentPhotoPreview && (
-                                            <div className="mb-2 relative">
-                                                <img src={agentPhotoPreview} alt="Agent preview" className="w-20 h-20 object-cover rounded" />
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setAgentPhotoPreview(null);
-                                                        setData("agent_photo", null);
-                                                    }}
-                                                    className="absolute top-0 right-0 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600"
-                                                >
-                                                    ×
-                                                </button>
-                                            </div>
-                                        )}
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            onChange={(e) => {
-                                                const file = e.target.files[0] || null;
-                                                setData("agent_photo", file);
-                                                if (file) {
-                                                    setAgentPhotoPreview(URL.createObjectURL(file));
-                                                } else {
-                                                    setAgentPhotoPreview(null);
-                                                }
-                                            }}
-                                            className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
-                                        />
-                                        {errors.agent_photo && (
-                                            <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
-                                        )}
-                                        <p className="text-xs text-gray-600 mt-2">
-                                            Se não for definida uma foto, será utilizada a foto do perfil do utilizador selecionado.
-                                        </p>
-                                    </div>
-
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
                                     <NumberInput
                                         title="Avaliação do Agente (Opcional)"
                                         value={data.agent_rating || ""}
@@ -576,8 +599,66 @@ export default function HousesCreate({ auth, agents }) {
                                         errorMessage={errors.agent_max_rating}
                                         optional
                                     />
+                                </div>
+                            </div>
+
+                            <div className="border-t pt-6">
+                                <h3 className="text-lg font-bold text-primary mb-4">Foto do Agente (Opcional)</h3>
+                                <p className="text-sm text-gray-600 mb-4">
+                                    Se não for adicionada uma foto, será utilizada automaticamente a foto do perfil do utilizador selecionado.
+                                </p>
+
+                                <div className="flex flex-col">
+                                    <label className="text-primary uppercase font-bold mb-2">
+                                        Adicionar Foto
+                                    </label>
+                                    <input
+                                        type="file"
+                                        name="agent_photo"
+                                        accept="image/*"
+                                        onChange={(e) => {
+                                            const file = e.target.files[0] || null;
+                                            setData("agent_photo", file);
+                                            if (file) {
+                                                setAgentPhotoPreview(URL.createObjectURL(file));
+                                            } else {
+                                                setAgentPhotoPreview(null);
+                                            }
+                                        }}
+                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB.
+                                    </p>
+                                    {errors.agent_photo && (
+                                        <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
+                                    )}
+                                    {agentPhotoPreview && (
+                                        <div className="mt-4">
+                                            <p className="text-sm text-gray-600 mb-2">Nova Foto:</p>
+                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                                <div className="relative">
+                                                    <img
+                                                        src={agentPhotoPreview}
+                                                        alt="Agent preview"
+                                                        className="w-full h-32 object-cover rounded"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setAgentPhotoPreview(null);
+                                                            setData("agent_photo", null);
+                                                        }}
+                                                        className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600 z-10"
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </div>
+                                            </div>
                                         </div>
-                                    </div>
+                                    )}
+                                </div>
+                            </div>
                                 </>
                             )}
 
@@ -621,6 +702,9 @@ export default function HousesCreate({ auth, agents }) {
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB por imagem.
+                                    </p>
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
@@ -715,8 +799,8 @@ export default function HousesCreate({ auth, agents }) {
                                                         </div>
                                                     </div>
                                                     <p className="text-xs text-gray-600 mt-2">
-                                                        {data.document_public && data.document_public[index] 
-                                                            ? "Este documento será visível no site público" 
+                                                        {data.document_public && data.document_public[index]
+                                                            ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}
                                                     </p>
                                                 </div>

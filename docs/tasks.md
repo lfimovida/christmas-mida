@@ -289,13 +289,13 @@ SIMULADORES
 SEO improvements
 
 
+- Agente imobiliário: submeter casas (associadas a ele) em rascunho, marketing publica
 
 # IN PROGRESS
 Rever perfis
 - Coordenador: têm acesso à produção mas anonamizado (manter nome); coordenador poder fazer em nome de alguém; acesso à carteira de clientes
 - DDJ: só faz simulações, não faz emissões (o DE faz os dois)
 - Administrativo: falta simuladores e emitir propostas
-- Agente imobiliário: submeter casas (associadas a ele) em rascunho, marketing publica
 - Financeira: god mode carteira
 
 # TO DO (HIGH)

@@ -1,11 +1,11 @@
 import { Head } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Link } from "@inertiajs/react";
-import { route } from "ziggy-js";
+//import { route } from "ziggy-js";
 
 export default function Statistics({ auth, statistics }) {
     const stats = statistics || {};
-    
+
     return (
         <AuthenticatedLayout
             user={auth.user}

@@ -1,8 +1,8 @@
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import HousesCard from "../ResponsibilityCards/Houses";
-import { route } from "ziggy-js";
+// import { route } from "ziggy-js";
 
-export default function RealEstateAgentResponsibilities({ isOpen, user }) {
+export default function RealEstateAgentResponsibilities({ isOpen = true, user }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             <HousesCard />

@@ -9,6 +9,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
+import { hasHousingManagementAccess } from "@/Utils/permissions";
 
 export default function HousesEdit({ auth, house, agents }) {
     const { errors: pageErrors } = usePage().props;
@@ -36,7 +37,7 @@ export default function HousesEdit({ auth, house, agents }) {
         agent_photo_url: house.agent_photo_url || house.agent_photo || "", // Display current photo URL
         agent_name: house.agent_name || "",
         agent_rating: house.agent_rating || "",
-        agent_max_rating: house.agent_max_rating || 6,
+        agent_max_rating: house.agent_max_rating || "",
         latitude: house.latitude || "",
         longitude: house.longitude || "",
         images: [],
@@ -59,10 +60,21 @@ export default function HousesEdit({ auth, house, agents }) {
     const [documentPreviews, setDocumentPreviews] = useState([]);
     // Store document files separately since Inertia useForm might not handle File arrays well
     const [documentFiles, setDocumentFiles] = useState([]);
-    
+    const [showRejectModal, setShowRejectModal] = useState(false);
+
+    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
+    const canApproveReject = auth.user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return ['MarketingDirector', 'RealEstateManager'].includes(roleName);
+    });
+
+    const { data: rejectData, setData: setRejectData, post: rejectPost, processing: rejecting, reset: resetReject } = useForm({
+        rejection_reason: '',
+    });
+
     // Merge errors from page props and form errors (pageErrors take precedence)
     const rawErrors = { ...formErrors, ...(pageErrors || {}) };
-    
+
     // Process errors to remove field names from messages for display
     const errors = Object.entries(rawErrors).reduce((acc, [field, messages]) => {
         const message = Array.isArray(messages) ? messages[0] : messages;
@@ -75,10 +87,10 @@ export default function HousesEdit({ auth, house, agents }) {
 
     const submit = (e) => {
         e.preventDefault();
-        
+
         // Prepare form data ensuring all required fields are set
         const formData = new FormData();
-        
+
         // Append all form fields
         if (data.title) formData.append('title', data.title);
         formData.append('listing_type', data.listing_type || house.listing_type || "buy");
@@ -107,7 +119,7 @@ export default function HousesEdit({ auth, house, agents }) {
         if (data.longitude) formData.append('longitude', data.longitude);
         formData.append('remove_agent_photo', data.remove_agent_photo ? '1' : '0');
         formData.append('_method', 'PUT');
-        
+
         // Append images
         if (data.images && Array.isArray(data.images)) {
             data.images.forEach((image, index) => {
@@ -116,14 +128,14 @@ export default function HousesEdit({ auth, house, agents }) {
                 }
             });
         }
-        
+
         // Append deleted images
         if (data.deleted_images && Array.isArray(data.deleted_images)) {
             data.deleted_images.forEach((id) => {
                 formData.append('deleted_images[]', id);
             });
         }
-        
+
         // Append image orders
         if (data.image_orders && Array.isArray(data.image_orders)) {
             data.image_orders.forEach((order, index) => {
@@ -131,12 +143,15 @@ export default function HousesEdit({ auth, house, agents }) {
                 formData.append(`image_orders[${index}][order]`, order.order);
             });
         }
-        
-        // Append agent photo
-        if (data.agent_photo) {
-            formData.append('agent_photo', data.agent_photo);
+
+        // Get agent photo from input element directly (more reliable than state)
+        const form = e.target;
+        const agentPhotoInput = form.querySelector('input[type="file"][name="agent_photo"]');
+        const agentPhotoFile = agentPhotoInput?.files?.[0];
+        if (agentPhotoFile) {
+            formData.append('agent_photo', agentPhotoFile);
         }
-        
+
         // Append documents - use documentFiles state instead of data.documents
         if (documentFiles && Array.isArray(documentFiles) && documentFiles.length > 0) {
             documentFiles.forEach((document, index) => {
@@ -149,14 +164,14 @@ export default function HousesEdit({ auth, house, agents }) {
                 }
             });
         }
-        
+
         // Append deleted documents
         if (data.deleted_documents && Array.isArray(data.deleted_documents)) {
             data.deleted_documents.forEach((id) => {
                 formData.append('deleted_documents[]', id);
             });
         }
-        
+
         // Append document updates
         if (data.document_updates && Array.isArray(data.document_updates)) {
             data.document_updates.forEach((update, index) => {
@@ -169,7 +184,7 @@ export default function HousesEdit({ auth, house, agents }) {
                 }
             });
         }
-        
+
         // Use post with _method=PUT for FormData compatibility
         // Laravel doesn't parse FormData body correctly with PUT method
         router.post(route("admin.houses.update", house.id), formData, {
@@ -194,20 +209,40 @@ export default function HousesEdit({ auth, house, agents }) {
     };
 
     const handleImageChange = (e) => {
-        const newFiles = Array.from(e.target.files || []);
+        let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
-        
+
+        // Validate file sizes (2MB = 2 * 1024 * 1024 bytes)
+        const maxSize = 2 * 1024 * 1024; // 2MB in bytes
+        const invalidFiles = newFiles.filter(file => file.size > maxSize);
+
+        if (invalidFiles.length > 0) {
+            const fileNames = invalidFiles.map(f => f.name).join(', ');
+            handleToast({
+                message: 'Ficheiros demasiado grandes',
+                type: 'error',
+                description: `Os seguintes ficheiros excedem 2MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+            });
+            // Only process valid files
+            const validFiles = newFiles.filter(file => file.size <= maxSize);
+            if (validFiles.length === 0) {
+                e.target.value = '';
+                return;
+            }
+            newFiles = validFiles;
+        }
+
         // Append new files to existing ones
         const currentFiles = data.images || [];
         const allFiles = [...currentFiles, ...newFiles];
         setData("images", allFiles);
-        
+
         // Create previews for new files and append to existing previews
         const currentPreviews = imagePreviews || [];
         const newPreviews = newFiles.map(file => URL.createObjectURL(file));
         const allPreviews = [...currentPreviews, ...newPreviews];
         setImagePreviews(allPreviews);
-        
+
         // Reset the input so the same file can be selected again if needed
         e.target.value = '';
     };
@@ -220,25 +255,45 @@ export default function HousesEdit({ auth, house, agents }) {
     };
 
     const handleDocumentChange = (e) => {
-        const newFiles = Array.from(e.target.files || []);
+        let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
-        
+
+        // Validate file sizes (2MB = 2 * 1024 * 1024 bytes)
+        const maxSize = 2 * 1024 * 1024; // 2MB in bytes
+        const invalidFiles = newFiles.filter(file => file.size > maxSize);
+
+        if (invalidFiles.length > 0) {
+            const fileNames = invalidFiles.map(f => f.name).join(', ');
+            handleToast({
+                message: 'Ficheiros demasiado grandes',
+                type: 'error',
+                description: `Os seguintes ficheiros excedem 2MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+            });
+            // Only process valid files
+            const validFiles = newFiles.filter(file => file.size <= maxSize);
+            if (validFiles.length === 0) {
+                e.target.value = '';
+                return;
+            }
+            newFiles = validFiles;
+        }
+
         // Store files in separate state
         const currentFiles = documentFiles || [];
         const allFiles = [...currentFiles, ...newFiles];
         setDocumentFiles(allFiles);
-        
+
         // Also update form data for names and public flags
         const currentNames = data.document_names || [];
         const newNames = newFiles.map(file => file.name);
         const allNames = [...currentNames, ...newNames];
         setData("document_names", allNames);
-        
+
         const currentPublic = data.document_public || [];
         const newPublic = newFiles.map(() => false);
         const allPublic = [...currentPublic, ...newPublic];
         setData("document_public", allPublic);
-        
+
         const currentPreviews = documentPreviews || [];
         const newPreviews = newFiles.map(file => ({
             name: file.name,
@@ -246,7 +301,7 @@ export default function HousesEdit({ auth, house, agents }) {
         }));
         const allPreviews = [...currentPreviews, ...newPreviews];
         setDocumentPreviews(allPreviews);
-        
+
         e.target.value = '';
     };
 
@@ -272,7 +327,7 @@ export default function HousesEdit({ auth, house, agents }) {
         const newNames = [...(data.document_names || [])];
         newNames[index] = value;
         setData("document_names", newNames);
-        
+
         const newPreviews = [...documentPreviews];
         newPreviews[index] = { ...newPreviews[index], name: value };
         setDocumentPreviews(newPreviews);
@@ -281,17 +336,17 @@ export default function HousesEdit({ auth, house, agents }) {
     const handleDocumentPublicChange = (documentId, checked) => {
         const updates = data.document_updates || [];
         const existingIndex = updates.findIndex(u => u.id === documentId);
-        
+
         if (existingIndex >= 0) {
             updates[existingIndex].is_public = checked;
         } else {
             updates.push({ id: documentId, is_public: checked });
         }
-        
+
         setData("document_updates", updates);
-        
+
         // Update local state for immediate UI feedback
-        setExistingDocuments(existingDocuments.map(doc => 
+        setExistingDocuments(existingDocuments.map(doc =>
             doc.id === documentId ? { ...doc, is_public: checked } : doc
         ));
     };
@@ -299,17 +354,17 @@ export default function HousesEdit({ auth, house, agents }) {
     const handleDocumentNameChange = (documentId, newName) => {
         const updates = data.document_updates || [];
         const existingIndex = updates.findIndex(u => u.id === documentId);
-        
+
         if (existingIndex >= 0) {
             updates[existingIndex].name = newName;
         } else {
             updates.push({ id: documentId, name: newName });
         }
-        
+
         setData("document_updates", updates);
-        
+
         // Update local state for immediate UI feedback
-        setExistingDocuments(existingDocuments.map(doc => 
+        setExistingDocuments(existingDocuments.map(doc =>
             doc.id === documentId ? { ...doc, name: newName } : doc
         ));
     };
@@ -340,7 +395,7 @@ export default function HousesEdit({ auth, house, agents }) {
     const handleImageDrop = (e, dropIndex) => {
         e.preventDefault();
         e.stopPropagation();
-        
+
         if (draggedImageIndex === null || draggedImageIndex === dropIndex) {
             setDraggedImageIndex(null);
             setDragOverImageIndex(null);
@@ -366,11 +421,11 @@ export default function HousesEdit({ auth, house, agents }) {
         }));
 
         setExistingImages(updatedImages);
-        
+
         // Update order in form data for backend
         const imageOrders = updatedImages.map(img => ({ id: img.id, order: img.order }));
         setData("image_orders", imageOrders);
-        
+
         setDraggedImageIndex(null);
         setDragOverImageIndex(null);
     };
@@ -378,6 +433,40 @@ export default function HousesEdit({ auth, house, agents }) {
     const handleImageDragEnd = () => {
         setDraggedImageIndex(null);
         setDragOverImageIndex(null);
+    };
+
+    const handleApprove = () => {
+        if (confirm('Tem certeza que deseja aprovar esta casa?')) {
+            router.post(route('admin.houses.approve', house.id), {}, {
+                preserveScroll: false,
+                onSuccess: () => {
+                    handleToast({
+                        message: 'Casa aprovada com sucesso!',
+                        type: 'success',
+                        description: 'A casa foi aprovada e está agora ativa.'
+                    });
+                },
+            });
+        }
+    };
+
+    const handleReject = () => {
+        setShowRejectModal(true);
+    };
+
+    const submitReject = (e) => {
+        e.preventDefault();
+        rejectPost(route('admin.houses.reject', house.id), {
+            onSuccess: () => {
+                setShowRejectModal(false);
+                resetReject();
+                handleToast({
+                    message: 'Casa rejeitada',
+                    type: 'info',
+                    description: 'A casa foi rejeitada e o agente foi notificado.'
+                });
+            },
+        });
     };
 
     const listingTypeOptions = [
@@ -396,13 +485,140 @@ export default function HousesEdit({ auth, house, agents }) {
         { id: "G", name: "G" },
     ];
 
-    const agentOptions = [
-        { id: "", name: "Nenhum" },
-        ...agents.map((agent) => ({
-            id: agent.id,
-            name: `${agent.name} (${agent.email})`,
-        })),
-    ];
+    const agentOptions = agents.map((agent) => ({
+        id: agent.id,
+        name: `${agent.name} (${agent.email})`,
+    }));
+
+    const formatFieldName = (field) => {
+        const fieldNames = {
+            // Basic Information
+            'title': 'Título',
+            'listing_type': 'Tipo de Anúncio',
+            'location': 'Localização',
+            'city': 'Cidade',
+            'district': 'Distrito/Bairro',
+            'property_type': 'Tipologia',
+
+            // Property Details
+            'price': 'Preço',
+            'bedrooms': 'Quartos',
+            'bathrooms': 'Casas de Banho',
+            'area': 'Área',
+            'lot_size': 'Área do Terreno',
+            'year_built': 'Ano de Construção',
+            'energy_rating': 'Certificado Energético',
+
+            // Descriptions
+            'description': 'Descrição',
+            'location_description': 'Descrição da Localização',
+
+            // Highlight & Status
+            'is_highlighted': 'Destaque',
+            'highlight_message': 'Mensagem de Destaque',
+            'is_active': 'Estado Ativo',
+            'status': 'Estado',
+
+            // Agent Information
+            'agent_id': 'Agente',
+            'agent_name': 'Nome do Agente',
+            'agent_photo': 'Foto do Agente',
+            'agent_rating': 'Avaliação do Agente',
+            'agent_max_rating': 'Avaliação Máxima',
+
+            // Location Coordinates
+            'latitude': 'Latitude',
+            'longitude': 'Longitude',
+
+            // Notes & Changes
+            'private_notes': 'Notas Privadas',
+            'pending_changes': 'Alterações Pendentes',
+            'rejection_reason': 'Motivo da Rejeição',
+        };
+
+        // If field name not found, convert snake_case to Title Case with proper spacing
+        if (!fieldNames[field]) {
+            return field
+                .split('_')
+                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+                .join(' ');
+        }
+        return fieldNames[field];
+    };
+
+    const formatFieldValue = (value, field) => {
+        if (value === null || value === undefined || value === 'null') {
+            return 'Não definido';
+        }
+
+        // Handle string "1" and "0" as booleans for certain fields
+        if (field === 'is_highlighted' || field === 'is_active') {
+            if (value === '1' || value === 1 || value === true) return 'Sim';
+            if (value === '0' || value === 0 || value === false) return 'Não';
+        }
+
+        if (typeof value === 'boolean') {
+            return value ? 'Sim' : 'Não';
+        }
+
+        if (typeof value === 'string' && value === '') {
+            return 'Vazio';
+        }
+
+        // Format status values
+        if (field === 'status') {
+            const statusMap = {
+                'pending': 'Pendente',
+                'pending_changes': 'Alterações Pendentes',
+                'approved': 'Aprovada',
+                'rejected': 'Rejeitada',
+            };
+            return statusMap[value] || value;
+        }
+
+        // Format listing_type
+        if (field === 'listing_type') {
+            if (value === 'buy') return 'Para Comprar';
+            if (value === 'rent') return 'Para Arrendar';
+        }
+
+        // Format price with currency
+        if (field === 'price') {
+            const numValue = typeof value === 'number' ? value : parseFloat(value);
+            if (!isNaN(numValue)) {
+                return `${numValue.toLocaleString('pt-PT')}€`;
+            }
+        }
+
+        // Format area and lot_size with units
+        if (field === 'area' || field === 'lot_size') {
+            const numValue = typeof value === 'number' ? value : parseFloat(value);
+            if (!isNaN(numValue)) {
+                return `${numValue.toLocaleString('pt-PT')} m²`;
+            }
+        }
+
+        if (typeof value === 'number') {
+            return value.toString();
+        }
+
+        return value;
+    };
+
+    const formatPendingChange = (field, change) => {
+        const fieldName = formatFieldName(field);
+        const oldValue = change.old !== undefined ? formatFieldValue(change.old, field) : 'Não definido';
+        const newValue = change.new !== undefined ? formatFieldValue(change.new, field) : 'Não definido';
+
+        // Special handling for listing_type
+        if (field === 'listing_type') {
+            const oldFormatted = change.old === 'buy' ? 'Para Comprar' : change.old === 'rent' ? 'Para Arrendar' : oldValue;
+            const newFormatted = change.new === 'buy' ? 'Para Comprar' : change.new === 'rent' ? 'Para Arrendar' : newValue;
+            return `${fieldName}: ${oldFormatted} → ${newFormatted}`;
+        }
+
+        return `${fieldName}: ${oldValue} → ${newValue}`;
+    };
 
     return (
         <>
@@ -447,13 +663,38 @@ export default function HousesEdit({ auth, house, agents }) {
                                 {house.pending_changes && (
                                     <div className="mb-4 p-3 bg-orange-50 border border-orange-200 rounded">
                                         <p className="text-sm font-semibold text-orange-800 mb-2">Alterações Pendentes:</p>
-                                        <ul className="text-sm text-orange-700 list-disc list-inside">
-                                            {Object.keys(house.pending_changes).map((field) => (
-                                                <li key={field}>
-                                                    <strong>{field}:</strong> {JSON.stringify(house.pending_changes[field])}
-                                                </li>
-                                            ))}
+                                        <ul className="text-sm text-orange-700 list-disc list-inside space-y-1">
+                                            {Object.keys(house.pending_changes).map((field) => {
+                                                const change = house.pending_changes[field];
+                                                return (
+                                                    <li key={field}>
+                                                        {formatPendingChange(field, change)}
+                                                    </li>
+                                                );
+                                            })}
                                         </ul>
+                                    </div>
+                                )}
+                                {/* Approve/Reject buttons for MarketingDirector and RealEstateManager */}
+                                {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
+                                    <div className="mt-4 pt-4 border-t border-gray-200">
+                                        <p className="text-sm font-semibold text-gray-700 mb-3">Ações:</p>
+                                        <div className="flex gap-3">
+                                            <button
+                                                type="button"
+                                                onClick={handleApprove}
+                                                className="bg-green-500 hover:bg-green-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
+                                            >
+                                                Aprovar
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={handleReject}
+                                                className="bg-red-500 hover:bg-red-600 text-white px-6 py-2 rounded-full font-bold transition-colors"
+                                            >
+                                                Rejeitar
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>
@@ -465,7 +706,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     title="Tipo de Anúncio"
                                     options={listingTypeOptions}
                                     value={data.listing_type}
-                                    onChange={(value) => setData("listing_type", value)}
+                                    onChange={(e) => setData("listing_type", e.target.value)}
                                     errorMessage={errors.listing_type}
                                 />
 
@@ -565,7 +806,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                 title="Certificado Energético (Opcional)"
                                 options={energyRatingOptions}
                                 value={data.energy_rating}
-                                onChange={(value) => setData("energy_rating", value)}
+                                onChange={(e) => setData("energy_rating", e.target.value)}
                                 errorMessage={errors.energy_rating}
                                 optional
                             />
@@ -589,11 +830,7 @@ export default function HousesEdit({ auth, house, agents }) {
                             />
 
                             {/* Private Notes - Only visible to agent and managers */}
-                            {(hasHousingManagementAccess(auth.user) && 
-                              (auth.user?.roles?.some(role => {
-                                  const roleName = typeof role === 'string' ? role : role?.name;
-                                  return ['RealEstateAgent', 'RealEstateManager', 'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector'].includes(roleName);
-                              }) || (house.agent_id && auth.user?.id === house.agent_id))) && (
+                            {(hasHousingManagementAccess(auth.user) || (house.agent_id && auth.user?.id === house.agent_id)) && (
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Notas Privadas</h3>
                                     <p className="text-sm text-gray-600 mb-4">
@@ -654,6 +891,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                 const roleName = typeof role === 'string' ? role : role?.name;
                                 return roleName === 'RealEstateAgent';
                             })) && (
+                                <>
                                 <div className="border-t pt-6">
                                     <h3 className="text-lg font-bold text-primary mb-4">Agente</h3>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -661,9 +899,8 @@ export default function HousesEdit({ auth, house, agents }) {
                                             title="Agente"
                                             options={agentOptions}
                                             value={data.agent_id}
-                                            onChange={(value) => setData("agent_id", value)}
+                                            onChange={(e) => setData("agent_id", e.target.value)}
                                             errorMessage={errors.agent_id}
-                                            optional
                                         />
 
                                     <TextInput
@@ -675,54 +912,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                     />
                                 </div>
 
-                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
-                                    <div className="flex flex-col">
-                                        <label className="text-primary uppercase font-bold mb-2">
-                                            Foto do Agente (Opcional)
-                                        </label>
-                                        {((data.agent_photo_url && data.agent_photo_url !== "") || data.agent_photo) && (
-                                            <div className="mb-2 relative inline-block">
-                                                <img 
-                                                    src={data.agent_photo ? URL.createObjectURL(data.agent_photo) : data.agent_photo_url} 
-                                                    alt="Agent" 
-                                                    className="w-20 h-20 object-cover rounded" 
-                                                />
-                                                <button
-                                                    type="button"
-                                                    onClick={(e) => {
-                                                        e.preventDefault();
-                                                        e.stopPropagation();
-                                                        if (confirm("Tem certeza que deseja remover a foto do agente?")) {
-                                                            setData("agent_photo", null);
-                                                            setData("agent_photo_url", "");
-                                                            setData("remove_agent_photo", true);
-                                                        }
-                                                    }}
-                                                    className="absolute top-0 right-0 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600 z-10 cursor-pointer"
-                                                    title="Remover foto"
-                                                >
-                                                    ×
-                                                </button>
-                                            </div>
-                                        )}
-                                        <input
-                                            type="file"
-                                            accept="image/*"
-                                            onChange={(e) => {
-                                                const file = e.target.files[0] || null;
-                                                setData("agent_photo", file);
-                                                setData("remove_agent_photo", false);
-                                            }}
-                                            className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
-                                        />
-                                        {errors.agent_photo && (
-                                            <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
-                                        )}
-                                        <p className="text-xs text-gray-600 mt-2">
-                                            Se não for definida uma foto, será utilizada a foto do perfil do utilizador selecionado.
-                                        </p>
-                                    </div>
-
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-4">
                                     <NumberInput
                                         title="Avaliação do Agente (Opcional)"
                                         value={data.agent_rating || ""}
@@ -739,8 +929,91 @@ export default function HousesEdit({ auth, house, agents }) {
                                         optional
                                     />
                                 </div>
-                            )}
                             </div>
+
+                            <div className="border-t pt-6">
+                                <h3 className="text-lg font-bold text-primary mb-4">Foto do Agente (Opcional)</h3>
+                                <p className="text-sm text-gray-600 mb-4">
+                                    Se não for adicionada uma foto, será utilizada automaticamente a foto do perfil do utilizador selecionado.
+                                </p>
+
+                                {((data.agent_photo_url && data.agent_photo_url !== "") && !data.agent_photo && !data.remove_agent_photo) && (
+                                    <div className="mb-4">
+                                        <p className="text-sm text-gray-600 mb-2">Foto Existente:</p>
+                                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                            <div className="relative">
+                                                <img
+                                                    src={data.agent_photo_url}
+                                                    alt="Agent"
+                                                    className="w-full h-32 object-cover rounded"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        e.stopPropagation();
+                                                        if (confirm("Tem certeza que deseja remover a foto do agente? Será utilizada a foto do perfil do utilizador.")) {
+                                                            setData("agent_photo_url", "");
+                                                            setData("remove_agent_photo", true);
+                                                        }
+                                                    }}
+                                                    className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600 z-10"
+                                                >
+                                                    ×
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
+                                <div className="flex flex-col">
+                                    <label className="text-primary uppercase font-bold mb-2">
+                                        {(data.agent_photo_url && data.agent_photo_url !== "" && !data.remove_agent_photo) ? "Alterar Foto" : "Adicionar Foto"}
+                                    </label>
+                                    <input
+                                        type="file"
+                                        name="agent_photo"
+                                        accept="image/*"
+                                        onChange={(e) => {
+                                            const file = e.target.files[0] || null;
+                                            setData("agent_photo", file);
+                                            setData("remove_agent_photo", false);
+                                        }}
+                                        className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
+                                    />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB.
+                                    </p>
+                                    {errors.agent_photo && (
+                                        <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
+                                    )}
+                                    {data.agent_photo && (
+                                        <div className="mt-4">
+                                            <p className="text-sm text-gray-600 mb-2">Nova Foto:</p>
+                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                                <div className="relative">
+                                                    <img
+                                                        src={URL.createObjectURL(data.agent_photo)}
+                                                        alt="Agent preview"
+                                                        className="w-full h-32 object-cover rounded"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setData("agent_photo", null);
+                                                        }}
+                                                        className="absolute top-2 right-2 bg-red-500 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs hover:bg-red-600 z-10"
+                                                    >
+                                                        ×
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                                </>
+                            )}
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Coordenadas (Opcional)</h3>
@@ -771,14 +1044,14 @@ export default function HousesEdit({ auth, house, agents }) {
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Imagens</h3>
-                                
+
                                 {existingImages.length > 0 && (
                                     <div className="mb-4">
                                         <p className="text-sm text-gray-600 mb-2">Imagens Existentes (arraste para reordenar):</p>
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                                             {existingImages.map((image, index) => (
-                                                <div 
-                                                    key={image.id} 
+                                                <div
+                                                    key={image.id}
                                                     className={`relative transition-all ${
                                                         draggedImageIndex === index ? 'opacity-50' : ''
                                                     } ${dragOverImageIndex === index ? 'ring-2 ring-primary' : ''}`}
@@ -821,6 +1094,9 @@ export default function HousesEdit({ auth, house, agents }) {
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
+                                    <p className="text-xs text-gray-600 mt-2">
+                                        Tamanho máximo: 2MB por imagem.
+                                    </p>
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
@@ -857,7 +1133,7 @@ export default function HousesEdit({ auth, house, agents }) {
 
                             <div className="border-t pt-6">
                                 <h3 className="text-lg font-bold text-primary mb-4">Documentos</h3>
-                                
+
                                 {existingDocuments.length > 0 && (
                                     <div className="mb-4">
                                         <p className="text-sm text-gray-600 mb-2">Documentos Existentes:</p>
@@ -875,9 +1151,9 @@ export default function HousesEdit({ auth, house, agents }) {
                                                             <p className="text-xs text-gray-500 mt-1">
                                                                 {(document.size / 1024).toFixed(2)} KB
                                                             </p>
-                                                            <a 
-                                                                href={document.url} 
-                                                                target="_blank" 
+                                                            <a
+                                                                href={document.url}
+                                                                target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="text-primary hover:text-accent text-sm mt-2 inline-block"
                                                             >
@@ -900,8 +1176,8 @@ export default function HousesEdit({ auth, house, agents }) {
                                                         </div>
                                                     </div>
                                                     <p className="text-xs text-gray-600 mt-2">
-                                                        {document.is_public 
-                                                            ? "Este documento será visível no site público" 
+                                                        {document.is_public
+                                                            ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}
                                                     </p>
                                                 </div>
@@ -959,8 +1235,8 @@ export default function HousesEdit({ auth, house, agents }) {
                                                         </div>
                                                     </div>
                                                     <p className="text-xs text-gray-600 mt-2">
-                                                        {data.document_public && data.document_public[index] 
-                                                            ? "Este documento será visível no site público" 
+                                                        {data.document_public && data.document_public[index]
+                                                            ? "Este documento será visível no site público"
                                                             : "Este documento será privado (apenas visível no backoffice)"}
                                                     </p>
                                                 </div>
@@ -985,6 +1261,44 @@ export default function HousesEdit({ auth, house, agents }) {
                     </div>
                 </div>
             </AuthenticatedLayout>
+
+            {/* Reject Modal */}
+            {showRejectModal && (
+                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
+                        <div className="mt-3">
+                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+                            <form onSubmit={submitReject}>
+                                <div className="mb-4">
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Motivo da Rejeição *
+                                    </label>
+                                    <TextAreaInput
+                                        value={rejectData.rejection_reason}
+                                        onChange={(e) => setRejectData('rejection_reason', e.target.value)}
+                                        rows={4}
+                                        required
+                                    />
+                                </div>
+                                <div className="flex justify-end gap-3">
+                                    <SecondaryButton
+                                        type="button"
+                                        onClick={() => {
+                                            setShowRejectModal(false);
+                                            resetReject();
+                                        }}
+                                    >
+                                        Cancelar
+                                    </SecondaryButton>
+                                    <PrimaryButton type="submit" disabled={rejecting || !rejectData.rejection_reason}>
+                                        Rejeitar
+                                    </PrimaryButton>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            )}
         </>
     );
 }
