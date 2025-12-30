@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>Manutenção - LF Seguros</title>
+    <style>
+        @import url('https://fonts.cdnfonts.com/css/bw-modelica-ss02');
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'BwModelica', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #F5F5F5 0%, #E6E6E6 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            color: #333333;
+        }
+        
+        .maintenance-container {
+            text-align: center;
+            max-width: 600px;
+            width: 100%;
+            background: #FFFFFF;
+            border-radius: 16px;
+            padding: 60px 40px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.1);
+        }
+        
+        .logo {
+            width: 120px;
+            height: 120px;
+            margin: 0 auto 40px;
+            background: #EAB849;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 48px;
+            font-weight: 900;
+            color: #333333;
+            letter-spacing: -2px;
+        }
+        
+        h1 {
+            font-size: 36px;
+            font-weight: 900;
+            color: #333333;
+            margin-bottom: 20px;
+            text-transform: uppercase;
+            letter-spacing: -1px;
+        }
+        
+        .subtitle {
+            font-size: 18px;
+            color: #616161;
+            margin-bottom: 40px;
+            line-height: 1.6;
+        }
+        
+        .message {
+            background: #F5F5F5;
+            border-left: 4px solid #EAB849;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 30px;
+            text-align: left;
+        }
+        
+        .message p {
+            color: #4A4A4A;
+            line-height: 1.8;
+            margin-bottom: 10px;
+        }
+        
+        .message p:last-child {
+            margin-bottom: 0;
+        }
+        
+        .icon {
+            font-size: 64px;
+            margin-bottom: 30px;
+            opacity: 0.8;
+        }
+        
+        .contact-info {
+            margin-top: 40px;
+            padding-top: 30px;
+            border-top: 1px solid #E6E6E6;
+        }
+        
+        .contact-info p {
+            color: #616161;
+            font-size: 14px;
+            margin-bottom: 8px;
+        }
+        
+        .contact-info a {
+            color: #EAB849;
+            text-decoration: none;
+            font-weight: 600;
+        }
+        
+        .contact-info a:hover {
+            color: #D4A43F;
+            text-decoration: underline;
+        }
+        
+        @media (max-width: 640px) {
+            .maintenance-container {
+                padding: 40px 30px;
+            }
+            
+            h1 {
+                font-size: 28px;
+            }
+            
+            .subtitle {
+                font-size: 16px;
+            }
+            
+            .logo {
+                width: 100px;
+                height: 100px;
+                font-size: 40px;
+            }
+        }
+        
+        @keyframes pulse {
+            0%, 100% {
+                opacity: 1;
+            }
+            50% {
+                opacity: 0.6;
+            }
+        }
+        
+        .icon {
+            animation: pulse 2s ease-in-out infinite;
+        }
+    </style>
+</head>
+<body>
+    <div class="maintenance-container">
+        <div class="logo">LF</div>
+        <div class="icon">🔧</div>
+        <h1>Em Manutenção</h1>
+        <p class="subtitle">
+            Estamos a realizar melhorias no nosso site para lhe proporcionar uma melhor experiência.
+        </p>
+        
+        <div class="message">
+            <p><strong>O que está a acontecer?</strong></p>
+            <p>O nosso site está temporariamente indisponível devido a trabalhos de manutenção programada.</p>
+            <p><strong>Quando estará disponível?</strong></p>
+            <p>Estamos a trabalhar para que o site volte a estar operacional o mais rapidamente possível.</p>
+        </div>
+        
+        <div class="contact-info">
+            <p>Precisa de assistência urgente?</p>
+            <p>
+                Entre em contacto connosco através do nosso 
+                <a href="https://wa.me/351912345678" target="_blank">WhatsApp</a>
+            </p>
+            <p style="margin-top: 15px; font-size: 12px; color: #9E9E9E;">
+                Obrigado pela sua compreensão.
+            </p>
+        </div>
+    </div>
+</body>
+</html>
+
