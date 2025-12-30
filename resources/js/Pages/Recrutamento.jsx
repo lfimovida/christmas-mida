@@ -5,7 +5,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
-import { FaUser, FaHandshake, FaChartLine, FaShieldAlt } from "react-icons/fa";
+import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
 
@@ -192,35 +192,13 @@ export default function RecrutamentoPage() {
                                 </div>
                             </div>
 
-                            {/* Right Column - Visual Element */}
-                            <div className="relative h-[400px] sm:h-[500px] lg:h-[600px] rounded-2xl overflow-hidden bg-gradient-to-br from-neutral-100 via-white to-neutral-50 shadow-2xl border border-neutral-200">
-                                {/* Subtle Background Elements */}
-                                <div className="absolute inset-0">
-                                    {/* Large accent circle */}
-                                    <div className="absolute top-0 right-0 w-72 h-72 bg-accent/20 rounded-full -mr-36 -mt-36 blur-3xl"></div>
-                                    <div className="absolute bottom-0 left-0 w-64 h-64 bg-accent/15 rounded-full -ml-32 -mb-32 blur-3xl"></div>
-                                </div>
-                                
-                                {/* Main Visual Content */}
-                                <div className="absolute inset-0 flex items-center justify-center p-8">
-                                    <div className="relative z-10 w-full h-full flex flex-col items-center justify-center">
-                                        {/* Professional Icons Grid */}
-                                        <div className="grid grid-cols-3 gap-6 w-full max-w-sm">
-                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
-                                                <FaHandshake className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
-                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Ajudar</span>
-                                            </div>
-                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
-                                                <FaChartLine className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
-                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Crescer</span>
-                                            </div>
-                                            <div className="flex flex-col items-center justify-center p-4 bg-white/80 backdrop-blur-sm rounded-xl shadow-lg transform hover:scale-110 transition-transform duration-300">
-                                                <FaShieldAlt className="w-10 h-10 sm:w-12 sm:h-12 text-accent mb-2" />
-                                                <span className="text-xs sm:text-sm font-semibold text-neutral-700 text-center">Proteger</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
+                            {/* Right Column - Image */}
+                            <div className="flex items-center justify-center">
+                                <img 
+                                    src="img/RecrutamentoHomem.png" 
+                                    alt="Recrutamento" 
+                                    className="w-full h-auto object-contain rounded-2xl"
+                                />
                             </div>
                         </div>
                     </div>
