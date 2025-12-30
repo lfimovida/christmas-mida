@@ -358,7 +358,16 @@ class AcademyDocumentsController extends Controller
             abort(404, 'Documento não encontrado.');
         }
 
-        return Storage::disk('public')->download($document->path, $document->name);
+        // Get extension from the stored file path
+        $extension = pathinfo($document->path, PATHINFO_EXTENSION);
+        $downloadName = $document->name;
+
+        // Append extension if it's not already in the name
+        if ($extension && !str_ends_with(strtolower($downloadName), '.' . strtolower($extension))) {
+            $downloadName .= '.' . $extension;
+        }
+
+        return Storage::disk('public')->download($document->path, $downloadName);
     }
 
     public function destroy($id)

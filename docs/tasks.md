@@ -329,6 +329,8 @@ Rever dashboards
 - Rankings
 
 # TO DO (low)
+Coordinator North+South
+
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
