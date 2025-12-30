@@ -49,6 +49,7 @@ else
 fi
 # Copy maintenance mode files (these are hidden files, so copy explicitly)
 cp public/maintenance.html ../ 2>/dev/null || true
+cp public/maintenance.php ../ 2>/dev/null || true
 cp public/.htaccess.normal ../ 2>/dev/null || true
 cp public/.htaccess.maintenance ../ 2>/dev/null || true
 

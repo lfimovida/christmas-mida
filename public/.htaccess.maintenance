@@ -11,20 +11,16 @@
     RewriteCond %{HTTP_HOST} !^127\.0\.0\.1 [NC]
     RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 
-    # MAINTENANCE MODE - Redirect all requests to maintenance.html
-    # Allow access to maintenance.html itself and common assets
-    RewriteCond %{REQUEST_URI} !^/maintenance\.html$ [NC]
+    # MAINTENANCE MODE - Redirect all requests to maintenance.php
+    # Allow access to maintenance files and common assets
+    RewriteCond %{REQUEST_URI} !^/maintenance\.(html|php)$ [NC]
     RewriteCond %{REQUEST_URI} !^/favicon\.ico$ [NC]
     RewriteCond %{REQUEST_URI} !^/logo\.ico$ [NC]
     RewriteCond %{REQUEST_URI} !^/robots\.txt$ [NC]
     RewriteCond %{REQUEST_URI} !^/img/ [NC]
     RewriteCond %{REQUEST_URI} !^/fonts/ [NC]
     RewriteCond %{REQUEST_URI} !^/build/ [NC]
-    RewriteRule ^(.*)$ /maintenance.html [L,R=503]
-
-    # Set proper status code for maintenance
-    <IfModule mod_headers.c>
-        Header set Retry-After "3600"
-    </IfModule>
+    # Redirect to maintenance.php which sets proper 503 status
+    RewriteRule ^(.*)$ /maintenance.php [L]
 </IfModule>
 
