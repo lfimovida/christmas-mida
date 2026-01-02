@@ -4,8 +4,6 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
-import { useState } from "react";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 
 export default function HealthHospitalizationInsuranceStep1Form({
     auth,
@@ -25,18 +23,11 @@ export default function HealthHospitalizationInsuranceStep1Form({
         post(route("proposal.health-hospitalization-insurance-step-1-post"));
     };
 
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
-
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Saúde e Hospitalização"
         >
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => setShowSuccessPopup(false)}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput

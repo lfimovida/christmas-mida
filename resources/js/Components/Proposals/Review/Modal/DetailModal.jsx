@@ -34,19 +34,23 @@ const HomeLifeInsurance = ({ proposal }) => {
                 }
             />
 
-            <AreaInputReadOnly
-                title="NÚMERO DO(S) CRÉDITOS"
-                value={
-                    proposal.proposal_details.insurance_details.credits_number
-                }
-            />
+            {proposal.proposal_details.insurance_details.credits_number && (
+                <AreaInputReadOnly
+                    title="NÚMERO DO(S) CRÉDITOS"
+                    value={
+                        proposal.proposal_details.insurance_details.credits_number
+                    }
+                />
+            )}
 
-            <AreaInputReadOnly
-                title="NÚMERO DA(S) APÓLICES"
-                value={
-                    proposal.proposal_details.insurance_details.policies_number
-                }
-            />
+            {proposal.proposal_details.insurance_details.policies_number && (
+                <AreaInputReadOnly
+                    title="NÚMERO DA(S) APÓLICES"
+                    value={
+                        proposal.proposal_details.insurance_details.policies_number
+                    }
+                />
+            )}
         </>
     );
 };

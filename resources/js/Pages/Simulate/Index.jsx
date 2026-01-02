@@ -13,6 +13,7 @@ import { BsFillHouseFill } from "react-icons/bs";
 import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
 import { FaPersonFalling } from "react-icons/fa6";
+import { FaEuroSign } from "react-icons/fa";
 
 export default function Simulate({ title, type, ...props }) {
     const { auth } = usePage().props;
@@ -104,21 +105,40 @@ export default function Simulate({ title, type, ...props }) {
                                         </h3>
                                     </Link>
 
-                                    {/* Seguro de Acidentes Pessoais */}
-                                    <Link
-                                        href={route("simulate.personal-accidents")}
-                                        className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
-                                    >
-                                        <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
-                                        <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
-                                            Seguro de Acidentes Pessoais
-                                        </h3>
-                                    </Link>
+                                {/* Seguro de Acidentes Pessoais */}
+                                                <Link
+                                                    href={route("simulate.personal-accidents")}
+                                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                                >
+                                                    <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                                        Seguro de Acidentes Pessoais
+                                                    </h3>
+                                                </Link>
+                                            </div>
+
+                                            {/* Credit Section */}
+                                            <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center mt-12 sm:mt-16">
+                                                Qual o crédito que queres simular?
+                                            </p>
+
+                                            {/* Credit Cards */}
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                                                {/* Crédito Habitação */}
+                                                <Link
+                                                    href={route("financiamento")}
+                                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                                >
+                                                    <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                                        Crédito Habitação
+                                                    </h3>
+                                                </Link>
+                                            </div>
+                                        </div>
+                                    </section>
                                 </div>
-                            </div>
-                        </section>
-                    </div>
-                    <GuestFooter />
+                                <GuestFooter />
                 </>
             );
         }
@@ -185,6 +205,25 @@ export default function Simulate({ title, type, ...props }) {
                                     <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
                                     <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
                                         Seguro de Acidentes Pessoais
+                                    </h3>
+                                </Link>
+                            </div>
+
+                            {/* Credit Section */}
+                            <p className="text-lg sm:text-xl md:text-2xl font-bold text-neutral-900 mb-8 sm:mb-12 text-center mt-12 sm:mt-16">
+                                Qual o crédito que queres simular?
+                            </p>
+
+                            {/* Credit Cards */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+                                {/* Crédito Habitação */}
+                                <Link
+                                    href={route("financiamento")}
+                                    className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
+                                >
+                                    <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
+                                    <h3 className="text-base sm:text-lg md:text-xl font-bold text-neutral-900 text-center">
+                                        Crédito Habitação
                                     </h3>
                                 </Link>
                             </div>

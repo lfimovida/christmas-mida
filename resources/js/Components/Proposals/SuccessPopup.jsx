@@ -5,9 +5,9 @@ const SuccessPopup = ({ isOpen, onClose }) => {
     if (!isOpen) return null;
 
     const handleClose = () => {
-        // Navigate to dashboard or business sector page
+        // Navigate to proposal review page
         // The session is already cleared by the backend
-        router.get(route("dashboard"), {}, {
+        router.get(route("proposal.review"), {}, {
             preserveState: false,
             preserveScroll: false,
         });
@@ -44,9 +44,9 @@ const SuccessPopup = ({ isOpen, onClose }) => {
                             Continua com o bom trabalho!
                         </p>
                         <div>
-                            <Link href={route("dashboard")}>
+                            <Link href={route("proposal.review")}>
                                 <PrimaryButton className="mt-2">
-                                    Dashboard
+                                    Ver Propostas
                                 </PrimaryButton>
                             </Link>
                         </div>

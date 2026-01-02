@@ -3,8 +3,6 @@ import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
-import { useState } from "react";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 import BackButton from "@/Components/BackButton";
 
 export default function HealthHospitalizationInsuranceStep2Form({
@@ -21,24 +19,11 @@ export default function HealthHospitalizationInsuranceStep2Form({
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.health-hospitalization-insurance-step-2-post"), {
-            onSuccess: () => {
-                console.log("Form submitted successfully!");
-                setShowSuccessPopup(true);
-                // Addiional success handling (if needed)
-            },
-        });
+        post(route("proposal.health-hospitalization-insurance-step-2-post"));
     };
-
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle={coverage_plan}>
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => setShowSuccessPopup(false)}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <MultipleSelectionInput

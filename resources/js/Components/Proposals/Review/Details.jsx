@@ -3,7 +3,7 @@ import { useState } from "react";
 import OptionsReadOnly from "./OptionsReadOnly";
 import InputReadOnly from "./InputReadOnly";
 
-export default function DetailsProposal({ proposal }) {
+export default function DetailsProposal({ proposal, isCoordinator = false }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
 
     const openModal = () => setIsModalOpen(true);
@@ -60,10 +60,39 @@ export default function DetailsProposal({ proposal }) {
 
                     <InputReadOnly
                         title="NOME COMPLETO DO TOMADOR"
-                        value={proposal.proposal_details.policy_holder?.anonymized_name || (proposal.proposal_details.policy_holder?.name ? proposal.proposal_details.policy_holder.name.split(' ')[0] + ' (Anónimo)' : 'N/A')}
+                        value={
+                            isCoordinator 
+                                ? (proposal.proposal_details.policy_holder?.anonymized_name || 
+                                   (proposal.proposal_details.policy_holder?.name 
+                                       ? proposal.proposal_details.policy_holder.name.split(' ')[0] + ' (Anónimo)' 
+                                       : 'N/A'))
+                                : (proposal.proposal_details.policy_holder?.name || 'N/A')
+                        }
                     />
                 </div>
+                {/* Hide "Ver mais" button for Coordinators - they only see basic info */}
+                {!isCoordinator && (
+                    <div className="mt-6 flex justify-center">
+                        <button
+                            onClick={(e) => {
+                                e.target.blur();
+                                openModal();
+                            }}
+                            className="px-6 py-2 text-white font-bold rounded-full bg-accent transition"
+                        >
+                            Ver mais
+                        </button>
+                    </div>
+                )}
             </div>
+
+            {!isCoordinator && (
+                <DetailModal
+                    proposal={proposal}
+                    isOpen={isModalOpen}
+                    onClose={closeModal}
+                />
+            )}
         </div>
     );
 }

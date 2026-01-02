@@ -343,11 +343,11 @@ export default function WelcomePage() {
                                 </span>
                             </Link>
 
-                            {/* Coluna 3: Financiamento */}
+                            {/* Coluna 3: Intermediação de Crédito */}
                             <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
                                 <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Financiamento
+                                    Intermediação de<br></br>Crédito
                                 </span>
                             </Link>
                         </div>

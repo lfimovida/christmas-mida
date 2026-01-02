@@ -6,8 +6,6 @@ import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
-import { useState } from "react";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 
 export default function FullLifeInsuranceStep1Form({
     auth,
@@ -24,25 +22,13 @@ export default function FullLifeInsuranceStep1Form({
         notes: stepData?.notes || "",
     });
 
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
-
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.full-life-insurance-step-1-post"), {
-            onSuccess: () => {
-                console.log("Form submitted successfully!");
-                setShowSuccessPopup(true);
-            },
-        });
+        post(route("proposal.full-life-insurance-step-1-post"));
     };
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle="SEGURO DE VIDA PLENO">
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => setShowSuccessPopup(false)}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput

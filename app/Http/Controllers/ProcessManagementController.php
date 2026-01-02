@@ -7,6 +7,8 @@ use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +35,7 @@ class ProcessManagementController extends Controller
             'JuniorDistrictDirector',
             'Coordinator',
             'NationalCoordinator',
+            'AdministrativeCoordinator',
         ];
         
         if (!in_array($user_role, $allowedRoles)) {
@@ -1213,7 +1216,21 @@ class ProcessManagementController extends Controller
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
+            
+            // Set proposal status (required field)
+            $proposalStatus = ProposalStatus::where('business_sector_id', 2)
+                ->where('slug', 'funding-pending-validation')
+                ->first();
+            $proposal->proposal_status_id = $proposalStatus->id;
+            
             $proposal->save();
+            
+            // Create status history record
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id' => Auth::id(),
+                'description' => 'Processo criado manualmente'
+            ]));
 
             // Create funding proposal
             $fundingProposal = new FundingProposal();

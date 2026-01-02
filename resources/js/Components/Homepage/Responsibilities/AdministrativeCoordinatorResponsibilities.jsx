@@ -6,6 +6,7 @@ import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import DocumentsManagementCard from "../ResponsibilityCards/DocumentsManagement";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
+import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
 import { isGodMode } from "@/Utils/featureFlags";
 
@@ -26,6 +27,7 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <SimulateCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
+            <ProcessManagementCard invertColors />
             <StaffRegistrationsCard invertColors />
             <DocumentsCard invertColors />
             {isGodMode() && <CalendarCard invertColors />}

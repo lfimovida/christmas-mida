@@ -2,22 +2,13 @@ import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
 import BackButton from "@/Components/BackButton";
-import { useState, useEffect } from "react";
-import { router, usePage } from "@inertiajs/react";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import { useState } from "react";
+import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], proposal_submitted = false, ccUploadMandatory = true }) {
-    const { flash } = usePage().props;
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
-
-    // Check for proposal submission success
-    useEffect(() => {
-        if (flash?.proposal_submitted || flash?.success || proposal_submitted) {
-            setShowSuccessPopup(true);
-        }
-    }, [flash, proposal_submitted]);
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
         setUploadedFiles(prev => ({
@@ -60,54 +51,42 @@ export default function CCUpload({ auth, previousRoute, titulars = [], proposal_
             return;
         }
         
-        // Show popup immediately when form is submitted
-        // This ensures it shows before any redirect happens
-        setShowSuccessPopup(true);
+        setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
         router.post(route("proposal.insurance-submit"), {}, {
-            preserveState: true, // Preserve state so popup can stay visible
-            preserveScroll: true,
-            only: [], // CRITICAL: Empty array prevents Inertia from reloading props/navigating
-            onBefore: () => {
-                // Show popup before request starts
-                setShowSuccessPopup(true);
-            },
-            onSuccess: (page) => {
-                // Ensure popup is shown
-                setShowSuccessPopup(true);
-                // Prevent any navigation by stopping the response processing
-                // The only: [] should prevent navigation, but we ensure popup stays
+            preserveState: false,
+            preserveScroll: false,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Proposta emitida com sucesso!',
+                    type: 'success',
+                });
+                // Redirect to proposal review page
+                router.visit(route('proposal.review'), {
+                    preserveState: false,
+                    preserveScroll: false,
+                });
             },
             onError: (errors) => {
-                // Hide popup on error
-                setShowSuccessPopup(false);
+                setIsSubmitting(false);
                 console.error('Error submitting proposal:', errors);
                 // Show error toast with specific error message if available
-                const errorMessage = errors.general || errors.message || 'Por favor, tente novamente.';
+                const errorMessage = errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({
                     message: 'Erro ao submeter proposta',
                     type: 'error',
                     description: errorMessage,
                 });
             },
+            onFinish: () => {
+                setIsSubmitting(false);
+            },
         });
     };
 
     return (
         <InsuranceProposalsLayout auth={auth} formTitle="CARREGAR CARTÕES DE CIDADÃO">
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => {
-                    setShowSuccessPopup(false);
-                    // Navigate to business sector after popup closes
-                    router.visit(route('proposal.business-sector'), {
-                        preserveState: false,
-                        preserveScroll: false,
-                    });
-                }}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-6">
                     <div className="mb-4">
@@ -145,8 +124,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], proposal_
 
                 <div className="inline-flex mt-8">
                     <BackButton previousRoute={previousRoute} />
-                    <PrimaryButton type="submit" className="ml-2">
-                        Enviar Proposta
+                    <PrimaryButton type="submit" className="ml-2" disabled={isSubmitting}>
+                        {isSubmitting ? 'A enviar...' : 'Enviar Proposta'}
                     </PrimaryButton>
                 </div>
             </form>

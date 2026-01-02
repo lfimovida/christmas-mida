@@ -80,7 +80,7 @@ export default function ReviewInsuranceProposal({
 
                     {/* Coluna Esquerda */}
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
-                        <DetailsProposal proposal={proposal} />
+                        <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
                         
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (

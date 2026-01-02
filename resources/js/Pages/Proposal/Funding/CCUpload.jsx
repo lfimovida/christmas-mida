@@ -2,22 +2,13 @@ import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
 import BackButton from "@/Components/BackButton";
-import { useState, useEffect } from "react";
-import { router, usePage } from "@inertiajs/react";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
+import { useState } from "react";
+import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
-    const { flash } = usePage().props;
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
-    
-    // Check for proposal submission success
-    useEffect(() => {
-        if (flash?.proposal_submitted || flash?.success) {
-            setShowSuccessPopup(true);
-        }
-    }, [flash]);
     const [uploadedFiles, setUploadedFiles] = useState({});
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
         setUploadedFiles(prev => ({
@@ -60,46 +51,41 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             return;
         }
         
+        setIsSubmitting(true);
+        
         // Submit proposal (CC documents are already in session)
         router.post(route("proposal.funding-emit-post"), {}, {
-            preserveState: true, // Keep state so popup can show
-            preserveScroll: true,
-            only: [], // CRITICAL: Empty array prevents Inertia from reloading props/navigating
-            onBefore: () => {
-                // Show popup before request starts
-                setShowSuccessPopup(true);
-            },
+            preserveState: false,
+            preserveScroll: false,
             onSuccess: () => {
-                // Ensure popup is shown
-                setShowSuccessPopup(true);
+                handleToast({
+                    message: 'Proposta de financiamento emitida com sucesso!',
+                    type: 'success',
+                });
+                // Redirect to process management (new stage)
+                router.visit(route('process.stage', { stage: 'Novo' }), {
+                    preserveState: false,
+                    preserveScroll: false,
+                });
             },
             onError: (errors) => {
+                setIsSubmitting(false);
                 console.error('Error submitting proposal:', errors);
-                // Show error toast with specific error message if available
-                const errorMessage = errors.general || errors.message || 'Por favor, tente novamente.';
+                const errorMessage = errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({
                     message: 'Erro ao submeter proposta',
                     type: 'error',
                     description: errorMessage,
                 });
             },
+            onFinish: () => {
+                setIsSubmitting(false);
+            },
         });
     };
 
     return (
         <FundingProposalsLayout auth={auth}>
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => {
-                    setShowSuccessPopup(false);
-                    // Navigate to business sector after popup closes
-                    router.visit(route('proposal.business-sector'), {
-                        preserveState: false,
-                        preserveScroll: false,
-                    });
-                }}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-6">
                     <div className="mb-4">
@@ -140,8 +126,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
                 <div className="inline-flex mt-8">
                     <BackButton previousRoute={previousRoute} />
-                    <PrimaryButton type="submit" className="ml-2">
-                        Enviar Proposta
+                    <PrimaryButton type="submit" className="ml-2" disabled={isSubmitting}>
+                        {isSubmitting ? 'A enviar...' : 'Enviar Proposta'}
                     </PrimaryButton>
                 </div>
             </form>

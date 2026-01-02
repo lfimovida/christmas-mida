@@ -1,4 +1,3 @@
-import { useState } from "react";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
@@ -8,7 +7,6 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
 
 export default function HomeLifeInsuranceStep1Form({
@@ -34,26 +32,14 @@ export default function HomeLifeInsuranceStep1Form({
 
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.home-life-insurance-step-1-post"), {
-            onSuccess: () => {
-                console.log("Form submitted successfully!");
-                setShowSuccessPopup(true);
-            },
-        });
+        post(route("proposal.home-life-insurance-step-1-post"));
     };
-
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
 
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Vida Habitação"
         >
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => setShowSuccessPopup(false)}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <SingleSelectionInput
@@ -120,12 +106,9 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="credits_number"
                         title="NÚMERO DO(S) CRÉDITOS"
+                        optional
                         onChange={(e) =>
                             setData("credits_number", e.target.value)
-                        }
-                        errorMessage={
-                            errors.credits_number &&
-                            "Insira o número do(s) créditos"
                         }
                     />
 
@@ -134,12 +117,9 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="policies_number"
                         title="NÚMERO DA(S) APÓLICES"
+                        optional
                         onChange={(e) =>
                             setData("policies_number", e.target.value)
-                        }
-                        errorMessage={
-                            errors.policies_number &&
-                            "Insira o número da(s) apólices"
                         }
                     />
 

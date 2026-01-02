@@ -6,8 +6,6 @@ import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
-import SuccessPopup from "@/Components/Proposals/SuccessPopup";
-import { useState } from "react";
 
 export default function PersonalAccidentsInsuranceStep1Form({
     auth,
@@ -27,16 +25,9 @@ export default function PersonalAccidentsInsuranceStep1Form({
         notes: stepData?.notes || "",
     });
 
-    const [showSuccessPopup, setShowSuccessPopup] = useState(false);
-
     const submit = (e) => {
         e.preventDefault();
-        post(route("proposal.personal-accidents-insurance-step-1-post"), {
-            onSuccess: () => {
-                console.log("Form submitted successfully!");
-                setShowSuccessPopup(true);
-            },
-        });
+        post(route("proposal.personal-accidents-insurance-step-1-post"));
     };
 
     return (
@@ -44,11 +35,6 @@ export default function PersonalAccidentsInsuranceStep1Form({
             auth={auth}
             formTitle="SEGURO DE ACIDENTES PESSOAIS GLOBAL"
         >
-            <SuccessPopup
-                isOpen={showSuccessPopup}
-                onClose={() => setShowSuccessPopup(false)}
-            />
-
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput

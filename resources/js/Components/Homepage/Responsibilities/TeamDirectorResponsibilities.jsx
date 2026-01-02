@@ -13,9 +13,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
-import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import { isGodMode } from "@/Utils/featureFlags";
-import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function TeamDirectorResponsibilities({ user }) {
     return (
@@ -33,7 +31,6 @@ export default function TeamDirectorResponsibilities({ user }) {
             <PerformanceEvaluationCard invertColors />
             {isGodMode() && <NationalRankingCard invertColors />}
             <CreditCard invertColors />
-            {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <MyPostTrainingFollowupCard invertColors />
         </ResponsibilityContainer>
     );
