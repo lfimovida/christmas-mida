@@ -4,7 +4,6 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use App\Models\User;
 use App\Services\UserPasswordService;
@@ -83,7 +82,7 @@ class AcademyCandidate extends Model
             $user = User::create([
                 'name' => $this->nome_completo,
                 'email' => $this->email,
-                'password' => Hash::make(Str::random(32)),
+                'password' => Str::random(32), // hashed cast handles hashing automatically
                 'register_date' => now(),
             ]);
             $user->assignRole('Trainee');

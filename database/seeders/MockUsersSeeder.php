@@ -6,7 +6,6 @@ use App\Models\Role;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Faker\Factory as Faker;
 
@@ -75,7 +74,7 @@ class MockUsersSeeder extends Seeder
                 ['email' => $user['email']],
                 [
                     'name'                  => $faker->firstName . " " . $faker->lastName,
-                    'password'              => Hash::make($user['password']),
+                    'password'              => $user['password'], // hashed cast handles hashing
                     'api_token'             => Str::random(60),
                     'unlock_start_date'     => $user['unlock_start_date'] ?? null,
                     'team_unlock_start_date' => $user['unlock_start_date'] ?? null,

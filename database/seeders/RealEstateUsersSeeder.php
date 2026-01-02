@@ -6,7 +6,6 @@ use App\Models\Role;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Seeder;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 class RealEstateUsersSeeder extends Seeder
@@ -38,7 +37,7 @@ class RealEstateUsersSeeder extends Seeder
                 ['email' => $userData['email']],
                 [
                     'name' => $userData['name'],
-                    'password' => Hash::make($userData['password']),
+                    'password' => $userData['password'], // hashed cast handles hashing
                     'api_token' => Str::random(60),
                     'register_date' => $userData['register_date'],
                 ]

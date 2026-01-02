@@ -45,7 +45,7 @@ class TestDataSeeder2025 extends Seeder
             ['email' => 'andreribeiroconde@hotmail.com'],
             [
                 'name' => 'André Ribeiro Conde',
-                'password' => bcrypt('password'),
+                'password' => 'password', // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
@@ -55,7 +55,7 @@ class TestDataSeeder2025 extends Seeder
             ['email' => 'test.consultant1@lfimovida.pt'],
             [
                 'name' => 'João Silva',
-                'password' => bcrypt('password'),
+                'password' => 'password', // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
@@ -64,7 +64,7 @@ class TestDataSeeder2025 extends Seeder
             ['email' => 'test.consultant2@lfimovida.pt'],
             [
                 'name' => 'Maria Santos',
-                'password' => bcrypt('password'),
+                'password' => 'password', // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );
@@ -73,7 +73,7 @@ class TestDataSeeder2025 extends Seeder
             ['email' => 'test.consultant3@lfimovida.pt'],
             [
                 'name' => 'Pedro Costa',
-                'password' => bcrypt('password'),
+                'password' => 'password', // hashed cast handles hashing
                 'register_date' => Carbon::parse('2024-01-01'),
             ]
         );

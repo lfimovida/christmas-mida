@@ -247,7 +247,7 @@ export default function Create({
                                 <TextInput
                                     id="agent_code"
                                     name="agent_code"
-                                    title="Código de Agente (Real Vida Seguros)"
+                                    title="Código de Agente"
                                     value={data.agent_code}
                                     className="mt-1 block w-full"
                                     onChange={(e) =>

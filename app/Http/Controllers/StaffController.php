@@ -9,7 +9,6 @@ use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Illuminate\Validation\Rule;
 use Spatie\Permission\Models\Role;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Auth\Events\Registered;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
@@ -293,7 +292,7 @@ class StaffController extends Controller
         $data = [
             'name' => $request->name,
             'email' => $request->email,
-            'password' => Hash::make(Str::random(32)), // Random password - user will set via email
+            'password' => Str::random(32), // Random password - user will set via email (hashed cast handles hashing)
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,

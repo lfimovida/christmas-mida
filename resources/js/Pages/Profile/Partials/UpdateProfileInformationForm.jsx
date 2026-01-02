@@ -64,7 +64,7 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, clas
                 </div>
 
                 <div>
-                    <InputLabel htmlFor="agent_code" value="Código de Agente (Real Vida Seguros)" />
+                    <InputLabel htmlFor="agent_code" value="Código de Agente" />
 
                     <TextInput
                         id="agent_code"

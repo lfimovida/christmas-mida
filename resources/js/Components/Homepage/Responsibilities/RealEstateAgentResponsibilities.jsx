@@ -28,3 +28,5 @@ export default function RealEstateAgentResponsibilities({ isOpen = true, user })
     );
 }
 
+
+
