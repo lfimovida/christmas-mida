@@ -24,13 +24,22 @@ export default function MultipleSelectionInput({
                   .map((item) => `${item.id}`)
             : [];
 
+        // Get all valid option IDs for validation
+        const validOptionIds = eloquent
+            ? options.map((item) => `${item.id}`)
+            : [];
+
         // Update when value prop changes
         if (value !== undefined) {
             if (value && value.length > 0) {
                 const stringValues = value.map(v => String(v));
+                // Filter out invalid option IDs (defensive check)
+                const validValues = stringValues.filter(v => validOptionIds.includes(v));
+                
                 // If eloquent, ensure mandatory options are always included
                 if (eloquent && mandatoryOptions.length > 0) {
-                    const mergedOptions = [...new Set([...mandatoryOptions, ...stringValues])];
+                    // Start with mandatory options, then add valid user selections
+                    const mergedOptions = [...new Set([...mandatoryOptions, ...validValues])];
                     setSelectedOptions(mergedOptions);
                     // Only call onChange if the merged options are different from the provided value
                     if (JSON.stringify(mergedOptions.sort()) !== JSON.stringify(stringValues.sort())) {
@@ -39,7 +48,7 @@ export default function MultipleSelectionInput({
                         }
                     }
                 } else {
-                    setSelectedOptions(stringValues);
+                    setSelectedOptions(validValues.length > 0 ? validValues : stringValues);
                 }
             } else {
                 // Empty value - if eloquent, set to mandatory options only
@@ -55,17 +64,21 @@ export default function MultipleSelectionInput({
         } else if (initialValue && initialValue.length > 0) {
             // Convert to strings if needed for consistency
             const stringValues = initialValue.map(v => String(v));
+            // Filter out invalid option IDs (defensive check)
+            const validValues = stringValues.filter(v => validOptionIds.includes(v));
+            
             // If eloquent, ensure mandatory options are always included
             if (eloquent && mandatoryOptions.length > 0) {
-                const mergedOptions = [...new Set([...mandatoryOptions, ...stringValues])];
+                // Start with mandatory options, then add valid user selections
+                const mergedOptions = [...new Set([...mandatoryOptions, ...validValues])];
                 setSelectedOptions(mergedOptions);
                 if (onChange) {
                     onChange(mergedOptions);
                 }
             } else {
-                setSelectedOptions(stringValues);
+                setSelectedOptions(validValues.length > 0 ? validValues : stringValues);
                 if (onChange) {
-                    onChange(stringValues);
+                    onChange(validValues.length > 0 ? validValues : stringValues);
                 }
             }
         } else if (eloquent && mandatoryOptions.length > 0) {
