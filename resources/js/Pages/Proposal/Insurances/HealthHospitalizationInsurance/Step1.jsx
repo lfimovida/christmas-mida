@@ -7,6 +7,7 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function HealthHospitalizationInsuranceStep1Form({
     auth,
@@ -26,10 +27,18 @@ export default function HealthHospitalizationInsuranceStep1Form({
         post(route("proposal.health-hospitalization-insurance-step-1-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'healthHospitalizationStep1', {
+            payment_splittings: payment_splittings,
+            coverages_plans: coverages_plans
+        }, data);
+    };
+
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Saúde e Hospitalização"
+            onFillTestData={handleFillTestData}
         >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">

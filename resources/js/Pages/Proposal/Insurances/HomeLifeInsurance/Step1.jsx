@@ -11,6 +11,7 @@ import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function HomeLifeInsuranceStep1Form({
     auth,
@@ -20,7 +21,7 @@ export default function HomeLifeInsuranceStep1Form({
     stepData,
     previousRoute,
 }) {
-    const { setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors } = useForm({
         type: stepData?.type || stepData?.type || "",
         loan_deadline: stepData?.loan_deadline || "",
         payment_splitting: stepData?.payment_splitting || "",
@@ -38,16 +39,26 @@ export default function HomeLifeInsuranceStep1Form({
         post(route("proposal.home-life-insurance-step-1-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'homeLifeInsuranceStep1', {
+            insurance_types: insurance_types,
+            payment_splittings: payment_splittings,
+            coverages: coverages
+        }, data);
+    };
+
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="Seguro de Vida Habitação"
+            onFillTestData={handleFillTestData}
         >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <SingleSelectionInput
                         title="É transferência ou seguro novo"
                         options={insurance_types}
+                        value={data.type}
                         onChange={(data) => setData("type", data)}
                         errorMessage={errors.type && "Seleciona uma das opções"}
                         eloquent
@@ -58,6 +69,7 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="loan_deadline"
                         title="Prazo para o final do empréstimo"
+                        value={data.loan_deadline}
                         onChange={(e) =>
                             setData("loan_deadline", e.target.value)
                         }
@@ -70,6 +82,7 @@ export default function HomeLifeInsuranceStep1Form({
                     <SingleSelectionInput
                         options={payment_splittings}
                         title="Fracionamento"
+                        value={data.payment_splitting}
                         errorMessage={
                             errors.payment_splitting &&
                             "Escolha um dos fracionamentos"
@@ -82,6 +95,7 @@ export default function HomeLifeInsuranceStep1Form({
                         id="credit_amount"
                         name="credit_amount"
                         title="Valor do crédito em dívida"
+                        value={data.credit_amount}
                         onChange={(e) =>
                             setData("credit_amount", e.target.value)
                         }
@@ -96,6 +110,7 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="creditor_bank"
                         title="Banco Credor"
+                        value={data.creditor_bank}
                         onChange={(e) =>
                             setData("creditor_bank", e.target.value)
                         }
@@ -109,6 +124,7 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="credits_number"
                         title="NÚMERO DO(S) CRÉDITOS"
+                        value={data.credits_number}
                         optional
                         onChange={(e) =>
                             setData("credits_number", e.target.value)
@@ -120,6 +136,7 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="policies_number"
                         title="NÚMERO DA(S) APÓLICES"
+                        value={data.policies_number}
                         optional
                         onChange={(e) =>
                             setData("policies_number", e.target.value)
@@ -131,6 +148,7 @@ export default function HomeLifeInsuranceStep1Form({
                         type="text"
                         name="iban"
                         title="IBAN"
+                        value={data.iban}
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
@@ -138,6 +156,7 @@ export default function HomeLifeInsuranceStep1Form({
                     <MultipleSelectionInput
                         options={coverages}
                         title="Coberturas Contratadas"
+                        value={data.selected_coverages}
                         onChange={(data) => setData("selected_coverages", data)}
                         errorMessage={
                             errors.selected_coverages &&
@@ -146,7 +165,7 @@ export default function HomeLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <NotesInput onChange={(data) => setData("notes", data)} />
+                    <NotesInput value={data.notes} onChange={(data) => setData("notes", data)} />
                 </div>
 
                 <div className="flex gap-2 mt-5">

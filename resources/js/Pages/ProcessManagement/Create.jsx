@@ -1,19 +1,36 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, useForm } from "@inertiajs/react";
-import { FaArrowLeft, FaSpinner } from "react-icons/fa";
+import { FaArrowLeft, FaSpinner, FaSearch } from "react-icons/fa";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
 import InputError from "@/Components/InputError";
-import { useState } from "react";
+import { useState, useMemo } from "react";
 
-export default function Create({ auth }) {
+export default function Create({ auth, users = [], canCreateProcesso = false }) {
+    const [searchQuery, setSearchQuery] = useState("");
     const { data, setData, post, processing, errors } = useForm({
+        creator_id: null,
         requested_capital: "",
         client_name: "",
         client_email: "",
         client_phone: "",
         priority: "media",
     });
+
+    // Filter users based on search query
+    const filteredUsers = useMemo(() => {
+        if (!users || users.length === 0) {
+            return [];
+        }
+        if (!searchQuery.trim()) {
+            return users;
+        }
+        const query = searchQuery.toLowerCase();
+        return users.filter(user => 
+            user.name.toLowerCase().includes(query) || 
+            (user.email && user.email.toLowerCase().includes(query))
+        );
+    }, [users, searchQuery]);
 
     const submit = (e) => {
         e.preventDefault();
@@ -53,6 +70,89 @@ export default function Create({ auth }) {
                 {/* Form Section */}
                 <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-2xl">
                     <form onSubmit={submit} className="space-y-6">
+                        {/* Agent Association Section - Only for users who can create processes */}
+                        {canCreateProcesso && (
+                            <div>
+                                <h3 className="text-primary font-bold text-lg mb-4">Associar Agente</h3>
+                                <p className="text-sm text-gray-600 mb-4">
+                                    Opcionalmente, pode associar este processo a um agente. Se não selecionar nenhum agente, o processo será associado a si.
+                                </p>
+                                <div className="space-y-4">
+                                    {/* Search Input */}
+                                    <div>
+                                        <div className="flex items-center rounded-full bg-white px-4 py-2 border border-gray-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+                                            <input
+                                                type="text"
+                                                className="flex-1 bg-transparent border-none outline-none text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-0"
+                                                placeholder="Pesquisar por nome ou email..."
+                                                value={searchQuery}
+                                                onChange={(e) => setSearchQuery(e.target.value)}
+                                            />
+                                            <FaSearch className="w-4 h-4 text-accent" />
+                                        </div>
+                                    </div>
+
+                                    {/* Users List */}
+                                    <div className="max-h-64 overflow-y-auto border border-gray-200 rounded-lg p-4">
+                                        {users.length > 0 ? (
+                                            <>
+                                                <div className="mb-2">
+                                                    <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
+                                                        <input
+                                                            type="radio"
+                                                            name="creator_id"
+                                                            value=""
+                                                            checked={!data.creator_id}
+                                                            onChange={() => setData('creator_id', null)}
+                                                            className="mr-3"
+                                                        />
+                                                        <span className="text-sm font-medium text-gray-700">
+                                                            Sem agente associado (criar em meu nome)
+                                                        </span>
+                                                    </label>
+                                                </div>
+                                                {filteredUsers.length > 0 ? (
+                                                    filteredUsers.map((user) => (
+                                                        <div key={user.id} className="mb-2">
+                                                            <label className="flex items-center cursor-pointer hover:bg-gray-50 p-2 rounded">
+                                                                <input
+                                                                    type="radio"
+                                                                    name="creator_id"
+                                                                    value={user.id}
+                                                                    checked={data.creator_id == user.id}
+                                                                    onChange={() => setData('creator_id', user.id)}
+                                                                    className="mr-3"
+                                                                />
+                                                                <div>
+                                                                    <span className="text-sm font-medium text-gray-700">
+                                                                        {user.name}
+                                                                    </span>
+                                                                    {user.email && (
+                                                                        <span className="text-xs text-gray-500 ml-2">
+                                                                            ({user.email})
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </label>
+                                                        </div>
+                                                    ))
+                                                ) : searchQuery.trim() ? (
+                                                    <p className="text-gray-500 text-sm text-center py-4">
+                                                        Nenhum utilizador encontrado com "{searchQuery}".
+                                                    </p>
+                                                ) : null}
+                                            </>
+                                        ) : (
+                                            <p className="text-gray-500 text-sm text-center py-4">
+                                                Não há agentes disponíveis no sistema.
+                                            </p>
+                                        )}
+                                    </div>
+                                    <InputError message={errors.creator_id} />
+                                </div>
+                            </div>
+                        )}
+
                         {/* Client Information */}
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>

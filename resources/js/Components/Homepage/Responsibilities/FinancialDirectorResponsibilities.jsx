@@ -12,6 +12,7 @@ import VouchersManagementCard from "../ResponsibilityCards/VouchersManagement";
 import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function FinancialDirectorResponsibilities() {
@@ -84,6 +85,7 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="dashboard.wallets"
             />}
             <GenerateCommissionsCard invertColors />
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

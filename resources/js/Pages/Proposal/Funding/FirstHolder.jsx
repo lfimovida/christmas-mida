@@ -10,6 +10,7 @@ import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function FirstHolder({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -36,8 +37,16 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         post(route("proposal.first-holder-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'firstHolder', {}, data);
+    };
+
     return (
-        <FundingProposalsLayout auth={auth} formTitle="1º Titular">
+        <FundingProposalsLayout 
+            auth={auth} 
+            formTitle="1º Titular"
+            onFillTestData={handleFillTestData}
+        >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput

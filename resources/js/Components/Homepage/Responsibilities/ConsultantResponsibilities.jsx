@@ -10,6 +10,7 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function ConsultantResponsibilities() {
@@ -26,6 +27,7 @@ export default function ConsultantResponsibilities() {
             {isGodMode() && <CalendarCard invertColors />}
             <CreditCard invertColors />
             <MyPostTrainingFollowupCard invertColors />
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

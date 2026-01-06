@@ -1,7 +1,8 @@
 import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import { Head, router } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
+import { Trash2 } from "lucide-react";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import { useForm, Link } from "@inertiajs/react";
@@ -13,6 +14,8 @@ import FundingDetailsProposal from "@/Components/Proposals/Review/FundingDetails
 import PrimaryButton from "@/Components/PrimaryButton";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
+import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import { handleToast } from "@/Components/toast";
 
 export default function ReviewFundingProposal({
     auth,
@@ -25,9 +28,27 @@ export default function ReviewFundingProposal({
     ccDocuments = [],
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     // Determine if editing should be disabled
     const isReadOnly = !canEdit;
+    
+    // Check if user is CEO - check both userRole prop and auth.user.roles
+    // Handle both array of strings and array of objects
+    const checkCEO = () => {
+        if (userRole === 'CEO') return true;
+        if (auth?.user?.roles) {
+            if (Array.isArray(auth.user.roles)) {
+                return auth.user.roles.some(role => 
+                    (typeof role === 'string' && role === 'CEO') || 
+                    (typeof role === 'object' && role?.name === 'CEO')
+                );
+            }
+        }
+        return false;
+    };
+    const isCEO = checkCEO();
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
@@ -64,25 +85,73 @@ export default function ReviewFundingProposal({
         try {
             const response = await fetch(route("generate-proposal-number"));
             if (!response.ok) {
-                setLoading(false);
                 throw new Error(`Error: ${response.statusText}`);
             }
 
             const result = await response.json();
             setData("number", result.number);
-        } catch (error) {}
+        } catch (error) {
+            console.error('Error generating proposal number:', error);
+        }
+    };
+
+    const handleDelete = () => {
+        setIsDeleting(true);
+        router.delete(route('proposal.delete-funding', { id: proposal.id }), {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Proposta eliminada com sucesso',
+                    type: 'success',
+                });
+                router.visit(route('proposal.review'));
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.message || 'Erro ao eliminar proposta',
+                    type: 'error',
+                });
+                setIsDeleting(false);
+            },
+            onFinish: () => {
+                setIsDeleteDialogOpen(false);
+            },
+        });
     };
 
     return (
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Rever Proposta
-                </h2>
+                <div className="flex justify-between items-center w-full">
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Rever Proposta
+                    </h2>
+                    {/* Delete Button - CEO Only */}
+                    {isCEO && (
+                        <button
+                            type="button"
+                            onClick={() => setIsDeleteDialogOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                        >
+                            <Trash2 size={18} />
+                            Eliminar Proposta
+                        </button>
+                    )}
+                </div>
             }
         >
             <Head title="Rever Proposta" />
+
+            <DeleteConfirmationDialog
+                isOpen={isDeleteDialogOpen}
+                onClose={() => setIsDeleteDialogOpen(false)}
+                onConfirm={handleDelete}
+                title="Eliminar Proposta de Financiamento"
+                itemName={proposal.number || `Proposta #${proposal.id}`}
+                itemType="proposta de financiamento"
+                loading={isDeleting}
+            />
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">

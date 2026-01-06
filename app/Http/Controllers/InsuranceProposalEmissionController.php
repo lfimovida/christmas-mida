@@ -43,7 +43,12 @@ class InsuranceProposalEmissionController extends Controller
         $person->name = $data['name'];
         $person->taxpayer_number = $data['taxpayer_number'];
         $person->citizen_card = $data['citizen_card'];
-        $person->citizen_card_expiration = $data['citizen_card_expiration'];
+        // Handle expiration date - only set if provided (CC requires it, others might not)
+        $person->citizen_card_expiration = $data['citizen_card_expiration'] ?? null;
+        // Store identity document type if provided (for future use)
+        if (isset($data['identity_document_type'])) {
+            $person->identity_document_type = $data['identity_document_type'];
+        }
         $person->birth_date = $data['birth_date'];
         $person->citizenship = $data['citizenship'];
         $person->gender_id = $data['gender'];
@@ -717,6 +722,7 @@ class InsuranceProposalEmissionController extends Controller
                     'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
+                    'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
                 ];
             }
             
@@ -728,6 +734,7 @@ class InsuranceProposalEmissionController extends Controller
                         'name' => $step['name'] ?? 'Pessoa Segura',
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
+                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
                     ];
                     $insuredPersonIndex++;
                 }
@@ -739,6 +746,7 @@ class InsuranceProposalEmissionController extends Controller
                     'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
+                    'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
                 ];
             }
             
@@ -750,6 +758,7 @@ class InsuranceProposalEmissionController extends Controller
                         'name' => $step['name'] ?? 'Pessoa Segura',
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
+                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
                     ];
                     $insuredPersonIndex++;
                 }
@@ -813,7 +822,7 @@ class InsuranceProposalEmissionController extends Controller
     }
 
     /**
-     * Process CC documents from session and store them properly
+     * Process identity documents from session and store them properly
      */
     private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
     {
@@ -825,13 +834,25 @@ class InsuranceProposalEmissionController extends Controller
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
-                // Parse key: titular_type_index_side
+                // Parse key: titular_type_index_document_type_side (new format)
+                // Or: titular_type_index_side (old format for backward compatibility)
                 $parts = explode('_', $key);
-                if (count($parts) < 3) continue;
-
+                
                 $titularType = $parts[0];
                 $titularIndex = (int)$parts[1];
-                $side = $parts[2];
+                
+                // Check if this is new format (4+ parts with document_type) or old format (3 parts)
+                // New format: titular_type_index_document_type_side (4 parts minimum)
+                // Old format: titular_type_index_side (3 parts)
+                if (count($parts) >= 4) {
+                    // New format: titular_type_index_document_type_side
+                    $documentType = $parts[2];
+                    $side = $parts[3];
+                } else {
+                    // Old format: titular_type_index_side (backward compatibility)
+                    $documentType = $ccData['document_type'] ?? 'cc';
+                    $side = $parts[2] ?? $ccData['side'] ?? 'front';
+                }
 
                 $titular = null;
                 
@@ -877,12 +898,13 @@ class InsuranceProposalEmissionController extends Controller
                     true
                 );
 
-                // Store CC document using service
-                DocumentStorageService::storeCCDocument(
+                // Store identity document using service
+                DocumentStorageService::storeIdentityDocument(
                     $uploadedFile,
                     $proposalDB,
                     $titular,
                     $titularType,
+                    $documentType,
                     $side
                 );
 

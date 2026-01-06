@@ -29,6 +29,7 @@ class AcademyCandidate extends Model
         'nome_coordenador',
         'localidade',
         'status',
+        'referrer_id',
     ];
 
     protected $casts = [
@@ -54,6 +55,11 @@ class AcademyCandidate extends Model
     public function notes()
     {
         return $this->hasMany(CandidateNote::class, 'candidate_id');
+    }
+
+    public function referrer()
+    {
+        return $this->belongsTo(User::class, 'referrer_id');
     }
 
     public function register()

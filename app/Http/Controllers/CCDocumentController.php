@@ -8,6 +8,7 @@ use App\Models\AccountHolder;
 use App\Models\Policyholder;
 use App\Models\InsuredPerson;
 use App\Services\DocumentStorageService;
+use App\Enums\IdentityDocumentTypeEnum;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -17,7 +18,7 @@ use Illuminate\Support\Facades\Storage;
 class CCDocumentController extends Controller
 {
     /**
-     * Upload CC document during proposal creation (session-based)
+     * Upload identity document during proposal creation (session-based)
      */
     public function uploadDuringCreation(Request $request)
     {
@@ -30,7 +31,8 @@ class CCDocumentController extends Controller
             ],
             'titular_type' => 'required|in:account_holder,policyholder,insured_person',
             'titular_index' => 'required|integer|min:0',
-            'side' => 'required|in:front,back',
+            'document_type' => 'required|in:' . implode(',', IdentityDocumentTypeEnum::values()),
+            'side' => 'nullable|in:front,back,single',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
@@ -41,9 +43,24 @@ class CCDocumentController extends Controller
             'titular_index.required' => 'Índice do titular é obrigatório.',
             'titular_index.integer' => 'Índice do titular deve ser um número.',
             'titular_index.min' => 'Índice do titular inválido.',
-            'side.required' => 'Lado do CC é obrigatório.',
-            'side.in' => 'Lado do CC deve ser "frente" ou "verso".',
+            'document_type.required' => 'Tipo de documento é obrigatório.',
+            'document_type.in' => 'Tipo de documento inválido.',
+            'side.in' => 'Lado do documento deve ser "frente", "verso" ou "single".',
         ]);
+
+        // Validate side based on document type
+        $docType = IdentityDocumentTypeEnum::from($validated['document_type']);
+        if ($docType->requiresTwoSides()) {
+            if (empty($validated['side']) || !in_array($validated['side'], ['front', 'back'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Este tipo de documento requer especificar "frente" ou "verso".'
+                ], 422);
+            }
+        } else {
+            // For single-side documents, default to 'single' if not provided
+            $validated['side'] = $validated['side'] ?? 'single';
+        }
 
         try {
             $proposal = session()->get('proposal');
@@ -78,14 +95,14 @@ class CCDocumentController extends Controller
 
             // Store file temporarily in session
             $file = $request->file('file');
-            $tempPath = $file->store('temp/cc', 'local');
+            $tempPath = $file->store('temp/identity-documents', 'local');
             
             // Store metadata in session
             if (!isset($proposal['cc_documents'])) {
                 $proposal['cc_documents'] = [];
             }
 
-            $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['side']}";
+            $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
             $proposal['cc_documents'][$key] = [
                 'temp_path' => $tempPath,
                 'original_name' => $file->getClientOriginalName(),
@@ -93,6 +110,7 @@ class CCDocumentController extends Controller
                 'mime_type' => $file->getMimeType(),
                 'titular_type' => $validated['titular_type'],
                 'titular_index' => $validated['titular_index'],
+                'document_type' => $validated['document_type'],
                 'side' => $validated['side'],
             ];
 
@@ -106,7 +124,7 @@ class CCDocumentController extends Controller
             // Otherwise return JSON (for API calls)
             return response()->json([
                 'success' => true,
-                'message' => 'CC document uploaded successfully',
+                'message' => 'Documento de identidade carregado com sucesso',
                 'key' => $key,
                 'file' => [
                     'name' => $file->getClientOriginalName(),
@@ -115,7 +133,7 @@ class CCDocumentController extends Controller
             ]);
 
         } catch (\Exception $e) {
-            Log::error('CC document upload error: ' . $e->getMessage());
+            Log::error('Identity document upload error: ' . $e->getMessage());
             
             // If Inertia request, return redirect with error
             if ($request->header('X-Inertia')) {
@@ -132,22 +150,25 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * Delete CC document during proposal creation (session-based)
+     * Delete identity document during proposal creation (session-based)
      */
     public function deleteDuringCreation(Request $request)
     {
         $validated = $request->validate([
             'titular_type' => 'required|in:account_holder,policyholder,insured_person',
             'titular_index' => 'required|integer|min:0',
-            'side' => 'required|in:front,back',
+            'document_type' => 'required|in:' . implode(',', IdentityDocumentTypeEnum::values()),
+            'side' => 'required|in:front,back,single',
         ], [
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
             'titular_index.required' => 'Índice do titular é obrigatório.',
             'titular_index.integer' => 'Índice do titular deve ser um número.',
             'titular_index.min' => 'Índice do titular inválido.',
-            'side.required' => 'Lado do CC é obrigatório.',
-            'side.in' => 'Lado do CC deve ser "frente" ou "verso".',
+            'document_type.required' => 'Tipo de documento é obrigatório.',
+            'document_type.in' => 'Tipo de documento inválido.',
+            'side.required' => 'Lado do documento é obrigatório.',
+            'side.in' => 'Lado do documento deve ser "frente", "verso" ou "single".',
         ]);
 
         try {
@@ -164,7 +185,7 @@ class CCDocumentController extends Controller
                 ], 400);
             }
 
-            $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['side']}";
+            $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
             
             if (!isset($proposal['cc_documents']) || !isset($proposal['cc_documents'][$key])) {
                 if ($request->header('X-Inertia')) {
@@ -214,7 +235,7 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * Upload CC document for existing proposal
+     * Upload identity document for existing proposal
      */
     public function uploadForExistingProposal(Request $request, $proposalId)
     {
@@ -227,7 +248,8 @@ class CCDocumentController extends Controller
             ],
             'titular_type' => 'required|in:account_holder,policyholder,insured_person',
             'titular_id' => 'required|integer|min:1',
-            'side' => 'required|in:front,back',
+            'document_type' => 'required|in:' . implode(',', IdentityDocumentTypeEnum::values()),
+            'side' => 'nullable|in:front,back,single',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
@@ -238,9 +260,24 @@ class CCDocumentController extends Controller
             'titular_id.required' => 'ID do titular é obrigatório.',
             'titular_id.integer' => 'ID do titular deve ser um número.',
             'titular_id.min' => 'ID do titular inválido.',
-            'side.required' => 'Lado do CC é obrigatório.',
-            'side.in' => 'Lado do CC deve ser "frente" ou "verso".',
+            'document_type.required' => 'Tipo de documento é obrigatório.',
+            'document_type.in' => 'Tipo de documento inválido.',
+            'side.in' => 'Lado do documento deve ser "frente", "verso" ou "single".',
         ]);
+
+        // Validate side based on document type
+        $docType = IdentityDocumentTypeEnum::from($validated['document_type']);
+        if ($docType->requiresTwoSides()) {
+            if (empty($validated['side']) || !in_array($validated['side'], ['front', 'back'])) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Este tipo de documento requer especificar "frente" ou "verso".'
+                ], 422);
+            }
+        } else {
+            // For single-side documents, default to 'single' if not provided
+            $validated['side'] = $validated['side'] ?? 'single';
+        }
 
         try {
             $proposal = Proposal::findOrFail($proposalId);
@@ -259,10 +296,11 @@ class CCDocumentController extends Controller
             }
 
             // Check if document already exists
-            $existingDocument = DocumentStorageService::getExistingCCDocument(
+            $existingDocument = DocumentStorageService::getExistingIdentityDocument(
                 $proposal,
                 $titular,
                 $validated['titular_type'],
+                $validated['document_type'],
                 $validated['side']
             );
 
@@ -270,18 +308,19 @@ class CCDocumentController extends Controller
 
             if ($existingDocument) {
                 // Replace existing document
-                $document = DocumentStorageService::replaceCCDocument($existingDocument, $file);
-                $message = 'CC document replaced successfully';
+                $document = DocumentStorageService::replaceIdentityDocument($existingDocument, $file);
+                $message = 'Documento de identidade substituído com sucesso';
             } else {
                 // Create new document
-                $document = DocumentStorageService::storeCCDocument(
+                $document = DocumentStorageService::storeIdentityDocument(
                     $file,
                     $proposal,
                     $titular,
                     $validated['titular_type'],
+                    $validated['document_type'],
                     $validated['side']
                 );
-                $message = 'CC document uploaded successfully';
+                $message = 'Documento de identidade carregado com sucesso';
             }
 
             // Return Inertia-compatible response with document data
@@ -293,7 +332,7 @@ class CCDocumentController extends Controller
                     'document' => [
                         'id' => $document->id,
                         'name' => $document->name,
-                        'side' => $document->cc_side,
+                        'side' => $document->document_side ?? $document->cc_side,
                         'size' => $document->size,
                         'view_url' => route('documents.cc.view', $document->id),
                         'download_url' => route('documents.cc.download', $document->id),
@@ -307,13 +346,13 @@ class CCDocumentController extends Controller
                 'document' => [
                     'id' => $document->id,
                     'name' => $document->name,
-                    'side' => $document->cc_side,
+                    'side' => $document->document_side ?? $document->cc_side,
                     'size' => $document->size,
                 ]
             ]);
 
         } catch (\Exception $e) {
-            Log::error('CC document upload error: ' . $e->getMessage());
+            Log::error('Identity document upload error: ' . $e->getMessage());
             
             // Return Inertia-compatible response
             if ($request->header('X-Inertia')) {
@@ -324,13 +363,13 @@ class CCDocumentController extends Controller
             
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to upload CC document: ' . $e->getMessage()
+                'message' => 'Falha ao carregar documento de identidade: ' . $e->getMessage()
             ], 500);
         }
     }
 
     /**
-     * Delete CC document
+     * Delete identity document
      */
     public function delete(Request $request, $documentId)
     {
@@ -340,11 +379,13 @@ class CCDocumentController extends Controller
             // Check access
             $this->checkProposalAccess($document->proposal);
 
-            // Only allow deletion of CC documents
-            if ($document->document_type !== 'cc') {
+            // Only allow deletion of identity documents (cc or other identity types)
+            $isIdentityDoc = ($document->document_type === 'cc' || 
+                            ($document->identity_document_type && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values())));
+            if (!$isIdentityDoc || !$document->is_sensitive) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'This endpoint is only for CC documents'
+                    'message' => 'Este endpoint é apenas para documentos de identidade'
                 ], 400);
             }
 
@@ -352,14 +393,14 @@ class CCDocumentController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => 'CC document deleted successfully'
+                'message' => 'Documento de identidade eliminado com sucesso'
             ]);
 
         } catch (\Exception $e) {
-            Log::error('CC document deletion error: ' . $e->getMessage());
+            Log::error('Identity document deletion error: ' . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'message' => 'Failed to delete CC document: ' . $e->getMessage()
+                'message' => 'Falha ao eliminar documento de identidade: ' . $e->getMessage()
             ], 500);
         }
     }
@@ -450,7 +491,7 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * View CC document (inline)
+     * View identity document (inline)
      */
     public function view($documentId)
     {
@@ -460,8 +501,10 @@ class CCDocumentController extends Controller
             // Check access
             $this->checkProposalAccess($document->proposal);
 
-            // Only allow viewing CC documents
-            if ($document->document_type !== 'cc' || !$document->is_sensitive) {
+            // Only allow viewing identity documents
+            $isIdentityDoc = ($document->document_type === 'cc' || 
+                            ($document->identity_document_type && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values())));
+            if (!$isIdentityDoc || !$document->is_sensitive) {
                 abort(404, 'Document not found');
             }
 
@@ -481,13 +524,13 @@ class CCDocumentController extends Controller
             ]);
 
         } catch (\Exception $e) {
-            Log::error('CC document view error: ' . $e->getMessage());
+            Log::error('Identity document view error: ' . $e->getMessage());
             abort(404, 'Document not found');
         }
     }
 
     /**
-     * Download CC document
+     * Download identity document
      */
     public function download($documentId)
     {
@@ -497,8 +540,10 @@ class CCDocumentController extends Controller
             // Check access
             $this->checkProposalAccess($document->proposal);
 
-            // Only allow downloading CC documents
-            if ($document->document_type !== 'cc' || !$document->is_sensitive) {
+            // Only allow downloading identity documents
+            $isIdentityDoc = ($document->document_type === 'cc' || 
+                            ($document->identity_document_type && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values())));
+            if (!$isIdentityDoc || !$document->is_sensitive) {
                 abort(404, 'Document not found');
             }
 
@@ -517,7 +562,7 @@ class CCDocumentController extends Controller
             ]);
 
         } catch (\Exception $e) {
-            Log::error('CC document download error: ' . $e->getMessage());
+            Log::error('Identity document download error: ' . $e->getMessage());
             abort(404, 'Document not found');
         }
     }

@@ -1,4 +1,5 @@
 import { useForm, router } from "@inertiajs/react";
+import { useEffect, useRef, forwardRef, useImperativeHandle } from "react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
@@ -10,19 +11,22 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/utils/draftStorage";
+import TestFillButton from "@/Components/TestFillButton";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
-export default function Person({
+const Person = forwardRef(function Person({
     genders,
     allowMoreInsuredPersons,
     stepData,
     previousRoute,
     currentInsuredPerson,
     isPolicyHolder,
-}) {
+}, ref) {
     // Initialize useForm for the current insured person
     const { data, setData, post, processing, errors, reset } = useForm({
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
+        identity_document_type: stepData?.identity_document_type || "cc",
         citizen_card: stepData?.citizen_card || "",
         citizen_card_expiration: stepData?.citizen_card_expiration || "",
         birth_date: stepData?.birth_date || "",
@@ -39,6 +43,77 @@ export default function Person({
         health_issues: stepData?.health_issues || "",
         add_new_insured_person: null,
     });
+
+    // Document type options
+    const documentTypes = [
+        { value: 'cc', label: 'Cartão de Cidadão' },
+        { value: 'passport', label: 'Passaporte' },
+        { value: 'titulo_residencia', label: 'Título de Residência' },
+        { value: 'other', label: 'Outro' },
+    ];
+
+    // Get document number label based on type
+    const getDocumentNumberLabel = () => {
+        const docType = documentTypes.find(dt => dt.value === data.identity_document_type);
+        if (docType) {
+            switch (docType.value) {
+                case 'cc':
+                    return 'Número do C.C';
+                case 'passport':
+                    return 'Número do Passaporte';
+                case 'titulo_residencia':
+                    return 'Número do Título de Residência';
+                case 'other':
+                    return 'Número do Documento';
+                default:
+                    return 'Número do Documento';
+            }
+        }
+        return 'Número do Documento';
+    };
+
+    // Get document number placeholder based on type
+    const getDocumentNumberPlaceholder = () => {
+        switch (data.identity_document_type) {
+            case 'cc':
+                return 'Ex: 12345678';
+            case 'passport':
+                return 'Ex: AB123456';
+            case 'titulo_residencia':
+                return 'Ex: 123456';
+            case 'other':
+                return 'Ex: Número do documento';
+            default:
+                return 'Ex: Número do documento';
+        }
+    };
+
+    // Check if document type is CC (requires expiration date)
+    const isCC = data.identity_document_type === 'cc';
+
+    // Track previous document type to detect changes
+    const prevDocumentTypeRef = useRef(data.identity_document_type || "cc");
+
+    // Handle document type change - just update the type
+    const handleDocumentTypeChange = (e) => {
+        const newType = e.target.value;
+        setData("identity_document_type", newType);
+    };
+
+    // Clear fields when document type changes
+    useEffect(() => {
+        const currentType = data.identity_document_type || "cc";
+        if (prevDocumentTypeRef.current !== currentType) {
+            // Clear document number when changing type
+            setData("citizen_card", "");
+            // Clear expiration if switching away from CC
+            if (currentType !== 'cc') {
+                setData("citizen_card_expiration", "");
+            }
+            prevDocumentTypeRef.current = currentType;
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data.identity_document_type]);
 
     // Map stored boolean/null to the string options used by the UI
     const addNewInsuredPersonDisplayValue = () => {
@@ -78,6 +153,18 @@ export default function Person({
         });
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'person', {
+            genders: genders,
+            allowMoreInsuredPersons: allowMoreInsuredPersons
+        }, data);
+    };
+
+    // Expose fillTestData method to parent via ref
+    useImperativeHandle(ref, () => ({
+        fillTestData: handleFillTestData
+    }));
+
     return (
         <form onSubmit={submit}>
             <div className="flex flex-col gap-5">
@@ -103,32 +190,58 @@ export default function Person({
                     errorMessage={errors.taxpayer_number && "Insira o NIF"}
                 />
 
+                {/* Document Type Selector */}
+                <div className="flex flex-col gap-2">
+                    <label htmlFor="identity_document_type" className="block text-sm font-medium text-gray-700">
+                        Tipo de Documento de Identificação
+                    </label>
+                    <select
+                        id="identity_document_type"
+                        name="identity_document_type"
+                        value={data.identity_document_type || "cc"}
+                        onChange={handleDocumentTypeChange}
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary cursor-pointer"
+                    >
+                        {documentTypes.map((type) => (
+                            <option key={type.value} value={type.value}>
+                                {type.label}
+                            </option>
+                        ))}
+                    </select>
+                    {errors.identity_document_type && (
+                        <p className="mt-1 text-sm text-red-600">{errors.identity_document_type}</p>
+                    )}
+                </div>
+
                 <TextInput
                     id="citizen_card"
                     type="text"
                     name="citizen_card"
-                    title="Número do C.C"
+                    title={getDocumentNumberLabel()}
                     value={data.citizen_card}
-                    placeholder="Ex: 12345678"
+                    placeholder={getDocumentNumberPlaceholder()}
                     onChange={(e) => setData("citizen_card", e.target.value)}
                     errorMessage={
                         errors.citizen_card &&
-                        "Insira o número do cartão de cidadão"
+                        `Insira o número do ${documentTypes.find(dt => dt.value === data.identity_document_type)?.label.toLowerCase() || 'documento'}`
                     }
                 />
 
-                <DateInput
-                    title="Validade do C.C"
-                    name="citizen_card_expiration"
-                    value={data.citizen_card_expiration}
-                    onChange={(e) =>
-                        setData("citizen_card_expiration", e.target.value)
-                    }
-                    errorMessage={
-                        errors.citizen_card_expiration &&
-                        "Insira a validade do cartão de cidadão"
-                    }
-                />
+                {isCC && (
+                    <DateInput
+                        title="Validade do C.C"
+                        name="citizen_card_expiration"
+                        value={data.citizen_card_expiration}
+                        onChange={(e) =>
+                            setData("citizen_card_expiration", e.target.value)
+                        }
+                        errorMessage={
+                            errors.citizen_card_expiration &&
+                            "Insira a validade do cartão de cidadão"
+                        }
+                    />
+                )}
 
                 <DateInput
                     title="Data de Nascimento"
@@ -341,4 +454,6 @@ export default function Person({
             </div>
         </form>
     );
-}
+});
+
+export default Person;

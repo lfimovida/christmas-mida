@@ -62,9 +62,17 @@ export default function Index({ auth, candidates, filters }) {
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
-                    <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-6">
-                        Candidatos à Academia
-                    </h2>
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
+                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                            Candidatos à Academia
+                        </h2>
+                        <Link 
+                            href={route('academy.candidates.create')}
+                            className="inline-block"
+                        >
+                            <PrimaryButton>Criar Candidato</PrimaryButton>
+                        </Link>
+                    </div>
 
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">

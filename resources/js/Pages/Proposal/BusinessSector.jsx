@@ -146,9 +146,11 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                     ))}
                 </div>
 
-                <PrimaryButton disabled={processing} className="mt-5">
-                    Seguinte
-                </PrimaryButton>
+                <div className="flex gap-2 mt-5">
+                    <PrimaryButton disabled={processing}>
+                        Seguinte
+                    </PrimaryButton>
+                </div>
             </form>
         </ProposalsLayout>
     );

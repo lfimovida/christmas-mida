@@ -15,6 +15,7 @@ import EmailSettingsCard from "../ResponsibilityCards/EmailSettings";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { hasStaffManagementAccess, hasNewsManagementAccess } from "@/Utils/permissions";
 import { isGodMode } from "@/Utils/featureFlags";
 
@@ -37,6 +38,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <HousesCard invertColors />
             <RealEstateSettingsCard invertColors />
             <RealEstateAnalyticsCard invertColors />
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

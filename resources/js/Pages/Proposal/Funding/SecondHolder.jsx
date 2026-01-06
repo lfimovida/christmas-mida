@@ -8,6 +8,7 @@ import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function SecondHolder({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -22,8 +23,16 @@ export default function SecondHolder({ auth, stepData, previousRoute }) {
         post(route("proposal.second-holder-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'secondHolder', {}, data);
+    };
+
     return (
-        <FundingProposalsLayout auth={auth} formTitle="2º Titular">
+        <FundingProposalsLayout 
+            auth={auth} 
+            formTitle="2º Titular"
+            onFillTestData={handleFillTestData}
+        >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5 ">
                     <TextInput

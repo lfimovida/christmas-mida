@@ -3,9 +3,11 @@ import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes } from "react-icons/fa";
+import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
+import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email }) {
@@ -1017,6 +1019,23 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
+
+    // Check if user is CEO
+    // Handle both array of strings and array of objects
+    const checkCEO = () => {
+        if (auth?.user?.roles) {
+            if (Array.isArray(auth.user.roles)) {
+                return auth.user.roles.some(role => 
+                    (typeof role === 'string' && role === 'CEO') || 
+                    (typeof role === 'object' && role?.name === 'CEO')
+                );
+            }
+        }
+        return false;
+    };
+    const isCEO = checkCEO();
 
     // Default permissions if not provided
     const defaultPermissions = {
@@ -1155,17 +1174,67 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         }
     }, [from, filter]);
 
+    const handleDelete = () => {
+        if (!proposal?.id) return;
+        
+        setIsDeleting(true);
+        router.delete(route('process.delete', { id: proposal.id }), {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Processo eliminado com sucesso',
+                    type: 'success',
+                });
+                router.visit(route('processes'));
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.message || 'Erro ao eliminar processo',
+                    type: 'error',
+                });
+                setIsDeleting(false);
+            },
+            onFinish: () => {
+                setIsDeleteDialogOpen(false);
+            },
+        });
+    };
+
     return (
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Detalhes do Processo
-                </h2>
+                <div className="flex justify-between items-center w-full">
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Detalhes do Processo
+                    </h2>
+                    {/* Delete Button - CEO Only */}
+                    {isCEO && proposal?.id && (
+                        <button
+                            type="button"
+                            onClick={() => setIsDeleteDialogOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                        >
+                            <Trash2 size={18} />
+                            Eliminar Processo
+                        </button>
+                    )}
+                </div>
             }
         >
             <Head title={`Processo N° GC ${processId}`} />
+            
+            <DeleteConfirmationDialog
+                isOpen={isDeleteDialogOpen}
+                onClose={() => setIsDeleteDialogOpen(false)}
+                onConfirm={handleDelete}
+                title="Eliminar Processo de Crédito"
+                itemName={proposal?.number || proposal?.processId || `Processo #${proposal?.id}`}
+                itemType="processo de crédito"
+                loading={isDeleting}
+            />
+
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}

@@ -21,18 +21,28 @@ export default forwardRef(function MonetaryInputWithEuro(
     const finalIconColor = errorMessage ? "text-red-500" : iconColor;
     const [displayValue, setDisplayValue] = useState("");
 
+    // Format value for display (dot to comma)
+    const formatForDisplay = (value) => {
+        if (!value) return "";
+        const numValue = typeof value === 'string' ? parseFloat(value.replace(/\./g, "").replace(",", ".")) : value;
+        if (isNaN(numValue)) return "";
+        return numValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    };
+
     useEffect(() => {
         if (isFocused) {
             input.current.focus();
         }
     }, [isFocused]);
 
-    // Format value for display (dot to comma)
-    const formatForDisplay = (value) => {
-        if (!value) return "";
-        return parseFloat(value)
-            .toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-    };
+    // Sync with external value prop
+    useEffect(() => {
+        if (props.value !== undefined && props.value !== null && props.value !== '') {
+            setDisplayValue(formatForDisplay(props.value));
+        } else {
+            setDisplayValue("");
+        }
+    }, [props.value]);
 
     // Convert to programmatic format before submission
     const formatForBackend = (value) => {

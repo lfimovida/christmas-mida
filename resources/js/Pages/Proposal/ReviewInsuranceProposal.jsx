@@ -2,6 +2,7 @@ import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
+import { Trash2 } from "lucide-react";
 import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -12,6 +13,8 @@ import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import CCUploader from "@/Components/Proposals/CCUploader";
+import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import { handleToast } from "@/Components/toast";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -27,9 +30,27 @@ export default function ReviewInsuranceProposal({
     isCoordinator = false,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     // Determine if editing should be disabled
     const isReadOnly = !canEdit || !!policy;
+    
+    // Check if user is CEO - check both userRole prop and auth.user.roles
+    // Handle both array of strings and array of objects
+    const checkCEO = () => {
+        if (userRole === 'CEO') return true;
+        if (auth?.user?.roles) {
+            if (Array.isArray(auth.user.roles)) {
+                return auth.user.roles.some(role => 
+                    (typeof role === 'string' && role === 'CEO') || 
+                    (typeof role === 'object' && role?.name === 'CEO')
+                );
+            }
+        }
+        return false;
+    };
+    const isCEO = checkCEO();
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status.id,
@@ -59,18 +80,68 @@ export default function ReviewInsuranceProposal({
         setData("new_status", value);
     };
 
+    const handleDelete = () => {
+        setIsDeleting(true);
+        router.delete(route('proposal.delete-insurance', { id: proposal.id }), {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Proposta eliminada com sucesso',
+                    type: 'success',
+                });
+                router.visit(route('proposal.review'));
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.message || 'Erro ao eliminar proposta',
+                    type: 'error',
+                });
+                setIsDeleting(false);
+            },
+            onFinish: () => {
+                setIsDeleteDialogOpen(false);
+            },
+        });
+    };
+
+
     return (
         <AuthenticatedLayout
             user={auth.user}
-            header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Rever Proposta
-                </h2>
-            }
         >
             <Head title="Rever Proposta" />
 
+            <DeleteConfirmationDialog
+                isOpen={isDeleteDialogOpen}
+                onClose={() => setIsDeleteDialogOpen(false)}
+                onConfirm={handleDelete}
+                title={policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta de Seguro"}
+                itemName={proposal.number || `Proposta #${proposal.id}`}
+                itemType={policy ? "proposta e apólice" : "proposta de seguro"}
+                description={policy 
+                    ? `Esta ação irá eliminar permanentemente a proposta "${proposal.number || `#${proposal.id}`}" e a apólice associada "${policy.number}" com todos os dados relacionados (documentos, histórico, pagamentos, comissões, etc.). Esta ação não pode ser desfeita.`
+                    : `Esta ação irá eliminar permanentemente a proposta "${proposal.number || `#${proposal.id}`}" e todos os dados associados (documentos, histórico de estados, etc.). Esta ação não pode ser desfeita.`
+                }
+                loading={isDeleting}
+            />
+
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
+                {/* Page Header with Delete Button - CEO Only */}
+                <div className="flex justify-between items-center mb-6">
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Rever Proposta
+                    </h2>
+                    {isCEO && (
+                        <button
+                            type="button"
+                            onClick={() => setIsDeleteDialogOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                        >
+                            <Trash2 size={18} />
+                            {policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta"}
+                        </button>
+                    )}
+                </div>
                 <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">
                     <StatusHistoryModal
                         statusHistory={statusHistory}
@@ -100,6 +171,7 @@ export default function ReviewInsuranceProposal({
                                                 titularIndex={index}
                                                 proposalId={proposal.id}
                                                 titularId={titular.id}
+                                                documentType={titular.identity_document_type}
                                                 existingFront={titular.front || null}
                                                 existingBack={titular.back || null}
                                                 canDelete={canEditCC && !policy}

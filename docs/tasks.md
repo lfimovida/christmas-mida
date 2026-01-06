@@ -303,9 +303,18 @@ Rever perfis
 Validate documents: "Ter atenção aos documentos. Cada user tem os seus, se não estiver correto, mais vale não aparecer. Mas o mais importante e obrigatório para a primeira fase é o da parte comercial. Os restantes podem ficar em stand by."
 
 Carregar dados dos utilizadores
+- Rever duração do VP com base na resposta da RVS
+
+Delete proposals/policies/processes
+Credit manager links process to user
+CC validation
+Different types of docs
+Edit candidate: replace "comprovativo de morada" for "comprovativo de pagamento"
+Add candidate
+- with referer information
+- everyone can add
 
 # IN PROGRESS
-- Rever duração do VP com base na resposta da RVS
 Prod monitoring
 
 # TO DO (HIGH)
@@ -313,6 +322,9 @@ Conteúdo da newsletter
 
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
+
+Setup dev
+Setup backup
 
 # TO DO (medium)
 AVALIAÇAO DE PERFORMANCE

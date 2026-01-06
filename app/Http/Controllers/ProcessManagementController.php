@@ -4,14 +4,18 @@ namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
 use App\Models\Document;
+use App\Models\Funding;
 use App\Models\FundingProposal;
 use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
+use App\Models\User;
+use App\Services\DocumentStorageService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -225,7 +229,7 @@ class ProcessManagementController extends Controller
             'issuers' => $issuers,
             'completed' => $completed,
             'userRole' => $user_role,
-            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO']),
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']),
         ]);
     }
 
@@ -540,7 +544,13 @@ class ProcessManagementController extends Controller
                 
                 // CC documents
                 $holderCCs = Document::where('account_holder_id', $holder->id)
-                    ->where('document_type', 'cc')
+                    ->where(function($q) {
+                        $q->where('document_type', 'cc')
+                          ->orWhere(function($subQ) {
+                              $subQ->whereNotNull('identity_document_type')
+                                   ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                          });
+                    })
                     ->where('is_sensitive', true)
                     ->get()
                     ->map(function ($doc) {
@@ -1194,7 +1204,47 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         
-        return Inertia::render('ProcessManagement/Create', []);
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        
+        // Roles that can create processes and associate agents (top management/coordinator roles)
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        
+        // For users who can create processes, get list of eligible users based on their role
+        $users = [];
+        if ($canCreateProcesso) {
+            if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+                // Top roles can assign to all eligible roles
+                $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
+                    ->where('id', '!=', $user->id)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'email'])
+                    ->toArray();
+            } elseif ($userRole === 'JuniorDistrictDirector') {
+                // JuniorDistrictDirector can assign to TeamDirector and Consultant (their subordinates)
+                $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
+                if (!empty($subordinateIds)) {
+                    $users = User::whereIn('id', $subordinateIds)
+                        ->orderBy('name')
+                        ->get(['id', 'name', 'email'])
+                        ->toArray();
+                }
+            } elseif ($userRole === 'TeamDirector') {
+                // TeamDirector can assign to Consultant only (their direct subordinates)
+                $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+                if (!empty($subordinateIds)) {
+                    $users = User::whereIn('id', $subordinateIds)
+                        ->orderBy('name')
+                        ->get(['id', 'name', 'email'])
+                        ->toArray();
+                }
+            }
+        }
+        
+        return Inertia::render('ProcessManagement/Create', [
+            'users' => $users,
+            'canCreateProcesso' => $canCreateProcesso,
+        ]);
     }
 
     /**
@@ -1204,21 +1254,61 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
         
-        $validated = $request->validate([
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        
+        // Roles that can create processes and associate agents (top management/coordinator roles)
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        
+        $validationRules = [
             'requested_capital' => 'required|numeric|min:0',
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|email|max:255',
             'client_phone' => 'required|string|max:255',
             'priority' => 'nullable|in:alta,media,baixa',
-        ]);
+        ];
+        
+        // Only allow creator_id if user can create processes
+        if ($canCreateProcesso) {
+            $validationRules['creator_id'] = 'nullable|integer|exists:users,id';
+        }
+        
+        $validated = $request->validate($validationRules);
 
         try {
             DB::beginTransaction();
 
+            // Determine creator_id: use provided one if user can create processes and set, otherwise use current user
+            $creatorId = Auth::id();
+            if ($canCreateProcesso && isset($validated['creator_id']) && $validated['creator_id']) {
+                $selectedUser = User::find($validated['creator_id']);
+                $isValidCreator = false;
+                
+                if ($selectedUser) {
+                    // Validate based on user role hierarchy
+                    if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+                        // Top roles can assign to all eligible roles
+                        $isValidCreator = $selectedUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
+                    } elseif ($userRole === 'JuniorDistrictDirector') {
+                        // JuniorDistrictDirector can assign to their subordinates (TeamDirector and Consultant)
+                        $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
+                        $isValidCreator = in_array($selectedUser->id, $subordinateIds);
+                    } elseif ($userRole === 'TeamDirector') {
+                        // TeamDirector can assign to their direct subordinates (Consultant only)
+                        $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+                        $isValidCreator = in_array($selectedUser->id, $subordinateIds);
+                    }
+                }
+                
+                if ($isValidCreator) {
+                    $creatorId = $validated['creator_id'];
+                }
+            }
+
             // Create proposal
             $proposal = new Proposal();
             $proposal->business_sector_id = 2; // Funding
-            $proposal->creator_id = Auth::id();
+            $proposal->creator_id = $creatorId;
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
@@ -1234,7 +1324,7 @@ class ProcessManagementController extends Controller
             // Create status history record
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id' => Auth::id(),
+                'user_id' => $creatorId,
                 'description' => 'Processo criado manualmente'
             ]));
 
@@ -1274,6 +1364,121 @@ class ProcessManagementController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()->withErrors(['error' => 'Erro ao criar processo: ' . $e->getMessage()]);
+        }
+    }
+
+    /**
+     * Delete credit process (funding proposal) - CEO only
+     */
+    public function delete($id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only CEO can delete
+        if ($user_role !== 'CEO') {
+            abort(403, 'Only CEO can delete credit processes');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $proposal = Proposal::findOrFail($id);
+
+            // Validate that the proposal is actually a funding proposal (credit process)
+            if ($proposal->business_sector_id != 2) {
+                abort(404, 'This is not a credit process');
+            }
+
+            // Load proposal details (don't use with() as proposalDetails() can return null)
+            $proposal->loadProposalDetails();
+            $fundingProposal = $proposal->proposalDetails;
+
+            // Delete associated funding if exists (cascade)
+            $funding = Funding::where('proposal_id', $proposal->id)->first();
+            if ($funding) {
+                $funding->delete();
+            }
+
+            // Delete all documents related to the proposal
+            $documents = Document::where('proposal_id', $proposal->id)->get();
+            foreach ($documents as $document) {
+                DocumentStorageService::deleteDocument($document);
+            }
+
+            // Delete funding proposal details and related data
+            if ($fundingProposal) {
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1374','message'=>'Before accountHolders access','data'=>['funding_proposal_id'=>$fundingProposal->id,'has_method'=>method_exists($fundingProposal, 'accountHolders')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
+                // Delete account holders using relationship method
+                try {
+                    $accountHoldersRelation = $fundingProposal->accountHolders();
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1377','message'=>'accountHolders relation result','data'=>['is_null'=>is_null($accountHoldersRelation),'type'=>gettype($accountHoldersRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    if ($accountHoldersRelation !== null) {
+                        $accountHolders = $accountHoldersRelation->get();
+                        if ($accountHolders && $accountHolders->count() > 0) {
+                            foreach ($accountHolders as $accountHolder) {
+                                $accountHolder->delete();
+                            }
+                        }
+                    }
+                } catch (\Exception $e) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1385','message'=>'accountHolders error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    // Ignore if relationship doesn't exist
+                }
+
+                // Delete funding proposal
+                $fundingProposal->delete();
+            }
+
+            // Delete process notes
+            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+            // Delete simulation maps
+            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+            // Delete proposal status history
+            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the proposal
+            $proposal->delete();
+
+            DB::commit();
+
+            Log::info('Credit process deleted by CEO', [
+                'proposal_id' => $id,
+                'deleted_by' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Credit process deleted successfully',
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error deleting credit process: ' . $e->getMessage(), [
+                'proposal_id' => $id,
+                'user_id' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao eliminar processo: ' . $e->getMessage()]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to delete credit process: ' . $e->getMessage(),
+            ], 500);
         }
     }
 }

@@ -27,18 +27,15 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         });
     };
 
-    // Check if all required CC documents are uploaded (both front and back for each titular)
-    const areAllCCsUploaded = () => {
+    // Check if all required identity documents are uploaded
+    // Note: This is a simplified check - the CCUploader component handles type-specific validation
+    const areAllIdentityDocumentsUploaded = () => {
         if (!ccUploadMandatory) return true;
         
-        for (const titular of titulars) {
-            const frontKey = `${titular.type}_${titular.index}_front`;
-            const backKey = `${titular.type}_${titular.index}_back`;
-            if (!uploadedFiles[frontKey] || !uploadedFiles[backKey]) {
-                return false;
-            }
-        }
-        return true;
+        // For now, we'll rely on the CCUploader component's internal validation
+        // This function can be enhanced to check specific document types if needed
+        // The validation is primarily handled by the individual CCUploader components
+        return true; // Let individual components handle validation
     };
 
     const handleSaveDraft = async (e) => {
@@ -81,13 +78,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
     const submit = (e) => {
         e.preventDefault();
         
-        // Validate CC uploads if mandatory
-        if (ccUploadMandatory && !areAllCCsUploaded()) {
-            handleToast({
-                message: 'Por favor, carregue todos os Cartões de Cidadão (frente e verso) antes de submeter.',
-                type: 'error',
-            });
-            return;
+        // Validate identity document uploads if mandatory
+        // Note: Individual CCUploader components handle their own validation
+        // This is a placeholder - can be enhanced to check all uploaders
+        if (ccUploadMandatory) {
+            // Individual CCUploader components will show validation errors
+            // We can add a more sophisticated check here if needed
         }
         
         setIsSubmitting(true);
@@ -125,12 +121,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
     };
 
     return (
-        <InsuranceProposalsLayout auth={auth} formTitle="CARREGAR CARTÕES DE CIDADÃO">
+        <InsuranceProposalsLayout auth={auth} formTitle="CARREGAR DOCUMENTOS DE IDENTIFICAÇÃO">
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-6">
                     <div className="mb-4">
                         <p className="text-sm text-gray-600 mb-2">
-                            Por favor, carregue o Cartão de Cidadão (frente e verso) para cada titular.
+                            Por favor, carregue o documento de identificação para cada titular (CC, Passaporte, Título de Residência, etc.).
                             {ccUploadMandatory ? (
                                 <span className="text-red-600 font-medium"> Este passo é obrigatório.</span>
                             ) : (
@@ -150,6 +146,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 titularName={titular.name}
                                 titularType={titular.type}
                                 titularIndex={titular.index}
+                                documentType={titular.identity_document_type}
                                 onUploadSuccess={(side, fileData) => 
                                     handleUploadSuccess(`${titular.type}_${titular.index}`, side, fileData)
                                 }

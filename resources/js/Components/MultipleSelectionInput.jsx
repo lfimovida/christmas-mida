@@ -10,11 +10,22 @@ export default function MultipleSelectionInput({
     optional = false,
     eloquent = false,
     initialValue = [],
+    value, // Add value prop for controlled component
 }) {
-    const [selectedOptions, setSelectedOptions] = useState(initialValue);
+    // Use value prop if provided, otherwise use initialValue
+    const effectiveValue = value !== undefined ? value : initialValue;
+    const [selectedOptions, setSelectedOptions] = useState(effectiveValue);
 
     useEffect(() => {
-        if (initialValue && initialValue.length > 0) {
+        // Update when value prop changes
+        if (value !== undefined) {
+            if (value && value.length > 0) {
+                const stringValues = value.map(v => String(v));
+                setSelectedOptions(stringValues);
+            } else {
+                setSelectedOptions([]);
+            }
+        } else if (initialValue && initialValue.length > 0) {
             // Convert to strings if needed for consistency
             const stringValues = initialValue.map(v => String(v));
             setSelectedOptions(stringValues);
@@ -35,7 +46,8 @@ export default function MultipleSelectionInput({
                 }
             }
         }
-    }, []);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [value, initialValue]);
 
     const handleOptionsChange = (e, mandatory) => {
         const { checked, value } = e.target;

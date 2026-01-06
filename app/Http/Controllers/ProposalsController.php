@@ -11,8 +11,12 @@ use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
+use App\Services\DocumentStorageService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use Illuminate\Http\RedirectResponse;
@@ -299,17 +303,27 @@ class ProposalsController extends Controller
         // Policyholder CC documents
         if ($insuranceProposal && $insuranceProposal->policyHolder) {
             $policyholderId = $insuranceProposal->policyHolder->id;
+
             $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->where('policyholder_id', $policyholderId)
-                ->where('document_type', 'cc')
+                ->where(function($q) {
+                    $q->where('document_type', 'cc')
+                      ->orWhere(function($subQ) {
+                          $subQ->whereNotNull('identity_document_type')
+                               ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                      });
+                })
                 ->where('is_sensitive', true)
-                ->get()
-                ->map(function ($doc) {
+                ->get();
+
+            $policyholderCCs = $policyholderCCs->map(function ($doc) {
                     return [
                         'id' => $doc->id,
                         'name' => $doc->name,
                         'size' => $doc->size,
-                        'cc_side' => $doc->cc_side,
+                        'cc_side' => $doc->document_side ?? $doc->cc_side,
+                        'document_side' => $doc->document_side ?? $doc->cc_side,
+                        'identity_document_type' => $doc->identity_document_type ?? 'cc',
                         'view_url' => route('documents.cc.view', $doc->id),
                         'download_url' => route('documents.cc.download', $doc->id),
                     ];
@@ -331,15 +345,24 @@ class ProposalsController extends Controller
                 foreach ($insuranceProposal->insuredPeople as $insuredPerson) {
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
-                        ->where('document_type', 'cc')
+                        ->where(function($q) {
+                            $q->where('document_type', 'cc')
+                              ->orWhere(function($subQ) {
+                                  $subQ->whereNotNull('identity_document_type')
+                                       ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                              });
+                        })
                         ->where('is_sensitive', true)
-                        ->get()
-                        ->map(function ($doc) {
+                        ->get();
+
+                    $insuredCCs = $insuredCCs->map(function ($doc) {
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
                                 'size' => $doc->size,
-                                'cc_side' => $doc->cc_side,
+                                'cc_side' => $doc->document_side ?? $doc->cc_side,
+                                'document_side' => $doc->document_side ?? $doc->cc_side,
+                                'identity_document_type' => $doc->identity_document_type ?? 'cc',
                                 'view_url' => route('documents.cc.view', $doc->id),
                                 'download_url' => route('documents.cc.download', $doc->id),
                             ];
@@ -380,26 +403,49 @@ class ProposalsController extends Controller
             
             // Policyholder
             if ($insuranceProposal->policyHolder) {
-                $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
-                    ->where('policyholder_id', $insuranceProposal->policyHolder->id)
-                    ->where('document_type', 'cc')
-                    ->where('is_sensitive', true)
-                    ->get();
+                    $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
+                        ->where('policyholder_id', $insuranceProposal->policyHolder->id)
+                        ->where(function($q) {
+                            $q->where('document_type', 'cc')
+                              ->orWhere(function($subQ) {
+                                  $subQ->whereNotNull('identity_document_type')
+                                       ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                              });
+                        })
+                        ->where('is_sensitive', true)
+                        ->get();
                 
-                $frontDoc = $policyholderCCs->where('cc_side', 'front')->first();
-                $backDoc = $policyholderCCs->where('cc_side', 'back')->first();
+                $frontDoc = $policyholderCCs->first(function($doc) {
+                    return ($doc->cc_side === 'front' || $doc->document_side === 'front');
+                });
+                $backDoc = $policyholderCCs->first(function($doc) {
+                    return ($doc->cc_side === 'back' || $doc->document_side === 'back');
+                });
+                $singleDoc = $policyholderCCs->first(function($doc) {
+                    return ($doc->document_side === 'single');
+                });
+                
+                // Determine document type from existing documents
+                $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
                 
                 $titularsForCC[] = [
                     'id' => $insuranceProposal->policyHolder->id,
                     'name' => $insuranceProposal->policyHolder->name,
                     'type' => 'policyholder',
+                    'identity_document_type' => $docType,
                     'front' => $frontDoc ? [
                         'id' => $frontDoc->id,
                         'name' => $frontDoc->name,
                         'size' => $frontDoc->size,
                         'view_url' => route('documents.cc.view', $frontDoc->id),
                         'download_url' => route('documents.cc.download', $frontDoc->id),
-                    ] : null,
+                    ] : ($singleDoc ? [
+                        'id' => $singleDoc->id,
+                        'name' => $singleDoc->name,
+                        'size' => $singleDoc->size,
+                        'view_url' => route('documents.cc.view', $singleDoc->id),
+                        'download_url' => route('documents.cc.download', $singleDoc->id),
+                    ] : null),
                     'back' => $backDoc ? [
                         'id' => $backDoc->id,
                         'name' => $backDoc->name,
@@ -420,24 +466,47 @@ class ProposalsController extends Controller
                 foreach ($insuredPeople->slice($startIndex) as $insuredPerson) {
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
-                        ->where('document_type', 'cc')
+                        ->where(function($q) {
+                            $q->where('document_type', 'cc')
+                              ->orWhere(function($subQ) {
+                                  $subQ->whereNotNull('identity_document_type')
+                                       ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                              });
+                        })
                         ->where('is_sensitive', true)
                         ->get();
                     
-                    $frontDoc = $insuredCCs->where('cc_side', 'front')->first();
-                    $backDoc = $insuredCCs->where('cc_side', 'back')->first();
+                    $frontDoc = $insuredCCs->first(function($doc) {
+                        return ($doc->cc_side === 'front' || $doc->document_side === 'front');
+                    });
+                    $backDoc = $insuredCCs->first(function($doc) {
+                        return ($doc->cc_side === 'back' || $doc->document_side === 'back');
+                    });
+                    $singleDoc = $insuredCCs->first(function($doc) {
+                        return ($doc->document_side === 'single');
+                    });
+                    
+                    // Determine document type from existing documents
+                    $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
                     
                     $titularsForCC[] = [
                         'id' => $insuredPerson->id,
                         'name' => $insuredPerson->name,
                         'type' => 'insured_person',
+                        'identity_document_type' => $docType,
                         'front' => $frontDoc ? [
                             'id' => $frontDoc->id,
                             'name' => $frontDoc->name,
                             'size' => $frontDoc->size,
                             'view_url' => route('documents.cc.view', $frontDoc->id),
                             'download_url' => route('documents.cc.download', $frontDoc->id),
-                        ] : null,
+                        ] : ($singleDoc ? [
+                            'id' => $singleDoc->id,
+                            'name' => $singleDoc->name,
+                            'size' => $singleDoc->size,
+                            'view_url' => route('documents.cc.view', $singleDoc->id),
+                            'download_url' => route('documents.cc.download', $singleDoc->id),
+                        ] : null),
                         'back' => $backDoc ? [
                             'id' => $backDoc->id,
                             'name' => $backDoc->name,
@@ -656,7 +725,13 @@ class ProposalsController extends Controller
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
                 $holderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                     ->where('account_holder_id', $holder->id)
-                    ->where('document_type', 'cc')
+                    ->where(function($q) {
+                        $q->where('document_type', 'cc')
+                          ->orWhere(function($subQ) {
+                              $subQ->whereNotNull('identity_document_type')
+                                   ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                          });
+                    })
                     ->where('is_sensitive', true)
                     ->get()
                     ->map(function ($doc) {
@@ -796,6 +871,287 @@ class ProposalsController extends Controller
         return response()->json([
             'number' => $number
         ]);
+    }
+
+    /**
+     * Delete insurance proposal (CEO only)
+     */
+    public function deleteInsuranceProposal($id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only CEO can delete
+        if ($user_role !== 'CEO') {
+            abort(403, 'Only CEO can delete proposals');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $proposal = Proposal::findOrFail($id);
+
+            // Validate that the proposal is actually an insurance proposal
+            if ($proposal->business_sector_id != 1) {
+                abort(404, 'This is not an insurance proposal');
+            }
+
+            // Load proposal details (don't use with() as proposalDetails() can return null)
+            $proposal->loadProposalDetails();
+            $insuranceProposal = $proposal->proposalDetails;
+
+            // Delete associated policy if exists (cascade)
+            $policy = Policy::where('proposal_id', $proposal->id)->first();
+            if ($policy) {
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:866','message'=>'Before policy payments access in proposal delete','data'=>['policy_id'=>$policy->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
+                // Delete policy payments
+                try {
+                    $paymentsRelation = $policy->payments();
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:870','message'=>'Policy payments relation result','data'=>['is_null'=>is_null($paymentsRelation),'type'=>gettype($paymentsRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    if ($paymentsRelation !== null) {
+                        $paymentsRelation->delete();
+                    } else {
+                        \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
+                    }
+                } catch (\Exception $e) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'ProposalsController.php:876','message'=>'Policy payments error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    \App\Models\PolicyPayment::where('policy_id', $policy->id)->delete();
+                }
+                // Delete commission policies if they exist
+                \App\Models\CommissionPolicy::where('policy_number', $policy->number)->delete();
+                $policy->delete();
+            }
+
+            // Delete all documents related to the proposal
+            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
+            foreach ($documents as $document) {
+                DocumentStorageService::deleteDocument($document);
+            }
+
+            // Delete insurance proposal details and related data
+            if ($insuranceProposal) {
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:880','message'=>'Before policyHolder access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'has_policyholder_method'=>method_exists($insuranceProposal, 'policyHolder')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
+                // Delete policyholder using relationship method
+                try {
+                    $policyHolderRelation = $insuranceProposal->policyHolder();
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:883','message'=>'policyHolder relation result','data'=>['is_null'=>is_null($policyHolderRelation),'type'=>gettype($policyHolderRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    if ($policyHolderRelation !== null) {
+                        $policyHolder = $policyHolderRelation->first();
+                        if ($policyHolder) {
+                            $policyHolder->delete();
+                        }
+                    }
+                } catch (\Exception $e) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'ProposalsController.php:890','message'=>'policyHolder error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    // Ignore if relationship doesn't exist
+                }
+
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:894','message'=>'Before insuredPeople access','data'=>['insurance_proposal_id'=>$insuranceProposal->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
+                // Delete insured people using relationship method
+                try {
+                    $insuredPeopleRelation = $insuranceProposal->insuredPeople();
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:897','message'=>'insuredPeople relation result','data'=>['is_null'=>is_null($insuredPeopleRelation),'type'=>gettype($insuredPeopleRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    if ($insuredPeopleRelation !== null) {
+                        $insuredPeople = $insuredPeopleRelation->get();
+                        if ($insuredPeople && $insuredPeople->count() > 0) {
+                            foreach ($insuredPeople as $insuredPerson) {
+                                $insuredPerson->delete();
+                            }
+                        }
+                    }
+                } catch (\Exception $e) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C','location'=>'ProposalsController.php:906','message'=>'insuredPeople error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    // Ignore if relationship doesn't exist
+                }
+
+                // Delete insurance coverages (pivot table)
+                try {
+                    $insuranceProposal->insuranceCoverages()->detach();
+                } catch (\Exception $e) {
+                    // Ignore if relationship doesn't exist
+                }
+
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:914','message'=>'Before insuranceDetails access','data'=>['insurance_proposal_id'=>$insuranceProposal->id,'insurance_type_id'=>$insuranceProposal->insurance_type_id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
+                // Delete insurance details (HealthHolpitalizationProposal, etc.)
+                // insuranceDetails() can return null, so check first
+                try {
+                    $insuranceDetailsMethod = $insuranceProposal->insuranceDetails();
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:917','message'=>'insuranceDetails method result','data'=>['is_null'=>is_null($insuranceDetailsMethod),'type'=>gettype($insuranceDetailsMethod)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    if ($insuranceDetailsMethod !== null) {
+                        $insuranceDetails = $insuranceDetailsMethod->first();
+                        if ($insuranceDetails) {
+                            $insuranceDetails->delete();
+                        }
+                    }
+                } catch (\Exception $e) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A','location'=>'ProposalsController.php:924','message'=>'insuranceDetails error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    // Ignore if relationship doesn't exist
+                }
+
+                // Delete insurance proposal
+                $insuranceProposal->delete();
+            }
+
+            // Delete proposal status history
+            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the proposal
+            $proposal->delete();
+
+            DB::commit();
+
+            Log::info('Insurance proposal deleted by CEO', [
+                'proposal_id' => $id,
+                'deleted_by' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->route('proposal.review')->with('success', 'Proposta eliminada com sucesso.');
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Insurance proposal deleted successfully',
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error deleting insurance proposal: ' . $e->getMessage(), [
+                'proposal_id' => $id,
+                'user_id' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao eliminar proposta: ' . $e->getMessage()]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to delete insurance proposal: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Delete funding proposal (CEO only)
+     */
+    public function deleteFundingProposal($id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only CEO can delete
+        if ($user_role !== 'CEO') {
+            abort(403, 'Only CEO can delete proposals');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $proposal = Proposal::findOrFail($id);
+
+            // Validate that the proposal is actually a funding proposal
+            if ($proposal->business_sector_id != 2) {
+                abort(404, 'This is not a funding proposal');
+            }
+
+            // Load proposal details (don't use with() as proposalDetails() can return null)
+            $proposal->loadProposalDetails();
+            $fundingProposal = $proposal->proposalDetails;
+
+            // Delete associated funding if exists (cascade)
+            $funding = Funding::where('proposal_id', $proposal->id)->first();
+            if ($funding) {
+                $funding->delete();
+            }
+
+            // Delete all documents related to the proposal
+            $documents = \App\Models\Document::where('proposal_id', $proposal->id)->get();
+            foreach ($documents as $document) {
+                DocumentStorageService::deleteDocument($document);
+            }
+
+            // Delete funding proposal details and related data
+            if ($fundingProposal) {
+                // Delete account holders
+                if ($fundingProposal->accountHolders) {
+                    foreach ($fundingProposal->accountHolders as $accountHolder) {
+                        $accountHolder->delete();
+                    }
+                }
+
+                // Delete funding proposal
+                $fundingProposal->delete();
+            }
+
+            // Delete process notes
+            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+            // Delete simulation maps
+            \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+            // Delete proposal status history
+            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the proposal
+            $proposal->delete();
+
+            DB::commit();
+
+            Log::info('Funding proposal deleted by CEO', [
+                'proposal_id' => $id,
+                'deleted_by' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->route('proposal.review')->with('success', 'Proposta eliminada com sucesso.');
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Funding proposal deleted successfully',
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error deleting funding proposal: ' . $e->getMessage(), [
+                'proposal_id' => $id,
+                'user_id' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao eliminar proposta: ' . $e->getMessage()]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to delete funding proposal: ' . $e->getMessage(),
+            ], 500);
+        }
     }
 }
 

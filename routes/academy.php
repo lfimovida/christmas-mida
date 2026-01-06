@@ -87,18 +87,25 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
 });
 
-// Candidates routes (top management only - excludes AcademyDirector)
-Route::middleware(['auth', 'role:CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
-    // Candidates
+// Candidates routes (accessible to all authenticated users)
+Route::middleware(['auth'])->prefix('academia')->group(function () {
+    // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
-    Route::get('/candidatos/por-email', [AcademyCandidatesController::class, 'findByEmail'])->name('academy.candidates.find-by-email');
+    Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
+    Route::post('/candidatos', [AcademyCandidatesController::class, 'store'])->name('academy.candidates.store');
     Route::get('/candidatos/{id}', [AcademyCandidatesController::class, 'show'])->name('academy.candidates.show');
     Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
+    Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
+    Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
+});
+
+// Candidates routes (admin only - management actions)
+Route::middleware(['auth', 'role:CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
+    // Candidates - admin management actions
+    Route::get('/candidatos/por-email', [AcademyCandidatesController::class, 'findByEmail'])->name('academy.candidates.find-by-email');
     Route::post('/candidatos/{id}/registar', [AcademyCandidatesController::class, 'register'])->name('academy.candidates.register');
     Route::post('/candidatos/{id}/recusar', [AcademyCandidatesController::class, 'reject'])->name('academy.candidates.reject');
     Route::post('/candidatos/{id}/enviar-email', [AcademyCandidatesController::class, 'sendEmail'])->name('academy.candidates.send-email');
-    Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
-    Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
 });
 
 // Trainer routes (same views as AcademyDirector but limited to their own data)

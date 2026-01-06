@@ -1,6 +1,7 @@
 import TitleSection from "@/Components/TitleSection";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
+import TestFillButton from "@/Components/TestFillButton";
 
 export default function ProposalsLayout({
     auth,
@@ -8,6 +9,7 @@ export default function ProposalsLayout({
     formSubtitle,
     children,
     type = "",
+    onFillTestData,
 }) {
     const getSubTitleBasedOnType = () => {
         if (type === "insurance") {
@@ -37,15 +39,20 @@ export default function ProposalsLayout({
 
                 {formTitle ? (
                     <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
-                        <div className="ml-10 flex flex-col gap-1 ">
-                            <span className="text-white uppercase font-bold text-xl">
-                                {formTitle}
-                            </span>
-
-                            {formSubtitle && (
-                                <span className="text-white text-xs">
-                                    {formSubtitle}
+                        <div className="ml-10 mr-10 flex items-center justify-between">
+                            <div className="flex flex-col gap-1">
+                                <span className="text-white uppercase font-bold text-xl">
+                                    {formTitle}
                                 </span>
+
+                                {formSubtitle && (
+                                    <span className="text-white text-xs">
+                                        {formSubtitle}
+                                    </span>
+                                )}
+                            </div>
+                            {onFillTestData && (
+                                <TestFillButton onClick={onFillTestData} />
                             )}
                         </div>
                         <section className="mt-5 p-10 flex-col bg-white rounded-3xl">

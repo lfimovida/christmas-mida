@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\Proposal;
 use App\Models\SalaryPayment;
 use App\Models\User;
+use App\Enums\IdentityDocumentTypeEnum;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Crypt;
@@ -259,6 +260,206 @@ class DocumentStorageService
         }
 
         return null;
+    }
+
+    /**
+     * Store an identity document with encryption
+     *
+     * @param UploadedFile $file The uploaded file
+     * @param Proposal $proposal The proposal this document belongs to
+     * @param object $titular The titular (AccountHolder, Policyholder, or InsuredPerson)
+     * @param string $titularType The type of titular ('account_holder', 'policyholder', 'insured_person')
+     * @param string $documentType The type of identity document ('cc', 'passport', 'titulo_residencia', 'other')
+     * @param string $side The side of the document ('front', 'back', 'single')
+     * @return Document The created document record
+     * @throws Exception
+     */
+    public static function storeIdentityDocument(
+        UploadedFile $file,
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $documentType,
+        string $side
+    ): Document {
+        // Validate document type
+        if (!in_array($documentType, IdentityDocumentTypeEnum::values())) {
+            throw new \InvalidArgumentException('Invalid identity document type');
+        }
+
+        // Validate side
+        $docTypeEnum = IdentityDocumentTypeEnum::from($documentType);
+        $validSides = $docTypeEnum->getValidSides();
+        if (!in_array($side, $validSides)) {
+            throw new \InvalidArgumentException("Invalid side for document type {$documentType}. Valid sides: " . implode(', ', $validSides));
+        }
+
+        // Generate file path
+        $path = self::generateIdentityDocumentPath($proposal, $titular, $titularType, $documentType, $side, $file->getClientOriginalExtension());
+
+        // Read file contents
+        $fileContents = file_get_contents($file->getRealPath());
+
+        // Encrypt the file contents
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Store encrypted file
+        Storage::disk('private')->put($path, $encryptedContents);
+
+        // Set proper permissions (600 = read/write for owner only)
+        $fullPath = Storage::disk('private')->path($path);
+        chmod($fullPath, 0600);
+
+        // Create document record
+        $document = Document::create([
+            'name' => $file->getClientOriginalName(),
+            'path' => $path,
+            'size' => $file->getSize(),
+            'url' => null, // Private documents don't have public URLs
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $titularType === 'account_holder' ? $titular->id : null,
+            'policyholder_id' => $titularType === 'policyholder' ? $titular->id : null,
+            'insured_person_id' => $titularType === 'insured_person' ? $titular->id : null,
+            'document_type' => 'cc', // Keep for backward compatibility
+            'identity_document_type' => $documentType,
+            'is_sensitive' => true,
+            'encrypted' => true,
+            'cc_side' => $side === 'single' ? null : $side, // Keep for backward compatibility
+            'document_side' => $side,
+            'created_by' => auth()->id(),
+        ]);
+
+        return $document;
+    }
+
+    /**
+     * Generate the file path for an identity document
+     *
+     * @param Proposal $proposal
+     * @param object $titular
+     * @param string $titularType
+     * @param string $documentType
+     * @param string $side
+     * @param string $extension
+     * @return string
+     */
+    private static function generateIdentityDocumentPath(
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $documentType,
+        string $side,
+        string $extension
+    ): string {
+        $timestamp = now()->format('YmdHis');
+        $docTypeLabel = str_replace('_', '-', $documentType);
+        $filename = "{$docTypeLabel}_{$side}_{$timestamp}." . strtolower($extension);
+        
+        return "proposals/{$proposal->id}/titulars/{$titularType}/{$titular->id}/identity-documents/{$filename}";
+    }
+
+    /**
+     * Check if a titular already has an identity document for a given type and side
+     *
+     * @param Proposal $proposal
+     * @param object $titular
+     * @param string $titularType
+     * @param string $documentType
+     * @param string $side
+     * @return Document|null
+     */
+    public static function getExistingIdentityDocument(
+        Proposal $proposal,
+        object $titular,
+        string $titularType,
+        string $documentType,
+        string $side
+    ): ?Document {
+        $query = Document::where('proposal_id', $proposal->id)
+            ->where(function($q) use ($documentType) {
+                // Support both old (document_type = 'cc') and new (identity_document_type) formats
+                if ($documentType === 'cc') {
+                    $q->where(function($subQ) {
+                        $subQ->where('document_type', 'cc')
+                            ->orWhere('identity_document_type', 'cc');
+                    });
+                } else {
+                    $q->where('identity_document_type', $documentType);
+                }
+            })
+            ->where(function($q) use ($side) {
+                // Support both old (cc_side) and new (document_side) formats
+                $q->where('document_side', $side)
+                  ->orWhere('cc_side', $side);
+            })
+            ->where('is_sensitive', true);
+
+        switch ($titularType) {
+            case 'account_holder':
+                return $query->where('account_holder_id', $titular->id)->first();
+            case 'policyholder':
+                return $query->where('policyholder_id', $titular->id)->first();
+            case 'insured_person':
+                return $query->where('insured_person_id', $titular->id)->first();
+        }
+
+        return null;
+    }
+
+    /**
+     * Replace an existing identity document
+     *
+     * @param Document $existingDocument The document to replace
+     * @param UploadedFile $newFile The new file
+     * @return Document The updated document record
+     * @throws Exception
+     */
+    public static function replaceIdentityDocument(Document $existingDocument, UploadedFile $newFile): Document
+    {
+        // Delete old file
+        if (Storage::disk('private')->exists($existingDocument->path)) {
+            Storage::disk('private')->delete($existingDocument->path);
+        }
+
+        // Get proposal and titular from existing document
+        $proposal = $existingDocument->proposal;
+        $titular = $existingDocument->getTitular();
+        $titularType = $existingDocument->getTitularType();
+
+        if (!$proposal || !$titular || !$titularType) {
+            throw new Exception('Cannot replace document: missing proposal or titular information');
+        }
+
+        // Get document type and side from existing document
+        $documentType = $existingDocument->identity_document_type ?? 'cc';
+        $side = $existingDocument->document_side ?? $existingDocument->cc_side ?? 'single';
+
+        // Read and encrypt new file contents
+        $fileContents = file_get_contents($newFile->getRealPath());
+        $encryptedContents = Crypt::encrypt($fileContents);
+
+        // Generate new path
+        $newPath = self::generateIdentityDocumentPath(
+            $proposal,
+            $titular,
+            $titularType,
+            $documentType,
+            $side,
+            $newFile->getClientOriginalExtension()
+        );
+
+        // Store new encrypted file
+        Storage::disk('private')->put($newPath, $encryptedContents);
+        chmod(Storage::disk('private')->path($newPath), 0600);
+
+        // Update document record
+        $existingDocument->update([
+            'name' => $newFile->getClientOriginalName(),
+            'path' => $newPath,
+            'size' => $newFile->getSize(),
+        ]);
+
+        return $existingDocument->fresh();
     }
 
     /**

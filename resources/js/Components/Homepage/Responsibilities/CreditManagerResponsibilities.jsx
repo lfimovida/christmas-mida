@@ -6,6 +6,7 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 // import SimulationComparisonCard from "../ResponsibilityCards/SimulationComparison";
 import CreditIntermediationCard from "../ResponsibilityCards/CreditIntermediation";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function CreditManagerResponsibilities() {
@@ -17,6 +18,7 @@ export default function CreditManagerResponsibilities() {
             {/* <SimulationComparisonCard invertColors /> */}
             <DocumentsCard invertColors />
             {isGodMode() && <CalendarCard invertColors />}
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

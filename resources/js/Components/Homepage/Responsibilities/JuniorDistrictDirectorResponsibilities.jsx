@@ -12,6 +12,7 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { isGodMode } from "@/Utils/featureFlags";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 
@@ -31,6 +32,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <CreditCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <MyPostTrainingFollowupCard invertColors />
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

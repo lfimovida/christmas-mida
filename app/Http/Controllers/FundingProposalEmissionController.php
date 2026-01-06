@@ -316,6 +316,7 @@ class FundingProposalEmissionController extends Controller
                 'name' => $steps['proposal.first-holder']['name'] ?? 'Titular 1',
                 'type' => 'account_holder',
                 'index' => 0,
+                'identity_document_type' => $steps['proposal.first-holder']['identity_document_type'] ?? 'cc',
             ];
         }
 
@@ -324,6 +325,7 @@ class FundingProposalEmissionController extends Controller
                 'name' => $steps['proposal.second-holder']['name'] ?? 'Titular 2',
                 'type' => 'account_holder',
                 'index' => 1,
+                'identity_document_type' => $steps['proposal.second-holder']['identity_document_type'] ?? 'cc',
             ];
         }
 
@@ -335,7 +337,7 @@ class FundingProposalEmissionController extends Controller
     }
 
     /**
-     * Process CC documents from session and store them properly
+     * Process identity documents from session and store them properly
      */
     private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
     {
@@ -347,13 +349,23 @@ class FundingProposalEmissionController extends Controller
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
-                // Parse key: titular_type_index_side
+                // Parse key: titular_type_index_document_type_side (new format)
+                // Or: titular_type_index_side (old format for backward compatibility)
                 $parts = explode('_', $key);
-                if (count($parts) < 3) continue;
-
+                
                 $titularType = $parts[0];
                 $titularIndex = (int)$parts[1];
-                $side = $parts[2];
+                
+                // Check if this is new format (5 parts) or old format (3 parts)
+                if (count($parts) >= 5) {
+                    // New format: titular_type_index_document_type_side
+                    $documentType = $parts[2];
+                    $side = $parts[3];
+                } else {
+                    // Old format: titular_type_index_side (backward compatibility)
+                    $documentType = $ccData['document_type'] ?? 'cc';
+                    $side = $parts[2] ?? $ccData['side'] ?? 'front';
+                }
 
                 // Get account holder from database
                 $accountHolders = $fundingProposal->accountHolders;
@@ -379,12 +391,13 @@ class FundingProposalEmissionController extends Controller
                     true
                 );
 
-                // Store CC document using service
-                DocumentStorageService::storeCCDocument(
+                // Store identity document using service
+                DocumentStorageService::storeIdentityDocument(
                     $uploadedFile,
                     $proposalDB,
                     $titular,
                     'account_holder',
+                    $documentType,
                     $side
                 );
 

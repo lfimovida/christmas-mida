@@ -23,11 +23,14 @@ class PersonRequest extends FormRequest
      */
     public function rules(): array
     {
+        $identityDocumentType = $this->input('identity_document_type', 'cc');
+        $isCC = $identityDocumentType === 'cc';
+
         $rules = [
             'name' => 'required|string|max:255',
             'taxpayer_number' => ['required', 'string', 'regex:/^[0-9]{9}$/'],
-            'citizen_card' => 'required|string|max:50',
-            'citizen_card_expiration' => 'required|date',
+            'identity_document_type' => ['required', 'string', Rule::in(['cc', 'passport', 'titulo_residencia', 'other'])],
+            'citizen_card' => ['required', 'string', 'max:50'],
             'birth_date' => ['required', 'date', 'before_or_equal:today'],
             'citizenship' => 'required|string|max:100',
             'gender' => 'required|integer|exists:genders,id',
@@ -41,6 +44,15 @@ class PersonRequest extends FormRequest
             'height' => ['required', 'numeric', 'min:1', 'max:300'],
             'health_issues' => 'required|string|max:1000',
         ];
+
+        // Add CC-specific validation for document number
+        if ($isCC) {
+            $rules['citizen_card'][] = 'regex:/^[0-9]{8}/';
+            $rules['citizen_card_expiration'] = 'required|date';
+        } else {
+            // For non-CC documents, expiration is optional
+            $rules['citizen_card_expiration'] = 'nullable|date';
+        }
 
         if ($this->routeIs('proposal.policyholder-post')){
             $rules['add_new_insured_person'] = 'nullable';
@@ -70,13 +82,25 @@ class PersonRequest extends FormRequest
      */
     public function messages(): array
     {
+        $identityDocumentType = $this->input('identity_document_type', 'cc');
+        $documentTypeLabel = match($identityDocumentType) {
+            'cc' => 'cartão de cidadão',
+            'passport' => 'passaporte',
+            'titulo_residencia' => 'título de residência',
+            'other' => 'documento',
+            default => 'documento',
+        };
+
         return [
             'name.required' => 'O nome é obrigatório.',
             'name.max' => 'O nome não pode ter mais de 255 caracteres.',
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',
             'taxpayer_number.regex' => 'O número de contribuinte deve ter exatamente 9 dígitos.',
-            'citizen_card.required' => 'O número do cartão de cidadão é obrigatório.',
-            'citizen_card.max' => 'O número do cartão de cidadão não pode ter mais de 50 caracteres.',
+            'identity_document_type.required' => 'O tipo de documento de identificação é obrigatório.',
+            'identity_document_type.in' => 'O tipo de documento de identificação selecionado é inválido.',
+            'citizen_card.required' => "O número do {$documentTypeLabel} é obrigatório.",
+            'citizen_card.max' => "O número do {$documentTypeLabel} não pode ter mais de 50 caracteres.",
+            'citizen_card.regex' => 'O número do cartão de cidadão deve começar com 8 dígitos.',
             'citizen_card_expiration.required' => 'A validade do cartão de cidadão é obrigatória.',
             'citizen_card_expiration.date' => 'A validade do cartão de cidadão deve ser uma data válida.',
             'birth_date.required' => 'A data de nascimento é obrigatória.',

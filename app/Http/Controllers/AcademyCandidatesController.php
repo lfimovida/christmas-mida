@@ -14,9 +14,32 @@ use Inertia\Inertia;
 
 class AcademyCandidatesController extends Controller
 {
+    /**
+     * Check if user has admin-level access to candidates
+     */
+    private function isAdminRole(User $user): bool
+    {
+        return $user->hasAnyRole([
+            'CEO',
+            'SuperAdmin',
+            'OperationsDirector',
+            'NationalCoordinator',
+            'Coordinator',
+            'AdministrativeCoordinator'
+        ]);
+    }
+
     public function index(Request $request)
     {
+        $user = Auth::user();
+        $isAdmin = $this->isAdminRole($user);
+        
         $query = AcademyCandidate::query();
+
+        // If not admin, only show candidates they referred
+        if (!$isAdmin) {
+            $query->where('referrer_id', $user->id);
+        }
 
         // Filter by status - default to 'pending' if no status is provided
         $status = $request->has('status') ? $request->input('status') : 'pending';
@@ -43,6 +66,7 @@ class AcademyCandidatesController extends Controller
                 'status' => $status,
                 'search' => $request->input('search', ''),
             ],
+            'isAdmin' => $isAdmin,
         ]);
     }
 
@@ -72,8 +96,16 @@ class AcademyCandidatesController extends Controller
 
     public function show($id)
     {
-        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender'])
+        $user = Auth::user();
+        $isAdmin = $this->isAdminRole($user);
+        
+        $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer'])
             ->findOrFail($id);
+
+        // Check access: non-admin users can only see candidates they referred
+        if (!$isAdmin && $candidate->referrer_id !== $user->id) {
+            abort(403, 'Não tem permissão para ver este candidato.');
+        }
 
         // Load documents separately to avoid schema caching issues
         $documents = Document::where('candidate_id', $id)->get();
@@ -125,18 +157,156 @@ class AcademyCandidatesController extends Controller
                 return ['id' => $user->id, 'name' => $user->name];
             });
 
+        // Get all users for referrer dropdown (admin only)
+        $allUsers = $isAdmin ? User::orderBy('name')->get(['id', 'name'])->map(function($user) {
+            return ['id' => $user->id, 'name' => $user->name];
+        }) : [];
+
         return Inertia::render('Academy/Candidates/Show', [
             'candidate' => $candidate,
             'notes' => $notes,
             'teamDirectors' => $teamDirectors,
             'juniorDistrictDirectors' => $juniorDistrictDirectors,
             'coordinators' => $coordinators,
+            'allUsers' => $allUsers,
+            'isAdmin' => $isAdmin,
         ]);
+    }
+
+    public function create()
+    {
+        $user = Auth::user();
+        $isAdmin = $this->isAdminRole($user);
+
+        // Get all users for referrer dropdown (admin only)
+        $allUsers = $isAdmin ? User::orderBy('name')->get(['id', 'name'])->map(function($user) {
+            return ['id' => $user->id, 'name' => $user->name];
+        }) : [];
+
+        // Get users by role for dropdowns
+        $teamDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'TeamDirector');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
+        $juniorDistrictDirectors = User::whereHas('roles', function($query) {
+                $query->where('name', 'JuniorDistrictDirector');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
+        $coordinators = User::whereHas('roles', function($query) {
+                $query->where('name', 'Coordinator');
+            })
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            });
+
+        return Inertia::render('Academy/Candidates/Create', [
+            'allUsers' => $allUsers,
+            'teamDirectors' => $teamDirectors,
+            'juniorDistrictDirectors' => $juniorDistrictDirectors,
+            'coordinators' => $coordinators,
+            'isAdmin' => $isAdmin,
+        ]);
+    }
+
+    public function store(Request $request)
+    {
+        $user = Auth::user();
+        $isAdmin = $this->isAdminRole($user);
+
+        $validated = $request->validate([
+            'nome_completo' => 'required|string|min:2|max:255',
+            'email' => 'required|email:rfc,dns|max:255',
+            'contacto' => [
+                'required',
+                'string',
+                'max:255',
+                function ($attribute, $value, $fail) {
+                    try {
+                        $phoneUtil = \libphonenumber\PhoneNumberUtil::getInstance();
+                        $parsedNumber = $phoneUtil->parse($value, null);
+                        if (!$phoneUtil->isValidNumber($parsedNumber)) {
+                            $fail('Por favor, introduza um número de telefone válido.');
+                        }
+                    } catch (\libphonenumber\NumberParseException $e) {
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    } catch (\Exception $e) {
+                        $fail('Por favor, introduza um número de telefone válido.');
+                    }
+                },
+            ],
+            'data_nascimento' => ['nullable', 'date', 'before_or_equal:today'],
+            'morada' => 'nullable|string|max:500',
+            'codigo_postal' => 'nullable|string|max:20',
+            'nif' => ['nullable', 'string', 'regex:/^[0-9]{9}$/'],
+            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}[A-Z0-9]{2}$/i'],
+            'validade_cc' => ['nullable', 'date', 'after:today'],
+            'telemovel' => 'nullable|string|max:20',
+            'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
+            'nome_de' => 'nullable|string|max:255',
+            'nome_ddj' => 'nullable|string|max:255',
+            'nome_coordenador' => 'nullable|string|max:255',
+            'localidade' => 'nullable|string|max:255',
+            'referrer_id' => ['nullable', 'exists:users,id'],
+        ], [
+            'nome_completo.required' => 'O nome completo é obrigatório.',
+            'nome_completo.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
+            'nome_completo.max' => 'O nome completo não pode exceder 255 caracteres.',
+            'email.required' => 'O email é obrigatório.',
+            'email.email' => 'Por favor, introduza um endereço de email válido.',
+            'email.max' => 'O email não pode exceder 255 caracteres.',
+            'contacto.required' => 'O contacto telefónico é obrigatório.',
+            'contacto.max' => 'O contacto não pode exceder 255 caracteres.',
+            'data_nascimento.date' => 'A data de nascimento deve ser uma data válida.',
+            'data_nascimento.before_or_equal' => 'A data de nascimento deve ser no passado ou hoje.',
+            'morada.max' => 'A morada não pode exceder 500 caracteres.',
+            'codigo_postal.regex' => 'O código postal deve estar no formato 1234-567 ou 1234567.',
+            'nif.regex' => 'O NIF deve ter exatamente 9 dígitos.',
+            'numero_cc.regex' => 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.',
+            'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
+            'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
+            'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'referrer_id.exists' => 'O referenciador selecionado não é válido.',
+        ]);
+
+        // If not admin, auto-set referrer_id to current user
+        if (!$isAdmin) {
+            $validated['referrer_id'] = $user->id;
+        }
+
+        // Set default status if not provided
+        if (!isset($validated['status'])) {
+            $validated['status'] = 'pending';
+        }
+
+        $candidate = AcademyCandidate::create($validated);
+
+        return redirect()->route('academy.candidates.show', $candidate->id)
+            ->with('success', 'Candidato criado com sucesso.');
     }
 
     public function update(Request $request, $id)
     {
+        $user = Auth::user();
+        $isAdmin = $this->isAdminRole($user);
+        
         $candidate = AcademyCandidate::findOrFail($id);
+
+        // Check access: non-admin users can only update candidates they referred
+        if (!$isAdmin && $candidate->referrer_id !== $user->id) {
+            abort(403, 'Não tem permissão para editar este candidato.');
+        }
 
         $validated = $request->validate([
             'nome_completo' => 'required|string|min:2|max:255',
@@ -172,6 +342,7 @@ class AcademyCandidatesController extends Controller
             'nome_coordenador' => 'nullable|string|max:255',
             'localidade' => 'nullable|string|max:255',
             'status' => 'nullable|in:pending,registered,rejected,in_training,completed',
+            'referrer_id' => ['nullable', 'exists:users,id'],
         ], [
             'nome_completo.required' => 'O nome completo é obrigatório.',
             'nome_completo.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
@@ -186,11 +357,17 @@ class AcademyCandidatesController extends Controller
             'morada.max' => 'A morada não pode exceder 500 caracteres.',
             'codigo_postal.regex' => 'O código postal deve estar no formato 1234-567 ou 1234567.',
             'nif.regex' => 'O NIF deve ter exatamente 9 dígitos.',
-            'numero_cc.regex' => 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.',
+            'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
             'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
+            'referrer_id.exists' => 'O referenciador selecionado não é válido.',
         ]);
+
+        // Non-admin users cannot change referrer_id
+        if (!$isAdmin) {
+            unset($validated['referrer_id']);
+        }
 
         $candidate->update($validated);
 
@@ -199,6 +376,13 @@ class AcademyCandidatesController extends Controller
 
     public function register($id)
     {
+        $user = Auth::user();
+        
+        // Only admin roles can register candidates as trainees
+        if (!$this->isAdminRole($user)) {
+            abort(403, 'Não tem permissão para registar candidatos como formandos.');
+        }
+
         $candidate = AcademyCandidate::with('trainee')->findOrFail($id);
 
         // Check if already registered
@@ -294,7 +478,7 @@ class AcademyCandidatesController extends Controller
 
         $validated = $request->validate([
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:2048',
-            'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_morada,other',
+            'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_pagamento,other',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',

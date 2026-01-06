@@ -9,6 +9,7 @@ import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function FullLifeInsuranceStep1Form({
     auth,
@@ -30,8 +31,19 @@ export default function FullLifeInsuranceStep1Form({
         post(route("proposal.full-life-insurance-step-1-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'fullLifeInsuranceStep1', {
+            payment_splittings: payment_splittings,
+            coverages: coverages
+        }, data);
+    };
+
     return (
-        <InsuranceProposalsLayout auth={auth} formTitle="SEGURO DE VIDA PLENO">
+        <InsuranceProposalsLayout 
+            auth={auth} 
+            formTitle="SEGURO DE VIDA PLENO"
+            onFillTestData={handleFillTestData}
+        >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <TextInput
@@ -70,6 +82,7 @@ export default function FullLifeInsuranceStep1Form({
                     <MultipleSelectionInput
                         options={coverages}
                         title="Coberturas Contratadas"
+                        value={data.selected_coverages}
                         onChange={(data) => setData("selected_coverages", data)}
                         errorMessage={
                             errors.selected_coverages &&

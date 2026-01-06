@@ -2,6 +2,8 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head } from "@inertiajs/react";
 import TitleSection from "@/Components/TitleSection";
 import Person from "@/Components/Proposals/Person";
+import { useRef } from "react";
+import TestFillButton from "@/Components/TestFillButton";
 
 
 export default function PersonForm({
@@ -13,11 +15,19 @@ export default function PersonForm({
     currentInsuredPerson = 0,
     isPolicyHolder = false,
 }) {
+    const personRef = useRef(null);
+
     const getFormTitle = () => {
         if (isPolicyHolder) {
             return `Dados pessoais do tomador`;
         } else {
             return `Dados pessoais da ${currentInsuredPerson}ª pessoa segura`;
+        }
+    };
+
+    const handleFillTestData = () => {
+        if (personRef.current && personRef.current.fillTestData) {
+            personRef.current.fillTestData();
         }
     };
 
@@ -39,11 +49,15 @@ export default function PersonForm({
                 />
 
                 <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
-                    <span className="ml-10 text-white uppercase font-bold text-xl">
-                        {getFormTitle()}
-                    </span>
+                    <div className="ml-10 mr-10 flex items-center justify-between">
+                        <span className="text-white uppercase font-bold text-xl">
+                            {getFormTitle()}
+                        </span>
+                        <TestFillButton onClick={handleFillTestData} />
+                    </div>
                     <section className="mt-5 p-10 flex-col bg-white rounded-3xl">
                         <Person
+                            ref={personRef}
                             key={
                                 isPolicyHolder
                                     ? "policyHolder"

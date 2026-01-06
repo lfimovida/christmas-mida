@@ -10,6 +10,7 @@ import EvaluationAnalysisCard from "../ResponsibilityCards/EvaluationAnalysis";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 import { isGodMode } from "@/Utils/featureFlags";
 
@@ -26,6 +27,7 @@ export default function CoordinatorResponsibilities({ user }) {
             {isGodMode() && <OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

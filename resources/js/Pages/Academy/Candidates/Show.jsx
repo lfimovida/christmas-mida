@@ -21,10 +21,10 @@ const DOCUMENT_TYPES = [
     { key: 'foto_3x4', label: 'Foto 3x4' },
     { key: 'comprovativo_iban', label: 'Comprovativo IBAN' },
     { key: 'contrato', label: 'Contrato Assinado' },
-    { key: 'comprovativo_morada', label: 'Comprovativo Morada' },
+    { key: 'comprovativo_pagamento', label: 'Comprovativo Pagamento' },
 ];
 
-export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [] }) {
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
@@ -55,6 +55,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         nome_coordenador: candidate.nome_coordenador || '',
         localidade: candidate.localidade || '',
         status: candidate.status || 'pending',
+        referrer_id: candidate.referrer_id || '',
     });
 
     const handleRegister = () => {
@@ -125,10 +126,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         return nifRegex.test(nif);
     };
 
-    // Validate CC number (8 digits + 2 alphanumeric characters)
+    // Validate CC number (must start with 8 digits)
     const validateCCNumber = (cc) => {
         if (!cc || !cc.trim()) return true; // Optional field
-        const ccRegex = /^[0-9]{8}[A-Z0-9]{2}$/i;
+        const ccRegex = /^[0-9]{8}/;
         return ccRegex.test(cc);
     };
 
@@ -192,9 +193,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
             newErrors.nif = 'O NIF deve ter exatamente 9 dígitos.';
         }
 
-        // Validate número CC (8 digits + 2 alphanumeric)
+        // Validate número CC (must start with 8 digits)
         if (data.numero_cc && !validateCCNumber(data.numero_cc)) {
-            newErrors.numero_cc = 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.';
+            newErrors.numero_cc = 'O número do CC deve começar com 8 dígitos.';
         }
 
         // Validate validade CC (must be in the future)
@@ -530,6 +531,25 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         </SelectInput>
                                         <InputError message={errors.status} />
                                     </div>
+                                    {isAdmin && (
+                                        <div>
+                                            <InputLabel htmlFor="referrer_id" value="Referenciador (Agente)" />
+                                            <SelectInput
+                                                id="referrer_id"
+                                                value={data.referrer_id}
+                                                onChange={(e) => setData('referrer_id', e.target.value)}
+                                                className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.referrer_id ? 'ring-2 ring-red-500' : ''}`}
+                                            >
+                                                <option value="">Nenhum</option>
+                                                {allUsers.map((user) => (
+                                                    <option key={user.id} value={user.id}>
+                                                        {user.name}
+                                                    </option>
+                                                ))}
+                                            </SelectInput>
+                                            <InputError message={errors.referrer_id} />
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -703,6 +723,12 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                             {getStatusLabel(candidate.status)}
                                         </span>
                                     </div>
+                                    {candidate.referrer && (
+                                        <div>
+                                            <p className="text-sm text-gray-500">Referenciador</p>
+                                            <p className="font-medium">{candidate.referrer.name}</p>
+                                        </div>
+                                    )}
                                     <div>
                                         <p className="text-sm text-gray-500">Data de Nascimento</p>
                                         <p className="font-medium">
@@ -770,8 +796,8 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 </div>
                             </div>
 
-                            {/* Actions */}
-                            {candidate.status === 'pending' && (
+                            {/* Actions - Only for admin users */}
+                            {isAdmin && candidate.status === 'pending' && (
                                 <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                                     <h3 className="text-lg font-semibold mb-4">Ações</h3>
                                     <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">

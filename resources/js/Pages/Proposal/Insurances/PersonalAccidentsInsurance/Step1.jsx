@@ -9,6 +9,7 @@ import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function PersonalAccidentsInsuranceStep1Form({
     auth,
@@ -19,7 +20,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
     stepData,
     previousRoute
 }) {
-    const { setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors } = useForm({
         risk: stepData?.risk || "",
         payment_splitting: stepData?.payment_splitting || "",
         selected_coverages: stepData?.selected_coverages || [],
@@ -33,10 +34,20 @@ export default function PersonalAccidentsInsuranceStep1Form({
         post(route("proposal.personal-accidents-insurance-step-1-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'personalAccidentsInsuranceStep1', {
+            payment_splittings: payment_splittings,
+            risks: risks,
+            coverages: coverages,
+            coverages_plans: coverages_plans
+        }, data);
+    };
+
     return (
         <InsuranceProposalsLayout
             auth={auth}
             formTitle="SEGURO DE ACIDENTES PESSOAIS GLOBAL"
+            onFillTestData={handleFillTestData}
         >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
@@ -113,6 +124,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <MultipleSelectionInput
                         options={coverages}
                         title="Coberturas Contratadas"
+                        value={data.selected_coverages}
                         onChange={(data) => setData("selected_coverages", data)}
                         errorMessage={
                             errors.selected_coverages &&

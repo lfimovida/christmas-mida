@@ -7,6 +7,7 @@ import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function HealthHospitalizationInsuranceStep2Form({
     auth,
@@ -25,13 +26,24 @@ export default function HealthHospitalizationInsuranceStep2Form({
         post(route("proposal.health-hospitalization-insurance-step-2-post"));
     };
 
+    const handleFillTestData = () => {
+        fillFormWithTestData(setData, 'healthHospitalizationStep2', {
+            coverages: coverages
+        }, data);
+    };
+
     return (
-        <InsuranceProposalsLayout auth={auth} formTitle={coverage_plan}>
+        <InsuranceProposalsLayout 
+            auth={auth} 
+            formTitle={coverage_plan}
+            onFillTestData={handleFillTestData}
+        >
             <form onSubmit={submit}>
                 <div className="flex flex-col gap-5">
                     <MultipleSelectionInput
                         options={coverages}
                         title="Coberturas Contratadas"
+                        value={data.selected_coverages}
                         onChange={(data) => setData("selected_coverages", data)}
                         errorMessage={
                             errors.selected_coverages &&

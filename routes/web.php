@@ -177,6 +177,7 @@ Route::middleware('auth')->group(function () {
 
 
     Route::get('/apolices', PolicyController::class)->name('policies');
+    Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
@@ -249,6 +250,9 @@ Route::middleware('auth')->group(function () {
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');
+
+        Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
+            ->name('process.delete');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
