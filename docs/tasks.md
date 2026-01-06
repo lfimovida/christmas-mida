@@ -319,6 +319,10 @@ Prod monitoring
 
 # TO DO (HIGH)
 Conteúdo da newsletter
+- Validar simulações públicas (se continuarem com erro)
+- Testar multiplos roles (exemplo avaliaçao de performance)
+- Gravar alterações na configuração dos emails não funciona
+- Perceber porque a password é alterada
 
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
