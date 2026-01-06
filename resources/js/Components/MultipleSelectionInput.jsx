@@ -17,47 +17,83 @@ export default function MultipleSelectionInput({
     const [selectedOptions, setSelectedOptions] = useState(effectiveValue);
 
     useEffect(() => {
+        // Get mandatory options if eloquent is true
+        const mandatoryOptions = eloquent
+            ? options
+                  .filter((item) => item.mandatory)
+                  .map((item) => `${item.id}`)
+            : [];
+
         // Update when value prop changes
         if (value !== undefined) {
             if (value && value.length > 0) {
                 const stringValues = value.map(v => String(v));
-                setSelectedOptions(stringValues);
+                // If eloquent, ensure mandatory options are always included
+                if (eloquent && mandatoryOptions.length > 0) {
+                    const mergedOptions = [...new Set([...mandatoryOptions, ...stringValues])];
+                    setSelectedOptions(mergedOptions);
+                    // Only call onChange if the merged options are different from the provided value
+                    if (JSON.stringify(mergedOptions.sort()) !== JSON.stringify(stringValues.sort())) {
+                        if (onChange) {
+                            onChange(mergedOptions);
+                        }
+                    }
+                } else {
+                    setSelectedOptions(stringValues);
+                }
             } else {
-                setSelectedOptions([]);
+                // Empty value - if eloquent, set to mandatory options only
+                if (eloquent && mandatoryOptions.length > 0) {
+                    setSelectedOptions(mandatoryOptions);
+                    if (onChange) {
+                        onChange(mandatoryOptions);
+                    }
+                } else {
+                    setSelectedOptions([]);
+                }
             }
         } else if (initialValue && initialValue.length > 0) {
             // Convert to strings if needed for consistency
             const stringValues = initialValue.map(v => String(v));
-            setSelectedOptions(stringValues);
-            if (onChange) {
-                onChange(stringValues);
-            }
-        } else if (eloquent) {
-            // Filter mandatory options
-            const mandatoryOptions = options
-                .filter((item) => item.mandatory)
-                .map((item) => `${item.id}`);
-
-            // Append mandatory options to selected_coverages
-            if (mandatoryOptions.length !== 0) {
-                setSelectedOptions(mandatoryOptions);
+            // If eloquent, ensure mandatory options are always included
+            if (eloquent && mandatoryOptions.length > 0) {
+                const mergedOptions = [...new Set([...mandatoryOptions, ...stringValues])];
+                setSelectedOptions(mergedOptions);
                 if (onChange) {
-                    onChange(mandatoryOptions);
+                    onChange(mergedOptions);
                 }
+            } else {
+                setSelectedOptions(stringValues);
+                if (onChange) {
+                    onChange(stringValues);
+                }
+            }
+        } else if (eloquent && mandatoryOptions.length > 0) {
+            // No value provided, but eloquent is true - set mandatory options
+            setSelectedOptions(mandatoryOptions);
+            if (onChange) {
+                onChange(mandatoryOptions);
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [value, initialValue]);
+    }, [value, initialValue, eloquent, options]);
 
-    const handleOptionsChange = (e, mandatory) => {
+    const handleOptionsChange = (e, mandatory, itemId) => {
         const { checked, value } = e.target;
 
         if (mandatory) return;
 
+        // Get mandatory options to ensure they're always included
+        const mandatoryOptions = eloquent
+            ? options
+                  .filter((item) => item.mandatory)
+                  .map((item) => `${item.id}`)
+            : [];
+
         let previousOptions = [...selectedOptions];
         let updatedOptions = null;
         if (checked) {
-            updatedOptions = [...previousOptions, value];
+            updatedOptions = [...new Set([...previousOptions, value])];
         } else {
             const newCoverages = previousOptions.filter(function (item) {
                 return item !== value;
@@ -65,11 +101,23 @@ export default function MultipleSelectionInput({
             updatedOptions = newCoverages;
         }
 
+        // Ensure mandatory options are always included
+        if (eloquent && mandatoryOptions.length > 0) {
+            updatedOptions = [...new Set([...mandatoryOptions, ...updatedOptions])];
+        }
+
         setSelectedOptions(updatedOptions);
         onChange(updatedOptions);
     };
 
     const isOptionChecked = (coverage) => {
+        // If eloquent mode, check if this coverage is mandatory
+        if (eloquent) {
+            const coverageItem = options.find(item => `${item.id}` === coverage);
+            if (coverageItem && coverageItem.mandatory) {
+                return true; // Mandatory options are always checked
+            }
+        }
         return selectedOptions.includes(coverage);
     };
 
@@ -99,7 +147,7 @@ export default function MultipleSelectionInput({
                                 value={item.id}
                                 disabled={item.mandatory}
                                 onChange={(e) =>
-                                    handleOptionsChange(e, item.mandatory)
+                                    handleOptionsChange(e, item.mandatory, item.id)
                                 }
                                 name={item.name}
                                 className={
