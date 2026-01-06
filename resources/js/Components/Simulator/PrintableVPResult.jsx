@@ -193,8 +193,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                                 </p>
                                 <p>
                                     <small>
-                                        {resultData.numAno || formData.deadLine}{" "}
-                                        {resultData.numAno === 1 ? "ano" : "anos"}
+                                        1 ano
                                     </small>
                                 </p>
                             </>

@@ -7,7 +7,7 @@ import TextInput from '@/Components/TextInput';
 
 export default function Index({ auth, classes, isTrainer = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
-    const [status, setStatus] = useState(filters?.status || 'in_progress');
+    const [status, setStatus] = useState(filters?.status || '');
 
     const handleFilter = (e) => {
         e.preventDefault();

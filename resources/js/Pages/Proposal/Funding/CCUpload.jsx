@@ -1,10 +1,12 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
@@ -39,6 +41,36 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         return true;
     };
 
+    const handleSaveDraft = async (e) => {
+        e.preventDefault();
+        if (!isLocalStorageAvailable()) {
+            handleToast({
+                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
+                type: 'error',
+            });
+            return;
+        }
+        
+        try {
+            setIsSubmitting(true);
+            const proposalData = {
+                uploadedFiles: uploadedFiles
+            };
+            await saveDraftFromSession(proposalData, 'proposal.cc-upload');
+            handleToast({
+                message: 'Rascunho guardado localmente com sucesso!',
+                type: 'success',
+            });
+        } catch (error) {
+            handleToast({
+                message: 'Erro ao guardar rascunho: ' + error.message,
+                type: 'error',
+            });
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     const submit = (e) => {
         e.preventDefault();
         
@@ -54,7 +86,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
-        router.post(route("proposal.funding-emit-post"), {}, {
+        router.post(route("proposal.funding-emit-post"), { is_draft: false }, {
             preserveState: false,
             preserveScroll: false,
             onSuccess: () => {
@@ -124,9 +156,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     )}
                 </div>
 
-                <div className="inline-flex mt-8">
+                <div className="inline-flex mt-8 gap-2">
                     <BackButton previousRoute={previousRoute} />
-                    <PrimaryButton type="submit" className="ml-2" disabled={isSubmitting}>
+                    <SecondaryButton type="button" onClick={handleSaveDraft} disabled={isSubmitting}>
+                        Guardar Rascunho
+                    </SecondaryButton>
+                    <PrimaryButton type="submit" disabled={isSubmitting}>
                         {isSubmitting ? 'A enviar...' : 'Enviar Proposta'}
                     </PrimaryButton>
                 </div>

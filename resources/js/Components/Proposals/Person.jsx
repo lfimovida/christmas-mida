@@ -1,5 +1,6 @@
-import { useForm } from "@inertiajs/react";
+import { useForm, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import DateInput from "@/Components/DateInput";
@@ -7,6 +8,8 @@ import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
+import { handleToast } from "@/Components/toast";
+import { saveDraft, isLocalStorageAvailable } from "@/utils/draftStorage";
 
 export default function Person({
     genders,
@@ -284,11 +287,58 @@ export default function Person({
                 )}
             </div>
 
-            <BackButton previousRoute={previousRoute} />
-
-            <PrimaryButton disabled={processing} className="mt-5 ml-2">
-                Seguinte
-            </PrimaryButton>
+            <div className="flex gap-2 mt-5">
+                <BackButton previousRoute={previousRoute} />
+                <SecondaryButton 
+                    type="button" 
+                    onClick={async (e) => {
+                        e.preventDefault();
+                        if (!isLocalStorageAvailable()) {
+                            handleToast({
+                                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
+                                type: 'error',
+                            });
+                            return;
+                        }
+                        
+                        try {
+                            // Get current session data from server
+                            const response = await fetch(route('proposal.session-data'));
+                            const sessionData = await response.json();
+                            
+                            // Merge current form data with session data
+                            const stepKey = isPolicyHolder 
+                                ? 'proposal.policyholder' 
+                                : `proposal.${currentInsuredPerson === 1 ? 'first' : 'second'}-insured-person`;
+                            
+                            const proposalData = {
+                                steps: {
+                                    ...(sessionData.steps || {}),
+                                    [stepKey]: data
+                                },
+                                creator_id: sessionData.creator_id || null
+                            };
+                            
+                            saveDraft(proposalData);
+                            handleToast({
+                                message: 'Rascunho guardado localmente com sucesso!',
+                                type: 'success',
+                            });
+                        } catch (error) {
+                            handleToast({
+                                message: 'Erro ao guardar rascunho: ' + error.message,
+                                type: 'error',
+                            });
+                        }
+                    }}
+                    disabled={processing}
+                >
+                    Guardar Rascunho
+                </SecondaryButton>
+                <PrimaryButton disabled={processing} className="ml-2">
+                    Seguinte
+                </PrimaryButton>
+            </div>
         </form>
     );
 }

@@ -406,8 +406,13 @@ class CCDocumentController extends Controller
                 });
                 
                 $sortedKeys = array_values($keys);
-                // Index should map directly to the filtered array (no adjustment needed)
-                return $steps[$sortedKeys[$index] ?? ''] ?? null;
+                
+                // When policyholder is first insured, frontend assigns insured persons starting at index 1
+                // but our filtered array starts at index 0, so we need to adjust
+                $adjustedIndex = $isPolicyholderFirstInsured ? $index - 1 : $index;
+                
+                $selectedKey = $sortedKeys[$adjustedIndex] ?? '';
+                return $steps[$selectedKey] ?? null;
         }
 
         return null;

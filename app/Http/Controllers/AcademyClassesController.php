@@ -22,19 +22,16 @@ class AcademyClassesController extends Controller
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
-        // - If status is not in request at all (null), default to 'in_progress'
-        $statusFilter = null;
+        // - If status is not in request at all (null), default to empty string (show all)
+        $statusFilter = '';
         if ($request->has('status')) {
             $statusFilter = $request->input('status');
             // Empty string means "show all", so don't filter
             if ($statusFilter !== '') {
                 $query->where('status', $statusFilter);
             }
-        } else {
-            // No status parameter at all - default to 'in_progress' on initial load
-            $statusFilter = 'in_progress';
-            $query->where('status', $statusFilter);
         }
+        // No status parameter at all - default to empty string (show all)
 
         // Filter by tipo if provided
         if ($request->has('tipo') && $request->tipo !== '') {
@@ -55,7 +52,7 @@ class AcademyClassesController extends Controller
             'classes' => $classes,
             'filters' => [
                 'tipo' => $request->tipo ?? '',
-                'status' => $statusFilter ?? 'in_progress',
+                'status' => $statusFilter ?? '',
             ],
         ]);
     }
@@ -91,19 +88,16 @@ class AcademyClassesController extends Controller
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
-        // - If status is not in request at all (null), default to 'in_progress'
-        $statusFilter = null;
+        // - If status is not in request at all (null), default to empty string (show all)
+        $statusFilter = '';
         if ($request->has('status')) {
             $statusFilter = $request->input('status');
             // Empty string means "show all", so don't filter
             if ($statusFilter !== '') {
                 $query->where('status', $statusFilter);
             }
-        } else {
-            // No status parameter at all - default to 'in_progress' on initial load
-            $statusFilter = 'in_progress';
-            $query->where('status', $statusFilter);
         }
+        // No status parameter at all - default to empty string (show all)
 
         // Filter by tipo if provided
         if ($request->has('tipo') && $request->tipo !== '') {
@@ -126,7 +120,7 @@ class AcademyClassesController extends Controller
             'isTrainer' => true,
             'filters' => [
                 'tipo' => $request->tipo ?? '',
-                'status' => $statusFilter ?? 'in_progress',
+                'status' => $statusFilter ?? '',
             ],
         ]);
     }

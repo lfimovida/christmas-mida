@@ -14,6 +14,7 @@ use Carbon\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Auth;
 use App\Models\AcademyTrainee;
 use App\Services\UserPasswordService;
 
@@ -396,15 +397,12 @@ class StaffController extends Controller
         ]);
 
         $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:users,email,' . $id,
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
             'taxpayer_number' => 'required|string',
             'phone_number' => 'required|string',
             'register_date' => 'required|date',
-            'agent_code' => 'nullable|string|max:50|unique:users,agent_code,' . $id,
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
@@ -422,8 +420,7 @@ class StaffController extends Controller
         }
 
         $data = [
-            'name' => $request->name,
-            'email' => $request->email,
+            // Note: name, email, and agent_code are not editable on update
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,
@@ -431,7 +428,6 @@ class StaffController extends Controller
             'birth_date' => $request->birth_date,
             'iban' => $request->iban,
             'register_date' => $request->register_date,
-            'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
         ];
 
@@ -474,6 +470,33 @@ class StaffController extends Controller
         }
 
         return redirect()->route('staff')->with('success', 'Utilizador atualizado com sucesso!');
+    }
+
+    /**
+     * Archive the specified user (CEO only).
+     */
+    public function archive(Request $request, string $id)
+    {
+        $user = Auth::user();
+        
+        // Only CEO can archive users
+        if (!$user->hasRole('CEO')) {
+            abort(403, 'Apenas o CEO pode arquivar utilizadores.');
+        }
+        
+        $userToArchive = User::findOrFail($id);
+        
+        // Get the Inactive role
+        $inactiveRole = Role::where('name', 'Inactive')->first();
+        
+        if (!$inactiveRole) {
+            return redirect()->back()->withErrors(['error' => 'O papel "Inactive" não foi encontrado.']);
+        }
+        
+        // Change user role to Inactive
+        $userToArchive->syncRoles(['Inactive']);
+        
+        return redirect()->route('staff')->with('success', 'Utilizador arquivado com sucesso!');
     }
 
     /**

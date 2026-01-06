@@ -196,9 +196,8 @@ class SimulateController extends Controller
             // Keep original capital in formData for storage (will be saved correctly)
         }
         
-        if (isset($formData['deadLine'])) {
-            $filteredFormData['deadLine'] = (int)$formData['deadLine'];
-        }
+        // Always set deadLine to 1 since API only provides for one year
+        $filteredFormData['deadLine'] = 1;
         
         if (isset($formData['parcel'])) {
             $filteredFormData['parcel'] = (int)$formData['parcel'];

@@ -229,7 +229,6 @@ class FundingProposalEmissionController extends Controller
                 'proposal_status_id' => $proposalDB->proposal_status_id,
                 'user_id' => $proposalDB->creator_id,
                 'description' => "Submetido para validação"
-
             ]));
             $proposalDB->save();
             $fundingProposal = new FundingProposal();

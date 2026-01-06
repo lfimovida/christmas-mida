@@ -58,8 +58,8 @@ class ProcessManagementController extends Controller
             return $baseQuery;
         }
         
-        // Consultant sees only their own processos
-        if ($user_role === 'Consultant') {
+        // Consultant and AdministrativeCoordinator see only their own processos
+        if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
             return $baseQuery->where('creator_id', $user->id);
         }
         
@@ -83,8 +83,14 @@ class ProcessManagementController extends Controller
             return true;
         }
         
-        // Consultant can only edit their own processos
-        if ($user_role === 'Consultant') {
+        // Consultant and AdministrativeCoordinator can only view their own processos (no edit)
+        if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
+            // AdministrativeCoordinator has no edit permissions
+            if ($user_role === 'AdministrativeCoordinator') {
+                return false;
+            }
+            
+            // Consultant can only edit their own processos (with restrictions)
             if ($proposal->creator_id !== $user->id) {
                 return false;
             }

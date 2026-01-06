@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from "react";
 import InputError from "@/Components/InputError";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, useForm } from "@inertiajs/react";
+import { Head, useForm, Link } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import TitleSection from "@/Components/TitleSection";
 import CheckboxInput from "@/Components/CheckboxInput";
 import ProposalsLayout from "@/Layouts/ProposalsLayout";
@@ -54,6 +55,14 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
 
     return (
         <ProposalsLayout auth={auth}>
+            <div className="mb-6 flex justify-end">
+                <Link href={route('proposal.drafts')}>
+                    <SecondaryButton>
+                        Ver Rascunhos
+                    </SecondaryButton>
+                </Link>
+            </div>
+            
             {isCoordinator && (
                 <>
                     <div className="inline-flex">

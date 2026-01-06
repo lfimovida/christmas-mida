@@ -1,12 +1,13 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { FaCamera } from "react-icons/fa";
-import { useForm } from "@inertiajs/react";
+import { useForm, router } from "@inertiajs/react";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
 import DocumentsUploaderInput from "@/Components/DocumentsUploaderInput";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
@@ -50,6 +51,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 className="mt-1 block w-full"
                 onChange={(e) => setData("name", e.target.value)}
                 errorMessage={errors.name && 'Insira o nome completo'}
+                disabled={true}
             />
 
             <TextInput
@@ -60,6 +62,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 className="mt-1 block w-full"
                 onChange={(e) => setData("email", e.target.value)}
                 errorMessage={errors.email && 'Insira o email'}
+                disabled={true}
             />
 
             <DateInput
@@ -108,6 +111,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 }
                 errorMessage={errors.agent_code && 'Insira o código de agente'}
                 optional={true}
+                disabled={!!data.agent_code}
             />
 
             <PersonSelectorInput
@@ -227,6 +231,21 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         setData("photo", file);
     };
 
+    const isCEO = auth.user?.roles?.some(role => role.name === 'CEO' || (typeof role === 'string' && role === 'CEO'));
+
+    const handleArchive = () => {
+        if (confirm('Tem a certeza que deseja arquivar este utilizador? Esta ação não pode ser desfeita.')) {
+            router.post(route('staff.archive', user.id), {}, {
+                onSuccess: () => {
+                    router.visit(route('staff'));
+                },
+                onError: (errors) => {
+                    console.error('Error archiving user:', errors);
+                }
+            });
+        }
+    };
+
     return (
         <GenericResponsibilityLayout
             auth={auth}
@@ -257,10 +276,21 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     errors={errors}
                 />
 
-                <div className="flex justify-end">
-                    <PrimaryButton disabled={processing}>
-                        {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
-                    </PrimaryButton>
+                <div className="flex justify-between items-center">
+                    {isCEO && (
+                        <SecondaryButton 
+                            type="button"
+                            onClick={handleArchive}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                        >
+                            Arquivar Utilizador
+                        </SecondaryButton>
+                    )}
+                    <div className={isCEO ? "ml-auto" : ""}>
+                        <PrimaryButton disabled={processing}>
+                            {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
+                        </PrimaryButton>
+                    </div>
                 </div>
             </form>
         </GenericResponsibilityLayout>

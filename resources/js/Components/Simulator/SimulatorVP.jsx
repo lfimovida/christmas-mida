@@ -31,7 +31,7 @@ export default function SimulatorVP({
         birthDay2Insurance: "",
         name2: "",
         capital: "",
-        deadLine: "",
+        deadLine: 1,
         parcel: "",
         date: "",
         paymentType: 68,
@@ -96,15 +96,6 @@ export default function SimulatorVP({
                 type: 'warning',
                 message: 'Campo obrigatório',
                 description: 'Por favor, preencha o Capital Seguro.'
-            });
-            return;
-        }
-        
-        if (!formData.deadLine || formData.deadLine === '') {
-            handleToast({
-                type: 'warning',
-                message: 'Campo obrigatório',
-                description: 'Por favor, preencha o Prazo do Seguro.'
             });
             return;
         }
@@ -221,9 +212,8 @@ export default function SimulatorVP({
         if (updatedFormData.capital) {
             updatedFormData.capital = Number(updatedFormData.capital);
         }
-        if (updatedFormData.deadLine) {
-            updatedFormData.deadLine = Number(updatedFormData.deadLine);
-        }
+        // Always set deadLine to 1 since API only provides for one year
+        updatedFormData.deadLine = 1;
         if (updatedFormData.parcel) {
             updatedFormData.parcel = Number(updatedFormData.parcel);
         }
@@ -686,22 +676,6 @@ export default function SimulatorVP({
                                             handleChange("parcel", option)
                                         }
                                     />
-                                </div>
-                                <div className="w-full pb-2 text-primary flex flex-col md:flex-row justify-between gap-2 md:gap-0">
-                                    <div className="pt-2 md:pt-4 pb-2 md:pb-4">
-                                        Prazo do Seguro
-                                    </div>
-                                    <div className="w-full md:w-2/4 relative">
-                                        <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-bold z-10">
-                                            anos
-                                        </span>
-                                        <NumberInput
-                                            name="deadLine"
-                                            className={`bg-gray-200 text-primary p-4 pr-12 font-semibold`}
-                                            value={formData.deadLine}
-                                            onChange={handleInputChange}
-                                        ></NumberInput>
-                                    </div>
                                 </div>
                             </div>
                             <div className="w-full md:w-1/2 p-2 md:p-4">

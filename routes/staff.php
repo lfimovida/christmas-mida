@@ -12,6 +12,7 @@ Route::middleware(['auth', 'staff.access'])->group(function () {
         Route::put('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::patch('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::post('/{id}', [StaffController::class, 'update'])->name('staff.update');
+        Route::post('/{id}/arquivar', [StaffController::class, 'archive'])->name('staff.archive');
     });
 
 });

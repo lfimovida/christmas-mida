@@ -305,15 +305,19 @@ Validate documents: "Ter atenção aos documentos. Cada user tem os seus, se nã
 Carregar dados dos utilizadores
 
 # IN PROGRESS
+- Rever duração do VP com base na resposta da RVS
 Prod monitoring
 
 # TO DO (HIGH)
+Conteúdo da newsletter
+
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
-- Rever duração do VP com base na resposta da RVS
-- Campanhas: ex Desconto em relação em à idade
 
 # TO DO (medium)
+AVALIAÇAO DE PERFORMANCE
+- Diretor de operaçoes: rever layout (objetivos)
+
 COMISSÕES
 - Uploads docs RVS
 - Fix comissões em prod
@@ -332,9 +336,6 @@ Rever dashboards
 # TO DO (low)
 Review files (encryption + public access + organize by folder + bulk upload)
 Coordinator North+South
-
-AVALIAÇAO DE PERFORMANCE
-- Diretor de operaçoes: rever layout (objetivos)
 
 Manage email content in backoffice (include social media)
 Backoffice controlled pagina inicial

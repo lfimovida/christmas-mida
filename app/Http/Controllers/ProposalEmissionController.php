@@ -132,4 +132,106 @@ class ProposalEmissionController extends Controller
         // Redirect to business sector selection page to start a new proposal
         return redirect()->route('proposal.business-sector');
     }
+
+    public function drafts(): Response
+    {
+        // Drafts are now stored in localStorage, this page just renders the component
+        return Inertia::render('Proposal/Drafts');
+    }
+
+    public function getSessionData(Request $request)
+    {
+        // Return current proposal session data for client-side draft saving
+        $proposal = session()->get('proposal', []);
+        return response()->json($proposal);
+    }
+
+    public function restoreDraft(Request $request)
+    {
+        $draftData = $request->input('draft_data');
+        
+        if (!$draftData || !isset($draftData['steps'])) {
+            return redirect()->back()->withErrors(['error' => 'Dados do rascunho inválidos.']);
+        }
+
+        // Restore proposal session from draft data
+        // Ensure current_route and previous_route are set properly
+        $steps = $draftData['steps'];
+        $businessSectorId = $steps['proposal.business-sector']['business_sector'] ?? null;
+
+        // Determine the last completed step to set as current_route
+        $lastStep = null;
+        $stepOrder = [];
+        
+        if ($businessSectorId == 1) {
+            // Insurance proposal step order
+            $stepOrder = [
+                'proposal.business-sector',
+                'proposal.insurance-type',
+                'proposal.policyholder-question',
+                'proposal.policyholder',
+                'proposal.first-insured-person',
+                'proposal.second-insured-person',
+                'proposal.third-insured-person',
+                'proposal.fourth-insured-person',
+                'proposal.health-hospitalization-insurance-step-1',
+                'proposal.health-hospitalization-insurance-step-2',
+                'proposal.home-life-insurance-step-1',
+                'proposal.personal-accidents-insurance-step-1',
+                'proposal.full-life-insurance-step-1',
+                'proposal.insurance-cc-upload',
+            ];
+        } else if ($businessSectorId == 2) {
+            // Funding proposal step order
+            $stepOrder = [
+                'proposal.business-sector',
+                'proposal.funding-information',
+                'proposal.first-holder',
+                'proposal.second-holder',
+                'proposal.funding-cc-upload',
+                'proposal.funding-emit',
+            ];
+        }
+
+        // Find the last completed step
+        foreach (array_reverse($stepOrder) as $step) {
+            if (isset($steps[$step])) {
+                $lastStep = $step;
+                break;
+            }
+        }
+
+        // Set current_route to the last completed step
+        $draftData['current_route'] = $lastStep ?? 'proposal.business-sector';
+        
+        // Set previous_route if not set
+        if (!isset($draftData['previous_route']) && $lastStep) {
+            $lastStepIndex = array_search($lastStep, $stepOrder);
+            if ($lastStepIndex > 0) {
+                $draftData['previous_route'] = $stepOrder[$lastStepIndex - 1];
+            }
+        }
+
+        // Restore proposal session
+        session()->put('proposal', $draftData);
+        if (isset($draftData['creator_id'])) {
+            session()->put('proposal.creator_id', $draftData['creator_id']);
+        }
+
+        // Determine which route to redirect to (redirect to last step with data so user can see their info)
+        if ($lastStep && $lastStep !== 'proposal.business-sector') {
+            // Redirect to the last step that has data so user can see and continue from there
+            return redirect()->route($lastStep);
+        }
+
+        // Default redirects based on business sector
+        if ($businessSectorId == 1) {
+            return redirect()->route('proposal.insurance-type');
+        } else if ($businessSectorId == 2) {
+            return redirect()->route('proposal.funding-information');
+        }
+
+        // Default to business sector selection
+        return redirect()->route('proposal.business-sector');
+    }
 }

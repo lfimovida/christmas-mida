@@ -1,6 +1,9 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
-import { useForm } from "@inertiajs/react";
+import { useForm, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 import TextInput from "@/Components/TextInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
@@ -146,11 +149,41 @@ export default function HomeLifeInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <BackButton previousRoute={previousRoute} />
-
-                <PrimaryButton disabled={processing} className="mt-5 ml-2">
-                    Seguinte
-                </PrimaryButton>
+                <div className="flex gap-2 mt-5">
+                    <BackButton previousRoute={previousRoute} />
+                    <SecondaryButton 
+                        type="button" 
+                        onClick={async (e) => {
+                            e.preventDefault();
+                            if (!isLocalStorageAvailable()) {
+                                handleToast({
+                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
+                                    type: 'error',
+                                });
+                                return;
+                            }
+                            
+                            try {
+                                await saveDraftFromSession(data, 'proposal.home-life-insurance-step-1');
+                                handleToast({
+                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    type: 'success',
+                                });
+                            } catch (error) {
+                                handleToast({
+                                    message: 'Erro ao guardar rascunho: ' + error.message,
+                                    type: 'error',
+                                });
+                            }
+                        }}
+                        disabled={processing}
+                    >
+                        Guardar Rascunho
+                    </SecondaryButton>
+                    <PrimaryButton disabled={processing} className="ml-2">
+                        Seguinte
+                    </PrimaryButton>
+                </div>
             </form>
         </InsuranceProposalsLayout>
     );

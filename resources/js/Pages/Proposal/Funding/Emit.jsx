@@ -1,8 +1,10 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useForm, router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 
 export default function Emit({ auth, month, previousRoute }) {
     const { post, processing } = useForm({});
@@ -42,8 +44,37 @@ export default function Emit({ auth, month, previousRoute }) {
                     Clique em enviar para terminar
                 </span>
             </div>
-            <div className="inline-flex mt-5">
+            <div className="flex gap-2 mt-5">
                 <BackButton previousRoute={previousRoute} />
+                <SecondaryButton 
+                    type="button" 
+                    onClick={async (e) => {
+                        e.preventDefault();
+                        if (!isLocalStorageAvailable()) {
+                            handleToast({
+                                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
+                                type: 'error',
+                            });
+                            return;
+                        }
+                        
+                        try {
+                            await saveDraftFromSession();
+                            handleToast({
+                                message: 'Rascunho guardado localmente com sucesso!',
+                                type: 'success',
+                            });
+                        } catch (error) {
+                            handleToast({
+                                message: 'Erro ao guardar rascunho: ' + error.message,
+                                type: 'error',
+                            });
+                        }
+                    }}
+                    disabled={processing}
+                >
+                    Guardar Rascunho
+                </SecondaryButton>
                 <form onSubmit={submit}>
                     <PrimaryButton disabled={processing} className="ml-2">
                         Enviar

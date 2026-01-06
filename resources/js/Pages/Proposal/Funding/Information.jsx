@@ -1,7 +1,10 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
-import { Link } from "@inertiajs/react";
+import { Link, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
+import { handleToast } from "@/Components/toast";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 
 export default function FundingInformation({ auth, previousRoute }) {
     return (
@@ -16,11 +19,40 @@ export default function FundingInformation({ auth, previousRoute }) {
                     geral@lfimovida.pt ou 912653866
                 </span>
             </div>
-            <BackButton previousRoute={previousRoute} />
-
-            <Link href={route("proposal.first-holder")}>
-                <PrimaryButton className="mt-5 ml-2">Seguinte</PrimaryButton>
-            </Link>
+            <div className="flex gap-2 mt-5">
+                <BackButton previousRoute={previousRoute} />
+                <SecondaryButton 
+                    type="button" 
+                    onClick={async (e) => {
+                        e.preventDefault();
+                        if (!isLocalStorageAvailable()) {
+                            handleToast({
+                                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
+                                type: 'error',
+                            });
+                            return;
+                        }
+                        
+                        try {
+                            await saveDraftFromSession();
+                            handleToast({
+                                message: 'Rascunho guardado localmente com sucesso!',
+                                type: 'success',
+                            });
+                        } catch (error) {
+                            handleToast({
+                                message: 'Erro ao guardar rascunho: ' + error.message,
+                                type: 'error',
+                            });
+                        }
+                    }}
+                >
+                    Guardar Rascunho
+                </SecondaryButton>
+                <Link href={route("proposal.first-holder")}>
+                    <PrimaryButton className="ml-2">Seguinte</PrimaryButton>
+                </Link>
+            </div>
         </FundingProposalsLayout>
     );
 }

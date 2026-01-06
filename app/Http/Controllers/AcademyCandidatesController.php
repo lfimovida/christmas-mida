@@ -161,7 +161,7 @@ class AcademyCandidatesController extends Controller
             ],
             'data_nascimento' => ['nullable', 'date', 'before_or_equal:today'],
             'morada' => 'nullable|string|max:500',
-            'codigo_postal' => ['nullable', 'string', 'regex:/^[0-9]{4}-?[0-9]{3}$/'],
+            'codigo_postal' => 'nullable|string|max:20',
             'nif' => ['nullable', 'string', 'regex:/^[0-9]{9}$/'],
             'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}[A-Z0-9]{2}$/i'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
