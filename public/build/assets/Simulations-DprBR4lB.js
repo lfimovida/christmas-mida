@@ -1,1 +1,0 @@
-import{j as o}from"./app-Dj8KLOqm.js";import{V as t}from"./AuthenticatedLayout-D4oS-qPH.js";import{R as r}from"./ResponsibilityCard-6i4NEZ-Q.js";function a({...i}){return o.jsx(r,{Icon:t,title:"Ver Simulações",onClick:route("simulations.index"),...i})}export{a as S};
