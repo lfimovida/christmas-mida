@@ -85,11 +85,11 @@ class StaffController extends Controller
     {
         $user = \Illuminate\Support\Facades\Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // For DE and DDJ, filter by team hierarchy
         $filterByTeam = in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector']);
         $subordinateIds = null;
-        
+
         if ($filterByTeam) {
             if ($user_role == 'JuniorDistrictDirector') {
                 // DDJ sees all subordinates (Team Directors + Consultants)
@@ -100,14 +100,14 @@ class StaffController extends Controller
             }
             $subordinateIds = $subordinates->pluck('id')->toArray();
         }
-        
+
         if ($filterByTeam) {
             // For DE and DDJ, only show subordinates
             $consultants = $this->getMembersFromRoles(['Consultant']);
             $consultants = $consultants->filter(function($member) use ($subordinateIds) {
                 return in_array($member->id, $subordinateIds);
             })->values();
-            
+
             if ($user_role == 'JuniorDistrictDirector') {
                 // DDJ can see Team Directors under them
                 $team_directors = $this->getMembersFromRoles(['TeamDirector']);
@@ -118,7 +118,7 @@ class StaffController extends Controller
                 // DE doesn't see Team Directors
                 $team_directors = collect();
             }
-            
+
             $junior_district_directors = collect();
             $coordinators = collect();
             $north_coordinators = collect();
@@ -353,11 +353,26 @@ class StaffController extends Controller
         $user = User::findOrFail($id);
         $user->role = $user->getRoleNames()->first();
 
+        // Get supervisors and responsible persons, excluding the current user
+        // Convert $id to integer for proper comparison
+        $userId = (int) $id;
+
+        $possibleSupervisors = $this->getAllowedSupervisors()->filter(function($supervisor) use ($userId) {
+            return (int) $supervisor->id !== $userId;
+        })->values();
+
+        // getAllowedResponsiblePersons returns an array, so convert to collection first
+        $possibleResponsiblePersons = collect($this->getAllowedResponsiblePersons())
+            ->filter(function($person) use ($userId) {
+                return (int) $person->id !== $userId;
+            })
+            ->values();
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
-            'possibleSupervisors' => $this->getAllowedSupervisors(),
-            'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()
+            'possibleSupervisors' => $possibleSupervisors,
+            'possibleResponsiblePersons' => $possibleResponsiblePersons
         ]);
     }
 
@@ -478,24 +493,24 @@ class StaffController extends Controller
     public function archive(Request $request, string $id)
     {
         $user = Auth::user();
-        
+
         // Only CEO can archive users
         if (!$user->hasRole('CEO')) {
             abort(403, 'Apenas o CEO pode arquivar utilizadores.');
         }
-        
+
         $userToArchive = User::findOrFail($id);
-        
+
         // Get the Inactive role
         $inactiveRole = Role::where('name', 'Inactive')->first();
-        
+
         if (!$inactiveRole) {
             return redirect()->back()->withErrors(['error' => 'O papel "Inactive" não foi encontrado.']);
         }
-        
+
         // Change user role to Inactive
         $userToArchive->syncRoles(['Inactive']);
-        
+
         return redirect()->route('staff')->with('success', 'Utilizador arquivado com sucesso!');
     }
 

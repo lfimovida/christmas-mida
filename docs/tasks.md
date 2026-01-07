@@ -317,17 +317,18 @@ Add candidate
 - Perceber porque a password é alterada
 - Validar simulações públicas (se continuarem com erro, por favor digam que erro obtém se ainda continuar)
 
+- Excluir o utilizador atual da lista de supervisores e responsáveis pela entrada, para evitar que um utilizador possa ser selecionado como seu próprio supervisor.
+- Testar multiplos roles (exemplo avaliaçao de performance)
+- Secção de boas-vindas e newsletter: Conteúdo editável via backoffice (Area administrativa -> Conteúdo da Homepage) pelo CEO.
+
 # IN PROGRESS
 Prod monitoring
 
-- Testar multiplos roles (exemplo avaliaçao de performance)
 - Gravar alterações na configuração dos emails não funciona
 
 # TO DO (HIGH)
-Conteúdo da newsletter
 - Validar simulações públicas (se continuarem com erro)
 - Testar multiplos roles (exemplo avaliaçao de performance)
-- Gravar alterações na configuração dos emails não funciona
 - Perceber porque a password é alterada
 
 SIMULADORES

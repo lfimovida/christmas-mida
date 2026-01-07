@@ -24,10 +24,30 @@ class HomepageController extends Controller
         $homepageSimulateUrlNormal = GeneralSetting::getValue('homepage_simulate_url_normal', 'simulate');
         $homepageSimulateUrlGod = GeneralSetting::getValue('homepage_simulate_url_god', 'simulate');
         
+        // Get homepage welcome section settings
+        $homepageWelcomeSection = [
+            'tags' => GeneralSetting::getValue('homepage_welcome_tags', ''),
+            'title' => GeneralSetting::getValue('homepage_welcome_title', ''),
+            'description' => GeneralSetting::getValue('homepage_welcome_description', ''),
+            'image' => GeneralSetting::getValue('homepage_welcome_image', ''),
+        ];
+        
+        // Get homepage news section settings
+        $homepageNewsSection = [
+            'tags' => GeneralSetting::getValue('homepage_news_tags', ''),
+            'title' => GeneralSetting::getValue('homepage_news_title', ''),
+            'description' => GeneralSetting::getValue('homepage_news_description', ''),
+            'buttonText' => GeneralSetting::getValue('homepage_news_button_text', ''),
+            'buttonPdf' => GeneralSetting::getValue('homepage_news_button_pdf', ''),
+            'image' => GeneralSetting::getValue('homepage_news_image', ''),
+        ];
+        
         return Inertia::render('Homepage/' . $user_role, [
             'userRole' => $user_role,
             'homepageSimulateUrlNormal' => $homepageSimulateUrlNormal,
             'homepageSimulateUrlGod' => $homepageSimulateUrlGod,
+            'homepageWelcomeSection' => $homepageWelcomeSection,
+            'homepageNewsSection' => $homepageNewsSection,
         ]);
 
     }

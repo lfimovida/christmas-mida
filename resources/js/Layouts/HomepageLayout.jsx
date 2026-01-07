@@ -1,9 +1,24 @@
 import SearchInput from "@/Components/SearchInput";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import { Head, usePage } from "@inertiajs/react";
 import { FaFacebook } from "react-icons/fa";
+import { useState } from "react";
+import Modal from "@/Components/Modal";
 
 export default function Homepage({ auth, children }) {
+    const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
+    const [showPdfPreview, setShowPdfPreview] = useState(false);
+
+    // Helper function to get image URL
+    const getImageUrl = (imagePath) => {
+        if (!imagePath) return null;
+        // If it's already a full URL or absolute path, use as is
+        if (imagePath.startsWith('http') || imagePath.startsWith('/')) {
+            return imagePath;
+        }
+        // Otherwise, it's in storage
+        return `/storage/${imagePath}`;
+    };
     return (
         <AuthenticatedLayout
             user={auth.user}
@@ -25,57 +40,118 @@ export default function Homepage({ auth, children }) {
                     </div>
                 </section>
 
-                <section className="mt-10 py-10 flex flex-col lg:flex-row bg-white rounded-lg gap-6">
-                    <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2">
-                        <span className="text-accent text-xs font-normal">
-                            #seguros #financiamentos #imobiliaria
-                        </span>
-                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
-                            Já estávamos com saudades tuas!
-                        </span>
-                        <span className="text-sm sm:text-base font-normal">
-                            Bem-vindo de volta à aplicação que está aqui para
-                            facilitar a tua vida na tua jornada na L&F! O nosso
-                            objetivo é proporcionar-te sempre mais tempo, saúde,
-                            felicidade e prosperidade. Vamos trabalhar juntos
-                            para cultivar o melhor para nós próprios e para o
-                            mundo que nos rodeia!
-                        </span>
-                    </div>
-                    <div className="w-full lg:w-1/2 flex justify-center lg:justify-end">
-                        <img src="img/BannerHomepage.png" className="h-auto w-auto max-w-sm md:max-w-md lg:max-w-lg object-contain" alt="Homepage Banner"></img>
-                    </div>
-                </section>
+                {homepageWelcomeSection && (
+                    <section className="mt-10 py-10 flex flex-col lg:flex-row bg-white rounded-lg gap-6">
+                        <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2">
+                            {homepageWelcomeSection.tags && (
+                                <span className="text-accent text-xs font-normal">
+                                    {homepageWelcomeSection.tags}
+                                </span>
+                            )}
+                            {homepageWelcomeSection.title && (
+                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
+                                    {homepageWelcomeSection.title}
+                                </span>
+                            )}
+                            {homepageWelcomeSection.description && (
+                                <span className="text-sm sm:text-base font-normal">
+                                    {homepageWelcomeSection.description}
+                                </span>
+                            )}
+                        </div>
+                        <div className="w-full lg:w-1/2 flex justify-center lg:justify-end">
+                            {homepageWelcomeSection.image && (
+                                <img
+                                    src={getImageUrl(homepageWelcomeSection.image)}
+                                    className="h-auto w-auto max-w-sm md:max-w-md lg:max-w-lg object-contain"
+                                    alt={homepageWelcomeSection.title || 'Homepage Banner'}
+                                />
+                            )}
+                        </div>
+                    </section>
+                )}
 
                 {children}
 
-                <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
-                    <div className="flex flex-col space-y-6 w-full md:w-1/3">
-                        <span className="text-accent text-xs font-normal">
-                            #jornal #noticias
-                        </span>
-                        <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
-                            As nossas novidades
-                        </span>
-                        <span className="text-sm sm:text-base font-normal">
-                            Mantém-te atualizado com as últimas notícias e novidades da L&F Seguros e Financiamentos.
-                            Aqui encontrarás informações importantes sobre a empresa, novos produtos, eventos,
-                            campanhas e muito mais. Fica a par de tudo o que acontece na nossa organização e
-                            não percas nenhuma oportunidade de crescimento e desenvolvimento profissional.
-                        </span>
-                    </div>
-                    <div className="w-full md:flex-1 flex justify-end items-center">
-                        <a
-                            href="https://www.facebook.com/groups/570707111381801/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors"
-                        >
-                            <FaFacebook className="w-5 h-5 sm:w-6 sm:h-6" />
-                            Visitar
-                        </a>
-                    </div>
-                </section>
+                {homepageNewsSection && (
+                    <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
+                        <div className="flex flex-col space-y-6 w-full md:w-1/3">
+                            {homepageNewsSection.tags && (
+                                <span className="text-accent text-xs font-normal">
+                                    {homepageNewsSection.tags}
+                                </span>
+                            )}
+                            {homepageNewsSection.title && (
+                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
+                                    {homepageNewsSection.title}
+                                </span>
+                            )}
+                            {homepageNewsSection.description && (
+                                <span className="text-sm sm:text-base font-normal">
+                                    {homepageNewsSection.description}
+                                </span>
+                            )}
+                            {homepageNewsSection.buttonPdf && homepageNewsSection.buttonText && (
+                                <button
+                                    onClick={() => setShowPdfPreview(true)}
+                                    className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors self-start"
+                                >
+                                    {homepageNewsSection.buttonText}
+                                </button>
+                            )}
+                        </div>
+                        <div className="w-full md:flex-1 flex flex-col md:flex-row justify-end items-center gap-4">
+                            {homepageNewsSection.image && (
+                                <img
+                                    src={getImageUrl(homepageNewsSection.image)}
+                                    alt={homepageNewsSection.title || 'News section'}
+                                    className="h-auto w-auto max-w-xs md:max-w-sm object-contain"
+                                />
+                            )}
+                        </div>
+                    </section>
+                )}
+
+                {/* PDF Preview Modal */}
+                {homepageNewsSection?.buttonPdf && (
+                    <Modal show={showPdfPreview} onClose={() => setShowPdfPreview(false)} maxWidth="2xl">
+                        <div className="p-6">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="text-lg font-semibold text-gray-900">Pré-visualização do PDF</h3>
+                                <button
+                                    onClick={() => setShowPdfPreview(false)}
+                                    className="text-gray-400 hover:text-gray-600"
+                                >
+                                    <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <div className="flex justify-center">
+                                <iframe
+                                    src={getImageUrl(homepageNewsSection.buttonPdf)}
+                                    className="w-full h-[70vh] border rounded"
+                                    title="PDF Preview"
+                                />
+                            </div>
+                            <div className="mt-4 flex justify-end gap-2">
+                                <a
+                                    href={getImageUrl(homepageNewsSection.buttonPdf)}
+                                    download
+                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                >
+                                    Download
+                                </a>
+                                <button
+                                    onClick={() => setShowPdfPreview(false)}
+                                    className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                >
+                                    Fechar
+                                </button>
+                            </div>
+                        </div>
+                    </Modal>
+                )}
             </div>
         </AuthenticatedLayout>
     );

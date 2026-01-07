@@ -6,6 +6,7 @@ import ContractsCard from "../../ResponsibilityCards/Contracts";
 import DelayedPaymentsCard from "../../ResponsibilityCards/DelayedPayments";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
+import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
@@ -33,6 +34,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {isGodMode() && <ContractsCard />}
             {isGodMode() && <DelayedPaymentsCard />}
             {isCEO && <EmailSettingsCard />}
+            {isCEO && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
         </ResponsibilityContainer>
     );

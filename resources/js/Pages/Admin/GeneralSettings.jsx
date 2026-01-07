@@ -9,8 +9,8 @@ import { useEffect } from "react";
 
 export default function GeneralSettings({ auth, settings }) {
     const { flash } = usePage().props;
-    
-    const { data, setData, put, processing, errors } = useForm({
+
+    const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
         homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
@@ -28,7 +28,11 @@ export default function GeneralSettings({ auth, settings }) {
 
     const submit = (e) => {
         e.preventDefault();
-        put(route("admin.general-settings.update"), {
+        post(route("admin.general-settings.update"), {
+            data: {
+                ...data,
+                _method: 'PUT'
+            },
             onSuccess: () => {
                 handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
@@ -49,12 +53,12 @@ export default function GeneralSettings({ auth, settings }) {
                     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="bg-white rounded-lg shadow-sm p-6">
                             <h2 className="text-2xl font-bold text-primary mb-6">Configurações Gerais</h2>
-                            
+
                             <form onSubmit={submit} className="space-y-6">
                                 {/* Proposals Section */}
                                 <div className="border-b border-gray-200 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Propostas</h3>
-                                    
+
                                     <div className="flex flex-col space-y-4">
                                         <div className="flex items-start gap-4">
                                             <div className="flex-1">
@@ -69,19 +73,19 @@ export default function GeneralSettings({ auth, settings }) {
                                                             Upload de CC Obrigatório
                                                         </span>
                                                         <p className="text-sm text-gray-600 mt-1">
-                                                            {settings?.cc_upload_mandatory?.description || 
+                                                            {settings?.cc_upload_mandatory?.description ||
                                                              'Define se o upload do Cartão de Cidadão é obrigatório no processo de criação de propostas.'}
                                                         </p>
                                                     </div>
                                                 </div>
                                             </div>
                                         </div>
-                                        
+
                                         {!data.cc_upload_mandatory && (
                                             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 ml-8">
                                                 <p className="text-sm text-yellow-800">
-                                                    <strong>Atenção:</strong> Ao desativar esta opção, os utilizadores poderão 
-                                                    submeter propostas sem fazer upload do Cartão de Cidadão. Certifique-se de 
+                                                    <strong>Atenção:</strong> Ao desativar esta opção, os utilizadores poderão
+                                                    submeter propostas sem fazer upload do Cartão de Cidadão. Certifique-se de
                                                     que esta é a configuração desejada.
                                                 </p>
                                             </div>
@@ -92,7 +96,7 @@ export default function GeneralSettings({ auth, settings }) {
                                 {/* VH Simulator Section */}
                                 <div className="border-b border-gray-200 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Simulador Vida Habitação</h3>
-                                    
+
                                     <div className="flex flex-col space-y-4">
                                         <div className="flex items-start gap-4">
                                             <div className="flex-1">
@@ -107,7 +111,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     className="bg-white text-primary p-4"
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
-                                                    {settings?.vh_default_euribor?.description || 
+                                                    {settings?.vh_default_euribor?.description ||
                                                      'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
                                                 </p>
                                             </div>
@@ -118,7 +122,7 @@ export default function GeneralSettings({ auth, settings }) {
                                 {/* Homepage Simulate Redirect Section */}
                                 <div className="border-b border-gray-200 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Botão "Simular" na Página Inicial</h3>
-                                    
+
                                     <div className="flex flex-col space-y-4">
                                         <div className="flex items-start gap-4">
                                             <div className="flex-1">
@@ -131,7 +135,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
-                                                    {settings?.homepage_simulate_url_normal?.description || 
+                                                    {settings?.homepage_simulate_url_normal?.description ||
                                                      'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo normal). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
                                                 </p>
                                             </div>
@@ -147,7 +151,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
-                                                    {settings?.homepage_simulate_url_god?.description || 
+                                                    {settings?.homepage_simulate_url_god?.description ||
                                                      'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo god). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
                                                 </p>
                                             </div>
