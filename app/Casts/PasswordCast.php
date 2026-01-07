@@ -44,23 +44,29 @@ class PasswordCast implements CastsAttributes
             return $value;
         }
 
-        // Check if the password is already hashed (bcrypt hashes start with $2y$)
-        // or if it's the same as the existing value
+        // CRITICAL: Check if the password is already hashed (bcrypt hashes start with $2y$, $2a$, $2b$)
         if ($this->isAlreadyHashed($value)) {
-            // If it's already hashed, check if it's different from the current value
-            // If it's the same hash, return the original to avoid unnecessary updates
+            // Password is already hashed - NEVER rehash it
             $originalValue = $attributes[$key] ?? null;
-            if ($originalValue === $value) {
-                // Return the original value to prevent marking as dirty
+            
+            // If setting to the same hash as original, return original to prevent dirty state
+            if ($originalValue && $originalValue === $value) {
                 return $originalValue;
             }
             
-            // If it's a different hash, log a warning and return as-is
-            // (this shouldn't happen, but if it does, we don't want to double-hash)
-            \Illuminate\Support\Facades\Log::warning('Password cast received already-hashed password', [
-                'user_id' => $model->id ?? null,
-                'user_email' => $model->email ?? null,
-            ]);
+            // If setting to a different hash but it's still a hash, this is suspicious
+            // Return the original value to prevent rehashing
+            if ($originalValue && $this->isAlreadyHashed($originalValue) && $originalValue !== $value) {
+                \Illuminate\Support\Facades\Log::error('PasswordCast: Blocked attempt to replace hash with different hash', [
+                    'user_id' => $model->id ?? null,
+                    'user_email' => $model->email ?? null,
+                    'original_prefix' => substr($originalValue, 0, 7),
+                    'new_prefix' => substr($value, 0, 7),
+                ]);
+                return $originalValue; // Return original to prevent change
+            }
+            
+            // If no original value exists, but value is already hashed, return as-is
             return $value;
         }
 

@@ -56,18 +56,44 @@ class User extends Authenticatable
     {
         parent::boot();
 
-        // Prevent password rehashing and log password changes
+        // AGGRESSIVELY prevent password rehashing - this is critical
         static::saving(function ($user) {
             if ($user->isDirty('password')) {
                 $originalPassword = $user->getOriginal('password');
                 $newPassword = $user->getAttribute('password');
                 
-                // If the new password is the same as the original (already hashed), 
-                // prevent the save by reverting the change
-                if ($originalPassword && $newPassword === $originalPassword) {
-                    $user->attributes['password'] = $originalPassword;
-                    $user->syncOriginal();
-                    return;
+                // CRITICAL: If password is already hashed and being set to the same hash, BLOCK IT
+                if ($originalPassword && $newPassword) {
+                    // Check if both are bcrypt hashes
+                    $originalIsHash = strlen($originalPassword) === 60 && str_starts_with($originalPassword, '$2');
+                    $newIsHash = strlen($newPassword) === 60 && str_starts_with($newPassword, '$2');
+                    
+                    // If both are hashes and they're the same, PREVENT the update
+                    if ($originalIsHash && $newIsHash && $originalPassword === $newPassword) {
+                        $user->attributes['password'] = $originalPassword;
+                        $user->syncOriginal();
+                        Log::warning('Password rehashing blocked - same hash detected', [
+                            'user_id' => $user->id,
+                            'user_email' => $user->email,
+                        ]);
+                        return;
+                    }
+                    
+                    // If original is a hash but new is different hash (rehashing attempt), BLOCK IT
+                    if ($originalIsHash && $newIsHash && $originalPassword !== $newPassword) {
+                        // This means password is being rehashed without user action - BLOCK IT
+                        $user->attributes['password'] = $originalPassword;
+                        $user->syncOriginal();
+                        Log::error('CRITICAL: Password rehashing blocked - attempting to change hash without user action', [
+                            'user_id' => $user->id,
+                            'user_email' => $user->email,
+                            'original_hash_prefix' => substr($originalPassword, 0, 7),
+                            'new_hash_prefix' => substr($newPassword, 0, 7),
+                            'route' => request()?->route()?->getName(),
+                            'controller' => debug_backtrace()[5]['class'] ?? 'unknown',
+                        ]);
+                        return;
+                    }
                 }
                 
                 // If password is being set to an empty value, prevent it
