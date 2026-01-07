@@ -43,7 +43,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
-            'password' => 'hashed',
+            'password' => PasswordCast::class,
             'is_interno' => 'boolean',
         ];
     }
@@ -55,14 +55,41 @@ class User extends Authenticatable
     {
         parent::boot();
 
-        // Log password changes when saving
+        // Prevent password rehashing and log password changes
         static::saving(function ($user) {
             if ($user->isDirty('password')) {
+                $originalPassword = $user->getOriginal('password');
+                $newPassword = $user->getAttribute('password');
+                
+                // If the new password is the same as the original (already hashed), 
+                // prevent the save by reverting the change
+                if ($originalPassword && $newPassword === $originalPassword) {
+                    $user->attributes['password'] = $originalPassword;
+                    $user->syncOriginal();
+                    return;
+                }
+                
+                // If password is being set to an empty value, prevent it
+                if (empty($newPassword) && !$user->exists) {
+                    // Only allow empty passwords for new users (they'll set it later)
+                    return;
+                }
+                
+                if (empty($newPassword) && $user->exists) {
+                    // Don't allow clearing passwords for existing users
+                    $user->attributes['password'] = $originalPassword;
+                    $user->syncOriginal();
+                    Log::warning('Attempt to clear password prevented', [
+                        'user_id' => $user->id,
+                        'user_email' => $user->email,
+                    ]);
+                    return;
+                }
+                
+                // Log legitimate password changes
                 $isCreating = !$user->exists;
                 $stackTrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 15);
                 
-                // Try to identify the source from the stack trace
-                $source = 'unknown';
                 $route = request()?->route()?->getName() ?? 'unknown';
                 $controller = null;
                 $method = null;
