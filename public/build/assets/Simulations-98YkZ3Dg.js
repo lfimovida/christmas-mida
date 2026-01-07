@@ -1,1 +1,0 @@
-import{j as o}from"./app-BLifC1ly.js";import{V as t}from"./AuthenticatedLayout-R7FaxFLj.js";import{R as r}from"./ResponsibilityCard-CI7GoPi2.js";function a({...i}){return o.jsx(r,{Icon:t,title:"Ver Simulações",onClick:route("simulations.index"),...i})}export{a as S};

@@ -16,11 +16,23 @@ export default function MultipleSelectionInput({
     const effectiveValue = value !== undefined ? value : initialValue;
     const [selectedOptions, setSelectedOptions] = useState(effectiveValue);
 
+    // Helper function to determine if an option is mandatory based on name pattern
+    const isOptionMandatory = (item) => {
+        if (!eloquent || !item) return false;
+        // Check name pattern first (frontend logic takes precedence)
+        if (item.name && item.name.includes('Seguro Base')) {
+            return true;
+        }
+        // Fallback to database mandatory field if name pattern doesn't match
+        return item.mandatory === true;
+    };
+
     useEffect(() => {
         // Get mandatory options if eloquent is true
+        // Use name-based logic: only "Seguro Base" should be mandatory
         const mandatoryOptions = eloquent
             ? options
-                  .filter((item) => item.mandatory)
+                  .filter((item) => isOptionMandatory(item))
                   .map((item) => `${item.id}`)
             : [];
 
@@ -97,9 +109,10 @@ export default function MultipleSelectionInput({
         if (mandatory) return;
 
         // Get mandatory options to ensure they're always included
+        // Use name-based logic: only "Seguro Base" should be mandatory
         const mandatoryOptions = eloquent
             ? options
-                  .filter((item) => item.mandatory)
+                  .filter((item) => isOptionMandatory(item))
                   .map((item) => `${item.id}`)
             : [];
 
@@ -127,7 +140,7 @@ export default function MultipleSelectionInput({
         // If eloquent mode, check if this coverage is mandatory
         if (eloquent) {
             const coverageItem = options.find(item => `${item.id}` === coverage);
-            if (coverageItem && coverageItem.mandatory) {
+            if (coverageItem && isOptionMandatory(coverageItem)) {
                 return true; // Mandatory options are always checked
             }
         }
@@ -153,25 +166,28 @@ export default function MultipleSelectionInput({
 
             {eloquent && (
                 <div className="mt-2">
-                    {options.map((item, i) => (
-                        <div key={i}>
-                            <CheckboxInput
-                                checked={isOptionChecked(`${item.id}`)}
-                                value={item.id}
-                                disabled={item.mandatory}
-                                onChange={(e) =>
-                                    handleOptionsChange(e, item.mandatory, item.id)
-                                }
-                                name={item.name}
-                                className={
-                                    item.mandatory ? "opacity-70 cursor-not-allowed" : ""
-                                }
-                                labelTextColor={
-                                    item.mandatory ? "text-gray-500" : "text-black"
-                                }
-                            />
-                        </div>
-                    ))}
+                    {options.map((item, i) => {
+                        const isMandatory = isOptionMandatory(item);
+                        return (
+                            <div key={i}>
+                                <CheckboxInput
+                                    checked={isOptionChecked(`${item.id}`)}
+                                    value={item.id}
+                                    disabled={isMandatory}
+                                    onChange={(e) =>
+                                        handleOptionsChange(e, isMandatory, item.id)
+                                    }
+                                    name={item.name}
+                                    className={
+                                        isMandatory ? "opacity-70 cursor-not-allowed" : ""
+                                    }
+                                    labelTextColor={
+                                        isMandatory ? "text-gray-500" : "text-black"
+                                    }
+                                />
+                            </div>
+                        );
+                    })}
                 </div>
             )}
 
