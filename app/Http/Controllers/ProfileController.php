@@ -7,6 +7,7 @@ use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -32,6 +33,15 @@ class ProfileController extends Controller
         // Explicitly exclude password to prevent accidental password changes
         $validated = $request->validated();
         unset($validated['password']);
+        
+        // Log profile update attempt
+        Log::info('Profile update attempt', [
+            'user_id' => $request->user()->id,
+            'user_email' => $request->user()->email,
+            'validated_fields' => array_keys($validated),
+            'request_has_password' => $request->has('password'),
+            'ip' => $request->ip(),
+        ]);
         
         $request->user()->fill($validated);
 

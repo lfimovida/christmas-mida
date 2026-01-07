@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 
@@ -45,6 +46,51 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_interno' => 'boolean',
         ];
+    }
+
+    /**
+     * Boot the model and register event listeners for password change tracking
+     */
+    protected static function boot()
+    {
+        parent::boot();
+
+        // Log password changes when saving
+        static::saving(function ($user) {
+            if ($user->isDirty('password')) {
+                $isCreating = !$user->exists;
+                $stackTrace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 15);
+                
+                // Try to identify the source from the stack trace
+                $source = 'unknown';
+                $route = request()?->route()?->getName() ?? 'unknown';
+                $controller = null;
+                $method = null;
+                
+                foreach ($stackTrace as $trace) {
+                    if (isset($trace['class']) && str_contains($trace['class'], 'Controller')) {
+                        $controller = class_basename($trace['class']);
+                        $method = $trace['function'] ?? null;
+                        break;
+                    }
+                }
+                
+                Log::warning('PASSWORD CHANGE DETECTED', [
+                    'user_id' => $user->id,
+                    'user_email' => $user->email,
+                    'is_creating' => $isCreating,
+                    'route' => $route,
+                    'controller' => $controller,
+                    'method' => $method,
+                    'request_method' => request()?->method(),
+                    'request_url' => request()?->fullUrl(),
+                    'request_ip' => request()?->ip(),
+                    'user_agent' => request()?->userAgent(),
+                    'authenticated_user_id' => auth()->id(),
+                    'timestamp' => now()->toIso8601String(),
+                ]);
+            }
+        });
     }
 
     public function sendPasswordResetNotification($token)

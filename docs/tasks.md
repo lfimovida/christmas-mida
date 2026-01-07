@@ -314,8 +314,14 @@ Add candidate
 - with referer information
 - everyone can add
 
+- Perceber porque a password é alterada
+- Validar simulações públicas (se continuarem com erro, por favor digam que erro obtém se ainda continuar)
+
 # IN PROGRESS
 Prod monitoring
+
+- Testar multiplos roles (exemplo avaliaçao de performance)
+- Gravar alterações na configuração dos emails não funciona
 
 # TO DO (HIGH)
 Conteúdo da newsletter
