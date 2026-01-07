@@ -19,6 +19,7 @@ class ProfileUpdateRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique(User::class)->ignore($this->user()->id)],
             'agent_code' => ['nullable', 'string', 'max:50', Rule::unique(User::class)->ignore($this->user()->id)],
+            'password' => ['prohibited'], // Explicitly prevent password changes through profile update
         ];
     }
 }
