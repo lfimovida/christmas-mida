@@ -5,8 +5,26 @@ export default function ResponsibilityCard({ title, Icon, onClick, invertColors 
     const iconColor = invertColors ? 'text-accent' : "text-white";
     const textColor = invertColors ? 'text-black' : "text-primary";
 
-    // Check if onClick is an external URL
-    const isExternalUrl = typeof onClick === 'string' && (onClick.startsWith('http://') || onClick.startsWith('https://'));
+    // Check if onClick is an external URL (different origin)
+    const isExternalUrl = (() => {
+        if (typeof onClick !== 'string') return false;
+        
+        // If it doesn't start with http:// or https://, it's an internal route
+        if (!onClick.startsWith('http://') && !onClick.startsWith('https://')) {
+            return false;
+        }
+        
+        // If it's an absolute URL, check if it's on the same origin
+        try {
+            const url = new URL(onClick);
+            const currentOrigin = window.location.origin;
+            // Only treat as external if it's a different origin
+            return url.origin !== currentOrigin;
+        } catch (e) {
+            // If URL parsing fails, treat as external to be safe
+            return true;
+        }
+    })();
 
     const cardContent = (
         <div className="flex flex-col items-center space-y-2 w-[140px] sm:w-[160px] md:w-[180px] lg:w-[192px] flex-shrink-0">

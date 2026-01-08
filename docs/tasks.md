@@ -320,7 +320,8 @@ Add candidate
 - Excluir o utilizador atual da lista de supervisores e responsáveis pela entrada, para evitar que um utilizador possa ser selecionado como seu próprio supervisor.
 - Testar multiplos roles (exemplo avaliaçao de performance)
 - Secção de boas-vindas e newsletter: Conteúdo editável via backoffice (Area administrativa -> Conteúdo da Homepage) pelo CEO/marketing.
-- Resolvido bug que ao abrir os "Dados do tomador" abria uma pagina em branco.
+- Administrativo: Quando clico em Revisão de proposta - ver "dados do tomador"/ "dados da 2° pessoa segura", só me aparece um página em branco
+- Links em "Navega aqui" abrem na mesma tab em vez de nova tab
 
 # IN PROGRESS
 Prod monitoring

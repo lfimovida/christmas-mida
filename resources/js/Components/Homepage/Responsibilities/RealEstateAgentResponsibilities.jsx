@@ -1,14 +1,14 @@
+import { router } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import HousesCard from "../ResponsibilityCards/Houses";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
-// import { route } from "ziggy-js";
 
 export default function RealEstateAgentResponsibilities({ isOpen = true, user }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             <HousesCard />
             <div
-                onClick={() => window.location.href = route('real-estate-agent.statistics')}
+                onClick={() => router.visit(route('real-estate-agent.statistics'))}
                 className="bg-white rounded-3xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
             >
                 <div className="text-center">
@@ -17,7 +17,7 @@ export default function RealEstateAgentResponsibilities({ isOpen = true, user })
                 </div>
             </div>
             <div
-                onClick={() => window.location.href = route('real-estate-agent.leads')}
+                onClick={() => router.visit(route('real-estate-agent.leads'))}
                 className="bg-white rounded-3xl p-6 cursor-pointer hover:shadow-lg transition-shadow flex items-center justify-center"
             >
                 <div className="text-center">
