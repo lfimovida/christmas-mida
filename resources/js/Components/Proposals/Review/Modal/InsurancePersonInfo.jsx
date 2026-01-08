@@ -34,21 +34,21 @@ export default function InsurancePersonInfo({ title, person }) {
 
                     <InputReadOnly
                         title="Data de nascimento"
-                        value={dayjs(person.birth_date).format("DD/MM/YYYY")}
+                        value={person.birth_date ? dayjs(person.birth_date).format("DD/MM/YYYY") : ''}
                     />
                     <InputReadOnly
                         title="Número do C.C"
-                        value={person.citizen_card}
+                        value={person.citizen_card || ''}
                     />
                     <InputReadOnly
                         title="Validade do C.C"
-                        value={dayjs(person.citizen_card_expiration).format("DD/MM/YYYY")}
+                        value={person.citizen_card_expiration ? dayjs(person.citizen_card_expiration).format("DD/MM/YYYY") : ''}
                     />
                     <InputReadOnly
                         title="Nacionalidade"
                         value={person.citizenship}
                     />
-                    <InputReadOnly title="Género" value={person.gender.name} />
+                    <InputReadOnly title="Género" value={person.gender?.name || ''} />
                     <InputReadOnly title="Email" value={person.email} />
                     <InputReadOnly title="Contato Telefónico" value={person.phone_number} />
                     <InputReadOnly title="MORADA COMPLETA" value={person.address} />
