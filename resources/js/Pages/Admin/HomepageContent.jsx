@@ -159,7 +159,11 @@ export default function HomepageContent({ auth, settings }) {
             Object.keys(data).forEach(key => {
                 if (key !== 'homepage_welcome_image' && key !== 'homepage_news_image' && key !== 'homepage_news_button_pdf') {
                     const value = data[key];
-                    if (value !== null && value !== undefined && value !== '') {
+                    // Always append tags fields (even if empty) to allow clearing them
+                    // For other fields, only append if not null/undefined/empty
+                    if (key === 'homepage_welcome_tags' || key === 'homepage_news_tags') {
+                        formData.append(key, value || '');
+                    } else if (value !== null && value !== undefined && value !== '') {
                         formData.append(key, value);
                     }
                 }
@@ -408,7 +412,7 @@ export default function HomepageContent({ auth, settings }) {
                                                                 </svg>
                                                                 <span className="text-sm text-gray-700 font-medium">
                                                                     {pdfObjectUrl || (settings?.homepage_news_button_pdf?.value)
-                                                                        ? 'PDF carregado' 
+                                                                        ? 'PDF carregado'
                                                                         : newsPdfPreview}
                                                                 </span>
                                                             </div>

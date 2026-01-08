@@ -12,6 +12,7 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import EmailSettingsCard from "../ResponsibilityCards/EmailSettings";
+import HomepageContentCard from "../ResponsibilityCards/HomepageContent";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
@@ -35,6 +36,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             {isGodMode() && <OrganizationalChartCard invertColors />}
             <PostTrainingFollowupCard invertColors />
             <EmailSettingsCard invertColors />
+            <HomepageContentCard invertColors />
             <HousesCard invertColors />
             <RealEstateSettingsCard invertColors />
             <RealEstateAnalyticsCard invertColors />

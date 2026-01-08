@@ -21,6 +21,11 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
         return roleName === 'CEO' || roleName === 'SuperAdmin';
     });
 
+    const canManageHomepageContent = user?.roles?.some(role => {
+        const roleName = typeof role === 'string' ? role : role?.name;
+        return roleName === 'CEO' || roleName === 'SuperAdmin' || roleName === 'MarketingDirector';
+    });
+
     const isAdministrativeCoordinator = userRole === 'AdministrativeCoordinator';
 
     return (
@@ -34,7 +39,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {isGodMode() && <ContractsCard />}
             {isGodMode() && <DelayedPaymentsCard />}
             {isCEO && <EmailSettingsCard />}
-            {isCEO && <HomepageContentCard />}
+            {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
         </ResponsibilityContainer>
     );

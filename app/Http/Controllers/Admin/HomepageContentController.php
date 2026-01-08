@@ -11,13 +11,13 @@ use Inertia\Inertia;
 class HomepageContentController extends Controller
 {
     /**
-     * Check if user has CEO access
+     * Check if user has CEO or MarketingDirector access
      */
     private function checkAccess(): void
     {
         $user = auth()->user();
-        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin'])) {
-            abort(403, 'Apenas o CEO tem acesso a esta página.');
+        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin', 'MarketingDirector'])) {
+            abort(403, 'Apenas o CEO e o Diretor de Marketing têm acesso a esta página.');
         }
     }
 
@@ -105,8 +105,9 @@ class HomepageContentController extends Controller
         }
 
         // Update welcome section
-        if (isset($validated['homepage_welcome_tags'])) {
-            GeneralSetting::setValue('homepage_welcome_tags', $validated['homepage_welcome_tags']);
+        // Always update tags fields if they are present in the request (even if empty)
+        if ($request->has('homepage_welcome_tags')) {
+            GeneralSetting::setValue('homepage_welcome_tags', $request->input('homepage_welcome_tags', ''));
         }
         if (isset($validated['homepage_welcome_title'])) {
             GeneralSetting::setValue('homepage_welcome_title', $validated['homepage_welcome_title']);
@@ -125,8 +126,9 @@ class HomepageContentController extends Controller
         }
 
         // Update news section
-        if (isset($validated['homepage_news_tags'])) {
-            GeneralSetting::setValue('homepage_news_tags', $validated['homepage_news_tags']);
+        // Always update tags fields if they are present in the request (even if empty)
+        if ($request->has('homepage_news_tags')) {
+            GeneralSetting::setValue('homepage_news_tags', $request->input('homepage_news_tags', ''));
         }
         if (isset($validated['homepage_news_title'])) {
             GeneralSetting::setValue('homepage_news_title', $validated['homepage_news_title']);

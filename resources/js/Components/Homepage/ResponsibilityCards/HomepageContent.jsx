@@ -1,10 +1,10 @@
 import ResponsibilityCard from "../ResponsibilityCard";
-import { FaHome } from "react-icons/fa";
+import { FaEdit } from "react-icons/fa";
 
 export default function HomepageContentCard({ ...props }) {
     return (
         <ResponsibilityCard
-            Icon={FaHome}
+            Icon={FaEdit}
             title="Conteúdo da Homepage"
             onClick={route("admin.homepage-content.index")}
             {...props}
