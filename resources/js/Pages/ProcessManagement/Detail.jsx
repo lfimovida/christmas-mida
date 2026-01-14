@@ -114,12 +114,15 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true
 function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false }) {
     const allStages = [
         "Novo",
+        "RGPD enviado",
         "RGPD Submetido",
+        "Documentos requisitados",
         "Documentos Submetidos",
-        "Simulações Enviadas",
+        "Simulação banco",
+        "Simulação de Bancos Enviada",
         "Banco Selecionado",
         "Crédito Aprovado",
-        "Escritura Agendada",
+        "Escrituras Agendada",
         "Escriturado",
         "Cancelado",
         "Descontinuado"

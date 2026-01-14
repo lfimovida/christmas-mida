@@ -224,8 +224,11 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                     // Show all stages with 0 count if no data
                                     [
                                         { label: "Novo", count: 0 },
+                                        { label: "RGPD enviado", count: 0 },
                                         { label: "RGPD Submetido", count: 0 },
+                                        { label: "Documentos requisitados", count: 0 },
                                         { label: "Documentos Submetidos", count: 0 },
+                                        { label: "Simulação banco", count: 0 },
                                         { label: "Simulação de Bancos Enviada", count: 0 },
                                         { label: "Banco Selecionado", count: 0 },
                                         { label: "Crédito Aprovado", count: 0 },

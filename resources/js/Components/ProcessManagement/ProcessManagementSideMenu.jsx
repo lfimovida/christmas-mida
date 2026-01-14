@@ -94,8 +94,11 @@ function ProcessManagementSideMenu({
     // TODO: Ensure backend always provides stages and issuers data
     const defaultStages = [
         { number: 0, label: "Novo" },
+        { number: 0, label: "RGPD enviado" },
         { number: 0, label: "RGPD Submetido" },
+        { number: 0, label: "Documentos requisitados" },
         { number: 0, label: "Documentos Submetidos" },
+        { number: 0, label: "Simulação banco" },
         { number: 0, label: "Simulação de Bancos Enviada" },
         { number: 0, label: "Banco Selecionado" },
         { number: 0, label: "Crédito Aprovado" },

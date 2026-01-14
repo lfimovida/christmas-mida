@@ -163,8 +163,11 @@ class ProcessManagementController extends Controller
         // Active stages
         $activeStages = [
             'Novo',
+            'RGPD enviado',
             'RGPD Submetido',
+            'Documentos requisitados',
             'Documentos Submetidos',
+            'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
             'Crédito Aprovado',
@@ -273,8 +276,11 @@ class ProcessManagementController extends Controller
         
         $activeStages = [
             'Novo',
+            'RGPD enviado',
             'RGPD Submetido',
+            'Documentos requisitados',
             'Documentos Submetidos',
+            'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
             'Crédito Aprovado',
@@ -771,8 +777,11 @@ class ProcessManagementController extends Controller
         
         $validStages = [
             'Novo',
+            'RGPD enviado',
             'RGPD Submetido',
+            'Documentos requisitados',
             'Documentos Submetidos',
+            'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
             'Crédito Aprovado',
@@ -844,8 +853,11 @@ class ProcessManagementController extends Controller
         
         $validStages = [
             'Novo',
+            'RGPD enviado',
             'RGPD Submetido',
+            'Documentos requisitados',
             'Documentos Submetidos',
+            'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
             'Crédito Aprovado',
