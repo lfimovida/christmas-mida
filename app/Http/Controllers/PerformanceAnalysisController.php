@@ -7,6 +7,7 @@ use App\Models\PerformanceAnalysis;
 use App\Models\User;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Log;
+use App\Services\MockModeService;
 class PerformanceAnalysisController extends Controller
 {
     public function index()
@@ -84,6 +85,44 @@ class PerformanceAnalysisController extends Controller
         $currentYear = now()->year;
         $currentMonth = now()->month;
 
+        // Check if mock mode is enabled (for Trainee users)
+        if (MockModeService::isMockModeEnabled()) {
+            // Store in session instead of database
+            $data = [
+                'user_id' => $user->id,
+                'year' => $currentYear,
+                'month' => $currentMonth,
+                'api' => $validatedData['api'],
+                'credits' => $validatedData['credits'],
+                'rgpds' => $validatedData['rgpds'],
+                'recruitment' => $validatedData['recruitment'],
+                'challenges' => $validatedData['challenges'] ?? null,
+                'improvements' => $validatedData['improvements'] ?? null,
+                'personal' => $validatedData['personal'],
+                'team' => false,
+                'submitted_at' => now()->toDateTimeString(),
+            ];
+
+            // Check if mock analysis already exists for this month
+            $existingMock = MockModeService::getMockPerformanceAnalysis($currentYear, $currentMonth);
+            if ($existingMock) {
+                // Update existing mock analysis
+                $data['updated_at'] = now()->toDateTimeString();
+                // Keep original submitted_at if it exists
+                if (isset($existingMock['submitted_at'])) {
+                    $data['submitted_at'] = $existingMock['submitted_at'];
+                }
+            }
+
+            MockModeService::storeMockPerformanceAnalysis($data);
+
+            return redirect()->route('performance.analysis.personal')
+                ->with('success', 'Análise de desempenho (Modo de Treino) guardada com sucesso!');
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
+
         // Check if user already has a submission for current month
         $existingAnalysis = PerformanceAnalysis::where('user_id', $user->id)
             ->forMonth($currentYear, $currentMonth)
@@ -130,9 +169,41 @@ class PerformanceAnalysisController extends Controller
         $user = Auth::user();
 
         // Get current month's personal analysis if it exists
-        $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
-            ->forCurrentMonth()
-            ->first();
+        $currentAnalysis = null;
+        
+        // For Trainee users in mock mode, get from session
+        if (MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
+            $currentYear = now()->year;
+            $currentMonth = now()->month;
+            $mockAnalysis = MockModeService::getMockPerformanceAnalysis($currentYear, $currentMonth);
+            if ($mockAnalysis) {
+                // Convert mock analysis to format expected by frontend
+                $currentAnalysis = (object)[
+                    'id' => $mockAnalysis['id'],
+                    'user_id' => $mockAnalysis['user_id'],
+                    'year' => $mockAnalysis['year'],
+                    'month' => $mockAnalysis['month'],
+                    'api' => $mockAnalysis['api'],
+                    'credits' => $mockAnalysis['credits'],
+                    'rgpds' => $mockAnalysis['rgpds'],
+                    'recruitment' => $mockAnalysis['recruitment'],
+                    'challenges' => $mockAnalysis['challenges'] ?? null,
+                    'improvements' => $mockAnalysis['improvements'] ?? null,
+                    'personal' => $mockAnalysis['personal'],
+                    'team' => $mockAnalysis['team'] ?? false,
+                    'submitted_at' => $mockAnalysis['submitted_at'] ?? null,
+                    'created_at' => $mockAnalysis['created_at'] ?? now()->toDateTimeString(),
+                    'updated_at' => $mockAnalysis['updated_at'] ?? now()->toDateTimeString(),
+                    'is_mock' => true,
+                ];
+            }
+        } else {
+            // For real users, get from database
+            MockModeService::ensureNotMockMode();
+            $currentAnalysis = PerformanceAnalysis::where('user_id', $user->id)
+                ->forCurrentMonth()
+                ->first();
+        }
 
         $props = [
             'auth' => [

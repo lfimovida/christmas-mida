@@ -22,7 +22,7 @@ export default function ReviewFundingProposal({
     proposal,
     statuses,
     statusHistory,
-    banks,
+    banks = [],
     userRole,
     canEdit = true,
     ccDocuments = [],
@@ -154,6 +154,21 @@ export default function ReviewFundingProposal({
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
+                {/* Mock Mode Banner */}
+                {proposal.is_mock && (
+                    <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="text-2xl">⚠️</span>
+                            <h3 className="text-lg font-black text-orange-800 uppercase">
+                                Modo de Treino - Dados não são reais
+                            </h3>
+                        </div>
+                        <p className="text-sm text-orange-700">
+                            Esta proposta foi criada no modo de treino. Todas as ações são simuladas e não afetam dados reais do sistema.
+                        </p>
+                    </div>
+                )}
+                
                 <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">
                     <StatusHistoryModal
                         statusHistory={statusHistory}

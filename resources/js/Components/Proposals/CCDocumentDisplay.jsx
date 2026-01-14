@@ -96,23 +96,31 @@ export default function CCDocumentDisplay({
                                 </span>
                             </div>
                             <div className="flex flex-col gap-2">
-                                <a
-                                    href={route('documents.cc.view', { id: frontDoc.id })}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
-                                >
-                                    <MdVisibility size={14} />
-                                    Ver
-                                </a>
-                                <a
-                                    href={route('documents.cc.download', { id: frontDoc.id })}
-                                    download
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
-                                >
-                                    <MdDownload size={14} />
-                                    Descarregar
-                                </a>
+                                {frontDoc.is_mock ? (
+                                    <div className="flex items-center gap-1 text-xs text-gray-500 px-2 py-1">
+                                        <span>Documento de Treino</span>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <a
+                                            href={route('documents.cc.view', { id: frontDoc.id })}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                        >
+                                            <MdVisibility size={14} />
+                                            Ver
+                                        </a>
+                                        <a
+                                            href={route('documents.cc.download', { id: frontDoc.id })}
+                                            download
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                        >
+                                            <MdDownload size={14} />
+                                            Descarregar
+                                        </a>
+                                    </>
+                                )}
                                 {canDelete && (
                                     <button
                                         onClick={() => handleDelete(frontDoc.id)}
@@ -151,23 +159,31 @@ export default function CCDocumentDisplay({
                                 </span>
                             </div>
                             <div className="flex flex-col gap-2">
-                                <a
-                                    href={route('documents.cc.view', { id: backDoc.id })}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
-                                >
-                                    <MdVisibility size={14} />
-                                    Ver
-                                </a>
-                                <a
-                                    href={route('documents.cc.download', { id: backDoc.id })}
-                                    download
-                                    className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
-                                >
-                                    <MdDownload size={14} />
-                                    Descarregar
-                                </a>
+                                {backDoc.is_mock ? (
+                                    <div className="flex items-center gap-1 text-xs text-gray-500 px-2 py-1">
+                                        <span>Documento de Treino</span>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <a
+                                            href={route('documents.cc.view', { id: backDoc.id })}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                        >
+                                            <MdVisibility size={14} />
+                                            Ver
+                                        </a>
+                                        <a
+                                            href={route('documents.cc.download', { id: backDoc.id })}
+                                            download
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                        >
+                                            <MdDownload size={14} />
+                                            Descarregar
+                                        </a>
+                                    </>
+                                )}
                                 {canDelete && (
                                     <button
                                         onClick={() => handleDelete(backDoc.id)}

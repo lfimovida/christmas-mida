@@ -13,6 +13,7 @@ use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\MockModeService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +43,11 @@ class ProcessManagementController extends Controller
             'AdministrativeCoordinator',
         ];
         
+        // Allow Trainee users - they're always in mock mode
+        if ($user_role == 'Trainee') {
+            return;
+        }
+        
         if (!in_array($user_role, $allowedRoles)) {
             abort(404);
         }
@@ -56,6 +62,12 @@ class ProcessManagementController extends Controller
         $user_role = $user->getRoleNames()->first();
         
         $baseQuery = Proposal::where('business_sector_id', 2);
+        
+        // Trainee users in mock mode - they'll see mock processes from session, not database
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            // Return empty query since mock processes are in session
+            return $baseQuery->whereRaw('1 = 0'); // Return empty result set
+        }
         
         // CreditManager and CEO see everything
         if (in_array($user_role, ['CreditManager', 'CEO'])) {
@@ -226,6 +238,60 @@ class ProcessManagementController extends Controller
             'cancelados' => (clone $baseQuery)->where('stage', 'Cancelado')->count(),
         ];
 
+        // Add mock processes for Trainee users in mock mode
+        $mockProcesses = [];
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            $allMockProcesses = MockModeService::getMockProcesses();
+            
+            // Count mock processes by stage
+            $mockStages = collect($activeStages)->map(function ($stage) use ($allMockProcesses) {
+                $count = collect($allMockProcesses)->filter(function ($process) use ($stage) {
+                    return ($process['stage'] ?? 'Novo') === $stage;
+                })->count();
+                return [
+                    'label' => $stage,
+                    'count' => $count,
+                ];
+            });
+            
+            // Merge mock stages with real stages (add counts)
+            $stages = $stages->map(function ($stage, $index) use ($mockStages) {
+                $mockStage = $mockStages->get($index);
+                return [
+                    'label' => $stage['label'],
+                    'count' => $stage['count'] + ($mockStage ? $mockStage['count'] : 0),
+                ];
+            });
+            
+            // Count mock processes by priority
+            $mockPriorities = [
+                'alta' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'alta')->count(),
+                'media' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'media')->count(),
+                'baixa' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'baixa')->count(),
+            ];
+            
+            $priorities = [
+                'alta' => $priorities['alta'] + $mockPriorities['alta'],
+                'media' => $priorities['media'] + $mockPriorities['media'],
+                'baixa' => $priorities['baixa'] + $mockPriorities['baixa'],
+            ];
+            
+            // Count completed mock processes
+            $mockCompleted = [
+                'escriturados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Escriturado')->count(),
+                'descontinuados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Descontinuado')->count(),
+                'cancelados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Cancelado')->count(),
+            ];
+            
+            $completed = [
+                'escriturados' => $completed['escriturados'] + $mockCompleted['escriturados'],
+                'descontinuados' => $completed['descontinuados'] + $mockCompleted['descontinuados'],
+                'cancelados' => $completed['cancelados'] + $mockCompleted['cancelados'],
+            ];
+            
+            $mockProcesses = $allMockProcesses;
+        }
+
         return Inertia::render('ProcessManagement/Index', [
             'stages' => $stages,
             'priorities' => $priorities,
@@ -233,6 +299,8 @@ class ProcessManagementController extends Controller
             'completed' => $completed,
             'userRole' => $user_role,
             'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']),
+            'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'mockProcesses' => $mockProcesses,
         ]);
     }
 
@@ -293,6 +361,31 @@ class ProcessManagementController extends Controller
                 'count' => (clone $baseQuery)->where('stage', $stage)->count(),
             ];
         });
+        
+        // Add mock processes for Trainee users in mock mode
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            $allMockProcesses = MockModeService::getMockProcesses();
+            
+            // Count mock processes by stage
+            $mockStages = collect($activeStages)->map(function ($stage) use ($allMockProcesses) {
+                $count = collect($allMockProcesses)->filter(function ($process) use ($stage) {
+                    return ($process['stage'] ?? 'Novo') === $stage;
+                })->count();
+                return [
+                    'label' => $stage,
+                    'count' => $count,
+                ];
+            });
+            
+            // Merge mock stages with real stages (add counts)
+            $stages = $stages->map(function ($stage, $index) use ($mockStages) {
+                $mockStage = $mockStages->get($index);
+                return [
+                    'label' => $stage['label'],
+                    'count' => $stage['count'] + ($mockStage ? $mockStage['count'] : 0),
+                ];
+            });
+        }
 
         // Hide issuers for Consultants since they only see their own processos
         $issuers = [];
@@ -333,6 +426,10 @@ class ProcessManagementController extends Controller
      */
     private function getProposalsWithSearch($query, Request $request)
     {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        $isTraineeInMockMode = $user_role == 'Trainee' && MockModeService::isMockModeEnabled();
+        
         if ($request->has('search') && $request->search) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -355,9 +452,41 @@ class ProcessManagementController extends Controller
             $proposal->loadProposalDetails();
         }
 
-        return $proposals->map(function ($proposal) {
+        $realProposals = $proposals->map(function ($proposal) {
             return $this->transformProposal($proposal);
-        });
+        })->toArray();
+        
+        // Add mock processes for Trainee users
+        if ($isTraineeInMockMode) {
+            $allMockProcesses = MockModeService::getMockProcesses();
+            $mockProposals = collect($allMockProcesses)->map(function ($mockProcess) {
+                $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
+                return [
+                    'id' => $mockProcess['id'],
+                    'processId' => $mockProcess['id'],
+                    'clientName' => $firstHolder ? $firstHolder['name'] : 'N/A',
+                    'gcNumber' => 'N/A',
+                    'submittedBy' => Auth::user()->name,
+                    'stage' => $mockProcess['stage'] ?? 'Novo',
+                    'priority' => $mockProcess['priority'] ?? 'media',
+                    'requestedCapital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
+                    'is_mock' => true,
+                ];
+            })->toArray();
+            
+            // Apply search filter to mock processes if needed
+            if ($request->has('search') && $request->search) {
+                $search = strtolower($request->search);
+                $mockProposals = array_filter($mockProposals, function ($proposal) use ($search) {
+                    return str_contains(strtolower($proposal['clientName']), $search) ||
+                           str_contains(strtolower($proposal['processId']), $search);
+                });
+            }
+            
+            return array_merge($realProposals, $mockProposals);
+        }
+        
+        return $realProposals;
     }
 
     /**
@@ -395,9 +524,41 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
         
         $decodedStage = urldecode($stage);
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
 
-        $baseQuery = $this->getFilteredProposalsQuery()->where('stage', $decodedStage);
-        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
+        // For Trainee users, skip database query and only get mock processes
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            $proposals = [];
+        } else {
+            $baseQuery = $this->getFilteredProposalsQuery()->where('stage', $decodedStage);
+            $proposals = $this->getProposalsWithSearch($baseQuery, $request);
+        }
+        
+        // Filter mock processes by stage if in mock mode
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            $allMockProcesses = MockModeService::getMockProcesses();
+            $mockProposals = collect($allMockProcesses)
+                ->filter(function ($process) use ($decodedStage) {
+                    return ($process['stage'] ?? 'Novo') === $decodedStage;
+                })
+                ->map(function ($mockProcess) {
+                    $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
+                    return [
+                        'id' => $mockProcess['id'],
+                        'processId' => $mockProcess['id'],
+                        'clientName' => $firstHolder ? $firstHolder['name'] : 'N/A',
+                        'gcNumber' => 'N/A',
+                        'submittedBy' => Auth::user()->name,
+                        'stage' => $mockProcess['stage'] ?? 'Novo',
+                        'priority' => $mockProcess['priority'] ?? 'media',
+                        'requestedCapital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
+                        'is_mock' => true,
+                    ];
+                })->toArray();
+            
+            $proposals = array_merge($proposals, $mockProposals);
+        }
 
         $sideMenuData = $this->getSideMenuData();
 
@@ -408,6 +569,7 @@ class ProcessManagementController extends Controller
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
+            'mockModeEnabled' => MockModeService::isMockModeEnabled(),
         ]);
     }
 
@@ -506,6 +668,53 @@ class ProcessManagementController extends Controller
         
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
+        
+        // Check if this is a mock process
+        if (str_starts_with($processId, 'mock_process_')) {
+            if (!MockModeService::isMockModeEnabled() || $user_role != 'Trainee') {
+                abort(404);
+            }
+            
+            $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $processId);
+            if (!$mockProcess || $mockProcess['creator_id'] != $user->id) {
+                abort(404);
+            }
+            
+            // Convert mock process to format expected by frontend
+            $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
+            $proposalData = [
+                'id' => $mockProcess['id'],
+                'number' => null,
+                'stage' => $mockProcess['stage'] ?? 'Novo',
+                'priority' => $mockProcess['priority'] ?? 'media',
+                'pending_side' => $mockProcess['pending_side'] ?? 'Cliente',
+                'creator_id' => $mockProcess['creator_id'],
+                'created_at' => $mockProcess['created_at'] ?? now()->toDateTimeString(),
+                'is_mock' => true,
+                'creator' => ['name' => $user->name, 'id' => $user->id],
+                'proposal_details' => [
+                    'requested_capital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
+                    'loan_capital' => $mockProcess['proposal_details']['loan_capital'] ?? $mockProcess['proposal_details']['requested_capital'] ?? null,
+                    'account_holders' => $mockProcess['proposal_details']['account_holders'] ?? [],
+                ],
+            ];
+            
+            $sideMenuData = $this->getSideMenuData();
+            
+            return Inertia::render('ProcessManagement/Detail', [
+                'proposal' => $proposalData,
+                'stages' => $sideMenuData['stages'],
+                'issuers' => $sideMenuData['issuers'],
+                'showIssuers' => false,
+                'canEdit' => false, // Formando users can't edit mock processes
+                'canUseDragAndDrop' => false,
+                'userRole' => $user_role,
+                'isMock' => true,
+            ]);
+        }
+        
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
         
         // Find by number first, then by id - use filtered query
         $baseQuery = $this->getFilteredProposalsQuery();
@@ -1314,6 +1523,14 @@ class ProcessManagementController extends Controller
         
         $validated = $request->validate($validationRules);
 
+        // Check if mock mode is enabled
+        if (MockModeService::isMockModeEnabled()) {
+            return $this->handleMockProcessCreation($request, $validated);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
+
         try {
             DB::beginTransaction();
 
@@ -1404,6 +1621,46 @@ class ProcessManagementController extends Controller
             DB::rollBack();
             return redirect()->back()->withErrors(['error' => 'Erro ao criar processo: ' . $e->getMessage()]);
         }
+    }
+
+    /**
+     * Handle mock process creation (session-based, no database)
+     */
+    private function handleMockProcessCreation(Request $request, array $validated)
+    {
+        $user = Auth::user();
+        
+        // Build mock process structure
+        $mockProcess = [
+            'business_sector_id' => 2, // Funding
+            'creator_id' => $user->id,
+            'stage' => 'Novo',
+            'priority' => $validated['priority'] ?? 'media',
+            'pending_side' => 'Cliente',
+            'proposal_status_id' => ProposalStatus::where('business_sector_id', 2)
+                ->where('slug', 'funding-pending-validation')
+                ->first()?->id ?? 1,
+            'proposal_details' => [
+                'requested_capital' => $validated['requested_capital'],
+                'loan_capital' => $validated['requested_capital'],
+                'account_holders' => [
+                    [
+                        'name' => $validated['client_name'],
+                        'email' => $validated['client_email'],
+                        'phone_number' => $validated['client_phone'],
+                        'first_holder' => true,
+                    ]
+                ],
+            ],
+        ];
+
+        // Store in session
+        $mockId = MockModeService::storeMockProcess($mockProcess);
+
+        // Redirect to the stage page to show the new mock process
+        return redirect()->route('process.stage', ['stage' => urlencode('Novo')])
+            ->with('success', 'Processo (Modo de Treino) criado com sucesso!')
+            ->with('is_mock', true);
     }
 
     /**

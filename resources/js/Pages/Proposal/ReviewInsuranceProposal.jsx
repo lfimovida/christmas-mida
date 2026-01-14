@@ -28,6 +28,7 @@ export default function ReviewInsuranceProposal({
     ccDocuments = [],
     titularsForCC = [],
     isCoordinator = false,
+    isMock = false,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -126,12 +127,26 @@ export default function ReviewInsuranceProposal({
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
+                {/* Mock Mode Banner */}
+                {isMock && (
+                    <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="text-2xl">⚠️</span>
+                            <h3 className="text-lg font-black text-orange-800 uppercase">
+                                Modo de Treino - Dados não são reais
+                            </h3>
+                        </div>
+                        <p className="text-sm text-orange-700">
+                            Esta proposta foi criada no modo de treino. Todas as ações são simuladas e não afetam dados reais do sistema.
+                        </p>
+                    </div>
+                )}
                 {/* Page Header with Delete Button - CEO Only */}
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">
                         Rever Proposta
                     </h2>
-                    {isCEO && (
+                    {isCEO && !isMock && (
                         <button
                             type="button"
                             onClick={() => setIsDeleteDialogOpen(true)}
@@ -392,11 +407,12 @@ export default function ReviewInsuranceProposal({
                                                 <div className="flex space-x-2 w-full">
                                                     <input
                                                         value={
-                                                            proposal.proposal_details
-                                                                .insurance_type.rv_code
+                                                            proposal.proposal_details?.insurance_type?.acronym || 
+                                                            proposal.proposal_details?.insurance_type?.rv_code || 
+                                                            ''
                                                         }
                                                         disabled={isReadOnly || !statusIsApproved()}
-                                                        className={`mt-2 rounded-lg bg-primary-light text-center w-1/3 ${
+                                                        className={`mt-2 rounded-lg bg-primary-light text-center w-1/4 text-sm ${
                                                             errors.number
                                                                 ? "border border-red-500 focus:border-red-500 focus:ring-0"
                                                                 : "border-none focus:border-none focus:ring-0"

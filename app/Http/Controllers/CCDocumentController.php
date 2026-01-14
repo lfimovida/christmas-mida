@@ -8,6 +8,7 @@ use App\Models\AccountHolder;
 use App\Models\Policyholder;
 use App\Models\InsuredPerson;
 use App\Services\DocumentStorageService;
+use App\Services\MockModeService;
 use App\Enums\IdentityDocumentTypeEnum;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -93,9 +94,18 @@ class CCDocumentController extends Controller
                 ], 400);
             }
 
-            // Store file temporarily in session
             $file = $request->file('file');
-            $tempPath = $file->store('temp/identity-documents', 'local');
+            $user = Auth::user();
+            $user_role = $user->getRoleNames()->first();
+            
+            // For Trainee users in mock mode, don't store the file - just store metadata
+            if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+                // Don't store the file, just store metadata in session
+                $tempPath = null; // No file storage for trainees
+            } else {
+                // Store file temporarily in session for real users
+                $tempPath = $file->store('temp/identity-documents', 'local');
+            }
             
             // Store metadata in session
             if (!isset($proposal['cc_documents'])) {
@@ -104,7 +114,7 @@ class CCDocumentController extends Controller
 
             $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
             $proposal['cc_documents'][$key] = [
-                'temp_path' => $tempPath,
+                'temp_path' => $tempPath, // null for trainees
                 'original_name' => $file->getClientOriginalName(),
                 'size' => $file->getSize(),
                 'mime_type' => $file->getMimeType(),
@@ -112,6 +122,7 @@ class CCDocumentController extends Controller
                 'titular_index' => $validated['titular_index'],
                 'document_type' => $validated['document_type'],
                 'side' => $validated['side'],
+                'is_mock' => ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()),
             ];
 
             session()->put('proposal', $proposal);

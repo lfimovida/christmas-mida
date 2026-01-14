@@ -17,5 +17,12 @@ Route::middleware('api')->group(function () {
         Route::get('/generate/proposal/number', [ProposalsController::class, 'generateProposalNumber'])->name('generate-proposal-number');
         Route::get('/commission-policies', [CommissionController::class, 'getCommissionPolicies'])->name('commission-policies');
         Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('commission-summary');
+        
+        // Mock mode routes
+        Route::prefix('mock-mode')->group(function () {
+            Route::post('/enable', [\App\Http\Controllers\MockModeController::class, 'enable'])->name('mock-mode.enable');
+            Route::post('/disable', [\App\Http\Controllers\MockModeController::class, 'disable'])->name('mock-mode.disable');
+            Route::get('/status', [\App\Http\Controllers\MockModeController::class, 'status'])->name('mock-mode.status');
+        });
     });
 });

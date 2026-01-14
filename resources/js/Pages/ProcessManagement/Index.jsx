@@ -150,6 +150,7 @@ function CompletedCard({ Icon, label }) {
 }
 
 export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], completed = {}, userRole = null, canCreateProcesso = false }) {
+    const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
     const issuersData = issuers.length > 0 ? issuers.map(issuer => issuer.name) : [];
@@ -167,6 +168,21 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
         >
             <Head title="Processos de Crédito" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
+                {/* Mock Mode Banner */}
+                {isMockMode && (
+                    <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="text-2xl">⚠️</span>
+                            <h3 className="text-lg font-black text-orange-800 uppercase">
+                                Modo de Treino
+                            </h3>
+                        </div>
+                        <p className="text-sm text-orange-700">
+                            <strong>Dados não são reais.</strong> Todas as ações neste modo são simuladas e não afetarão dados reais do sistema.
+                        </p>
+                    </div>
+                )}
+                
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">

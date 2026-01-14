@@ -26,7 +26,9 @@ export default function EntityDisplay({
                     statusColor
                 }
             ></span>
-            <span className="mt-1 text-xs">{"Nº" + id}</span>
+            <span className="mt-1 text-[10px] max-w-[80px] truncate" title={"Nº" + id}>
+                {"Nº" + id}
+            </span>
         </div>
     );
 }

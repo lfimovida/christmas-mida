@@ -1,5 +1,5 @@
 import CheckboxInput from "./CheckboxInput";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import InputError from "./InputError";
 
 export default function MultipleSelectionInput({
@@ -15,6 +15,8 @@ export default function MultipleSelectionInput({
     // Use value prop if provided, otherwise use initialValue
     const effectiveValue = value !== undefined ? value : initialValue;
     const [selectedOptions, setSelectedOptions] = useState(effectiveValue);
+    const isUpdatingRef = useRef(false);
+    const lastProcessedValueRef = useRef(null);
 
     // Helper function to determine if an option is mandatory based on name pattern
     const isOptionMandatory = (item) => {
@@ -28,6 +30,11 @@ export default function MultipleSelectionInput({
     };
 
     useEffect(() => {
+        // Prevent infinite loops by checking if we're already processing
+        if (isUpdatingRef.current) {
+            return;
+        }
+
         // Get mandatory options if eloquent is true
         // Use name-based logic: only "Seguro Base" should be mandatory
         const mandatoryOptions = eloquent
@@ -40,6 +47,25 @@ export default function MultipleSelectionInput({
         const validOptionIds = eloquent
             ? options.map((item) => `${item.id}`)
             : [];
+
+        // Create a stable key for the current value to detect actual changes
+        const currentValueKey = value !== undefined 
+            ? JSON.stringify(value?.sort() || [])
+            : JSON.stringify(initialValue?.sort() || []);
+        
+        // Create a stable key for options to detect actual changes
+        const optionsKey = eloquent 
+            ? JSON.stringify(options.map(o => ({ id: o.id, name: o.name, mandatory: o.mandatory })).sort((a, b) => a.id - b.id))
+            : JSON.stringify([...options].sort());
+        
+        // Skip if we've already processed this exact value and options
+        const fullKey = `${currentValueKey}|${optionsKey}`;
+        if (lastProcessedValueRef.current === fullKey) {
+            return;
+        }
+
+        isUpdatingRef.current = true;
+        lastProcessedValueRef.current = fullKey;
 
         // Update when value prop changes
         if (value !== undefined) {
@@ -54,10 +80,15 @@ export default function MultipleSelectionInput({
                     const mergedOptions = [...new Set([...mandatoryOptions, ...validValues])];
                     setSelectedOptions(mergedOptions);
                     // Only call onChange if the merged options are different from the provided value
-                    if (JSON.stringify(mergedOptions.sort()) !== JSON.stringify(stringValues.sort())) {
-                        if (onChange) {
+                    const mergedKey = JSON.stringify(mergedOptions.sort());
+                    const valueKey = JSON.stringify(stringValues.sort());
+                    if (mergedKey !== valueKey && onChange) {
+                        // Use setTimeout to break the synchronous update cycle
+                        setTimeout(() => {
                             onChange(mergedOptions);
-                        }
+                            isUpdatingRef.current = false;
+                        }, 0);
+                        return;
                     }
                 } else {
                     setSelectedOptions(validValues.length > 0 ? validValues : stringValues);
@@ -67,7 +98,11 @@ export default function MultipleSelectionInput({
                 if (eloquent && mandatoryOptions.length > 0) {
                     setSelectedOptions(mandatoryOptions);
                     if (onChange) {
-                        onChange(mandatoryOptions);
+                        setTimeout(() => {
+                            onChange(mandatoryOptions);
+                            isUpdatingRef.current = false;
+                        }, 0);
+                        return;
                     }
                 } else {
                     setSelectedOptions([]);
@@ -85,21 +120,35 @@ export default function MultipleSelectionInput({
                 const mergedOptions = [...new Set([...mandatoryOptions, ...validValues])];
                 setSelectedOptions(mergedOptions);
                 if (onChange) {
-                    onChange(mergedOptions);
+                    setTimeout(() => {
+                        onChange(mergedOptions);
+                        isUpdatingRef.current = false;
+                    }, 0);
+                    return;
                 }
             } else {
                 setSelectedOptions(validValues.length > 0 ? validValues : stringValues);
                 if (onChange) {
-                    onChange(validValues.length > 0 ? validValues : stringValues);
+                    setTimeout(() => {
+                        onChange(validValues.length > 0 ? validValues : stringValues);
+                        isUpdatingRef.current = false;
+                    }, 0);
+                    return;
                 }
             }
         } else if (eloquent && mandatoryOptions.length > 0) {
             // No value provided, but eloquent is true - set mandatory options
             setSelectedOptions(mandatoryOptions);
             if (onChange) {
-                onChange(mandatoryOptions);
+                setTimeout(() => {
+                    onChange(mandatoryOptions);
+                    isUpdatingRef.current = false;
+                }, 0);
+                return;
             }
         }
+        
+        isUpdatingRef.current = false;
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value, initialValue, eloquent, options]);
 

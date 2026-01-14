@@ -6,6 +6,7 @@ use App\Models\Commission;
 use App\Models\CommissionReceipt;
 use App\Models\CommissionStatus;
 use App\Services\DocumentStorageService;
+use App\Services\MockModeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -77,11 +78,55 @@ class CommissionReceiptController extends Controller
 
     /**
      * Upload receipt for a commission
+     * Accepts both integer IDs (for real commissions) and string IDs (for mock commissions)
      */
-    public function upload(Request $request, Commission $commission)
+    public function upload(Request $request, $commissionId)
     {
+        $user = Auth::guard('web')->user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Check if this is a mock commission (for Trainee users)
+        if (is_string($commissionId) && str_starts_with($commissionId, 'mock_commission_') && MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
+            // Handle mock commission receipt upload
+            $validated = $request->validate([
+                'file' => [
+                    'required',
+                    'file',
+                    'mimes:pdf,jpg,jpeg,png',
+                    'max:2048', // 2MB max
+                ],
+            ], [
+                'file.required' => 'Por favor, selecione um ficheiro.',
+                'file.file' => 'O ficheiro enviado não é válido.',
+                'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
+                'file.max' => 'O tamanho máximo do ficheiro é 2MB.',
+            ]);
+
+            // Store mock receipt in session (don't store actual file)
+            $receiptData = [
+                'file_name' => $request->file('file')->getClientOriginalName(),
+                'size' => $request->file('file')->getSize(),
+                'mime_type' => $request->file('file')->getMimeType(),
+                'user_id' => $user->id,
+            ];
+
+            MockModeService::storeMockCommissionReceipt($commissionId, $receiptData);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Recibo (Modo de Treino) carregado com sucesso!',
+                'is_mock' => true,
+            ]);
+        }
+
+        // For real commissions, find the Commission model
+        $commission = Commission::findOrFail($commissionId);
+        
         // Ensure commission is fresh from database
         $commission->refresh();
+        
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
         
         // Log for debugging
         Log::info('Commission receipt upload attempt', [
@@ -97,8 +142,6 @@ class CommissionReceiptController extends Controller
         }
 
         // Only consultant can upload their own, financial can upload any
-        $user = Auth::guard('web')->user();
-        
         if (!$user->hasRole('FinancialDirector') && (int)$commission->user_id !== (int)$user->id) {
             abort(403, 'You can only upload receipts for your own commissions');
         }

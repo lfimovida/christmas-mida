@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
+use App\Services\MockModeService;
 
 class SimulateController extends Controller
 {
@@ -1114,7 +1115,7 @@ class SimulateController extends Controller
     }
 
     /**
-     * Save simulation to database
+     * Save simulation to database or session (if mock mode)
      */
     private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null)
     {
@@ -1129,6 +1130,37 @@ class SimulateController extends Controller
                 $premiumTotal = $apiResponse['premioTotalAnual'] ?? $apiResponse['premiumTotal'] ?? null;
                 $premiumFractioned = $apiResponse['premioTotalFracionado'] ?? $apiResponse['premiumTotalFracionado'] ?? $apiResponse['premiumFractioned'] ?? null;
             }
+
+            // Check if mock mode is enabled
+            if (MockModeService::isMockModeEnabled()) {
+                // Store in session instead of database
+                $mockSimulation = [
+                    'simulation_type' => $simulationType,
+                    'is_public' => $isPublic,
+                    'email' => $email,
+                    'phone' => $phone,
+                    'user_id' => Auth::check() ? Auth::id() : null,
+                    'form_data' => $formData,
+                    'api_response' => $apiResponse,
+                    'premium_total' => $premiumTotal,
+                    'premium_fractioned' => $premiumFractioned,
+                    'capital' => $capital,
+                    'deadline' => $deadline,
+                ];
+                
+                $mockId = MockModeService::storeMockSimulation($mockSimulation);
+                
+                // Return mock simulation object-like structure
+                return (object)[
+                    'id' => $mockId,
+                    'simulation_type' => $simulationType,
+                    'is_public' => $isPublic,
+                    'is_mock' => true,
+                ];
+            }
+
+            // Fail-safe: Ensure we're NOT in mock mode before database operations
+            MockModeService::ensureNotMockMode();
 
             $simulation = Simulation::create([
                 'simulation_type' => $simulationType,

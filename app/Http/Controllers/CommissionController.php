@@ -8,6 +8,7 @@ use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
+use App\Services\MockModeService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -270,6 +271,7 @@ class CommissionController extends Controller
     public function getCommissionSummary(Request $request, $commissionId)
     {
         $user = Auth::guard('web')->user();
+        $user_role = $user->getRoleNames()->first();
         
         if (!$user) {
             return response()->json([
@@ -277,6 +279,82 @@ class CommissionController extends Controller
                 'error' => 'User not authenticated',
             ], 401);
         }
+
+        // Check if this is a mock commission (for Trainee users)
+        if (is_string($commissionId) && str_starts_with($commissionId, 'mock_commission_') && MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
+            // Parse mock commission ID to get year and month
+            $parts = explode('_', $commissionId);
+            $year = (int)($parts[2] ?? now()->year);
+            $month = (int)($parts[3] ?? now()->month);
+            
+            // Get mock receipt if exists
+            $mockReceipt = MockModeService::getMockCommissionReceipt($commissionId);
+            
+            // Return mock commission summary
+            return response()->json([
+                'id' => $commissionId,
+                'month' => $month,
+                'year' => $year,
+                'user_id' => $user->id,
+                'user' => [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                ],
+                'status' => $mockReceipt ? 'pending-payment' : 'pending-receipt',
+                'total_api' => 15000.00,
+                'gross_commission' => 1200.00,
+                'retention_fund' => 120.00,
+                'net_amount' => 1080.00,
+                'commission_refund_total' => 0.00,
+                'total_charged' => 15000.00,
+                'insurance_totals' => [
+                    'P' => [
+                        'active_api' => 15000.00,
+                        'active_charged' => 15000.00,
+                        'commission_receivable' => 1200.00,
+                        'bonus_receivable' => 0.00,
+                        'cancelled_api' => 0.00,
+                        'cancelled_charged' => 0.00,
+                        'commission_refund' => 0.00,
+                        'bonus_refund' => 0.00,
+                    ],
+                ],
+                'policies' => [
+                    [
+                        'id' => 'mock_policy_1',
+                        'status' => 'pending-receipt',
+                        'type' => 'Exclusivo',
+                        'policy_number' => 'MOCK-2025-001',
+                        'start_date' => Carbon::create($year, $month, 1)->format('Y-m-d'),
+                        'cancel_date' => null,
+                        'nif' => '123456789',
+                        'insurance_type' => 'Seguro de Vida',
+                        'payment_splitting' => null,
+                        'total_api' => 15000.00,
+                        'total_commission' => 1200.00,
+                        'charged_base_ammount' => 15000.00,
+                        'base_api' => 15000.00,
+                        'base_rate' => 8.0,
+                        'base_commission' => 1200.00,
+                        'charged_complementary_ammount' => 0.00,
+                        'complementary_api' => 0.00,
+                        'complementary_rate' => 0.00,
+                        'complementary_commission' => 0.00,
+                        'months_paid' => 1,
+                        'policy_creator' => null,
+                    ],
+                ],
+                'has_receipt' => $mockReceipt !== null,
+                'receipt_file_name' => $mockReceipt['file_name'] ?? null,
+                'created_at' => Carbon::create($year, $month, 1)->toDateTimeString(),
+                'updated_at' => now()->toDateTimeString(),
+                'is_mock' => true,
+            ]);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
 
         // Build query - financial users can view any commission, others only their own
         $query = \App\Models\Commission::with([

@@ -3,6 +3,7 @@ import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
 export default function SimulationsIndex({ auth, simulations, activeTab = 'my', canAssign = false, users = [] }) {
+    const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     const [currentTab, setCurrentTab] = useState(activeTab);
     const [assigningId, setAssigningId] = useState(null);
 
@@ -161,6 +162,21 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
             >
                 <div className="py-12">
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
+                        {/* Mock Mode Banner */}
+                        {isMockMode && (
+                            <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                                <div className="flex items-center gap-2 mb-2">
+                                    <span className="text-2xl">⚠️</span>
+                                    <h3 className="text-lg font-black text-orange-800 uppercase">
+                                        Modo de Treino
+                                    </h3>
+                                </div>
+                                <p className="text-sm text-orange-700">
+                                    <strong>Dados não são reais.</strong> Todas as ações neste modo são simuladas e não afetarão dados reais do sistema.
+                                </p>
+                            </div>
+                        )}
+                        
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                             <div className="p-6 text-gray-900">
                                 <h1 className="text-3xl font-bold text-primary mb-8">

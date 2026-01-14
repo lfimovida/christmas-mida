@@ -50,6 +50,7 @@ export default function ReviewProposals({
     startDate,
     endDate,
     userRole,
+    mockModeEnabled = false,
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
@@ -262,6 +263,20 @@ export default function ReviewProposals({
             />
 
             <div className="pt-12 px-4 md:px-20 lg:px-40">
+                {/* Mock Mode Banner */}
+                {mockModeEnabled && (
+                    <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                            <span className="text-2xl">⚠️</span>
+                            <h3 className="text-lg font-black text-orange-800 uppercase">
+                                Modo de Treino Ativo
+                            </h3>
+                        </div>
+                        <p className="text-sm text-orange-700">
+                            <strong>Dados não são reais.</strong> As propostas e apólices marcadas com "MODO DE TREINO" são simuladas e não afetam dados reais.
+                        </p>
+                    </div>
+                )}
                 <section className="mb-6">
                     <div className="w-full">
                         {/* Left-aligned title */}
@@ -332,39 +347,53 @@ export default function ReviewProposals({
                             {allItems.map((item) => {
                                 if (item.type === 'proposal') {
                                     const proposal = item.data;
+                                    const isMock = proposal.is_mock || proposal.id?.toString().startsWith('mock_');
                                     return (
-                                        <Link
-                                            key={`proposal-${proposal.id}`}
-                                            href={route(getTargetRoute(proposal.business_sector_id), {
-                                                id: proposal.id,
-                                            })}
-                                        >
-                                            <EntityDisplay
-                                                id={proposal.id}
-                                                statusColor={getStatusColor(proposal, false)}
-                                                defaultColor="#333333"
-                                            />
-                                        </Link>
+                                        <div key={`proposal-${proposal.id}`} className="relative">
+                                            {isMock && (
+                                                <div className="absolute -top-2 -right-2 z-10 bg-orange-500 text-white text-xs font-bold px-2 py-1 rounded-full">
+                                                    TREINO
+                                                </div>
+                                            )}
+                                            <Link
+                                                href={route(getTargetRoute(proposal.business_sector_id), {
+                                                    id: proposal.id,
+                                                })}
+                                            >
+                                                <EntityDisplay
+                                                    id={proposal.id}
+                                                    statusColor={getStatusColor(proposal, false)}
+                                                    defaultColor="#333333"
+                                                />
+                                            </Link>
+                                        </div>
                                     );
                                 } else {
                                     const policy = item.data;
+                                    const isMock = policy.is_mock || policy.id?.toString().startsWith('mock_');
                                     return (
-                                        <Link
-                                            key={`policy-${policy.id}`}
-                                            href={
-                                                policy.proposal_id
-                                                    ? route("proposal.review-insurance-specific", {
-                                                          id: policy.proposal_id,
-                                                      })
-                                                    : route("proposal.review")
-                                            }
-                                        >
-                                            <EntityDisplay
-                                                id={policy.number}
-                                                statusColor={getStatusColor(policy, true)}
-                                                defaultColor="#333333"
-                                            />
-                                        </Link>
+                                        <div key={`policy-${policy.id}`} className="relative">
+                                            {isMock && (
+                                                <div className="absolute -top-2 -right-2 z-10 bg-orange-500 text-white text-xs font-bold px-2 py-1 rounded-full">
+                                                    TREINO
+                                                </div>
+                                            )}
+                                            <Link
+                                                href={
+                                                    policy.proposal_id
+                                                        ? route("proposal.review-insurance-specific", {
+                                                              id: policy.proposal_id,
+                                                          })
+                                                        : route("proposal.review")
+                                                }
+                                            >
+                                                <EntityDisplay
+                                                    id={policy.number}
+                                                    statusColor={getStatusColor(policy, true)}
+                                                    defaultColor="#333333"
+                                                />
+                                            </Link>
+                                        </div>
                                     );
                                 }
                             })}

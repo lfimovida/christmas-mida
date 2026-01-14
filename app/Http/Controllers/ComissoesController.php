@@ -7,12 +7,46 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
+use App\Services\MockModeService;
 
 class ComissoesController extends Controller
 {
     public function __invoke()
     {
         $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // For Trainee users in mock mode, add a sample commission for previous month
+        $monthlySummaries = collect();
+        if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
+            $previousMonth = now()->subMonth();
+            $mockCommissionId = 'mock_commission_' . $previousMonth->year . '_' . $previousMonth->month;
+            
+            // Check if we already created this mock commission
+            $existingMockReceipt = MockModeService::getMockCommissionReceipt($mockCommissionId);
+            
+            $monthlySummaries = collect([
+                [
+                    'id' => $mockCommissionId,
+                    'month' => $previousMonth->month,
+                    'year' => $previousMonth->year,
+                    'status' => $existingMockReceipt ? 'pending-payment' : 'pending-receipt',
+                    'total_api' => 15000.00,
+                    'gross_commission' => 1200.00,
+                    'net_amount' => 1080.00,
+                    'retention_fund' => 120.00,
+                    'bonus_receivable' => 0.00,
+                    'bonus_refund' => 0.00,
+                    'has_receipt' => $existingMockReceipt !== null,
+                    'is_paid' => false,
+                    'created_at' => $previousMonth->toDateTimeString(),
+                    'is_mock' => true,
+                ]
+            ]);
+        } else {
+            // For real users, get from database
+            MockModeService::ensureNotMockMode();
+        }
         
         $commissionPolicies = CommissionPolicy::with(['commission.commissionStatus', 'user'])
             ->where('user_id', $user->id)
@@ -52,32 +86,34 @@ class ComissoesController extends Controller
         $pendingPayment = $transformedData->where('status', 'pending-payment')->values();
         $paid = $transformedData->where('status', 'paid')->values();
 
-        // Get monthly commission summaries
-        $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
-            ->where('user_id', $user->id)
-            ->orderBy('year', 'desc')
-            ->orderBy('month', 'desc')
-            ->get()
-            ->map(function ($commission) {
-                $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
-                $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
-                
-                return [
-                    'id' => $commission->id,
-                    'month' => $commission->month,
-                    'year' => $commission->year,
-                    'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
-                    'total_api' => (float) $commission->total_api,
-                    'gross_commission' => (float) $commission->gross_commission,
-                    'net_amount' => (float) $commission->net_amount,
-                    'retention_fund' => (float) $commission->retention_fund,
-                    'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
-                    'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
-                    'has_receipt' => $commission->hasReceipt(),
-                    'is_paid' => $commission->isPaid(),
-                    'created_at' => $commission->created_at,
-                ];
-            });
+        // Get monthly commission summaries (only for real users, mock already set above)
+        if (!$monthlySummaries->isNotEmpty() || ($user_role != 'Trainee' || !MockModeService::isMockModeEnabled())) {
+            $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
+                ->where('user_id', $user->id)
+                ->orderBy('year', 'desc')
+                ->orderBy('month', 'desc')
+                ->get()
+                ->map(function ($commission) {
+                    $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
+                    $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
+                    
+                    return [
+                        'id' => $commission->id,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                        'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
+                        'total_api' => (float) $commission->total_api,
+                        'gross_commission' => (float) $commission->gross_commission,
+                        'net_amount' => (float) $commission->net_amount,
+                        'retention_fund' => (float) $commission->retention_fund,
+                        'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
+                        'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
+                        'has_receipt' => $commission->hasReceipt(),
+                        'is_paid' => $commission->isPaid(),
+                        'created_at' => $commission->created_at,
+                    ];
+                });
+        }
 
         return Inertia::render('Comissoes/Consultor', [
             'commissionPolicies' => $transformedData,

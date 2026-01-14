@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use App\Services\DocumentStorageService;
+use App\Services\MockModeService;
 
 
 
@@ -214,6 +215,14 @@ class FundingProposalEmissionController extends Controller
             abort(404);
         }
 
+        // Check if mock mode is enabled
+        if (MockModeService::isMockModeEnabled()) {
+            return $this->handleMockFundingProposalSubmission($request, $proposal);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
+
         $steps = $proposal['steps'];
 
         try {
@@ -291,6 +300,69 @@ class FundingProposalEmissionController extends Controller
     }
 
     /**
+     * Handle mock funding proposal submission (session-based, no database)
+     */
+    private function handleMockFundingProposalSubmission(Request $request, array $proposal)
+    {
+        $steps = $proposal['steps'];
+        
+        // Build mock proposal structure
+        $mockProposal = [
+            'business_sector_id' => 2, // Funding
+            'proposal_status_id' => ProposalStatus::where('slug', 'funding-pending-validation')->first()?->id ?? 1,
+            'creator_id' => Auth::id(),
+            'steps' => $steps,
+            'proposal_details' => [
+                'requested_capital' => $steps['proposal.first-holder']['requested_capital'] ?? null,
+                'loan_capital' => $steps['proposal.first-holder']['requested_capital'] ?? null,
+                'account_holders' => [],
+            ],
+        ];
+
+        // Add account holders
+        foreach ($steps as $key => $step) {
+            if (strpos($key, 'holder') !== false) {
+                $holder = $step;
+                if ($key == 'proposal.first-holder') {
+                    $holder['first_holder'] = true;
+                }
+                $mockProposal['proposal_details']['account_holders'][] = $holder;
+            }
+        }
+
+        // Store in session
+        $mockId = MockModeService::storeMockProposal($mockProposal);
+        
+        // Also create a mock process so it appears in credit processes page
+        $mockProcess = [
+            'business_sector_id' => 2, // Funding
+            'creator_id' => Auth::id(),
+            'stage' => 'Novo',
+            'priority' => 'media',
+            'pending_side' => 'Cliente',
+            'proposal_status_id' => $mockProposal['proposal_status_id'],
+            'proposal_details' => $mockProposal['proposal_details'],
+        ];
+        MockModeService::storeMockProcess($mockProcess);
+        
+        // Clear session proposal data
+        session()->forget('proposal');
+        
+        // For Inertia requests, return back() with flash data
+        if ($request->header('X-Inertia')) {
+            session()->flash('proposal_submitted', true);
+            session()->flash('proposal_id', $mockId);
+            session()->flash('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
+            session()->flash('is_mock', true);
+            
+            return back();
+        }
+        
+        // For non-Inertia requests, redirect normally
+        return redirect()->route('proposal.business-sector')->with('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
+    }
+
+    /**
      * Show CC upload page for funding proposals
      */
     public function fundingCCUpload(): Response
@@ -341,6 +413,11 @@ class FundingProposalEmissionController extends Controller
      */
     private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
     {
+        // Skip file processing for Trainee users in mock mode - files are not stored
+        if (MockModeService::isMockModeEnabled()) {
+            return;
+        }
+        
         if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
             return;
         }

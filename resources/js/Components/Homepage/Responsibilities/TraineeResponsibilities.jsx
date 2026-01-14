@@ -34,7 +34,7 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.schedule")}
                 invertColors
             />
-            <MyPostTrainingFollowupCard />
+            <MyPostTrainingFollowupCard invertColors />
         </div>
     );
 }

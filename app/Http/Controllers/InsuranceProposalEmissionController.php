@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use App\Services\DocumentStorageService;
+use App\Services\MockModeService;
 
 
 class InsuranceProposalEmissionController extends Controller
@@ -813,6 +814,14 @@ class InsuranceProposalEmissionController extends Controller
                 abort(404);
             }
 
+            // Check if mock mode is enabled
+            if (MockModeService::isMockModeEnabled()) {
+                return $this->handleMockProposalSubmission($request, $proposal);
+            }
+
+            // Fail-safe: Ensure we're NOT in mock mode before database operations
+            MockModeService::ensureNotMockMode();
+
             $proposalDB = $this->storeProposalInformationOnDatabase();
             
             // Clear session after successful submission
@@ -847,10 +856,108 @@ class InsuranceProposalEmissionController extends Controller
     }
 
     /**
+     * Handle mock proposal submission (session-based, no database)
+     */
+    private function handleMockProposalSubmission(Request $request, array $proposal)
+    {
+        $steps = $proposal['steps'];
+        
+        // Build mock proposal structure
+        $insuranceTypeId = $steps['proposal.insurance-type']['insurance'] ?? null;
+        $mockProposal = [
+            'business_sector_id' => 1, // Insurance
+            'proposal_status_id' => ProposalStatus::where('slug', 'insurance-pending-validation')->first()?->id ?? 1,
+            'creator_id' => Auth::id(),
+            'insurance_type_id' => $insuranceTypeId,
+            'steps' => $steps,
+            'proposal_details' => array_merge($this->buildMockProposalDetails($steps), [
+                'insurance_type_id' => $insuranceTypeId,
+            ]),
+        ];
+
+        // Store in session
+        $mockId = MockModeService::storeMockProposal($mockProposal);
+        
+        // Clear session proposal data
+        session()->forget('proposal');
+        
+        // For Inertia requests, return back() with flash data
+        if ($request->header('X-Inertia')) {
+            session()->flash('proposal_submitted', true);
+            session()->flash('proposal_id', $mockId);
+            session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
+            session()->flash('is_mock', true);
+            
+            return back();
+        }
+        
+        // For non-Inertia requests, redirect normally
+        return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
+    }
+
+    /**
+     * Build mock proposal details structure
+     */
+    private function buildMockProposalDetails(array $steps): array
+    {
+        $details = [
+            'insurance_type_id' => $steps['proposal.insurance-type']['insurance'] ?? null,
+            'policyholder_first_insured' => $steps['proposal.policyholder-question']['is_first_insured'] ?? false,
+        ];
+
+        // Add policyholder data if exists
+        if (isset($steps['proposal.policyholder'])) {
+            $details['policyholder'] = $steps['proposal.policyholder'];
+        }
+
+        // Add insured people
+        $details['insured_people'] = [];
+        foreach ($steps as $key => $step) {
+            if (strpos($key, 'insured-person') !== false) {
+                $details['insured_people'][] = $step;
+            }
+        }
+
+        // Add insurance-specific data
+        $insuranceTypeId = $steps['proposal.insurance-type']['insurance'] ?? null;
+        if ($insuranceTypeId) {
+            switch ($insuranceTypeId) {
+                case 1: // Health
+                    if (isset($steps['proposal.health-hospitalization-insurance-step-1'])) {
+                        $details['health_data'] = $steps['proposal.health-hospitalization-insurance-step-1'];
+                    }
+                    break;
+                case 2: // Home Life
+                    if (isset($steps['proposal.home-life-insurance-step-1'])) {
+                        $details['home_life_data'] = $steps['proposal.home-life-insurance-step-1'];
+                    }
+                    break;
+                case 3: // Personal Accidents
+                    if (isset($steps['proposal.personal-accidents-insurance-step-1'])) {
+                        $details['personal_accidents_data'] = $steps['proposal.personal-accidents-insurance-step-1'];
+                    }
+                    break;
+                case 4: // Full Life
+                    if (isset($steps['proposal.full-life-insurance-step-1'])) {
+                        $details['full_life_data'] = $steps['proposal.full-life-insurance-step-1'];
+                    }
+                    break;
+            }
+        }
+
+        return $details;
+    }
+
+    /**
      * Process identity documents from session and store them properly
      */
     private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
     {
+        // Skip file processing for Trainee users in mock mode - files are not stored
+        if (MockModeService::isMockModeEnabled()) {
+            return;
+        }
+        
         if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
             return;
         }

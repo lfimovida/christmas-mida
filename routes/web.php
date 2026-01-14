@@ -282,13 +282,14 @@ Route::middleware('auth')->group(function () {
 
     // Commission Receipt Routes
     Route::prefix('api/commissions')->group(function () {
-        Route::post('/{commission}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'upload']);
-        Route::get('/{commission}/receipt/view', [\App\Http\Controllers\CommissionReceiptController::class, 'view']);
-        Route::get('/{commission}/receipt/download', [\App\Http\Controllers\CommissionReceiptController::class, 'download']);
-        Route::delete('/{commission}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'delete']);
+        // Use explicit parameter name to avoid model binding for mock commission IDs
+        Route::post('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'upload'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+        Route::get('/{commissionId}/receipt/view', [\App\Http\Controllers\CommissionReceiptController::class, 'view'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+        Route::get('/{commissionId}/receipt/download', [\App\Http\Controllers\CommissionReceiptController::class, 'download'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+        Route::delete('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'delete'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
         Route::post('/bulk-mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'bulkMarkPaid']);
-        Route::post('/{commission}/mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'markPaid']);
-        Route::post('/{commission}/mark-unpaid', [\App\Http\Controllers\CommissionReceiptController::class, 'markUnpaid']);
+        Route::post('/{commissionId}/mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'markPaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+        Route::post('/{commissionId}/mark-unpaid', [\App\Http\Controllers\CommissionReceiptController::class, 'markUnpaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
         Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
     });
 

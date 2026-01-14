@@ -26,8 +26,13 @@ export default function PerformanceAnalysisPage({
     coordinators = [],
     operationsDirector = []
 }) {
+    // Check if user is in mock mode (Trainee)
+    const isMockMode = auth?.user?.roles?.some(role => role.name === 'Trainee' || role === 'Trainee') || false;
+    
     // State for tab management
     const [activeTab, setActiveTab] = React.useState(() => {
+        // Trainees should always use 'personal' tab
+        if (isMockMode) return 'personal';
         // Use reference prop if provided, otherwise default based on user role
         if (reference === 'personal') return 'personal';
         if (reference === 'team') return 'team';
@@ -62,9 +67,24 @@ export default function PerformanceAnalysisPage({
 
     return (
         <AnalisePerformanceLayout auth={auth} news={true}>
+            {/* Mock Mode Banner */}
+            {isMockMode && (
+                <div className="mb-6 mt-4 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                        <span className="text-2xl">⚠️</span>
+                        <h3 className="text-lg font-black text-orange-800 uppercase">
+                            Modo de Treino
+                        </h3>
+                    </div>
+                    <p className="text-sm text-orange-700">
+                        <strong>Dados não são reais.</strong> Todas as ações neste modo são simuladas e não afetarão dados reais do sistema.
+                    </p>
+                </div>
+            )}
+            
             {/* Desktop Navigation - lg and above */}
             <div className="flex justify-end mt-4">
-                {userRole !== 'Consultant' && (
+                {userRole !== 'Consultant' && !isMockMode && (
                     <div
                         onClick={() => handleTabChange('team')}
                         className={`
@@ -91,7 +111,6 @@ export default function PerformanceAnalysisPage({
                     </div>
                 )}
             </div>
-
 
             {/* Team Tab Content */}
             {activeTab === 'team' && (
