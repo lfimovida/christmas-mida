@@ -155,7 +155,22 @@ class CommissionReceiptController extends Controller
             // Update commission status from pending-receipt to pending-payment
             $pendingPaymentStatus = CommissionStatus::where('slug', 'pending-payment')->first();
             if ($pendingPaymentStatus && $commission->commissionStatus->slug === 'pending-receipt') {
+                $oldStatus = $commission->commissionStatus;
                 $commission->update(['commission_status_id' => $pendingPaymentStatus->id]);
+                $commission->refresh();
+                
+                // Send commission status changed notification
+                try {
+                    \App\Services\EmailNotificationService::send('commission_status_changed', [
+                        'commission_id' => $commission->id,
+                        'old_status' => $oldStatus->name ?? null,
+                        'new_status' => $pendingPaymentStatus->name,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send commission status changed notification: ' . $e->getMessage());
+                }
             }
 
             DB::commit();
@@ -263,7 +278,22 @@ class CommissionReceiptController extends Controller
             // Update commission status back to pending-receipt
             $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
             if ($pendingReceiptStatus) {
+                $oldStatus = $commission->commissionStatus;
                 $commission->update(['commission_status_id' => $pendingReceiptStatus->id]);
+                $commission->refresh();
+                
+                // Send commission status changed notification
+                try {
+                    \App\Services\EmailNotificationService::send('commission_status_changed', [
+                        'commission_id' => $commission->id,
+                        'old_status' => $oldStatus->name ?? null,
+                        'new_status' => $pendingReceiptStatus->name,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send commission status changed notification: ' . $e->getMessage());
+                }
             }
 
             // Delete receipt record
@@ -314,7 +344,22 @@ class CommissionReceiptController extends Controller
             }
 
             // Update commission status
+            $oldStatus = $commission->commissionStatus;
             $commission->update(['commission_status_id' => $paidStatus->id]);
+            $commission->refresh();
+            
+            // Send commission status changed notification
+            try {
+                \App\Services\EmailNotificationService::send('commission_status_changed', [
+                    'commission_id' => $commission->id,
+                    'old_status' => $oldStatus->name ?? null,
+                    'new_status' => $paidStatus->name,
+                    'month' => $commission->month,
+                    'year' => $commission->year,
+                ], $commission);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send commission status changed notification: ' . $e->getMessage());
+            }
 
             // Update receipt payment status
             $receipt = $commission->receipt;
@@ -359,7 +404,22 @@ class CommissionReceiptController extends Controller
             }
 
             // Update commission status
+            $oldStatus = $commission->commissionStatus;
             $commission->update(['commission_status_id' => $pendingPaymentStatus->id]);
+            $commission->refresh();
+            
+            // Send commission status changed notification
+            try {
+                \App\Services\EmailNotificationService::send('commission_status_changed', [
+                    'commission_id' => $commission->id,
+                    'old_status' => $oldStatus->name ?? null,
+                    'new_status' => $pendingPaymentStatus->name,
+                    'month' => $commission->month,
+                    'year' => $commission->year,
+                ], $commission);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send commission status changed notification: ' . $e->getMessage());
+            }
 
             // Update receipt payment status
             $receipt = $commission->receipt;
@@ -423,7 +483,22 @@ class CommissionReceiptController extends Controller
                 }
 
                 // Update commission status
+                $oldStatus = $commission->commissionStatus;
                 $commission->update(['commission_status_id' => $paidStatus->id]);
+                $commission->refresh();
+                
+                // Send commission status changed notification
+                try {
+                    \App\Services\EmailNotificationService::send('commission_status_changed', [
+                        'commission_id' => $commission->id,
+                        'old_status' => $oldStatus->name ?? null,
+                        'new_status' => $paidStatus->name,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send commission status changed notification: ' . $e->getMessage());
+                }
 
                 // Update receipt payment status
                 if ($commission->receipt) {

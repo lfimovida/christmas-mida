@@ -68,5 +68,17 @@ class RegisteredUserController extends Controller
 
         $user = User::create($data);
         $user->assignRole($request->role);
+
+        // Send new user registered notification
+        try {
+            \App\Services\EmailNotificationService::send('new_user_registered', [
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'user_email' => $user->email,
+                'role' => $request->role,
+            ], $user);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send new user registered notification: ' . $e->getMessage());
+        }
     }
 }

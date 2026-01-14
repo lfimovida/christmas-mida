@@ -1,6 +1,7 @@
+import { useState } from "react";
 import TextInput from "@/Components/TextInput";
 import { IoIosMail } from "react-icons/io";
-import { FaLock } from "react-icons/fa";
+import { FaLock, FaEye, FaEyeSlash } from "react-icons/fa";
 import InputError from "../InputError";
 
 export default function LoginInput({
@@ -12,11 +13,14 @@ export default function LoginInput({
     onChangeCallback,
     errorMessage = null,
 }) {
+    const [showPassword, setShowPassword] = useState(false);
     const hasErrorMessage = errorMessage != null;
     const errorClasses = hasErrorMessage
         ? "border-2 border-red-500"
         : "border-none";
     const iconColor = hasErrorMessage ? "text-red-500" : "text-accent";
+    const isPasswordField = type === "password";
+    const inputType = isPasswordField && showPassword ? "text" : type;
 
     return (
         <div>
@@ -36,13 +40,27 @@ export default function LoginInput({
 
                 <TextInput
                     id={id}
-                    type={type}
+                    type={inputType}
                     name={name}
                     value={value}
                     className={"w-full border-none bg-white lowercase"}
                     autoComplete={autoComplete}
                     onChange={onChangeCallback}
                 />
+                {isPasswordField && (
+                    <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="mr-3 cursor-pointer focus:outline-none"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                    >
+                        {showPassword ? (
+                            <FaEyeSlash className={iconColor} size={22} />
+                        ) : (
+                            <FaEye className={iconColor} size={22} />
+                        )}
+                    </button>
+                )}
             </div>
             <InputError className="mt-2 text-center" message={errorMessage} />
         </div>

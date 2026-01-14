@@ -658,6 +658,23 @@ class ProposalsController extends Controller
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
             ], $proposal);
+            
+            // Send approved/rejected specific notifications
+            if (str_contains($newStatus->slug, 'approved')) {
+                \App\Services\EmailNotificationService::send('proposal_approved', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'status' => $newStatus->name,
+                    'notes' => $validatedData['notes'] ?? null,
+                ], $proposal);
+            } elseif (str_contains($newStatus->slug, 'rejected')) {
+                \App\Services\EmailNotificationService::send('proposal_rejected', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'status' => $newStatus->name,
+                    'notes' => $validatedData['notes'] ?? null,
+                ], $proposal);
+            }
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }
@@ -842,6 +859,23 @@ class ProposalsController extends Controller
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
             ], $proposal);
+            
+            // Send approved/rejected specific notifications
+            if (str_contains($newStatus->slug, 'approved')) {
+                \App\Services\EmailNotificationService::send('proposal_approved', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'status' => $newStatus->name,
+                    'notes' => $validatedData['notes'] ?? null,
+                ], $proposal);
+            } elseif (str_contains($newStatus->slug, 'rejected')) {
+                \App\Services\EmailNotificationService::send('proposal_rejected', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'status' => $newStatus->name,
+                    'notes' => $validatedData['notes'] ?? null,
+                ], $proposal);
+            }
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
         }

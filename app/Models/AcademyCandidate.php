@@ -104,6 +104,18 @@ class AcademyCandidate extends Model
 
         $this->update(['status' => 'registered']);
 
+        // Send trainee registered notification
+        try {
+            \App\Services\EmailNotificationService::send('trainee_registered', [
+                'trainee_id' => $trainee->id,
+                'candidate_id' => $this->id,
+                'user_name' => $user->name,
+                'user_email' => $user->email,
+            ], null, $user->email);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send trainee registered notification: ' . $e->getMessage());
+        }
+
         // Send set password email to new trainee
         if ($isNewUser) {
             UserPasswordService::sendSetPasswordEmail($user, true);

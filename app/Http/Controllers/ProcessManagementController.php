@@ -827,6 +827,15 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
             ], $proposal);
+            
+            // Send cancelled notification if stage is "Cancelado"
+            if ($newStage === 'Cancelado') {
+                \App\Services\EmailNotificationService::send('funding_cancelled', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage' => $oldStage,
+                ], $proposal);
+            }
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -896,8 +905,26 @@ class ProcessManagementController extends Controller
         $proposal->stage = $newStage;
         $proposal->save();
 
-        // TODO: Track in history if needed
-        // Could add to proposal_status_histories or create new table
+        // Send email notification
+        try {
+            \App\Services\EmailNotificationService::send('funding_stage_changed', [
+                'old_stage' => $oldStage,
+                'new_stage' => $newStage,
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+            ], $proposal);
+            
+            // Send cancelled notification if stage is "Cancelado"
+            if ($newStage === 'Cancelado') {
+                \App\Services\EmailNotificationService::send('funding_cancelled', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage' => $oldStage,
+                ], $proposal);
+            }
+        } catch (\Exception $e) {
+            Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
+        }
 
         return redirect()->back()->with('success', 'Stage updated successfully');
     }

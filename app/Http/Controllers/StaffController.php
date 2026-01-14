@@ -331,6 +331,18 @@ class StaffController extends Controller
 
         event(new Registered($user));
 
+        // Send new user registered notification
+        try {
+            \App\Services\EmailNotificationService::send('new_user_registered', [
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'user_email' => $user->email,
+                'role' => $role_name,
+            ], $user);
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send new user registered notification: ' . $e->getMessage());
+        }
+
         // Send set password email to new user
         UserPasswordService::sendSetPasswordEmail($user, false);
 
@@ -480,8 +492,22 @@ class StaffController extends Controller
         }
 
         // Update role if changed
-        if ($user->getRoleNames()->first() !== $role_name) {
+        $oldRole = $user->getRoleNames()->first();
+        if ($oldRole !== $role_name) {
             $user->syncRoles([$role_name]);
+            
+            // Send user role changed notification
+            try {
+                \App\Services\EmailNotificationService::send('user_role_changed', [
+                    'user_id' => $user->id,
+                    'user_name' => $user->name,
+                    'user_email' => $user->email,
+                    'old_role' => $oldRole,
+                    'new_role' => $role_name,
+                ], $user);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+            }
         }
 
         return redirect()->route('staff')->with('success', 'Utilizador atualizado com sucesso!');

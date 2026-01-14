@@ -666,6 +666,16 @@ class InsuranceProposalEmissionController extends Controller
             // Commit the transaction
             DB::commit();
             
+            // Send email notification
+            try {
+                \App\Services\EmailNotificationService::send('new_insurance_proposal', [
+                    'proposal_id' => $proposalDB->id,
+                    'insurance_type' => $proposalDB->proposalDetails->insuranceType->name ?? 'N/A',
+                ], $proposalDB);
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send new insurance proposal notification: ' . $e->getMessage());
+            }
+            
             // Return the proposal so we can use its ID
             return $proposalDB->fresh();
         } catch (\Exception $e) {
