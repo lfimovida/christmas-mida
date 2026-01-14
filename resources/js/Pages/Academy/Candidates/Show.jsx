@@ -94,6 +94,25 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         }
     };
 
+    const handleDelete = () => {
+        if (confirm('Tem certeza que deseja eliminar permanentemente este candidato? Esta ação não pode ser desfeita.')) {
+            router.delete(route('academy.candidates.destroy', candidate.id), {
+                onSuccess: () => {
+                    handleToast({ message: 'Candidato eliminado com sucesso.', type: 'success' });
+                    router.visit(route('academy.candidates.index'));
+                },
+                onError: (errors) => {
+                    console.error('Delete error:', errors);
+                    handleToast({
+                        message: 'Erro ao eliminar candidato',
+                        type: 'error',
+                        description: errors.error || 'Por favor, tente novamente.'
+                    });
+                },
+            });
+        }
+    };
+
     // Validate phone number using libphonenumber-js
     const validatePhone = (phone) => {
         if (!phone || !phone.trim()) {
@@ -802,7 +821,15 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     <h3 className="text-lg font-semibold mb-4">Ações</h3>
                                     <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
                                         <PrimaryButton onClick={handleRegister}>Registar como Formando</PrimaryButton>
-                                        <DangerButton onClick={handleReject}>Recusar</DangerButton>
+                                        <button
+                                            onClick={handleReject}
+                                            className="inline-flex items-center justify-center px-4 py-2 bg-orange-600 hover:bg-orange-500 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
+                                        >
+                                            Recusar
+                                        </button>
+                                        {!candidate.trainee && (
+                                            <DangerButton onClick={handleDelete}>Eliminar</DangerButton>
+                                        )}
                                     </div>
                                 </div>
                             )}

@@ -106,6 +106,7 @@ Route::middleware(['auth', 'role:CEO|SuperAdmin|OperationsDirector|NationalCoord
     Route::post('/candidatos/{id}/registar', [AcademyCandidatesController::class, 'register'])->name('academy.candidates.register');
     Route::post('/candidatos/{id}/recusar', [AcademyCandidatesController::class, 'reject'])->name('academy.candidates.reject');
     Route::post('/candidatos/{id}/enviar-email', [AcademyCandidatesController::class, 'sendEmail'])->name('academy.candidates.send-email');
+    Route::delete('/candidatos/{id}', [AcademyCandidatesController::class, 'destroy'])->name('academy.candidates.destroy');
 });
 
 // Trainer routes (same views as AcademyDirector but limited to their own data)

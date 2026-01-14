@@ -432,6 +432,29 @@ class AcademyCandidatesController extends Controller
         return redirect()->back()->with('success', 'Candidato recusado.');
     }
 
+    public function destroy($id)
+    {
+        $user = Auth::user();
+        
+        // Only admin roles can delete candidates
+        if (!$this->isAdminRole($user)) {
+            abort(403, 'Não tem permissão para eliminar candidatos.');
+        }
+
+        $candidate = AcademyCandidate::with('trainee')->findOrFail($id);
+
+        // Prevent deletion if candidate has been registered as trainee
+        if ($candidate->trainee) {
+            return redirect()->back()->withErrors(['error' => 'Não é possível eliminar um candidato que já foi registado como formando.']);
+        }
+
+        // Delete candidate (cascade will handle related records: documents, notes, email history)
+        $candidate->delete();
+
+        return redirect()->route('academy.candidates.index')
+            ->with('success', 'Candidato eliminado com sucesso.');
+    }
+
     public function sendEmail(Request $request, $id)
     {
         $candidate = AcademyCandidate::findOrFail($id);
