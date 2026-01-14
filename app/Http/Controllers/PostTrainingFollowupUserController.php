@@ -194,12 +194,17 @@ class PostTrainingFollowupUserController extends Controller
             DB::commit();
 
             // Send notification to director via service (respects email settings)
-            $submission->load('version.questionSet', 'sentBy');
-            EmailNotificationService::send('post_training_followup_form_submitted', [
-                'submission_id' => $submission->id,
-                'user_name' => $user->name,
-                'question_set_type' => $submission->version->questionSet->type,
-            ], $submission);
+            try {
+                $submission->load('version.questionSet', 'sentBy');
+                EmailNotificationService::send('post_training_followup_form_submitted', [
+                    'submission_id' => $submission->id,
+                    'user_name' => $user->name,
+                    'question_set_type' => $submission->version->questionSet->type,
+                ], $submission);
+            } catch (\Exception $e) {
+                // Log but don't throw - email notifications are best effort
+                \Illuminate\Support\Facades\Log::warning('Failed to send post training followup form submitted notification: ' . $e->getMessage());
+            }
 
             return redirect()->route('my-post-training-followup.index')
                 ->with('success', 'Formulário submetido com sucesso.');

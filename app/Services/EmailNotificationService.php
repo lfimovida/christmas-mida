@@ -10,16 +10,40 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * Email Notification Service
+ * 
+ * This service handles sending email notifications throughout the application.
+ * 
+ * IMPORTANT: Email notifications are BEST EFFORT and should NEVER block the main application flow.
+ * All email notification calls should be wrapped in try-catch blocks that log warnings but do not
+ * throw exceptions. The only exception is ContactController, where email is the primary purpose
+ * of the form submission.
+ * 
+ * Example usage:
+ * ```php
+ * try {
+ *     EmailNotificationService::send('notification_key', $data, $model);
+ * } catch (\Exception $e) {
+ *     // Log but don't throw - email notifications are best effort
+ *     Log::warning('Failed to send email notification: ' . $e->getMessage());
+ * }
+ * ```
+ */
 class EmailNotificationService
 {
     /**
      * Send email notification for a given type
+     * 
+     * This method is designed to be non-blocking. It catches all exceptions internally
+     * and returns false on failure. However, callers should still wrap this in try-catch
+     * to handle any unexpected errors gracefully.
      *
      * @param string $typeKey The key of the notification type (e.g., 'new_lead')
      * @param array $data Data to pass to the notification
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
      * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
-     * @return bool Success status
+     * @return bool Success status (false on failure, but never throws exceptions)
      */
     public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null): bool
     {

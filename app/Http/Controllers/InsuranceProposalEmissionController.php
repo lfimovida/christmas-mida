@@ -657,7 +657,6 @@ class InsuranceProposalEmissionController extends Controller
 
             $insuranceProposal->save();
 
-
             $this->storeInformationBasedOnInsurance($proposalDB, $steps);
 
             // Process CC documents from session
@@ -666,18 +665,34 @@ class InsuranceProposalEmissionController extends Controller
             // Commit the transaction
             DB::commit();
             
-            // Send email notification
+            // Return the proposal so we can use its ID (before email notification)
+            $freshProposal = $proposalDB->fresh();
+            
+            // Send email notification asynchronously (best effort - never block the flow)
             try {
+                // Safely access insurance type name
+                $insuranceTypeName = 'N/A';
+                if ($freshProposal->proposalDetails) {
+                    // Reload the relationship to ensure it's fresh from database
+                    $freshProposal->proposalDetails->load('insuranceType');
+                    $insuranceTypeName = $freshProposal->proposalDetails->insuranceType?->name ?? 'N/A';
+                }
+                
+                // Unload all relationships from the model before passing to notification
+                // This prevents serialization issues with dynamic relationships that can return null
+                $freshProposal->unsetRelations();
+                
+                // Dispatch email notification in background (best effort)
                 \App\Services\EmailNotificationService::send('new_insurance_proposal', [
-                    'proposal_id' => $proposalDB->id,
-                    'insurance_type' => $proposalDB->proposalDetails->insuranceType->name ?? 'N/A',
-                ], $proposalDB);
+                    'proposal_id' => $freshProposal->id,
+                    'insurance_type' => $insuranceTypeName,
+                ], $freshProposal);
             } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to send new insurance proposal notification: ' . $e->getMessage());
+                // Log but don't throw - email notifications are best effort
+                \Illuminate\Support\Facades\Log::warning('Failed to send new insurance proposal notification (non-blocking): ' . $e->getMessage());
             }
             
-            // Return the proposal so we can use its ID
-            return $proposalDB->fresh();
+            return $freshProposal;
         } catch (\Exception $e) {
             // Rollback the transaction on failure
             DB::rollBack();

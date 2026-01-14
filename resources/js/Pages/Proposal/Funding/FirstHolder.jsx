@@ -1,3 +1,4 @@
+import { useState, useEffect } from "react";
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import { useForm, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
@@ -8,6 +9,7 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 import { fillFormWithTestData } from "@/utils/testDataFiller";
@@ -22,6 +24,17 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         add_next_holder: null,
     });
 
+    const [useMaxCapital, setUseMaxCapital] = useState(
+        stepData?.requested_capital === "9999999" || stepData?.requested_capital === 9999999
+    );
+
+    // Ensure requested_capital is set to 9999999 when checkbox is checked
+    useEffect(() => {
+        if (useMaxCapital) {
+            setData("requested_capital", "9999999");
+        }
+    }, [useMaxCapital, setData]);
+
     const handleNextHolderChoice = (data) => {
         if (data == "Sim") {
             setData("add_next_holder", true);
@@ -32,8 +45,23 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         }
     };
 
+    const handleMaxCapitalChange = (e) => {
+        const isChecked = e.target.checked;
+        setUseMaxCapital(isChecked);
+        
+        if (isChecked) {
+            setData("requested_capital", "9999999");
+        } else {
+            setData("requested_capital", "");
+        }
+    };
+
     const submit = (e) => {
         e.preventDefault();
+        // Ensure max capital value is set before submission if checkbox is checked
+        if (useMaxCapital) {
+            setData("requested_capital", "9999999");
+        }
         post(route("proposal.first-holder-post"));
     };
 
@@ -95,18 +123,31 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         }
                     />
 
-                    <MonetaryInputWithEuro
-                        id="requested_capital"
-                        name="requested_capital"
-                        title="CAPITAL REQUISITADO"
-                        onChange={(e) =>
-                            setData("requested_capital", e.target.value)
-                        }
-                        errorMessage={
-                            errors.requested_capital &&
-                            "Insira o capital requisitado"
-                        }
-                    />
+                    <div>
+                        <div className="mb-2">
+                            <CheckboxInput
+                                name="use_max_capital"
+                                labelName="Máximo capital possível"
+                                checked={useMaxCapital}
+                                onChange={handleMaxCapitalChange}
+                            />
+                        </div>
+                        {!useMaxCapital && (
+                            <MonetaryInputWithEuro
+                                id="requested_capital"
+                                name="requested_capital"
+                                title="CAPITAL REQUISITADO"
+                                value={data.requested_capital}
+                                onChange={(e) =>
+                                    setData("requested_capital", e.target.value)
+                                }
+                                errorMessage={
+                                    errors.requested_capital &&
+                                    "Insira o capital requisitado"
+                                }
+                            />
+                        )}
+                    </div>
 
                     <div className="mt-2">
                         <SingleSelectionInput

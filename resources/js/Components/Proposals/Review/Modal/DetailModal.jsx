@@ -231,6 +231,12 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                             ).map((coverage) => coverage.name)}
                                         />
                                     )}
+                                    {proposal.proposal_details.notes && (
+                                        <AreaInputReadOnly
+                                            title="NOTAS"
+                                            value={proposal.proposal_details.notes}
+                                        />
+                                    )}
                                 </div>
                             </div>
                         </div>

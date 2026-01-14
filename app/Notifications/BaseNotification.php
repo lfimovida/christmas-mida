@@ -7,10 +7,11 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Queue\SerializesModels;
 
 abstract class BaseNotification extends Notification implements ShouldQueue
 {
-    use Queueable;
+    use Queueable, SerializesModels;
 
     protected $data;
     protected $relatedModel;
@@ -21,6 +22,11 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     public function __construct(array $data = [], ?Model $relatedModel = null)
     {
         $this->data = $data;
+        // Unload problematic relationships before serialization to avoid "getQuery() on null" errors
+        // This prevents serialization issues with dynamic relationships that can return null
+        if ($relatedModel) {
+            $relatedModel->unsetRelations();
+        }
         $this->relatedModel = $relatedModel;
     }
 

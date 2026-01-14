@@ -322,11 +322,10 @@ Add candidate
 - Secção de boas-vindas e newsletter: Conteúdo editável via backoffice (Area administrativa -> Conteúdo da Homepage) pelo CEO/marketing.
 - Administrativo: Quando clico em Revisão de proposta - ver "dados do tomador"/ "dados da 2° pessoa segura", só me aparece um página em branco
 - Links em "Navega aqui" abrem na mesma tab em vez de nova tab
+- Gravar alterações na configuração dos emails não funciona
 
 # IN PROGRESS
 Prod monitoring
-
-- Gravar alterações na configuração dos emails não funciona
 
 # TO DO (HIGH)
 - Validar simulações públicas (se continuarem com erro)

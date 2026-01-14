@@ -58,6 +58,7 @@ class Proposal extends Model
 
             // If the proposal is an InsuranceProposal, load related data
             if ($this->business_sector_id == 1) {
+                // Load basic relationships first
                 $query->with([
                     'insuranceType',
                     'paymentSplitting',
@@ -65,8 +66,19 @@ class Proposal extends Model
                     'insuredPeople',
                     'insuredPeople.gender',
                     'policyHolder',
-                    'policyHolder.gender',
                 ]);
+                
+                // Get the proposal details first
+                $proposalDetails = $query->first();
+                
+                // Load policyHolder.gender separately to avoid null relationship errors
+                // Only load if policyHolder exists
+                if ($proposalDetails && $proposalDetails->relationLoaded('policyHolder') && $proposalDetails->policyHolder) {
+                    $proposalDetails->load('policyHolder.gender');
+                }
+                
+                $this->setRelation('proposalDetails', $proposalDetails);
+                return;
             }
 
             // If the proposal is a FundingProposal, load its relationships

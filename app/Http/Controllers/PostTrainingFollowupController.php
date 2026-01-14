@@ -350,10 +350,15 @@ class PostTrainingFollowupController extends Controller
                 ]);
 
                 // Send notification via service (respects email settings)
-                EmailNotificationService::send('post_training_followup_form_sent', [
-                    'submission_id' => $submission->id,
-                    'question_set_type' => $allowedType,
-                ], $submission);
+                try {
+                    EmailNotificationService::send('post_training_followup_form_sent', [
+                        'submission_id' => $submission->id,
+                        'question_set_type' => $allowedType,
+                    ], $submission);
+                } catch (\Exception $e) {
+                    // Log but don't throw - email notifications are best effort
+                    \Illuminate\Support\Facades\Log::warning('Failed to send post training followup form sent notification: ' . $e->getMessage());
+                }
 
                 $sentCount++;
             }
