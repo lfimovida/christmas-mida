@@ -47,7 +47,7 @@ export default function SeoHead({
         : defaultOgImage;
 
     // App name from config or default
-    const appName = import.meta.env.VITE_APP_NAME || 'LF Seguros';
+    const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 
     return (
         <Head>

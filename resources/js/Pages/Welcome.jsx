@@ -51,8 +51,8 @@ export default function WelcomePage() {
     return (
         <>
             <SeoHead
-                title="Início"
-                description="LF Seguros - Proteção para a sua vida e dos seus entes queridos. Oferecemos seguros de vida, saúde, acidentes pessoais e soluções imobiliárias. Simule já o seu seguro personalizado."
+                title="Seguros, Intermediação de crédito e Imobiliária"
+                description="Intermediação de seguros, crédito habitação e Imobiliária. Soluções personalizadas, com acompanhamento online em todo o país. Contacta-nos."
                 canonical="/inicio"
                 ogImage="/img/logo.png"
             />
