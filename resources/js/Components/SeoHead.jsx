@@ -48,11 +48,15 @@ export default function SeoHead({
 
     // App name from config or default
     const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
+    
+    // Full title for meta tags (og:title, twitter:title)
+    const fullTitle = title ? `${appName} - ${title}` : appName;
 
     return (
         <Head>
             {/* Basic Meta Tags */}
-            <title>{title ? `${title} - ${appName}` : appName}</title>
+            {/* Pass just the page title - Inertia's title formatter will add app name */}
+            {title && <title>{title}</title>}
             {description && <meta name="description" content={description} />}
             
             {/* Robots Meta Tag */}
@@ -63,7 +67,7 @@ export default function SeoHead({
 
             {/* Open Graph Tags */}
             <meta property="og:type" content={ogType} />
-            <meta property="og:title" content={title ? `${title} - ${appName}` : appName} />
+            <meta property="og:title" content={fullTitle} />
             {description && <meta property="og:description" content={description} />}
             <meta property="og:image" content={ogImageUrl} />
             <meta property="og:url" content={canonicalUrl} />
@@ -71,7 +75,7 @@ export default function SeoHead({
 
             {/* Twitter Card Tags */}
             <meta name="twitter:card" content="summary_large_image" />
-            <meta name="twitter:title" content={title ? `${title} - ${appName}` : appName} />
+            <meta name="twitter:title" content={fullTitle} />
             {description && <meta name="twitter:description" content={description} />}
             <meta name="twitter:image" content={ogImageUrl} />
         </Head>

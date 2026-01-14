@@ -137,6 +137,107 @@ export default function WelcomePage() {
                     </a>
                 </section>
 
+                <section ref={produtosServicosRef} className="bg-white py-10 sm:py-16 md:py-20 relative px-4 sm:px-6 md:px-8 lg:px-12 overflow-x-hidden">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-0 max-w-7xl mx-auto">
+                        <div className="flex justify-center items-center">
+                            <div className="flex flex-col space-y-1 sm:space-y-2">
+                                <span className="font-black uppercase text-xl sm:text-2xl md:text-3xl lg:text-4xl text-neutral-900 text-center md:text-left">
+                                    Produtos
+                                </span>
+                                <span className="font-black uppercase text-xl sm:text-2xl md:text-3xl lg:text-4xl text-neutral-900 text-center md:text-left">
+                                    e serviços
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-6 lg:gap-8 xl:gap-10 w-full">
+                            {/* Primeira Linha */}
+                            {/* Coluna 1: Vida Habitação */}
+                            <div
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Vida Habitação")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Vida Habitação");
+                                }}
+                            >
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Vida<br></br>Habitação
+                                </span>
+                            </div>
+
+                            {/* Coluna 2: Vida Pleno */}
+                            <div
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Vida Pleno")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Vida Pleno");
+                                }}
+                            >
+                                <FaCloudRain className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Vida<br></br>Pleno
+                                </span>
+                            </div>
+
+                            {/* Coluna 3: Acidentes Pessoais Global */}
+                            <div
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (
+                                        serviceToShow ==
+                                        "Acidentes Pessoais Global"
+                                    )
+                                        setServiceToShow("");
+                                    else
+                                        setServiceToShow(
+                                            "Acidentes Pessoais Global"
+                                        );
+                                }}
+                            >
+                                <FaPersonFalling className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Acidentes<br></br>Pessoais Global
+                                </span>
+                            </div>
+
+                            {/* Segunda Linha */}
+                            {/* Coluna 1: Seguro Saúde */}
+                            <div
+                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                                onClick={() => {
+                                    if (serviceToShow == "Seguro Saúde")
+                                        setServiceToShow("");
+                                    else setServiceToShow("Seguro Saúde");
+                                }}
+                            >
+                                <GiHealthNormal className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Seguro<br></br>Saúde
+                                </span>
+                            </div>
+
+                            {/* Coluna 2: Imobiliário */}
+                            <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Imobiliário
+                                </span>
+                            </Link>
+
+                            {/* Coluna 3: Intermediação de Crédito */}
+                            <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
+                                <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
+                                    Intermediação de<br></br>Crédito
+                                </span>
+                            </Link>
+                        </div>
+                    </div>
+                </section>
+
                 <section className="relative min-h-[600px] sm:min-h-[700px] md:min-h-[800px] lg:min-h-[900px] flex items-center justify-center px-4 sm:px-6 md:px-8 lg:px-12">
                     {/* Imagem de fundo em preto e branco */}
                     <div
@@ -249,107 +350,6 @@ export default function WelcomePage() {
                                 <source src="/videos/Video Novidades.mp4" type="video/mp4" />
                                 Seu navegador não suporta o elemento de vídeo.
                             </video>
-                        </div>
-                    </div>
-                </section>
-
-                <section ref={produtosServicosRef} className="py-10 sm:py-16 md:py-20 relative px-4 sm:px-6 md:px-8 lg:px-12 overflow-x-hidden">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-0 max-w-7xl mx-auto">
-                        <div className="flex justify-center items-center">
-                            <div className="flex flex-col space-y-1 sm:space-y-2">
-                                <span className="font-black uppercase text-xl sm:text-2xl md:text-3xl lg:text-4xl text-neutral-900 text-center md:text-left">
-                                    Produtos
-                                </span>
-                                <span className="font-black uppercase text-xl sm:text-2xl md:text-3xl lg:text-4xl text-neutral-900 text-center md:text-left">
-                                    e serviços
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-6 lg:gap-8 xl:gap-10 w-full">
-                            {/* Primeira Linha */}
-                            {/* Coluna 1: Vida Habitação */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
-                                onClick={() => {
-                                    if (serviceToShow == "Vida Habitação")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Vida Habitação");
-                                }}
-                            >
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Vida<br></br>Habitação
-                                </span>
-                            </div>
-
-                            {/* Coluna 2: Vida Pleno */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
-                                onClick={() => {
-                                    if (serviceToShow == "Vida Pleno")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Vida Pleno");
-                                }}
-                            >
-                                <FaCloudRain className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Vida<br></br>Pleno
-                                </span>
-                            </div>
-
-                            {/* Coluna 3: Acidentes Pessoais Global */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
-                                onClick={() => {
-                                    if (
-                                        serviceToShow ==
-                                        "Acidentes Pessoais Global"
-                                    )
-                                        setServiceToShow("");
-                                    else
-                                        setServiceToShow(
-                                            "Acidentes Pessoais Global"
-                                        );
-                                }}
-                            >
-                                <FaPersonFalling className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Acidentes<br></br>Pessoais Global
-                                </span>
-                            </div>
-
-                            {/* Segunda Linha */}
-                            {/* Coluna 1: Seguro Saúde */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
-                                onClick={() => {
-                                    if (serviceToShow == "Seguro Saúde")
-                                        setServiceToShow("");
-                                    else setServiceToShow("Seguro Saúde");
-                                }}
-                            >
-                                <GiHealthNormal className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Seguro<br></br>Saúde
-                                </span>
-                            </div>
-
-                            {/* Coluna 2: Imobiliário */}
-                            <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Imobiliário
-                                </span>
-                            </Link>
-
-                            {/* Coluna 3: Intermediação de Crédito */}
-                            <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
-                                <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
-                                <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
-                                    Intermediação de<br></br>Crédito
-                                </span>
-                            </Link>
                         </div>
                     </div>
                 </section>
