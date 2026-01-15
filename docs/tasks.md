@@ -335,10 +335,14 @@ Prod monitoring
 SIMULADORES
 - Rever Saude (de acordo com resposta da RVS)
 
+Administrativo - Não recebeu notificação de que o consultor Rui Pingo lançou uma proposta de seguros - 
+Ele recebeu notificação correta por email, mas no site aparece isto e redireciona para os candidatos da academia, não é suposto. Aqui devia ser redirecionado para as propostas
+
 Setup dev
 Setup backup
 
 # TO DO (medium)
+
 AVALIAÇAO DE PERFORMANCE
 - Diretor de operaçoes: rever layout (objetivos)
 
