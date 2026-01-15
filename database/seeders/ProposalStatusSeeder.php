@@ -18,6 +18,7 @@ class ProposalStatusSeeder extends Seeder
                 ['name' => 'Aprovada', 'slug' => 'insurance-approved'],
                 ['name' => 'Pendente de Validação', 'slug' => 'insurance-pending-validation'],
                 ['name' => 'Pendente de Aceitação', 'slug' => 'insurance-pending-acceptance'],
+                ['name' => 'Pendente de Pagamento', 'slug' => 'insurance-pending-payment'],
                 ['name' => 'Pendente por Motivos Genéricos', 'slug' => 'insurance-pending-generic'],
                 ['name' => 'Pendente de Elementos', 'slug' => 'insurance-pending-elements'],
                 ['name' => 'Pendente por Motivos Médicos', 'slug' => 'insurance-pending-medica'],

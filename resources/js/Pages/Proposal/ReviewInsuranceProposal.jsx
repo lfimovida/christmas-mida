@@ -9,8 +9,9 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import MonetaryInput from "@/Components/MonetaryInput";
 import { useForm, Link } from "@inertiajs/react";
 import TitleWithErrorInput from "@/Components/TitleWithErrorInput";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
+import ApprovalSuccessModal from "@/Components/Proposals/Review/Modal/ApprovalSuccessModal";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
@@ -29,22 +30,33 @@ export default function ReviewInsuranceProposal({
     titularsForCC = [],
     isCoordinator = false,
     isMock = false,
+    flash,
 }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isApprovalSuccessModalOpen, setIsApprovalSuccessModalOpen] = useState(false);
+    const [approvedPolicy, setApprovedPolicy] = useState(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
+    // Check for approval success flash data on component mount
+    useEffect(() => {
+        if (flash?.approval_success && flash?.policy) {
+            setApprovedPolicy(flash.policy);
+            setIsApprovalSuccessModalOpen(true);
+        }
+    }, [flash]);
+
     // Determine if editing should be disabled
     const isReadOnly = !canEdit || !!policy;
-    
+
     // Check if user is CEO - check both userRole prop and auth.user.roles
     // Handle both array of strings and array of objects
     const checkCEO = () => {
         if (userRole === 'CEO') return true;
         if (auth?.user?.roles) {
             if (Array.isArray(auth.user.roles)) {
-                return auth.user.roles.some(role => 
-                    (typeof role === 'string' && role === 'CEO') || 
+                return auth.user.roles.some(role =>
+                    (typeof role === 'string' && role === 'CEO') ||
                     (typeof role === 'object' && role?.name === 'CEO')
                 );
             }
@@ -66,16 +78,59 @@ export default function ReviewInsuranceProposal({
         if (isReadOnly) {
             return;
         }
-        post(route("proposal.review-insurance-specific-post", { id: proposal.id }));
+
+        // Check if this is an approval
+        const isApproving = statusIsApproved();
+
+        post(route("proposal.review-insurance-specific-post", { id: proposal.id }), {
+            onSuccess: (response) => {
+                if (isApproving) {
+                    // If approving, show the success modal instead of redirecting immediately
+                    // The response might contain the created policy data
+                    const policyData = response?.props?.policy || null;
+                    setApprovedPolicy(policyData);
+                    setIsApprovalSuccessModalOpen(true);
+                }
+            }
+        });
     };
 
     const statusIsApproved = () => {
-        const approvedStatus = statuses.find(
+        const approvedStatus = sortedStatuses.find(
             (status) => status.slug === "insurance-approved"
         );
 
-        return approvedStatus.id.toString() === data.new_status;
+        return approvedStatus && approvedStatus.id.toString() === data.new_status;
     };
+
+    // Sort statuses in the desired order
+    const sortedStatuses = statuses ? [...statuses].sort((a, b) => {
+        const order = [
+            'insurance-approved',
+            'insurance-pending-validation',
+            'insurance-pending-acceptance',
+            'insurance-pending-payment',
+            'insurance-pending-generic',
+            'insurance-pending-elements',
+            'insurance-pending-medica',
+            'insurance-refused'
+        ];
+
+        const indexA = order.indexOf(a.slug);
+        const indexB = order.indexOf(b.slug);
+
+        // If both slugs are in the order array, sort by their position
+        if (indexA !== -1 && indexB !== -1) {
+            return indexA - indexB;
+        }
+
+        // If only one is in the order array, prioritize it
+        if (indexA !== -1) return -1;
+        if (indexB !== -1) return 1;
+
+        // If neither is in the order array, sort alphabetically
+        return a.name.localeCompare(b.name);
+    }) : [];
 
     const onStatusChanged = (value) => {
         setData("new_status", value);
@@ -119,7 +174,7 @@ export default function ReviewInsuranceProposal({
                 title={policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta de Seguro"}
                 itemName={proposal.number || `Proposta #${proposal.id}`}
                 itemType={policy ? "proposta e apólice" : "proposta de seguro"}
-                description={policy 
+                description={policy
                     ? `Esta ação irá eliminar permanentemente a proposta "${proposal.number || `#${proposal.id}`}" e a apólice associada "${policy.number}" com todos os dados relacionados (documentos, histórico, pagamentos, comissões, etc.). Esta ação não pode ser desfeita.`
                     : `Esta ação irá eliminar permanentemente a proposta "${proposal.number || `#${proposal.id}`}" e todos os dados associados (documentos, histórico de estados, etc.). Esta ação não pode ser desfeita.`
                 }
@@ -164,17 +219,28 @@ export default function ReviewInsuranceProposal({
                         onClose={() => setIsModalOpen(false)}
                     />
 
+                    <ApprovalSuccessModal
+                        isOpen={isApprovalSuccessModalOpen}
+                        onClose={() => {
+                            setIsApprovalSuccessModalOpen(false);
+                            // Redirect to proposals after closing modal
+                            router.visit(route('proposal.review'));
+                        }}
+                        proposal={proposal}
+                        policy={approvedPolicy}
+                    />
+
                     {/* Coluna Esquerda */}
                     <div className="w-full lg:w-1/2 lg:pr-8 rounded-lg space-y-4">
                         <DetailsProposal proposal={proposal} isCoordinator={isCoordinator} />
-                        
+
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (
                             <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Cartões de Cidadão
                                 </h2>
-                                
+
                                 {/* Show upload interface - it will display existing files with view/download buttons */}
                                 {canEditCC && titularsForCC.length > 0 ? (
                                     <div className="space-y-4">
@@ -327,7 +393,7 @@ export default function ReviewInsuranceProposal({
                                             <SingleSelectionInput
                                                 title="Atribuir estado"
                                                 value={data.new_status}
-                                                options={statuses}
+                                                options={sortedStatuses}
                                                 onChange={onStatusChanged}
                                                 eloquent
                                                 disabled={isReadOnly}
@@ -407,8 +473,8 @@ export default function ReviewInsuranceProposal({
                                                 <div className="flex space-x-2 w-full">
                                                     <input
                                                         value={
-                                                            proposal.proposal_details?.insurance_type?.acronym || 
-                                                            proposal.proposal_details?.insurance_type?.rv_code || 
+                                                            proposal.proposal_details?.insurance_type?.acronym ||
+                                                            proposal.proposal_details?.insurance_type?.rv_code ||
                                                             ''
                                                         }
                                                         disabled={isReadOnly || !statusIsApproved()}

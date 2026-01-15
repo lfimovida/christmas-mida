@@ -42,12 +42,12 @@ class ProcessManagementController extends Controller
             'NationalCoordinator',
             'AdministrativeCoordinator',
         ];
-        
+
         // Allow Trainee users - they're always in mock mode
         if ($user_role == 'Trainee') {
             return;
         }
-        
+
         if (!in_array($user_role, $allowedRoles)) {
             abort(404);
         }
@@ -60,29 +60,29 @@ class ProcessManagementController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         $baseQuery = Proposal::where('business_sector_id', 2);
-        
+
         // Trainee users in mock mode - they'll see mock processes from session, not database
         if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
             // Return empty query since mock processes are in session
             return $baseQuery->whereRaw('1 = 0'); // Return empty result set
         }
-        
+
         // CreditManager and CEO see everything
         if (in_array($user_role, ['CreditManager', 'CEO'])) {
             return $baseQuery;
         }
-        
+
         // Consultant and AdministrativeCoordinator see only their own processos
         if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
             return $baseQuery->where('creator_id', $user->id);
         }
-        
+
         // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         $teamMemberIds[] = $user->id; // Include themselves
-        
+
         return $baseQuery->whereIn('creator_id', $teamMemberIds);
     }
 
@@ -93,41 +93,41 @@ class ProcessManagementController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // CreditManager and CEO can edit everything
         if (in_array($user_role, ['CreditManager', 'CEO'])) {
             return true;
         }
-        
+
         // Consultant and AdministrativeCoordinator can only view their own processos (no edit)
         if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
             // AdministrativeCoordinator has no edit permissions
             if ($user_role === 'AdministrativeCoordinator') {
                 return false;
             }
-            
+
             // Consultant can only edit their own processos (with restrictions)
             if ($proposal->creator_id !== $user->id) {
                 return false;
             }
-            
+
             // Consultants have limited edit permissions
             $restrictedActions = ['stage', 'priority', 'pending_side', 'simulation_map'];
             if (in_array($action, $restrictedActions)) {
                 return false;
             }
-            
+
             return true;
         }
-        
+
         // Team roles can edit their own + team's processos
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         $teamMemberIds[] = $user->id;
-        
+
         if (!in_array($proposal->creator_id, $teamMemberIds)) {
             return false;
         }
-        
+
         // Team roles have some restrictions
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
             // Can't mark as final states (only CreditManager/CEO can)
@@ -136,7 +136,7 @@ class ProcessManagementController extends Controller
             }
             return true;
         }
-        
+
         return false;
     }
 
@@ -165,10 +165,10 @@ class ProcessManagementController extends Controller
     public function index(): Response
     {
         $this->checkAccess();
-        
+
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Get filtered query based on user role
         $baseQuery = $this->getFilteredProposalsQuery();
 
@@ -208,7 +208,7 @@ class ProcessManagementController extends Controller
             $issuersQuery = (clone $baseQuery)
                 ->whereNotIn('stage', $completedStages)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
-            
+
             $issuers = $issuersQuery
                 ->with('creator')
                 ->get()
@@ -242,7 +242,7 @@ class ProcessManagementController extends Controller
         $mockProcesses = [];
         if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
             $allMockProcesses = MockModeService::getMockProcesses();
-            
+
             // Count mock processes by stage
             $mockStages = collect($activeStages)->map(function ($stage) use ($allMockProcesses) {
                 $count = collect($allMockProcesses)->filter(function ($process) use ($stage) {
@@ -253,7 +253,7 @@ class ProcessManagementController extends Controller
                     'count' => $count,
                 ];
             });
-            
+
             // Merge mock stages with real stages (add counts)
             $stages = $stages->map(function ($stage, $index) use ($mockStages) {
                 $mockStage = $mockStages->get($index);
@@ -262,33 +262,33 @@ class ProcessManagementController extends Controller
                     'count' => $stage['count'] + ($mockStage ? $mockStage['count'] : 0),
                 ];
             });
-            
+
             // Count mock processes by priority
             $mockPriorities = [
                 'alta' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'alta')->count(),
                 'media' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'media')->count(),
                 'baixa' => collect($allMockProcesses)->filter(fn($p) => ($p['priority'] ?? 'media') === 'baixa')->count(),
             ];
-            
+
             $priorities = [
                 'alta' => $priorities['alta'] + $mockPriorities['alta'],
                 'media' => $priorities['media'] + $mockPriorities['media'],
                 'baixa' => $priorities['baixa'] + $mockPriorities['baixa'],
             ];
-            
+
             // Count completed mock processes
             $mockCompleted = [
                 'escriturados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Escriturado')->count(),
                 'descontinuados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Descontinuado')->count(),
                 'cancelados' => collect($allMockProcesses)->filter(fn($p) => ($p['stage'] ?? '') === 'Cancelado')->count(),
             ];
-            
+
             $completed = [
                 'escriturados' => $completed['escriturados'] + $mockCompleted['escriturados'],
                 'descontinuados' => $completed['descontinuados'] + $mockCompleted['descontinuados'],
                 'cancelados' => $completed['cancelados'] + $mockCompleted['cancelados'],
             ];
-            
+
             $mockProcesses = $allMockProcesses;
         }
 
@@ -341,7 +341,7 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
         $baseQuery = $this->getFilteredProposalsQuery();
-        
+
         $activeStages = [
             'Novo',
             'RGPD enviado',
@@ -361,11 +361,11 @@ class ProcessManagementController extends Controller
                 'count' => (clone $baseQuery)->where('stage', $stage)->count(),
             ];
         });
-        
+
         // Add mock processes for Trainee users in mock mode
         if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
             $allMockProcesses = MockModeService::getMockProcesses();
-            
+
             // Count mock processes by stage
             $mockStages = collect($activeStages)->map(function ($stage) use ($allMockProcesses) {
                 $count = collect($allMockProcesses)->filter(function ($process) use ($stage) {
@@ -376,7 +376,7 @@ class ProcessManagementController extends Controller
                     'count' => $count,
                 ];
             });
-            
+
             // Merge mock stages with real stages (add counts)
             $stages = $stages->map(function ($stage, $index) use ($mockStages) {
                 $mockStage = $mockStages->get($index);
@@ -394,7 +394,7 @@ class ProcessManagementController extends Controller
             $issuersQuery = (clone $baseQuery)
                 ->whereNotIn('stage', $completedStages)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
-            
+
             $issuers = $issuersQuery
                 ->with('creator')
                 ->get()
@@ -429,7 +429,7 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
         $isTraineeInMockMode = $user_role == 'Trainee' && MockModeService::isMockModeEnabled();
-        
+
         if ($request->has('search') && $request->search) {
             $search = $request->search;
             $query->where(function ($q) use ($search) {
@@ -446,7 +446,7 @@ class ProcessManagementController extends Controller
 
         // Eager load relationships
         $proposals = $query->with(['creator'])->get();
-        
+
         // Load proposal details for each proposal
         foreach ($proposals as $proposal) {
             $proposal->loadProposalDetails();
@@ -455,7 +455,7 @@ class ProcessManagementController extends Controller
         $realProposals = $proposals->map(function ($proposal) {
             return $this->transformProposal($proposal);
         })->toArray();
-        
+
         // Add mock processes for Trainee users
         if ($isTraineeInMockMode) {
             $allMockProcesses = MockModeService::getMockProcesses();
@@ -473,7 +473,7 @@ class ProcessManagementController extends Controller
                     'is_mock' => true,
                 ];
             })->toArray();
-            
+
             // Apply search filter to mock processes if needed
             if ($request->has('search') && $request->search) {
                 $search = strtolower($request->search);
@@ -482,10 +482,10 @@ class ProcessManagementController extends Controller
                            str_contains(strtolower($proposal['processId']), $search);
                 });
             }
-            
+
             return array_merge($realProposals, $mockProposals);
         }
-        
+
         return $realProposals;
     }
 
@@ -495,7 +495,7 @@ class ProcessManagementController extends Controller
     public function showByPriority($priority, Request $request): Response
     {
         $this->checkAccess();
-        
+
         $validPriorities = ['alta', 'media', 'baixa'];
         if (!in_array($priority, $validPriorities)) {
             abort(404);
@@ -522,7 +522,7 @@ class ProcessManagementController extends Controller
     public function showByStage($stage, Request $request): Response
     {
         $this->checkAccess();
-        
+
         $decodedStage = urldecode($stage);
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
@@ -534,7 +534,7 @@ class ProcessManagementController extends Controller
             $baseQuery = $this->getFilteredProposalsQuery()->where('stage', $decodedStage);
             $proposals = $this->getProposalsWithSearch($baseQuery, $request);
         }
-        
+
         // Filter mock processes by stage if in mock mode
         if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
             $allMockProcesses = MockModeService::getMockProcesses();
@@ -556,7 +556,7 @@ class ProcessManagementController extends Controller
                         'is_mock' => true,
                     ];
                 })->toArray();
-            
+
             $proposals = array_merge($proposals, $mockProposals);
         }
 
@@ -579,20 +579,20 @@ class ProcessManagementController extends Controller
     public function showByIssuer($issuer, Request $request): Response
     {
         $this->checkAccess();
-        
+
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Consultants shouldn't access this route
         if ($user_role === 'Consultant') {
             abort(404);
         }
-        
+
         $decodedIssuer = urldecode($issuer);
-        
+
         // Find user by name
         $issuerUser = \App\Models\User::where('name', $decodedIssuer)->first();
-        
+
         if (!$issuerUser) {
             abort(404, 'Issuer not found');
         }
@@ -601,7 +601,7 @@ class ProcessManagementController extends Controller
         if (!in_array($user_role, ['CreditManager', 'CEO'])) {
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
-            
+
             if (!in_array($issuerUser->id, $teamMemberIds)) {
                 abort(403, 'You can only view processos from your team');
             }
@@ -631,7 +631,7 @@ class ProcessManagementController extends Controller
     public function showCompleted($status, Request $request): Response
     {
         $this->checkAccess();
-        
+
         $statusMap = [
             'escriturados' => 'Escriturado',
             'descontinuados' => 'Descontinuado',
@@ -665,21 +665,21 @@ class ProcessManagementController extends Controller
     public function showDetail($processId, Request $request): Response
     {
         $this->checkAccess();
-        
+
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Check if this is a mock process
         if (str_starts_with($processId, 'mock_process_')) {
             if (!MockModeService::isMockModeEnabled() || $user_role != 'Trainee') {
                 abort(404);
             }
-            
+
             $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $processId);
             if (!$mockProcess || $mockProcess['creator_id'] != $user->id) {
                 abort(404);
             }
-            
+
             // Convert mock process to format expected by frontend
             $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
             $proposalData = [
@@ -698,9 +698,9 @@ class ProcessManagementController extends Controller
                     'account_holders' => $mockProcess['proposal_details']['account_holders'] ?? [],
                 ],
             ];
-            
+
             $sideMenuData = $this->getSideMenuData();
-            
+
             return Inertia::render('ProcessManagement/Detail', [
                 'proposal' => $proposalData,
                 'stages' => $sideMenuData['stages'],
@@ -712,10 +712,10 @@ class ProcessManagementController extends Controller
                 'isMock' => true,
             ]);
         }
-        
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
-        
+
         // Find by number first, then by id - use filtered query
         $baseQuery = $this->getFilteredProposalsQuery();
         $proposal = (clone $baseQuery)
@@ -734,10 +734,10 @@ class ProcessManagementController extends Controller
             ->whereNull('policyholder_id')
             ->whereNull('insured_person_id')
             ->get();
-        
+
         $holderDocuments = [];
         $ccDocuments = [];
-        
+
         if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
                 // Regular documents
@@ -756,7 +756,7 @@ class ProcessManagementController extends Controller
                         ];
                     })
                     ->toArray();
-                
+
                 // CC documents
                 $holderCCs = Document::where('account_holder_id', $holder->id)
                     ->where(function($q) {
@@ -776,7 +776,7 @@ class ProcessManagementController extends Controller
                             'cc_side' => $doc->cc_side,
                         ];
                     });
-                
+
                 if ($holderCCs->isNotEmpty()) {
                     $ccDocuments[] = [
                         'titular_name' => $holder->name,
@@ -795,7 +795,7 @@ class ProcessManagementController extends Controller
         $supervisorData = null;
         if ($supervisor) {
             $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
-            
+
             $supervisorData = [
                 'id' => $supervisor->id,
                 'name' => $supervisor->name,
@@ -804,7 +804,7 @@ class ProcessManagementController extends Controller
                 'role' => $supervisorRole ? $supervisorRole->display_name : null,
             ];
         }
-        
+
         // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
         $user_role = Auth::user()->getRoleNames()->first();
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
@@ -950,18 +950,18 @@ class ProcessManagementController extends Controller
     public function updatePriority(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'priority' => 'required|in:alta,media,baixa',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit priority
         if (!$this->canEditProposal($proposal, 'priority')) {
             abort(403, 'You do not have permission to change priority');
         }
-        
+
         $proposal->priority = $validated['priority'];
         $proposal->save();
 
@@ -983,7 +983,7 @@ class ProcessManagementController extends Controller
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validStages = [
             'Novo',
             'RGPD enviado',
@@ -1005,15 +1005,15 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
             abort(403, 'You do not have permission to change stage');
         }
-        
+
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
-        
+
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
@@ -1036,7 +1036,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
             ], $proposal);
-            
+
             // Send cancelled notification if stage is "Cancelado"
             if ($newStage === 'Cancelado') {
                 \App\Services\EmailNotificationService::send('funding_cancelled', [
@@ -1068,7 +1068,7 @@ class ProcessManagementController extends Controller
     public function updateStageFromDetail(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validStages = [
             'Novo',
             'RGPD enviado',
@@ -1091,15 +1091,15 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
             abort(403, 'You do not have permission to change stage');
         }
-        
+
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
-        
+
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
@@ -1122,7 +1122,7 @@ class ProcessManagementController extends Controller
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
             ], $proposal);
-            
+
             // Send cancelled notification if stage is "Cancelado"
             if ($newStage === 'Cancelado') {
                 \App\Services\EmailNotificationService::send('funding_cancelled', [
@@ -1144,19 +1144,19 @@ class ProcessManagementController extends Controller
     public function updateAccountHolder(Request $request, $proposalId, $holderId)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'email' => 'required|email|max:255',
             'phone' => 'required|string|max:50',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
-        
+
         // Check if user can edit account holder
         if (!$this->canEditProposal($proposal, 'account_holder')) {
             abort(403, 'You do not have permission to edit account holder information');
         }
-        
+
         $proposal->loadProposalDetails();
 
         $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
@@ -1164,15 +1164,7 @@ class ProcessManagementController extends Controller
         $holder->phone_number = $validated['phone'];
         $holder->save();
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Account holder updated successfully',
-            'holder' => [
-                'id' => $holder->id,
-                'email' => $holder->email,
-                'phone' => $holder->phone_number,
-            ],
-        ]);
+        return redirect()->back()->with('success', 'Account holder updated successfully');
     }
 
     /**
@@ -1181,7 +1173,7 @@ class ProcessManagementController extends Controller
     public function uploadDocument(Request $request, $proposalId)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048', // 2MB max
             'holder_id' => 'nullable|exists:account_holders,id',
@@ -1232,19 +1224,19 @@ class ProcessManagementController extends Controller
     public function deleteDocument(Request $request, $documentId)
     {
         $this->checkAccess();
-        
+
         $document = Document::findOrFail($documentId);
-        
+
         // Get the proposal to check permissions
         $proposal = Proposal::where('business_sector_id', 2)
             ->where('id', $document->proposal_id)
             ->firstOrFail();
-        
+
         // Check if user can delete documents (Consultants cannot delete)
         if (!$this->canEditProposal($proposal, 'delete_document')) {
             abort(403, 'You do not have permission to delete documents');
         }
-        
+
         // Delete file from storage
         if (Storage::disk('public')->exists($document->path)) {
             Storage::disk('public')->delete($document->path);
@@ -1270,13 +1262,13 @@ class ProcessManagementController extends Controller
     public function addProcessNote(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         $processNote = \App\Models\ProcessNote::create([
             'proposal_id' => $proposal->id,
             'user_id' => Auth::id(),
@@ -1313,7 +1305,7 @@ class ProcessManagementController extends Controller
     public function updateFundingDetails(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'financing_type' => 'nullable|string|max:255',
             'notes' => 'nullable|string|max:5000',
@@ -1322,12 +1314,12 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit funding details
         if (!$this->canEditProposal($proposal, 'funding_details')) {
             abort(403, 'You do not have permission to edit funding details');
         }
-        
+
         $proposal->loadProposalDetails();
 
         if (!$proposal->proposalDetails) {
@@ -1365,7 +1357,7 @@ class ProcessManagementController extends Controller
     public function updateSimulationMap(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'banks' => 'required|array',
             'banks.*.name' => 'required|string',
@@ -1374,7 +1366,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit simulation map
         if (!$this->canEditProposal($proposal, 'simulation_map')) {
             abort(403, 'You do not have permission to edit simulation maps');
@@ -1418,18 +1410,18 @@ class ProcessManagementController extends Controller
     public function updatePendingSide(Request $request, $id)
     {
         $this->checkAccess();
-        
+
         $validated = $request->validate([
             'pending_side' => 'required|in:Cliente,GC,Banco,C',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        
+
         // Check if user can edit pending side
         if (!$this->canEditProposal($proposal, 'pending_side')) {
             abort(403, 'You do not have permission to change pending side');
         }
-        
+
         $proposal->pending_side = $validated['pending_side'];
         $proposal->save();
 
@@ -1451,13 +1443,13 @@ class ProcessManagementController extends Controller
     public function create(): Response
     {
         $this->checkAccess();
-        
+
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        
+
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-        
+
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
         if ($canCreateProcesso) {
@@ -1488,7 +1480,7 @@ class ProcessManagementController extends Controller
                 }
             }
         }
-        
+
         return Inertia::render('ProcessManagement/Create', [
             'users' => $users,
             'canCreateProcesso' => $canCreateProcesso,
@@ -1501,13 +1493,13 @@ class ProcessManagementController extends Controller
     public function store(Request $request)
     {
         $this->checkAccess();
-        
+
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        
+
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-        
+
         $validationRules = [
             'requested_capital' => 'required|numeric|min:0',
             'client_name' => 'required|string|max:255',
@@ -1515,12 +1507,12 @@ class ProcessManagementController extends Controller
             'client_phone' => 'required|string|max:255',
             'priority' => 'nullable|in:alta,media,baixa',
         ];
-        
+
         // Only allow creator_id if user can create processes
         if ($canCreateProcesso) {
             $validationRules['creator_id'] = 'nullable|integer|exists:users,id';
         }
-        
+
         $validated = $request->validate($validationRules);
 
         // Check if mock mode is enabled
@@ -1539,7 +1531,7 @@ class ProcessManagementController extends Controller
             if ($canCreateProcesso && isset($validated['creator_id']) && $validated['creator_id']) {
                 $selectedUser = User::find($validated['creator_id']);
                 $isValidCreator = false;
-                
+
                 if ($selectedUser) {
                     // Validate based on user role hierarchy
                     if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
@@ -1555,7 +1547,7 @@ class ProcessManagementController extends Controller
                         $isValidCreator = in_array($selectedUser->id, $subordinateIds);
                     }
                 }
-                
+
                 if ($isValidCreator) {
                     $creatorId = $validated['creator_id'];
                 }
@@ -1568,15 +1560,15 @@ class ProcessManagementController extends Controller
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
-            
+
             // Set proposal status (required field)
             $proposalStatus = ProposalStatus::where('business_sector_id', 2)
                 ->where('slug', 'funding-pending-validation')
                 ->first();
             $proposal->proposal_status_id = $proposalStatus->id;
-            
+
             $proposal->save();
-            
+
             // Create status history record
             $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                 'proposal_status_id' => $proposal->proposal_status_id,
@@ -1629,7 +1621,7 @@ class ProcessManagementController extends Controller
     private function handleMockProcessCreation(Request $request, array $validated)
     {
         $user = Auth::user();
-        
+
         // Build mock process structure
         $mockProcess = [
             'business_sector_id' => 2, // Funding
@@ -1670,7 +1662,7 @@ class ProcessManagementController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Only CEO can delete
         if ($user_role !== 'CEO') {
             abort(403, 'Only CEO can delete credit processes');

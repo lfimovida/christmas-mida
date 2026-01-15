@@ -731,9 +731,14 @@ class ProposalsController extends Controller
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
 
-        // Check if proposal already has a policy - if so, prevent any edits
-        $policy = Policy::where('proposal_id', $proposal->id)->first();
-        if ($policy) {
+        // Check if proposal already has a policy
+        $existingPolicy = Policy::where('proposal_id', $proposal->id)->first();
+
+        // Allow status changes to certain statuses even if policy exists
+        $allowedStatusesWithPolicy = ['insurance-pending-payment'];
+        $newStatusObj = ProposalStatus::find($request->input('new_status'));
+
+        if ($existingPolicy && !in_array($newStatusObj->slug, $allowedStatusesWithPolicy)) {
             abort(403, 'Cannot edit proposal that already has a policy');
         }
 
@@ -756,8 +761,8 @@ class ProposalsController extends Controller
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
 
         $oldStatus = $proposal->status;
-        $policy = null;
-        if ($newStatus->slug == 'insurance-approved') {
+        $policy = $existingPolicy; // Use existing policy if it exists
+        if ($newStatus->slug == 'insurance-approved' && !$existingPolicy) {
             $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
 
             $policy = Policy::create([
@@ -822,6 +827,13 @@ class ProposalsController extends Controller
             }
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send proposal status changed notification: ' . $e->getMessage());
+        }
+
+        // For approval, redirect back to the proposal page with success data
+        if ($newStatus->slug == 'insurance-approved' && $policy) {
+            return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id])
+                ->with('approval_success', true)
+                ->with('policy', $policy);
         }
 
         return redirect()->intended(route('proposal.review'));

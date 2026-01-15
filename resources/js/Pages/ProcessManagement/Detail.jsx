@@ -127,7 +127,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
         "Cancelado",
         "Descontinuado"
     ];
-    
+
     const finalStages = ["Escriturado", "Cancelado", "Descontinuado"];
 
     return (
@@ -139,7 +139,7 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
                 {allStages.map((stage) => {
                     const isFinalStage = finalStages.includes(stage);
                     const canSelectStage = canEdit && (!isFinalStage || canSetFinalStage);
-                    
+
                     return (
                         <label key={stage} className={`flex items-center gap-2 ${canSelectStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
                             <div className="relative">
@@ -449,7 +449,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
             {/* Documents Section */}
             <div>
                 <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
-                <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                <div className="flex gap-3 sm:gap-4 overflow-x-auto p-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                     {holderDocuments.map((doc) => (
                         <DocumentItem
                             key={doc.id}
@@ -592,7 +592,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }) {
+function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], canEdit = false }) {
     const banks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
     const [isSaving, setIsSaving] = useState(false);
 
@@ -752,7 +752,10 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                         newExpenses[expense.key][bankIndex] = e.target.value;
                                         setExpenses(newExpenses);
                                     }}
-                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full"
+                                    disabled={!canEdit}
+                                    className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${
+                                        canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
+                                    }`}
                                 />
                             ))}
                         </div>
@@ -773,7 +776,10 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                     newExpenses.despesasTotais[bankIndex] = e.target.value;
                                     setExpenses(newExpenses);
                                 }}
-                                className="bg-accent rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-black text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60"
+                                disabled={!canEdit}
+                                className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60 ${
+                                    canEdit ? 'bg-accent text-black' : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                                }`}
                                 placeholder="0,00 €"
                             />
                         ))}
@@ -802,7 +808,10 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
                                         newRates[rate.key][bankIndex] = e.target.value;
                                         setRates(newRates);
                                     }}
-                                    className="bg-gray-100 rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full"
+                                    disabled={!canEdit}
+                                    className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${
+                                        canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
+                                    }`}
                                 />
                             ))}
                         </div>
@@ -812,7 +821,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [] }
 
             {/* Action Buttons */}
             <div className="flex gap-3">
-                {proposalId && (
+                {canEdit && proposalId && (
                     <button
                         onClick={handleSave}
                         disabled={isSaving}
@@ -1030,8 +1039,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const checkCEO = () => {
         if (auth?.user?.roles) {
             if (Array.isArray(auth.user.roles)) {
-                return auth.user.roles.some(role => 
-                    (typeof role === 'string' && role === 'CEO') || 
+                return auth.user.roles.some(role =>
+                    (typeof role === 'string' && role === 'CEO') ||
                     (typeof role === 'object' && role?.name === 'CEO')
                 );
             }
@@ -1179,7 +1188,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const handleDelete = () => {
         if (!proposal?.id) return;
-        
+
         setIsDeleting(true);
         router.delete(route('process.delete', { id: proposal.id }), {
             preserveScroll: true,
@@ -1227,7 +1236,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             }
         >
             <Head title={`Processo N° GC ${processId}`} />
-            
+
             <DeleteConfirmationDialog
                 isOpen={isDeleteDialogOpen}
                 onClose={() => setIsDeleteDialogOpen(false)}
@@ -1447,6 +1456,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 processId={processId}
                                 proposalId={proposal?.id}
                                 initialSimulationMaps={proposal?.simulationMaps || []}
+                                canEdit={effectivePermissions.canEditSimulationMap}
                             />
                         </section>
                     </div>
