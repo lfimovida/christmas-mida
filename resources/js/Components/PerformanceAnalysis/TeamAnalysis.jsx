@@ -119,22 +119,37 @@ export default function TeamAnalysis({
         return currentSlide >= maxSlide && maxSlide <= 0;
     };
 
-    // Get subordinate title for search placeholder
+    // Get subordinate title for search placeholder based on actual direct subordinates
     const getSubordinateTitle = () => {
-        switch (userRole) {
-            case 'CEO':
-                return 'diretor de operações';
-            case 'OperationsDirector':
-                return 'coordenador';
-            case 'Coordinator':
-                return 'diretor de distrito';
-            case 'JuniorDistrictDirector':
-                return 'diretor de equipa';
-            case 'TeamDirector':
-                return 'consultor';
-            default:
-                return 'membro da equipa';
+        const directSubs = getDirectSubordinates();
+        
+        if (directSubs.length === 0) {
+            return 'membro da equipa';
         }
+        
+        // Get unique roles from direct subordinates
+        const uniqueRoles = [...new Set(directSubs.map(m => m.role_name).filter(Boolean))];
+        
+        // If all subordinates have the same role, use that role's title
+        if (uniqueRoles.length === 1) {
+            return getRoleTitle(uniqueRoles[0]);
+        }
+        
+        // If multiple roles, use generic term
+        return 'membro da equipa';
+    };
+    
+    // Helper function to get Portuguese title for a role
+    const getRoleTitle = (roleName) => {
+        const roleTitles = {
+            'OperationsDirector': 'diretor de operações',
+            'Coordinator': 'coordenador',
+            'NationalCoordinator': 'coordenador',
+            'JuniorDistrictDirector': 'diretor de distrito',
+            'TeamDirector': 'diretor de equipa',
+            'Consultant': 'consultor'
+        };
+        return roleTitles[roleName] || 'membro da equipa';
     };
 
     // Check if there's a memberId in URL and set viewing member accordingly
@@ -166,24 +181,35 @@ export default function TeamAnalysis({
         }
     }, [carouselRef]);
 
-    // Get direct subordinates based on user role
+    // Get direct subordinates based on actual supervisor relationships
+    // Filters teamMembers by supervisor_id matching current user's ID
     const getDirectSubordinates = () => {
-        switch (userRole) {
-            case 'CEO':
-                return operationsDirector;
-            case 'OperationsDirector':
-                return coordinators;
-            case 'Coordinator':
-                return districtDirectors;
-            case 'JuniorDistrictDirector':
-                return directors;
-            case 'TeamDirector':
-                return consultants;
-            case 'Consultant':
-                return []; // Consultants have no subordinates
-            default:
-                return [];
+        const currentUserId = auth?.user?.id;
+        
+        if (!currentUserId || !teamMembers || teamMembers.length === 0) {
+            return [];
         }
+
+        // Filter team members where supervisor_id matches current user's ID
+        // This uses actual hierarchy relationships instead of assuming fixed role chains
+        const directSubs = teamMembers.filter(member => 
+            member.supervisor_id === currentUserId
+        );
+
+        // Group by role to maintain compatibility with existing code
+        // Note: The role-specific arrays (operationsDirector, coordinators, etc.) 
+        // are still provided for backward compatibility, but we now use actual relationships
+        const grouped = {
+            operationsDirector: directSubs.filter(m => m.role_name === 'OperationsDirector'),
+            coordinators: directSubs.filter(m => m.role_name === 'Coordinator' || m.role_name === 'NationalCoordinator'),
+            districtDirectors: directSubs.filter(m => m.role_name === 'JuniorDistrictDirector'),
+            directors: directSubs.filter(m => m.role_name === 'TeamDirector'),
+            consultants: directSubs.filter(m => m.role_name === 'Consultant')
+        };
+
+        // Return all direct subordinates (flat array) for navigation
+        // The grouping above is available if needed for specific role filtering
+        return directSubs;
     };
 
     // Get supervisors of the same level as the current supervisor
@@ -366,39 +392,49 @@ export default function TeamAnalysis({
         },
     };
 
-    // Get phase title based on current phase and user role
+    // Get phase title based on actual direct subordinates' roles
     const getPhaseTitle = () => {
         if (selectedSupervisor) {
-            const roleName = selectedSupervisor.role_name;
-            switch (roleName) {
-                case 'OperationsDirector':
-                    return 'Coordenadores';
-                case 'Coordinator':
-                    return 'Diretores de Distrito';
-                case 'JuniorDistrictDirector':
-                    return 'Diretores de Equipa';
-                case 'TeamDirector':
-                    return 'Consultores';
-                default:
-                    return 'Equipa';
-            }
+            // When viewing a supervisor's team, show title based on their subordinates' roles
+            const subordinates = getSubordinatesOf(selectedSupervisor.id);
+            return getTitleFromSubordinates(subordinates);
         }
 
-        // Phase 1 titles based on user role
-        switch (userRole) {
-            case 'CEO':
-                return 'Diretores de Operações';
-            case 'OperationsDirector':
-                return 'Coordenadores';
-            case 'Coordinator':
-                return 'Diretores de Distrito';
-            case 'JuniorDistrictDirector':
-                return 'Diretores de Equipa';
-            case 'TeamDirector':
-                return 'Consultores';
-            default:
-                return 'Equipa';
+        // Phase 1: Show title based on actual direct subordinates
+        const directSubs = getDirectSubordinates();
+        return getTitleFromSubordinates(directSubs);
+    };
+    
+    // Helper function to determine title from subordinates' roles
+    const getTitleFromSubordinates = (subordinates) => {
+        if (subordinates.length === 0) {
+            return 'Equipa';
         }
+        
+        // Get unique roles from subordinates
+        const uniqueRoles = [...new Set(subordinates.map(m => m.role_name).filter(Boolean))];
+        
+        // If all subordinates have the same role, use plural form of that role
+        if (uniqueRoles.length === 1) {
+            return getRolePluralTitle(uniqueRoles[0]);
+        }
+        
+        // If multiple roles, use generic "Equipa" or show mixed roles
+        // For now, use generic "Equipa" - could be enhanced to show "Equipa (múltiplos cargos)"
+        return 'Equipa';
+    };
+    
+    // Helper function to get Portuguese plural title for a role
+    const getRolePluralTitle = (roleName) => {
+        const roleTitles = {
+            'OperationsDirector': 'Diretores de Operações',
+            'Coordinator': 'Coordenadores',
+            'NationalCoordinator': 'Coordenadores',
+            'JuniorDistrictDirector': 'Diretores de Distrito',
+            'TeamDirector': 'Diretores de Equipa',
+            'Consultant': 'Consultores'
+        };
+        return roleTitles[roleName] || 'Equipa';
     };
 
     // Get phase description

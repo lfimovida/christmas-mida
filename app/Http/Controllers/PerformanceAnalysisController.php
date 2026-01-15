@@ -371,6 +371,7 @@ class PerformanceAnalysisController extends Controller
 
     /**
      * Load team data based on user role - optimized for team tab
+     * Uses actual supervisor relationships instead of assuming fixed role hierarchies
      */
     private function loadTeamDataByRole(User $user, $user_role, $year, $month, $selectedMember = null)
     {
@@ -381,98 +382,39 @@ class PerformanceAnalysisController extends Controller
         $directors = collect();
         $consultants = collect();
 
-        // Get all users by role for the management page - differentiated by user role
-        if ($user_role === 'Coordinator') {
-            // Coordinator only sees DDJs that report to them
-            $districtDirectors = User::whereHas('roles', function($query) {
-                $query->where('name', 'JuniorDistrictDirector');
-            })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
-
-            // Coordinator only sees team directors that report to their DDJs
-            $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
-            $directors = User::whereHas('roles', function($query) {
-                $query->where('name', 'TeamDirector');
-            })->whereIn('supervisor_id', $districtDirectorIds)->with(['roles', 'subordinates'])->get();
-
-            // Coordinator sees all consultants (no filtering needed)
-            $consultants = User::whereHas('roles', function($query) {
-                $query->where('name', 'Consultant');
-            })->with(['roles'])->get();
-
-        } elseif ($user_role === 'OperationsDirector') {
-            // OperationsDirector sees all Coordinators that report to them
-            $coordinators = User::whereHas('roles', function($query) {
-                $query->where('name', 'Coordinator');
-            })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
-
-            // OperationsDirector sees DDJs that report to their Coordinators
-            $coordinatorIds = $coordinators->pluck('id')->toArray();
-            $districtDirectors = User::whereHas('roles', function($query) {
-                $query->where('name', 'JuniorDistrictDirector');
-            })->whereIn('supervisor_id', $coordinatorIds)->with(['roles', 'subordinates'])->get();
-
-            // OperationsDirector sees team directors that report to their DDJs
-            $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
-            $directors = User::whereHas('roles', function($query) {
-                $query->where('name', 'TeamDirector');
-            })->whereIn('supervisor_id', $districtDirectorIds)->with(['roles', 'subordinates'])->get();
-
-            // OperationsDirector sees all consultants (no filtering needed)
-            $consultants = User::whereHas('roles', function($query) {
-                $query->where('name', 'Consultant');
-            })->with(['roles'])->get();
-
-        } elseif ($user_role === 'CEO') {
-            // CEO sees OperationsDirector that reports to them
-            $operationsDirector = User::whereHas('roles', function($query) {
-                $query->where('name', 'OperationsDirector');
-            })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
-
-            // CEO sees Coordinators that report to their OperationsDirectors
-            $operationsDirectorIds = $operationsDirector->pluck('id')->toArray();
-            $coordinators = User::whereHas('roles', function($query) {
-                $query->where('name', 'Coordinator');
-            })->whereIn('supervisor_id', $operationsDirectorIds)->with(['roles', 'subordinates'])->get();
-
-            // CEO sees JuniorDistrictDirectors that report to their Coordinators
-            $coordinatorIds = $coordinators->pluck('id')->toArray();
-            $districtDirectors = User::whereHas('roles', function($query) {
-                $query->where('name', 'JuniorDistrictDirector');
-            })->whereIn('supervisor_id', $coordinatorIds)->with(['roles', 'subordinates'])->get();
-
-            // CEO sees TeamDirectors that report to their JuniorDistrictDirectors
-            $districtDirectorIds = $districtDirectors->pluck('id')->toArray();
-            $directors = User::whereHas('roles', function($query) {
-                $query->where('name', 'TeamDirector');
-            })->whereIn('supervisor_id', $districtDirectorIds)->with(['roles', 'subordinates'])->get();
-
-            // CEO sees Consultants that report to their TeamDirectors
-            $directorIds = $directors->pluck('id')->toArray();
-            $consultants = User::whereHas('roles', function($query) {
-                $query->where('name', 'Consultant');
-            })->whereIn('supervisor_id', $directorIds)->with(['roles'])->get();
-
-        } elseif ($user_role === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector sees team directors that report to them
-            $directors = User::whereHas('roles', function($query) {
-                $query->where('name', 'TeamDirector');
-            })->where('supervisor_id', $user->id)->with(['roles', 'subordinates'])->get();
-
-            // JuniorDistrictDirector sees consultants that report to their team directors
-            $directorIds = $directors->pluck('id')->toArray();
-            $consultants = User::whereHas('roles', function($query) {
-                $query->where('name', 'Consultant');
-            })->whereIn('supervisor_id', $directorIds)->with(['roles'])->get();
-
-        } elseif ($user_role === 'TeamDirector') {
-            // TeamDirector sees consultants that report to them
-            $consultants = User::whereHas('roles', function($query) {
-                $query->where('name', 'Consultant');
-            })->where('supervisor_id', $user->id)->with(['roles'])->get();
-
-        } elseif ($user_role === 'Consultant') {
+        // Get all subordinates recursively based on actual supervisor relationships
+        // This supports flexible hierarchies (e.g., Coordinator → Consultant directly)
+        if ($user_role === 'Consultant') {
             // Consultant sees only themselves (no subordinates)
             // This will be handled in the frontend to show personal tab only
+        } else {
+            // Get all subordinates recursively using actual supervisor relationships
+            // Note: roles are already loaded via getDirectSubordinates()->with('roles')
+            $allSubordinates = $user->getAllSubordinates();
+            
+            // Group subordinates by their actual role
+            foreach ($allSubordinates as $subordinate) {
+                $roleName = $subordinate->roles->first()?->name;
+                
+                switch ($roleName) {
+                    case 'OperationsDirector':
+                        $operationsDirector->push($subordinate);
+                        break;
+                    case 'Coordinator':
+                    case 'NationalCoordinator':
+                        $coordinators->push($subordinate);
+                        break;
+                    case 'JuniorDistrictDirector':
+                        $districtDirectors->push($subordinate);
+                        break;
+                    case 'TeamDirector':
+                        $directors->push($subordinate);
+                        break;
+                    case 'Consultant':
+                        $consultants->push($subordinate);
+                        break;
+                }
+            }
         }
 
         // Process all team members with performance data

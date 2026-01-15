@@ -27,9 +27,9 @@ export default function ForgotPassword({ status }) {
             <Head title="Recuperar Password" />
 
             <div className="text-lg text-white sm:mt-20 mt-10 font-semibold text-center">
-                Oops! Esqueceu a senha? Não se preocupe, acontece aos melhores!
+                Oops! Esqueceu a palavra-passe? Não se preocupe, acontece aos melhores!
                 Basta digitar o seu e-mail e, como magia, enviaremos um link
-                para você redefinir sua senha.
+                para redefinir a sua palavra-passe.
             </div>
 
             <form className="mt-4" onSubmit={submit}>

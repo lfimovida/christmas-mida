@@ -70,7 +70,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         Notificações {unreadCount > 0 && `(${unreadCount})`}
                                     </Dropdown.Link>
                                     <Dropdown.Link href={route("profile.edit")}>
-                                        Profile
+                                        Perfil
                                     </Dropdown.Link>
                                     <Dropdown.Link
                                         href={route("logout")}
@@ -78,7 +78,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         as="button"
                                         onClick={() => {}}
                                     >
-                                        Log Out
+                                        Terminar Sessão
                                     </Dropdown.Link>
                                 </Dropdown.Content>
                             </Dropdown>
@@ -113,7 +113,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     Notificações {unreadCount > 0 && `(${unreadCount})`}
                                 </Dropdown.Link>
                                 <Dropdown.Link href={route("profile.edit")}>
-                                    Profile
+                                    Perfil
                                 </Dropdown.Link>
                                 <Dropdown.Link
                                     href={route("logout")}
@@ -121,7 +121,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     as="button"
                                     onClick={() => {}}
                                 >
-                                    Log Out
+                                    Terminar Sessão
                                 </Dropdown.Link>
                             </Dropdown.Content>
                         </Dropdown>

@@ -4,6 +4,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import { Link, useForm, usePage } from '@inertiajs/react';
 import { Transition } from '@headlessui/react';
+import { handleToast } from '@/Components/toast';
 
 export default function UpdateProfileInformation({ mustVerifyEmail, status, className = '' }) {
     const user = usePage().props.auth.user;
@@ -17,7 +18,36 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, clas
     const submit = (e) => {
         e.preventDefault();
 
-        patch(route('profile.update'));
+        patch(route('profile.update'), {
+            onSuccess: () => {
+                handleToast({
+                    type: 'success',
+                    message: 'Perfil atualizado com sucesso!',
+                    description: 'As suas informações foram guardadas.',
+                });
+            },
+            onError: (errors) => {
+                // Extract error message - handle both string and array formats
+                let errorMessage = 'Ocorreu um erro ao atualizar o perfil. Por favor, tente novamente.';
+                
+                // Check for specific field errors
+                if (errors.name) {
+                    errorMessage = Array.isArray(errors.name) ? errors.name[0] : errors.name;
+                } else if (errors.email) {
+                    errorMessage = Array.isArray(errors.email) ? errors.email[0] : errors.email;
+                } else if (errors.agent_code) {
+                    errorMessage = Array.isArray(errors.agent_code) ? errors.agent_code[0] : errors.agent_code;
+                } else if (errors.message) {
+                    errorMessage = errors.message;
+                }
+
+                handleToast({
+                    type: 'error',
+                    message: 'Erro ao atualizar perfil',
+                    description: errorMessage,
+                });
+            },
+        });
     };
 
     return (

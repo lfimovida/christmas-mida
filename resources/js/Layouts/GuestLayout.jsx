@@ -39,7 +39,7 @@ export default function GuestLayout({ title, children }) {
 
                                         <Dropdown.Content>
                                             <Dropdown.Link href={route("profile.edit")}>
-                                                Profile
+                                                Perfil
                                             </Dropdown.Link>
                                             <Dropdown.Link
                                                 href={route("logout")}
@@ -47,7 +47,7 @@ export default function GuestLayout({ title, children }) {
                                                 as="button"
                                                 onClick={() => {}}
                                             >
-                                                Log Out
+                                                Terminar Sessão
                                             </Dropdown.Link>
                                         </Dropdown.Content>
                                     </Dropdown>
