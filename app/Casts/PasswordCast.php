@@ -49,19 +49,34 @@ class PasswordCast implements CastsAttributes
             // Password is already hashed - NEVER rehash it
             $originalValue = $attributes[$key] ?? null;
             
+            // Allow legitimate password changes from password reset and password update routes
+            $route = request()?->route()?->getName() ?? 'unknown';
+            $isLegitimatePasswordChange = in_array($route, ['password.store', 'password.update']);
+            
             // If setting to the same hash as original, return original to prevent dirty state
             if ($originalValue && $originalValue === $value) {
                 return $originalValue;
             }
             
-            // If setting to a different hash but it's still a hash, this is suspicious
-            // Return the original value to prevent rehashing
+            // If setting to a different hash but it's still a hash, check if it's legitimate
             if ($originalValue && $this->isAlreadyHashed($originalValue) && $originalValue !== $value) {
+                // Allow hash replacement if it's a legitimate password change
+                if ($isLegitimatePasswordChange) {
+                    \Illuminate\Support\Facades\Log::info('PasswordCast: Allowing legitimate password change', [
+                        'user_id' => $model->id ?? null,
+                        'user_email' => $model->email ?? null,
+                        'route' => $route,
+                    ]);
+                    return $value; // Allow the new hash for legitimate password changes
+                }
+                
+                // Block suspicious hash replacement
                 \Illuminate\Support\Facades\Log::error('PasswordCast: Blocked attempt to replace hash with different hash', [
                     'user_id' => $model->id ?? null,
                     'user_email' => $model->email ?? null,
                     'original_prefix' => substr($originalValue, 0, 7),
                     'new_prefix' => substr($value, 0, 7),
+                    'route' => $route,
                 ]);
                 return $originalValue; // Return original to prevent change
             }
