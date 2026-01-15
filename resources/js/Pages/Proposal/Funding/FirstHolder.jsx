@@ -28,10 +28,13 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         stepData?.requested_capital === "9999999" || stepData?.requested_capital === 9999999
     );
 
-    // Ensure requested_capital is set to 9999999 when checkbox is checked
+    // Ensure requested_capital is set/cleared based on checkbox state
     useEffect(() => {
         if (useMaxCapital) {
             setData("requested_capital", "9999999");
+        } else {
+            // Clear the field when checkbox is unchecked
+            setData("requested_capital", "");
         }
     }, [useMaxCapital, setData]);
 
@@ -48,7 +51,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
     const handleMaxCapitalChange = (e) => {
         const isChecked = e.target.checked;
         setUseMaxCapital(isChecked);
-        
+
         if (isChecked) {
             setData("requested_capital", "9999999");
         } else {
@@ -70,8 +73,8 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
     };
 
     return (
-        <FundingProposalsLayout 
-            auth={auth} 
+        <FundingProposalsLayout
+            auth={auth}
             formTitle="1º Titular"
             onFillTestData={handleFillTestData}
         >
@@ -124,14 +127,6 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                     />
 
                     <div>
-                        <div className="mb-2">
-                            <CheckboxInput
-                                name="use_max_capital"
-                                labelName="Máximo capital possível"
-                                checked={useMaxCapital}
-                                onChange={handleMaxCapitalChange}
-                            />
-                        </div>
                         {!useMaxCapital && (
                             <MonetaryInputWithEuro
                                 id="requested_capital"
@@ -147,6 +142,15 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                                 }
                             />
                         )}
+
+                        <div className={!useMaxCapital ? "mt-2" : ""}>
+                            <CheckboxInput
+                                name="use_max_capital"
+                                labelName="Máximo capital possível"
+                                checked={useMaxCapital}
+                                onChange={handleMaxCapitalChange}
+                            />
+                        </div>
                     </div>
 
                     <div className="mt-2">
@@ -164,8 +168,8 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
 
                 <div className="flex gap-2 mt-5">
                     <BackButton previousRoute={previousRoute} />
-                    <SecondaryButton 
-                        type="button" 
+                    <SecondaryButton
+                        type="button"
                         onClick={async (e) => {
                             e.preventDefault();
                             if (!isLocalStorageAvailable()) {
@@ -175,7 +179,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                                 });
                                 return;
                             }
-                            
+
                             try {
                                 await saveDraftFromSession(data, 'proposal.first-holder');
                                 handleToast({

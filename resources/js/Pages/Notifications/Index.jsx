@@ -1,10 +1,7 @@
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import PrimaryButton from "@/Components/PrimaryButton";
-import { useState } from "react";
 
 export default function NotificationsIndex({ auth, notifications }) {
-    const [markingAll, setMarkingAll] = useState(false);
 
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
@@ -41,6 +38,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
+            'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
             'funding_stage_changed': 'Estado do Financiamento Alterado',
             'policy_created': 'Apólice Criada',
@@ -66,6 +64,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
+            case 'new_insurance_proposal':
+                return `Nova proposta de seguro${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'proposal_status_changed':
                 return `Proposta #${data.proposal_id || 'N/A'} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
@@ -85,14 +85,6 @@ export default function NotificationsIndex({ auth, notifications }) {
         }
     };
 
-    const markAllAsRead = () => {
-        setMarkingAll(true);
-        router.post(route('notifications.mark-all-read'), {}, {
-            preserveScroll: true,
-            onFinish: () => setMarkingAll(false),
-        });
-    };
-
     const handleNotificationClick = (notification) => {
         // Mark as read if not already read
         if (!notification.read_at) {
@@ -102,26 +94,77 @@ export default function NotificationsIndex({ auth, notifications }) {
             });
         }
 
-        // Check if this is a recruitment notification
+        // Navigate based on notification type
         const notificationType = notification.data?.type;
-        const candidateEmail = notification.data?.data?.email;
+        const data = notification.data?.data || {};
 
-        if (notificationType === 'recruitment_form_submitted' && candidateEmail) {
-            // Find candidate by email and redirect to their detail page
-            router.visit(route('academy.candidates.find-by-email', { email: candidateEmail }));
-        } else if (notificationType === 'post_training_followup_form_sent') {
-            // Redirect to post training followup page
-            router.visit(route('my-post-training-followup.index'));
-        } else if (notificationType === 'post_training_followup_form_submitted') {
-            // For directors, redirect to the post training followup submissions page
-            router.visit(route('post-training-followup.index'));
-        } else {
-            // For other notification types or if no email, redirect to candidates list
-            router.visit(route('academy.candidates.index'));
+        switch (notificationType) {
+            case 'new_lead_created':
+            case 'lead_wants_contact':
+                // Go to simulations page
+                router.visit(route('simulate'));
+                break;
+
+            case 'contact_form_submitted':
+                // Stay on notifications page or go to homepage
+                router.visit(route('homepage'));
+                break;
+
+            case 'recruitment_form_submitted':
+                // Find candidate by email
+                if (data.email) {
+                    router.visit(route('academy.candidates.find-by-email', { email: data.email }));
+                } else {
+                    router.visit(route('academy.candidates.index'));
+                }
+                break;
+
+            case 'new_funding_proposal':
+            case 'new_insurance_proposal':
+            case 'proposal_status_changed':
+            case 'funding_stage_changed':
+            case 'funding_created':
+                // Go to proposals review page
+                router.visit(route('proposal.review'));
+                break;
+
+            case 'policy_created':
+                // Go to policies page
+                router.visit(route('policies'));
+                break;
+
+            case 'commission_generated':
+                // Go to commissions financial page
+                router.visit(route('commissions.financial'));
+                break;
+
+            case 'new_user_registered':
+                // Stay on notifications or go to homepage
+                router.visit(route('homepage'));
+                break;
+
+            case 'post_training_followup_form_sent':
+                // Go to user's post training followup
+                router.visit(route('my-post-training-followup.index'));
+                break;
+
+            case 'post_training_followup_form_submitted':
+                // Go to post training followup submissions (for directors)
+                router.visit(route('post-training-followup.index'));
+                break;
+
+            default:
+                // Stay on notifications page for unknown types
+                break;
         }
     };
 
     const unreadCount = notifications.data?.filter(n => !n.read_at)?.length || 0;
+
+    // Separate unread and read notifications for better visual organization
+    const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
+    const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
         <>
@@ -137,84 +180,152 @@ export default function NotificationsIndex({ auth, notifications }) {
             >
                 <div className="py-12">
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
-                        <div className="mb-6 flex justify-between items-center">
+                        <div className="mb-8 flex justify-between items-start">
                             <div>
-                                <h1 className="text-3xl font-bold text-primary">
+                                <h1 className="text-3xl font-bold text-primary mb-2">
                                     Notificações
                                 </h1>
-                                {unreadCount > 0 && (
-                                    <p className="text-gray-600 mt-1">
-                                        {unreadCount} não lida{unreadCount > 1 ? 's' : ''}
+                                {unreadCount > 0 ? (
+                                    <div className="flex items-center gap-2">
+                                        <div className="flex items-center gap-2 px-3 py-1 bg-primary/10 rounded-full">
+                                            <span className="w-2 h-2 bg-primary rounded-full animate-pulse"></span>
+                                            <span className="text-primary font-medium">
+                                                {unreadCount} por ler{unreadCount > 1 ? '' : ''}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <p className="text-gray-500 text-sm">
+                                        Todas as notificações foram lidas
                                     </p>
                                 )}
                             </div>
-                            {unreadCount > 0 && (
-                                <PrimaryButton
-                                    onClick={markAllAsRead}
-                                    disabled={markingAll}
-                                >
-                                    {markingAll ? 'A marcar...' : 'Marcar todas como lidas'}
-                                </PrimaryButton>
-                            )}
                         </div>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                             {notifications.data && notifications.data.length > 0 ? (
                                 <div className="divide-y divide-gray-200">
-                                    {notifications.data.map((notification) => (
+                                    {/* Unread notifications first */}
+                                    {unreadNotifications.map((notification) => (
                                         <div
                                             key={notification.id}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className={`p-6 hover:bg-gray-50 transition-colors cursor-pointer ${
-                                                !notification.read_at ? 'bg-blue-50' : ''
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
+                                                !notification.read_at
+                                                    ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-md'
+                                                    : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200'
                                             }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
-                                                    <div className="flex items-center gap-2 mb-1">
-                                                        <h3 className="font-bold text-lg text-primary">
+                                                    <div className="flex items-center gap-3 mb-2">
+                                                        <h3 className={`text-lg font-semibold ${
+                                                            !notification.read_at ? 'text-primary' : 'text-gray-800'
+                                                        }`}>
                                                             {getNotificationTitle(notification)}
                                                         </h3>
                                                         {!notification.read_at && (
-                                                            <span className="w-2 h-2 bg-primary rounded-full"></span>
+                                                            <div className="flex items-center gap-1">
+                                                                <span className="w-3 h-3 bg-primary rounded-full animate-pulse"></span>
+                                                                <span className="text-xs font-medium text-primary">Novo</span>
+                                                            </div>
                                                         )}
                                                     </div>
-                                                    <p className="text-gray-700 mb-2">
+                                                    <p className={`mb-2 ${
+                                                        !notification.read_at ? 'text-gray-800' : 'text-gray-600'
+                                                    }`}>
                                                         {getNotificationMessage(notification)}
                                                     </p>
-                                                    <p className="text-sm text-gray-500">
-                                                        {formatDate(notification.created_at)}
-                                                    </p>
+                                                    <div className="flex items-center justify-between">
+                                                        <p className="text-sm text-gray-500">
+                                                            {formatDate(notification.created_at)}
+                                                        </p>
+                                                        {/* {!notification.read_at && (
+                                                            <span className="text-xs px-2 py-1 bg-primary/10 text-primary rounded-full font-medium">
+                                                                Por ler
+                                                            </span>
+                                                        )} */}
+                                                    </div>
                                                 </div>
                                             </div>
                                         </div>
                                     ))}
+
+                                    {/* Separator between unread and read notifications */}
+                                    {hasBothTypes && (
+                                        <div className="px-6 py-3 bg-gray-50 border-t border-gray-200">
+                                            <div className="flex items-center gap-3">
+                                                <div className="flex-1 h-px bg-gray-300"></div>
+                                                <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                                                    Notificações Anteriores
+                                                </span>
+                                                <div className="flex-1 h-px bg-gray-300"></div>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Read notifications */}
+                                    {readNotifications.map((notification) => (
+                                        <div
+                                            key={notification.id}
+                                            onClick={() => handleNotificationClick(notification)}
+                                            className="p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200"
+                                        >
+                                            <div className="flex items-start justify-between">
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-3 mb-2">
+                                                        <h3 className="text-lg font-semibold text-gray-800">
+                                                            {getNotificationTitle(notification)}
+                                                        </h3>
+                                                    </div>
+                                                    <p className="text-gray-600 mb-2">
+                                                        {getNotificationMessage(notification)}
+                                                    </p>
+                                                    <div className="flex items-center justify-between">
+                                                        <p className="text-sm text-gray-500">
+                                                            {formatDate(notification.created_at)}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+
+                                    {/* Pagination */}
+                                    {notifications.links && notifications.links.length > 3 && (
+                                        <div className="px-6 py-4 border-t border-gray-200 flex justify-center gap-2">
+                                            {notifications.links.map((link, index) => (
+                                                <Link
+                                                    key={index}
+                                                    href={link.url || '#'}
+                                                    className={`px-3 py-1 rounded ${
+                                                        link.active
+                                                            ? 'bg-primary text-white'
+                                                            : link.url
+                                                            ? 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                                            : 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                                                    }`}
+                                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                                />
+                                            ))}
+                                        </div>
+                                    )}
                                 </div>
                             ) : (
-                                <div className="p-12 text-center">
-                                    <p className="text-gray-500 text-lg">
-                                        Não tem notificações.
+                                <div className="p-16 text-center">
+                                    <div className="mx-auto w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
+                                        <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 17h5l-5 5v-5z"></path>
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 7v5l-5 5V7h5z"></path>
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 2a10 10 0 100 20 10 10 0 000-20z"></path>
+                                        </svg>
+                                    </div>
+                                    <h3 className="text-lg font-medium text-gray-900 mb-1">
+                                        Sem notificações
+                                    </h3>
+                                    <p className="text-gray-500">
+                                        Não tem notificações neste momento.
                                     </p>
-                                </div>
-                            )}
-
-                            {/* Pagination */}
-                            {notifications.links && notifications.links.length > 3 && (
-                                <div className="px-6 py-4 border-t border-gray-200 flex justify-center gap-2">
-                                    {notifications.links.map((link, index) => (
-                                        <Link
-                                            key={index}
-                                            href={link.url || '#'}
-                                            className={`px-3 py-1 rounded ${
-                                                link.active
-                                                    ? 'bg-primary text-white'
-                                                    : link.url
-                                                    ? 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                                    : 'bg-gray-50 text-gray-400 cursor-not-allowed'
-                                            }`}
-                                            dangerouslySetInnerHTML={{ __html: link.label }}
-                                        />
-                                    ))}
                                 </div>
                             )}
                         </div>
@@ -224,7 +335,3 @@ export default function NotificationsIndex({ auth, notifications }) {
         </>
     );
 }
-
-
-
-
