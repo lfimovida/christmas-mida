@@ -31,13 +31,13 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         $businessSector = null;
         $statuses = [];
         $proposals = collect();
         $policies = collect();
         $users = collect();
-        
+
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
         // This page only handles insurances
@@ -52,12 +52,12 @@ class ProposalsController extends Controller
                 ->pluck('creator_id')
                 ->toArray();
             $users = \App\Models\User::whereIn('id', $creatorIds)->get(['id', 'name'])->sortBy('name')->values();
-            
+
         } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
-            
+
         } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
             // DE and DDJ see their own + team's proposals
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
@@ -67,34 +67,34 @@ class ProposalsController extends Controller
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
             $users = \App\Models\User::whereIn('id', $teamMemberIds)->get(['id', 'name']);
-            
+
         } else if ($user_role == 'Consultant') {
             // Consultants only see their own proposals/policies
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
-            
+
         } else if ($user_role == 'Trainee') {
             // Trainee users are always in mock mode - can see their mock proposals
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
-            
+
             // For Trainee users, skip database queries - they only see mock data
             $proposals = collect();
             $policies = collect();
             $startDate = $request->start_date ?? now()->subDays(30)->format('Y-m-d');
             $endDate = $request->end_date ?? now()->format('Y-m-d');
             $users = collect(); // Trainee users don't need user dropdown
-            
+
         } else {
             abort(404);
         }
-        
+
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {
             $proposalsQuery = Proposal::query()
                 ->with(['status', 'creator', 'businessSector'])
                 ->byBusinessSectorSlug($businessSector->slug);
-            
+
             // Apply user filter
             if (in_array($user_role, ['CEO', 'Coordinator'])) {
                 // CEO and Coordinator can filter by everyone
@@ -110,7 +110,7 @@ class ProposalsController extends Controller
                 $teamMembers = $user->getTeamMembers();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
-                
+
                 if ($request->has('user_id') && $request->user_id) {
                     // Verify the selected user is in their team
                     if (in_array($request->user_id, $teamMemberIds)) {
@@ -127,24 +127,24 @@ class ProposalsController extends Controller
                 // Consultants only see their own proposals
                 $proposalsQuery->where('creator_id', $user->id);
             }
-            
+
             // Filter by status
             if ($request->has('status_id') && $request->status_id) {
                 $proposalsQuery->where('proposal_status_id', $request->status_id);
             }
-            
+
             // Filter by date range - default to last 30 days if not provided
             $startDate = $request->start_date ?? now()->subDays(30)->format('Y-m-d');
             $endDate = $request->end_date ?? now()->format('Y-m-d');
-            
+
             $proposalsQuery->whereDate('created_at', '>=', $startDate);
             $proposalsQuery->whereDate('created_at', '<=', $endDate);
-            
+
             $proposals = $proposalsQuery->orderBy('created_at', 'desc')->get();
-            
+
             // Get proposal IDs to fetch related policies
             $proposalIds = $proposals->pluck('id')->toArray();
-            
+
             // Build policies query (consolidated view)
             $policiesQuery = Policy::query()
                 ->with(['policyStatus', 'user', 'proposal', 'insuranceType'])
@@ -152,7 +152,7 @@ class ProposalsController extends Controller
                     // Only insurance policies (not funding policies)
                     $q->where('business_sector_id', $businessSector->id);
                 });
-            
+
             // Apply user filter for policies
             if (in_array($user_role, ['CEO', 'Coordinator'])) {
                 // CEO and Coordinator can filter by everyone
@@ -168,7 +168,7 @@ class ProposalsController extends Controller
                 $teamMembers = $user->getTeamMembers();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
-                
+
                 if ($request->has('user_id') && $request->user_id) {
                     // Verify the selected user is in their team
                     if (in_array($request->user_id, $teamMemberIds)) {
@@ -185,21 +185,21 @@ class ProposalsController extends Controller
                 // Consultants only see their own policies
                 $policiesQuery->where('user_id', $user->id);
             }
-            
+
             // Use the same date range for policies
             $policiesQuery->whereDate('start_date', '>=', $startDate);
             $policiesQuery->whereDate('start_date', '<=', $endDate);
-            
+
             // Filter policies by status (map proposal status to policy status if needed)
             if ($request->has('policy_status_id') && $request->policy_status_id) {
                 $policiesQuery->where('policy_status_id', $request->policy_status_id);
             }
-            
+
             $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
-            
+
             // Get proposal IDs that have policies - these proposals should not be shown
             $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
-            
+
             // Filter out proposals that already have a policy - only show the policy, not the proposal
             $proposals = $proposals->reject(function($proposal) use ($proposalIdsWithPolicies) {
                 return in_array($proposal->id, $proposalIdsWithPolicies);
@@ -212,7 +212,7 @@ class ProposalsController extends Controller
         if (MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
             $allMockProposals = MockModeService::getMockProposals();
             $allMockPolicies = MockModeService::getMockPolicies();
-            
+
             // Filter mock proposals by date range and convert to array format
             foreach ($allMockProposals as $mockProposal) {
                 $createdAt = isset($mockProposal['created_at']) ? \Carbon\Carbon::parse($mockProposal['created_at']) : now();
@@ -231,7 +231,7 @@ class ProposalsController extends Controller
                     ];
                 }
             }
-            
+
             // Filter mock policies by date range
             foreach ($allMockPolicies as $mockPolicy) {
                 $startDatePolicy = isset($mockPolicy['start_date']) ? \Carbon\Carbon::parse($mockPolicy['start_date']) : now();
@@ -280,18 +280,18 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Check if this is a mock proposal
         if (str_starts_with($id, 'mock_proposal_')) {
             if (!MockModeService::isMockModeEnabled() || $user_role != 'Trainee') {
                 abort(404);
             }
-            
+
             $mockProposal = MockModeService::getMockProposal($id);
             if (!$mockProposal || $mockProposal['creator_id'] != $user->id) {
                 abort(404);
             }
-            
+
             // Get insurance type for mock proposal
             $insuranceTypeId = $mockProposal['insurance_type_id'] ?? $mockProposal['proposal_details']['insurance_type_id'] ?? null;
             $insuranceType = null;
@@ -307,14 +307,14 @@ class ProposalsController extends Controller
                     ];
                 }
             }
-            
+
             // Build proposal_details with insurance_type
             $proposalDetails = $mockProposal['proposal_details'] ?? [];
             if ($insuranceType) {
                 $proposalDetails['insurance_type'] = $insuranceType;
                 $proposalDetails['insurance_type_id'] = $insuranceTypeId;
             }
-            
+
             // Convert mock proposal to format expected by frontend
             $proposalData = [
                 'id' => $mockProposal['id'],
@@ -328,7 +328,7 @@ class ProposalsController extends Controller
                 'business_sector' => ['name' => 'Seguros'],
                 'proposal_details' => $proposalDetails,
             ];
-            
+
             return Inertia::render('Proposal/ReviewInsuranceProposal', [
                 'proposal' => $proposalData,
                 'statuses' => ProposalStatus::insuranceStatuses(),
@@ -343,7 +343,7 @@ class ProposalsController extends Controller
                 'isMock' => true,
             ]);
         }
-        
+
         // Allow CEO, Coordinator, AdministrativeCoordinator, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
         if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
@@ -369,13 +369,13 @@ class ProposalsController extends Controller
         if ($user_role == 'Consultant' && $proposal->creator_id != $user->id) {
             abort(403, 'You can only view your own proposals');
         }
-        
+
         // DE and DDJ can view their own and team's proposals
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
             $teamMembers = $user->getTeamMembers();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
-            
+
             if (!in_array($proposal->creator_id, $teamMemberIds)) {
                 abort(403, 'You can only view proposals from your team');
             }
@@ -385,7 +385,7 @@ class ProposalsController extends Controller
         // Security is maintained through role-based access control above
 
         $proposal->loadProposalDetails();
-        
+
         // Ensure proposal details exist
         if (!$proposal->proposalDetails) {
             abort(404, 'Insurance proposal details not found');
@@ -404,7 +404,7 @@ class ProposalsController extends Controller
         if ($proposal['supervisor']) {
             $proposal['supervisor']['role'] = Role::where("name", $proposal->creator->supervisor->getRoleNames()->first())->first()->display_name;
         }
-        
+
         // Anonymize data for Coordinator - only policyholder (tomador)
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
         if ($isCoordinator) {
@@ -426,12 +426,12 @@ class ProposalsController extends Controller
         // Load CC documents
         $ccDocuments = [];
         $insuranceProposal = $proposal->proposalDetails;
-        
+
         // Ensure policyholder relationship is loaded
         if ($insuranceProposal) {
             $insuranceProposal->load('policyHolder');
         }
-        
+
         // Policyholder CC documents
         if ($insuranceProposal && $insuranceProposal->policyHolder) {
             $policyholderId = $insuranceProposal->policyHolder->id;
@@ -460,7 +460,7 @@ class ProposalsController extends Controller
                         'download_url' => route('documents.cc.download', $doc->id),
                     ];
                 });
-            
+
             if ($policyholderCCs->isNotEmpty()) {
                 $ccDocuments[] = [
                     'titular_name' => $insuranceProposal->policyHolder->name,
@@ -469,7 +469,7 @@ class ProposalsController extends Controller
                 ];
             }
         }
-        
+
         // Insured people CC documents
         if ($insuranceProposal) {
             $insuranceProposal->load('insuredPeople');
@@ -499,7 +499,7 @@ class ProposalsController extends Controller
                                 'download_url' => route('documents.cc.download', $doc->id),
                             ];
                         });
-                    
+
                     if ($insuredCCs->isNotEmpty()) {
                         $ccDocuments[] = [
                             'titular_id' => $insuredPerson->id,
@@ -515,24 +515,24 @@ class ProposalsController extends Controller
         // Prepare titulars data for CC upload (if user can edit)
         $canEditCC = ($user_role == 'AdministrativeCoordinator' || $proposal->creator_id == $user->id) && !$policy;
         $titularsForCC = [];
-        
+
         if ($canEditCC && $insuranceProposal) {
             // Check if policyholder is also the first insured person
             // We do this by checking if the policyholder's taxpayer_number matches the first insured person's taxpayer_number
             $policyholderTaxpayerNumber = null;
             $firstInsuredPersonTaxpayerNumber = null;
-            
+
             if ($insuranceProposal->policyHolder) {
                 $policyholderTaxpayerNumber = $insuranceProposal->policyHolder->taxpayer_number;
             }
-            
+
             if ($insuranceProposal->insuredPeople && $insuranceProposal->insuredPeople->count() > 0) {
                 $firstInsuredPersonTaxpayerNumber = $insuranceProposal->insuredPeople->first()->taxpayer_number;
             }
-            
-            $isPolicyholderFirstInsured = ($policyholderTaxpayerNumber && $firstInsuredPersonTaxpayerNumber && 
+
+            $isPolicyholderFirstInsured = ($policyholderTaxpayerNumber && $firstInsuredPersonTaxpayerNumber &&
                                           $policyholderTaxpayerNumber === $firstInsuredPersonTaxpayerNumber);
-            
+
             // Policyholder
             if ($insuranceProposal->policyHolder) {
                     $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
@@ -546,7 +546,7 @@ class ProposalsController extends Controller
                         })
                         ->where('is_sensitive', true)
                         ->get();
-                
+
                 $frontDoc = $policyholderCCs->first(function($doc) {
                     return ($doc->cc_side === 'front' || $doc->document_side === 'front');
                 });
@@ -556,10 +556,10 @@ class ProposalsController extends Controller
                 $singleDoc = $policyholderCCs->first(function($doc) {
                     return ($doc->document_side === 'single');
                 });
-                
+
                 // Determine document type from existing documents
                 $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
-                
+
                 $titularsForCC[] = [
                     'id' => $insuranceProposal->policyHolder->id,
                     'name' => $insuranceProposal->policyHolder->name,
@@ -587,14 +587,14 @@ class ProposalsController extends Controller
                     ] : null,
                 ];
             }
-            
+
             // Insured people - skip first one if policyholder is also first insured
             if ($insuranceProposal->insuredPeople) {
                 $insuredPeople = $insuranceProposal->insuredPeople;
-                
+
                 // If policyholder is first insured, skip the first insured person
                 $startIndex = $isPolicyholderFirstInsured ? 1 : 0;
-                
+
                 foreach ($insuredPeople->slice($startIndex) as $insuredPerson) {
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
@@ -607,7 +607,7 @@ class ProposalsController extends Controller
                         })
                         ->where('is_sensitive', true)
                         ->get();
-                    
+
                     $frontDoc = $insuredCCs->first(function($doc) {
                         return ($doc->cc_side === 'front' || $doc->document_side === 'front');
                     });
@@ -617,10 +617,10 @@ class ProposalsController extends Controller
                     $singleDoc = $insuredCCs->first(function($doc) {
                         return ($doc->document_side === 'single');
                     });
-                    
+
                     // Determine document type from existing documents
                     $docType = $frontDoc?->identity_document_type ?? $backDoc?->identity_document_type ?? $singleDoc?->identity_document_type ?? 'cc';
-                    
+
                     $titularsForCC[] = [
                         'id' => $insuredPerson->id,
                         'name' => $insuredPerson->name,
@@ -711,32 +711,32 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Check if this is a mock proposal
         if (str_starts_with($id, 'mock_proposal_')) {
             if (!MockModeService::isMockModeEnabled() || $user_role != 'Trainee') {
                 abort(404);
             }
-            
+
             return $this->handleMockInsuranceProposalUpdate($request, $id);
         }
-        
+
         // Only allow AdministrativeCoordinator to edit proposals
         if ($user_role != 'AdministrativeCoordinator') {
             abort(403, 'Only administrative coordinators can edit proposals');
         }
-        
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
-        
+
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
-        
+
         // Check if proposal already has a policy - if so, prevent any edits
         $policy = Policy::where('proposal_id', $proposal->id)->first();
         if ($policy) {
             abort(403, 'Cannot edit proposal that already has a policy');
         }
-        
+
         // Validate that the proposal is actually an insurance proposal
         if ($proposal->business_sector_id != 1) {
             abort(404);
@@ -803,7 +803,7 @@ class ProposalsController extends Controller
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
             ], $proposal);
-            
+
             // Send approved/rejected specific notifications
             if (str_contains($newStatus->slug, 'approved')) {
                 \App\Services\EmailNotificationService::send('proposal_approved', [
@@ -834,7 +834,7 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $mockProposal = MockModeService::getMockProposal($id);
-        
+
         if (!$mockProposal || $mockProposal['creator_id'] != $user->id) {
             abort(404);
         }
@@ -848,19 +848,19 @@ class ProposalsController extends Controller
         ]);
 
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        
+
         // Update mock proposal status
         $updateData = [
             'proposal_status_id' => $newStatus->id,
         ];
-        
+
         // If approved, create mock policy
         if ($newStatus->slug == 'insurance-approved') {
             $insuranceTypeId = $mockProposal['proposal_details']['insurance_type_id'] ?? 1;
             $insuranceType = \App\Models\InsuranceType::find($insuranceTypeId);
             $rvCode = $insuranceType ? $insuranceType->rv_code : 'MOCK';
             $policyNumber = $rvCode . '/' . ($validatedData['number'] ?? '001');
-            
+
             $mockPolicy = [
                 'proposal_id' => $id,
                 'number' => $policyNumber,
@@ -872,10 +872,10 @@ class ProposalsController extends Controller
                 'user_id' => $user->id,
                 'taxpayer_number' => $mockProposal['proposal_details']['policyholder']['taxpayer_number'] ?? '',
             ];
-            
+
             MockModeService::storeMockPolicy($mockPolicy);
         }
-        
+
         MockModeService::updateMockProposal($id, $updateData);
 
         return redirect()->intended(route('proposal.review'))->with('success', 'Proposta (Modo de Treino) atualizada com sucesso!');
@@ -885,23 +885,23 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Check if this is a mock proposal
         if (str_starts_with($id, 'mock_proposal_')) {
             if (!MockModeService::isMockModeEnabled() || $user_role != 'Trainee') {
                 abort(404);
             }
-            
+
             $mockProposal = MockModeService::getMockProposal($id);
             if (!$mockProposal || $mockProposal['creator_id'] != $user->id) {
                 abort(404);
             }
-            
+
             // Validate that it's a funding proposal
             if (($mockProposal['business_sector_id'] ?? 1) != 2) {
                 abort(404);
             }
-            
+
             // Convert mock proposal to format expected by frontend
             $proposalData = [
                 'id' => $mockProposal['id'],
@@ -915,7 +915,7 @@ class ProposalsController extends Controller
                 'business_sector' => ['name' => 'Financiamento'],
                 'proposal_details' => $mockProposal['proposal_details'] ?? [],
             ];
-            
+
             // Get account holders for CC documents
             $accountHolders = $mockProposal['proposal_details']['account_holders'] ?? [];
             $titularsForCC = [];
@@ -927,7 +927,7 @@ class ProposalsController extends Controller
                     'identity_document_type' => $holder['identity_document_type'] ?? 'cc',
                 ];
             }
-            
+
             // Create mock CC documents for each account holder (grouped by titular)
             $ccDocuments = [];
             foreach ($accountHolders as $index => $holder) {
@@ -948,14 +948,14 @@ class ProposalsController extends Controller
                         'is_mock' => true,
                     ],
                 ];
-                
+
                 $ccDocuments[] = [
                     'titular_name' => $holderName,
                     'titular_type' => 'account_holder',
                     'documents' => $holderDocs,
                 ];
             }
-            
+
             return Inertia::render('Proposal/ReviewFundingProposal', [
                 'proposal' => $proposalData,
                 'statuses' => ProposalStatus::fundingStatuses(),
@@ -970,7 +970,7 @@ class ProposalsController extends Controller
                 'isMock' => true,
             ]);
         }
-        
+
         if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'Trainee'])) {
             abort(404);
         }
@@ -994,12 +994,12 @@ class ProposalsController extends Controller
         // Security is maintained through role-based access control above
 
         $proposal->loadProposalDetails();
-        
+
         // Ensure proposal details exist
         if (!$proposal->proposalDetails) {
             abort(404, 'Funding proposal details not found');
         }
-        
+
         $statuses =  ProposalStatus::fundingStatuses();
 
         $proposal['supervisor'] = $proposal->creator->supervisor;
@@ -1017,10 +1017,10 @@ class ProposalsController extends Controller
 
         // Check if proposal already has a funding (equivalent to policy)
         $funding = Funding::where('proposal_id', $proposal->id)->first();
-        
+
         // Both CreditManager and AdministrativeCoordinator can edit funding proposals (if no funding exists)
         $canEdit = in_array($user_role, ['CreditManager', 'AdministrativeCoordinator']) && !$funding;
-        
+
         // Load CC documents for funding proposal
         $ccDocuments = [];
         if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
@@ -1044,7 +1044,7 @@ class ProposalsController extends Controller
                             'cc_side' => $doc->cc_side,
                         ];
                     });
-                
+
                 if ($holderCCs->isNotEmpty()) {
                     $ccDocuments[] = [
                         'titular_name' => $holder->name,
@@ -1075,13 +1075,13 @@ class ProposalsController extends Controller
         }
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
-        
+
         // Check if proposal already has a funding - if so, prevent any edits
         $funding = Funding::where('proposal_id', $proposal->id)->first();
         if ($funding) {
             abort(403, 'Cannot edit proposal that already has a funding');
         }
-        
+
         // Validate that the proposal is actually a funding proposal
         if ($proposal->business_sector_id != 2) {
             abort(404);
@@ -1144,7 +1144,7 @@ class ProposalsController extends Controller
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
             ], $proposal);
-            
+
             // Send approved/rejected specific notifications
             if (str_contains($newStatus->slug, 'approved')) {
                 \App\Services\EmailNotificationService::send('proposal_approved', [
@@ -1199,7 +1199,7 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Only CEO can delete
         if ($user_role !== 'CEO') {
             abort(403, 'Only CEO can delete proposals');
@@ -1382,7 +1382,7 @@ class ProposalsController extends Controller
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
-        
+
         // Only CEO can delete
         if ($user_role !== 'CEO') {
             abort(403, 'Only CEO can delete proposals');

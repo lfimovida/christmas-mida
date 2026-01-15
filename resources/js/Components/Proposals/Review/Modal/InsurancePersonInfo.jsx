@@ -6,6 +6,15 @@ import dayjs from "dayjs";
 
 export default function InsurancePersonInfo({ title, person }) {
     const [showInfo, setShowInfo] = useState(false);
+
+    const getGenderName = (genderId) => {
+        const genderMap = {
+            1: 'Masculino',
+            2: 'Feminino',
+            3: 'Outro'
+        };
+        return genderMap[genderId] || '';
+    };
     return (
         <>
             <div className="flex justify-between">
@@ -48,7 +57,7 @@ export default function InsurancePersonInfo({ title, person }) {
                         title="Nacionalidade"
                         value={person.citizenship}
                     />
-                    <InputReadOnly title="Género" value={person.gender?.name || ''} />
+                    <InputReadOnly title="Género" value={getGenderName(person.gender_id)} />
                     <InputReadOnly title="Email" value={person.email} />
                     <InputReadOnly title="Contato Telefónico" value={person.phone_number} />
                     <InputReadOnly title="MORADA COMPLETA" value={person.address} />

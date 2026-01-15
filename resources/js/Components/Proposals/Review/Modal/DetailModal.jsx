@@ -197,6 +197,16 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                         title="IBAN"
                                         value={proposal.proposal_details.iban}
                                     />
+                                    {proposal.proposal_details.start_date && (
+                                        <InputReadOnly
+                                            title="DATA DE INÍCIO DO CONTRATO"
+                                            value={
+                                                proposal.proposal_details.start_date
+                                                    ? new Date(proposal.proposal_details.start_date).toLocaleDateString("pt-PT")
+                                                    : "N/A"
+                                            }
+                                        />
+                                    )}
                                     {proposal.proposal_details.insurance_details
                                         .plan && (
                                         <InputReadOnly

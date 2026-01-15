@@ -5,6 +5,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 import TextInput from "@/Components/TextInput";
+import DateInput from "@/Components/DateInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
@@ -30,6 +31,7 @@ export default function HomeLifeInsuranceStep1Form({
         credits_number: stepData?.credits_number || "",
         policies_number: stepData?.policies_number || "",
         iban: stepData?.iban || "",
+        start_date: stepData?.start_date || "",
         selected_coverages: stepData?.selected_coverages || [],
         notes: stepData?.notes || "",
     });
@@ -152,6 +154,30 @@ export default function HomeLifeInsuranceStep1Form({
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
+
+                    <div className="w-full pb-2">
+                        <label className="block text-sm font-semibold mb-2 uppercase">
+                            Data de Início do Contrato
+                        </label>
+                        <DateInput
+                            name="start_date"
+                            className={`bg-gray-200 text-primary p-4 ${
+                                data.start_date !== "" && "font-semibold"
+                            }`}
+                            value={data.start_date}
+                            onChange={(e) => setData("start_date", e.target.value)}
+                            min={(() => {
+                                const tomorrow = new Date();
+                                tomorrow.setDate(tomorrow.getDate() + 1);
+                                return tomorrow.toISOString().split('T')[0];
+                            })()}
+                        />
+                        {errors.start_date && (
+                            <p className="mt-1 text-sm text-red-600">
+                                Insira a data de início do contrato
+                            </p>
+                        )}
+                    </div>
 
                     <MultipleSelectionInput
                         options={coverages}

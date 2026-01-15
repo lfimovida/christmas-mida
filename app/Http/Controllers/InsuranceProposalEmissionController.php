@@ -348,6 +348,7 @@ class InsuranceProposalEmissionController extends Controller
     {
         $validated = $request->validate([
             'iban' => 'required',
+            'start_date' => 'required|date|after:today',
             'payment_splitting' => 'required|integer|exists:payment_splittings,id',
             'coverages_plan' => 'required|integer|exists:insurance_plans,id',
         ]);
@@ -420,6 +421,7 @@ class InsuranceProposalEmissionController extends Controller
             "credits_number" => 'nullable',
             "policies_number" => 'nullable',
             "iban" => 'required',
+            'start_date' => 'required|date|after:today',
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => 'integer|exists:insurance_coverages,id',
             'notes' => 'nullable'
@@ -464,6 +466,7 @@ class InsuranceProposalEmissionController extends Controller
             'risk' => 'required',
             'payment_splitting' => 'required|exists:payment_splittings,id',
             'iban' => 'required',
+            'start_date' => 'required|date|after:today',
             'coverages_plan' => 'required|integer|exists:insurance_plans,id',
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
@@ -504,6 +507,7 @@ class InsuranceProposalEmissionController extends Controller
             'iban' => 'required',
             'selected_coverages' => 'required|array|min:1',
             'selected_coverages.*' => ['integer', 'exists:insurance_coverages,id'],
+            'start_date' => 'required|date|after:today',
             'notes' => 'nullable'
 
         ]);
@@ -563,6 +567,7 @@ class InsuranceProposalEmissionController extends Controller
         }
         $insuranceProposal->iban = $step['iban'];
         $insuranceProposal->payment_splitting_id = $step['payment_splitting'];
+        $insuranceProposal->start_date = $step['start_date'];
         $proposalDB->proposalDetails()->save($insuranceProposal);
         $proposalDB->save();
     }

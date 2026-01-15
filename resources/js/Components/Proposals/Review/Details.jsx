@@ -49,6 +49,17 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                         value={proposal.proposal_details.insurance_type.name}
                     />
 
+                    {proposal.proposal_details.start_date && (
+                        <InputReadOnly
+                            title="DATA DE INÍCIO DO CONTRATO"
+                            value={
+                                proposal.proposal_details.start_date
+                                    ? new Date(proposal.proposal_details.start_date).toLocaleDateString("pt-PT")
+                                    : "N/A"
+                            }
+                        />
+                    )}
+
                     <InputReadOnly
                         title="O TOMADOR É A PRIMEIRA PESSOA SEGURA"
                         value={
@@ -61,10 +72,10 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                     <InputReadOnly
                         title="NOME COMPLETO DO TOMADOR"
                         value={
-                            isCoordinator 
-                                ? (proposal.proposal_details.policy_holder?.anonymized_name || 
-                                   (proposal.proposal_details.policy_holder?.name 
-                                       ? proposal.proposal_details.policy_holder.name.split(' ')[0] + ' (Anónimo)' 
+                            isCoordinator
+                                ? (proposal.proposal_details.policy_holder?.anonymized_name ||
+                                   (proposal.proposal_details.policy_holder?.name
+                                       ? proposal.proposal_details.policy_holder.name.split(' ')[0] + ' (Anónimo)'
                                        : 'N/A'))
                                 : (proposal.proposal_details.policy_holder?.name || 'N/A')
                         }
