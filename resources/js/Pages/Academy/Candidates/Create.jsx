@@ -64,10 +64,10 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
         return nifRegex.test(nif);
     };
 
-    // Validate CC number (8 digits + 2 alphanumeric characters)
+    // Validate CC number (must start with 8 digits)
     const validateCCNumber = (cc) => {
         if (!cc || !cc.trim()) return true; // Optional field
-        const ccRegex = /^[0-9]{8}[A-Z0-9]{2}$/i;
+        const ccRegex = /^[0-9]{8}/;
         return ccRegex.test(cc);
     };
 
@@ -131,9 +131,9 @@ export default function Create({ auth, allUsers = [], teamDirectors = [], junior
             newErrors.nif = 'O NIF deve ter exatamente 9 dígitos.';
         }
 
-        // Validate número CC (8 digits + 2 alphanumeric)
+        // Validate número CC (must start with 8 digits)
         if (data.numero_cc && !validateCCNumber(data.numero_cc)) {
-            newErrors.numero_cc = 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.';
+            newErrors.numero_cc = 'O número do CC deve começar com 8 dígitos.';
         }
 
         // Validate validade CC (must be in the future)

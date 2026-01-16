@@ -69,10 +69,10 @@ export default function HomepageContent({ auth, settings }) {
     const handleWelcomeImageChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (2MB = 2 * 1024 * 1024 bytes)
-            const maxSize = 2 * 1024 * 1024; // 2MB
+            // Validate file size (5MB = 5 * 1024 * 1024 bytes)
+            const maxSize = 5 * 1024 * 1024; // 5MB
             if (file.size > maxSize) {
-                handleToast({ message: 'A imagem não pode ter mais de 2MB.', type: 'error' });
+                handleToast({ message: 'A imagem não pode ter mais de 5MB.', type: 'error' });
                 e.target.value = ''; // Clear the input
                 return;
             }
@@ -88,10 +88,10 @@ export default function HomepageContent({ auth, settings }) {
     const handleNewsImageChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (2MB = 2 * 1024 * 1024 bytes)
-            const maxSize = 2 * 1024 * 1024; // 2MB
+            // Validate file size (5MB = 5 * 1024 * 1024 bytes)
+            const maxSize = 5 * 1024 * 1024; // 5MB
             if (file.size > maxSize) {
-                handleToast({ message: 'A imagem não pode ter mais de 2MB.', type: 'error' });
+                handleToast({ message: 'A imagem não pode ter mais de 5MB.', type: 'error' });
                 e.target.value = ''; // Clear the input
                 return;
             }
@@ -107,10 +107,10 @@ export default function HomepageContent({ auth, settings }) {
     const handleNewsPdfChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (2MB = 2 * 1024 * 1024 bytes)
-            const maxSize = 2 * 1024 * 1024; // 2MB
+            // Validate file size (5MB = 5 * 1024 * 1024 bytes)
+            const maxSize = 5 * 1024 * 1024; // 5MB
             if (file.size > maxSize) {
-                handleToast({ message: 'O PDF não pode ter mais de 2MB.', type: 'error' });
+                handleToast({ message: 'O PDF não pode ter mais de 5MB.', type: 'error' });
                 e.target.value = ''; // Clear the input
                 return;
             }
@@ -319,7 +319,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_welcome_image?.description ||
-                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF - máx. 2MB). A imagem será guardada em /storage/.'}
+                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF - máx. 5MB). A imagem será guardada em /storage/.'}
                                                 </p>
                                             </div>
                                         </div>
@@ -437,7 +437,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_button_pdf?.description ||
-                                                     'PDF para download no botão (máx. 2MB)' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
+                                                     'PDF para download no botão (máx. 5MB)' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
                                                 </p>
                                             </div>
                                         </div>
@@ -469,7 +469,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_image?.description ||
-                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF - máx. 2MB)'}
+                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF - máx. 5MB)'}
                                                 </p>
                                             </div>
                                         </div>

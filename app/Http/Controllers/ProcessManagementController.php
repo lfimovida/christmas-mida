@@ -1175,14 +1175,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:2048', // 2MB max
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120', // 5MB max
             'holder_id' => 'nullable|exists:account_holders,id',
             'document_type' => 'nullable|string|max:255',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro não foi carregado corretamente.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 5MB.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);

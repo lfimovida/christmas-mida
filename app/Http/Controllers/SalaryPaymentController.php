@@ -191,7 +191,7 @@ class SalaryPaymentController extends Controller
                 'required',
                 'file',
                 'mimes:pdf,jpg,jpeg,png',
-                'max:2048', // 2MB max
+                'max:5120', // 5MB max
             ],
             'amount' => 'required|numeric|min:0.01', // Amount is REQUIRED when uploading receipt
         ], [

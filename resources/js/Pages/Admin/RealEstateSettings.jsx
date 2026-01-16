@@ -20,8 +20,8 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     const [draggedIndex, setDraggedIndex] = useState(null);
     const [dragOverIndex, setDragOverIndex] = useState(null);
 
-    // File size limit: 2MB
-    const MAX_FILE_SIZE = 2 * 1024 * 1024; // 2MB in bytes
+    // File size limit: 5MB
+    const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB in bytes
 
     // Validate file size
     const validateImageFile = (file) => {
@@ -31,7 +31,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
             handleToast({
                 message: 'Ficheiro muito grande',
                 type: 'error',
-                description: 'O tamanho máximo permitido é 2MB. Por favor, escolha uma imagem menor.',
+                description: 'O tamanho máximo permitido é 5MB. Por favor, escolha uma imagem menor.',
             });
             return false;
         }
@@ -329,7 +329,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
                                             <p className="text-sm text-gray-600 mt-1">
-                                                Formatos: JPG, PNG, GIF (máx. 2MB)
+                                                Formatos: JPG, PNG, GIF (máx. 5MB)
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -410,7 +410,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
                                                     <p className="text-sm text-gray-600 mt-1">
-                                                        Formatos: JPG, PNG, GIF (máx. 2MB)
+                                                        Formatos: JPG, PNG, GIF (máx. 5MB)
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">

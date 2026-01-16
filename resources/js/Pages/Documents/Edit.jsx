@@ -133,7 +133,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                 />
                                 {!errors.file && (
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 2MB
+                                        Tamanho máximo: 5MB
                                     </p>
                                 )}
                                 {data.file && (

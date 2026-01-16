@@ -135,10 +135,10 @@ export default function ReceiptUploader({
                 return;
             }
 
-            // Validate file size (2MB max)
-            if (file.size > 2 * 1024 * 1024) {
+            // Validate file size (5MB max)
+            if (file.size > 5 * 1024 * 1024) {
                 handleToast({
-                    message: 'Ficheiro muito grande. Tamanho máximo: 2MB',
+                    message: 'Ficheiro muito grande. Tamanho máximo: 5MB',
                     type: 'error',
                 });
                 return;
@@ -155,7 +155,7 @@ export default function ReceiptUploader({
             'image/jpeg': ['.jpg', '.jpeg'],
             'image/png': ['.png'],
         },
-        maxSize: 2 * 1024 * 1024, // 2MB
+        maxSize: 5 * 1024 * 1024, // 5MB
         multiple: false,
     });
 
@@ -264,7 +264,7 @@ export default function ReceiptUploader({
                                     : 'Clique ou arraste o recibo aqui'}
                             </p>
                             <p className="text-xs text-gray-500">
-                                PDF, JPG ou PNG (máx. 2MB)
+                                PDF, JPG ou PNG (máx. 5MB)
                             </p>
                         </div>
                     </div>

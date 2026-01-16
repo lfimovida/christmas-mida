@@ -93,13 +93,13 @@ class CommissionReceiptController extends Controller
                     'required',
                     'file',
                     'mimes:pdf,jpg,jpeg,png',
-                    'max:2048', // 2MB max
+                    'max:5120', // 5MB max
                 ],
             ], [
                 'file.required' => 'Por favor, selecione um ficheiro.',
                 'file.file' => 'O ficheiro enviado não é válido.',
                 'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-                'file.max' => 'O tamanho máximo do ficheiro é 2MB.',
+                'file.max' => 'O tamanho máximo do ficheiro é 5MB.',
             ]);
 
             // Store mock receipt in session (don't store actual file)
@@ -159,13 +159,13 @@ class CommissionReceiptController extends Controller
                 'required',
                 'file',
                 'mimes:pdf,jpg,jpeg,png',
-                'max:2048', // 2MB max
+                'max:5120', // 5MB max
             ],
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O tamanho máximo do ficheiro é 2MB.',
+            'file.max' => 'O tamanho máximo do ficheiro é 5MB.',
         ]);
 
         try {

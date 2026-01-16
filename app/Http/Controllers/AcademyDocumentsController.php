@@ -121,7 +121,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'required|file|max:2048',
+                'file' => 'required|file|max:5120',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -131,7 +131,7 @@ class AcademyDocumentsController extends Controller
             ], [
                 'file.required' => 'Por favor, selecione um ficheiro.',
                 'file.file' => 'O ficheiro não foi carregado corretamente.',
-                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 5MB.',
                 'category.required' => 'Por favor, selecione uma categoria.',
             ]);
 
@@ -213,7 +213,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'nullable|file|max:2048',
+                'file' => 'nullable|file|max:5120',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',

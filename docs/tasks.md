@@ -388,6 +388,7 @@ Ao criar turma, a data de fim é calculada automaticamente para 7 dias depois da
 2FA
 
 Emails automáticos após entrevista, acompanhamento pós-formação
+Otimização de ficheiros
 
 Google Analytics
 

@@ -250,7 +250,7 @@ class AcademyCandidatesController extends Controller
             'morada' => 'nullable|string|max:500',
             'codigo_postal' => 'nullable|string|max:20',
             'nif' => ['nullable', 'string', 'regex:/^[0-9]{9}$/'],
-            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}[A-Z0-9]{2}$/i'],
+            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
             'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
@@ -273,7 +273,7 @@ class AcademyCandidatesController extends Controller
             'morada.max' => 'A morada não pode exceder 500 caracteres.',
             'codigo_postal.regex' => 'O código postal deve estar no formato 1234-567 ou 1234567.',
             'nif.regex' => 'O NIF deve ter exatamente 9 dígitos.',
-            'numero_cc.regex' => 'O número do CC deve ter 8 dígitos seguidos de 2 caracteres alfanuméricos.',
+            'numero_cc.regex' => 'O número do CC deve começar com 8 dígitos.',
             'validade_cc.date' => 'A validade do CC deve ser uma data válida.',
             'validade_cc.after' => 'A validade do CC deve ser uma data futura.',
             'cargo_pretendido.in' => 'O cargo pretendido deve ser uma das opções válidas.',
@@ -333,7 +333,7 @@ class AcademyCandidatesController extends Controller
             'morada' => 'nullable|string|max:500',
             'codigo_postal' => 'nullable|string|max:20',
             'nif' => ['nullable', 'string', 'regex:/^[0-9]{9}$/'],
-            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}[A-Z0-9]{2}$/i'],
+            'numero_cc' => ['nullable', 'string', 'regex:/^[0-9]{8}/'],
             'validade_cc' => ['nullable', 'date', 'after:today'],
             'telemovel' => 'nullable|string|max:20',
             'cargo_pretendido' => 'nullable|in:Consultor,Diretor de Equipa,Diretor Distrito Júnior',
@@ -484,8 +484,8 @@ class AcademyCandidatesController extends Controller
             $uploadError = $request->file('file')->getError();
             if ($uploadError !== UPLOAD_ERR_OK) {
                 $errorMessages = [
-                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
-                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 2MB.',
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 5MB.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 5MB.',
                     UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
                     UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
                     UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
@@ -500,14 +500,14 @@ class AcademyCandidatesController extends Controller
         }
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:2048',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:5120',
             'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_pagamento,other',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro enviado não é válido.',
-            'file.uploaded' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 2MB e tente novamente.',
+            'file.uploaded' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 5MB e tente novamente.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG, PNG ou GIF.',
-            'file.max' => 'O tamanho máximo do ficheiro é 2MB. Por favor, reduza o tamanho do ficheiro e tente novamente.',
+            'file.max' => 'O tamanho máximo do ficheiro é 5MB. Por favor, reduza o tamanho do ficheiro e tente novamente.',
             'document_type.required' => 'Tipo de documento é obrigatório.',
             'document_type.in' => 'Tipo de documento inválido.',
         ]);
@@ -515,7 +515,7 @@ class AcademyCandidatesController extends Controller
         // Check if file was actually uploaded (PHP upload limits)
         if (!$request->hasFile('file')) {
             return redirect()->back()->withErrors([
-                'file' => 'O ficheiro não foi recebido. Por favor, verifique se o tamanho não excede 2MB e tente novamente.'
+                'file' => 'O ficheiro não foi recebido. Por favor, verifique se o tamanho não excede 5MB e tente novamente.'
             ]);
         }
 

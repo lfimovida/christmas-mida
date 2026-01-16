@@ -20,10 +20,10 @@ export default function DocumentsUploaderInput({
                 return;
             }
 
-            // Validate file size (up to 2MB)
-            const maxSizeInBytes = 2 * 1024 * 1024; // 2MB in bytes
+            // Validate file size (up to 5MB)
+            const maxSizeInBytes = 5 * 1024 * 1024; // 5MB in bytes
             if (file.size > maxSizeInBytes) {
-                alert("File size exceeds 2MB.");
+                alert("File size exceeds 5MB.");
                 return;
             }
 

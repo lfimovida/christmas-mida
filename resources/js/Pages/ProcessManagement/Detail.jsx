@@ -194,10 +194,10 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
             return;
         }
 
-        // Validate file size (2MB max)
-        const maxSize = 2 * 1024 * 1024; // 2MB
+        // Validate file size (5MB max)
+        const maxSize = 5 * 1024 * 1024; // 5MB
         if (file.size > maxSize) {
-            alert('O ficheiro é demasiado grande. O tamanho máximo é 2MB.');
+            alert('O ficheiro é demasiado grande. O tamanho máximo é 5MB.');
             return;
         }
 

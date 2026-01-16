@@ -41,7 +41,7 @@ export default function PhotoUpload({
             'image/png': ['.png'],
             'image/gif': ['.gif']
         },
-        maxSize: 2 * 1024 * 1024, // 2MB
+        maxSize: 5 * 1024 * 1024, // 5MB
         multiple: false,
         onDropRejected: (fileRejections) => {
             const { errors } = fileRejections[0];
@@ -49,7 +49,7 @@ export default function PhotoUpload({
                 handleToast({
                     message: 'Arquivo muito grande',
                     type: 'error',
-                    description: 'O tamanho máximo permitido é 2MB.'
+                    description: 'O tamanho máximo permitido é 5MB.'
                 });
             } else if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
@@ -124,7 +124,7 @@ export default function PhotoUpload({
                 {/* Instructions */}
                 <div className="mt-2 text-center text-xs text-gray-600 max-w-xs">
                     <p>Arraste uma foto para aqui ou clique para selecionar</p>
-                    <p className="mt-1">Formatos: JPG, PNG, GIF (máx. 2MB)</p>
+                    <p className="mt-1">Formatos: JPG, PNG, GIF (máx. 5MB)</p>
                 </div>
             </div>
         </div>

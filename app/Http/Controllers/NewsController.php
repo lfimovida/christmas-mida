@@ -104,7 +104,7 @@ class NewsController extends Controller
             'content' => 'required|string',
             'excerpt' => 'nullable|string|max:500',
             'category_id' => 'nullable|exists:news_categories,id',
-            'image' => 'nullable|image|max:2048',
+            'image' => 'nullable|image|max:5120',
             'published' => 'boolean',
             'is_public' => 'boolean',
         ]);
@@ -217,7 +217,7 @@ class NewsController extends Controller
             'content' => 'required|string',
             'excerpt' => 'nullable|string|max:500',
             'category_id' => 'nullable|exists:news_categories,id',
-            'image' => 'nullable|image|max:2048',
+            'image' => 'nullable|image|max:5120',
             'published' => 'boolean',
             'is_public' => 'boolean',
         ]);

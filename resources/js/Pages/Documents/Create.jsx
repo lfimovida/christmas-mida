@@ -42,11 +42,11 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
             return;
         }
 
-        // Validate file size (2MB max - matches backend validation)
-        const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+        // Validate file size (5MB max - matches backend validation)
+        const maxSizeInBytes = 5 * 1024 * 1024; // 5MB
         if (file.size > maxSizeInBytes) {
             const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-            const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`;
+            const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 5MB.`;
             setFileError(errorMsg);
             handleToast({
                 type: 'error',
@@ -119,11 +119,11 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
         setFileError(null); // Clear any previous errors
 
         if (file) {
-            // Validate file size (2MB max)
-            const maxSizeInBytes = 2 * 1024 * 1024; // 2MB
+            // Validate file size (5MB max)
+            const maxSizeInBytes = 5 * 1024 * 1024; // 5MB
             if (file.size > maxSizeInBytes) {
                 const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 2MB.`;
+                const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 5MB.`;
                 setFileError(errorMsg);
                 e.target.value = ''; // Reset input
                 setData("file", null);
@@ -200,7 +200,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                 />
                                 {!fileError && !errors.file && (
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 2MB
+                                        Tamanho máximo: 5MB
                                     </p>
                                 )}
                                 {data.file && (

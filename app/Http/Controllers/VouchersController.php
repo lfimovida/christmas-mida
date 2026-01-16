@@ -149,7 +149,7 @@ class VouchersController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'file' => 'required|file|max:2048', // 2MB max
+            'file' => 'required|file|max:5120', // 5MB max
             'name' => 'nullable|string|max:255',
             'user_id' => 'required|exists:users,id',
         ], [
@@ -204,7 +204,7 @@ class VouchersController extends Controller
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
             'user_id' => 'required|exists:users,id',
-            'file' => 'nullable|file|max:2048', // 2MB max
+            'file' => 'nullable|file|max:5120', // 5MB max
         ], [
             'file.file' => 'O ficheiro não foi carregado corretamente.',
             'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',

@@ -71,7 +71,7 @@ class RealEstateSettingsController extends Controller
     {
         $validated = $request->validate([
             'text' => 'required|string|max:255',
-            'image' => 'nullable|image|max:2048',
+            'image' => 'nullable|image|max:5120',
             'order' => 'required|integer|min:1',
             'is_active' => 'boolean',
         ]);
@@ -101,7 +101,7 @@ class RealEstateSettingsController extends Controller
 
         $validated = $request->validate([
             'text' => 'required|string|max:255',
-            'image' => 'nullable|image|max:2048',
+            'image' => 'nullable|image|max:5120',
             'order' => 'required|integer|min:1',
             'is_active' => 'boolean',
         ]);

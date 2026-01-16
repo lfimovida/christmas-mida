@@ -64,14 +64,14 @@ class HomepageContentController extends Controller
             'homepage_welcome_tags' => 'nullable|string|max:255',
             'homepage_welcome_title' => 'required|string|max:255',
             'homepage_welcome_description' => 'required|string',
-            'homepage_welcome_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
+            'homepage_welcome_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
             // News section
             'homepage_news_tags' => 'nullable|string|max:255',
             'homepage_news_title' => 'required|string|max:255',
             'homepage_news_description' => 'required|string',
             'homepage_news_button_text' => 'nullable|string|max:100',
-            'homepage_news_button_pdf' => 'nullable|mimes:pdf|max:2048',
-            'homepage_news_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:2048',
+            'homepage_news_button_pdf' => 'nullable|mimes:pdf|max:5120',
+            'homepage_news_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
         ], [
             // Welcome section messages
             'homepage_welcome_title.required' => 'O título da secção de boas-vindas é obrigatório.',
