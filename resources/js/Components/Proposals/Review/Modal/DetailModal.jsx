@@ -150,6 +150,23 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                     />
                                     {hasInsuredPeople && (
                                         <>
+                                            {(() => {
+                                                // Debug log to verify insuredPeople data is present in modal
+                                                console.log('DEBUG: InsuredPeople in DetailModal', {
+                                                    hasInsuredPeople,
+                                                    insuredPeopleCount: proposal.proposal_details.insured_people?.length || 0,
+                                                    insuredPeople: proposal.proposal_details.insured_people?.map((person, i) => ({
+                                                        index: i,
+                                                        id: person.id,
+                                                        name: person.name,
+                                                        hasGender: !!person.gender,
+                                                        genderId: person.gender_id,
+                                                        willSkip: proposal.proposal_details.policyholder_first_insured && i === 0,
+                                                    })) || [],
+                                                    policyholderFirstInsured: proposal.proposal_details.policyholder_first_insured,
+                                                });
+                                                return null;
+                                            })()}
                                             {proposal.proposal_details.insured_people.map(
                                                 (person, i) => {
                                                     if (

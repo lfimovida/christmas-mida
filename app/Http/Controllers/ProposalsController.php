@@ -477,7 +477,7 @@ class ProposalsController extends Controller
 
         // Insured people CC documents
         if ($insuranceProposal) {
-            $insuranceProposal->load('insuredPeople');
+            $insuranceProposal->load('insuredPeople.gender');
             if ($insuranceProposal->insuredPeople) {
                 foreach ($insuranceProposal->insuredPeople as $insuredPerson) {
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
@@ -642,6 +642,28 @@ class ProposalsController extends Controller
                     ];
                 }
             }
+        }
+
+        // Ensure insuredPeople relationship with gender is loaded right before serialization
+        // This fixes the issue where "Dados da 1ª pessoa segura" is missing in the modal on the server
+        if ($proposal->proposalDetails && $proposal->proposalDetails->relationLoaded('insuredPeople')) {
+            $proposal->proposalDetails->load(['insuredPeople.gender']);
+        }
+
+        // Debug log to verify insuredPeople data is present before Inertia serialization
+        if ($proposal->proposalDetails && $proposal->proposalDetails->insuredPeople) {
+            \Log::info('DEBUG: InsuredPeople before Inertia render', [
+                'proposal_id' => $proposal->id,
+                'insured_people_count' => $proposal->proposalDetails->insuredPeople->count(),
+                'insured_people' => $proposal->proposalDetails->insuredPeople->map(function($person) {
+                    return [
+                        'id' => $person->id,
+                        'name' => $person->name,
+                        'has_gender' => isset($person->gender),
+                        'gender_id' => $person->gender_id,
+                    ];
+                })->toArray(),
+            ]);
         }
 
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
