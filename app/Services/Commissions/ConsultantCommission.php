@@ -71,6 +71,7 @@ class ConsultantCommission implements CommissionInterface
         return $this->consultant->policies()
             ->whereYear('start_date', $data->year)
             ->whereMonth('start_date', $data->month)
+            ->where('is_reactivated', false)
             ->where(function ($query) use ($data) {
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $data);
@@ -82,6 +83,7 @@ class ConsultantCommission implements CommissionInterface
     public function calculateGlobalWalletInAPI()
     {
         $policies = $this->consultant->visiblePolicies($this->date)
+            ->where('is_reactivated', false)
             ->where(function ($query) {
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $this->date);
@@ -145,6 +147,7 @@ class ConsultantCommission implements CommissionInterface
 
         $policies = $this->consultant->visiblePolicies($this->date)
             ->whereNull('cancel_date')
+            ->where('is_reactivated', false)
             ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) >= 12', [$this->date])
             ->get()
             ->filter(function ($policy) {
@@ -225,6 +228,7 @@ class ConsultantCommission implements CommissionInterface
             $policies = $this->consultant->policies()
                 ->whereYear('start_date', $this->date->year)
                 ->whereMonth('start_date', $this->date->month)
+                ->where('is_reactivated', false)
                 ->where(function ($query) {
                     $query->whereNull('cancel_date')
                         ->orWhere('cancel_date', '>', $this->date);
@@ -465,10 +469,14 @@ class ConsultantCommission implements CommissionInterface
         // If including cancelled policies (for original calculation), don't filter by cancel_date
         // Otherwise, only include policies that were active at the target date
         if (!$includeCancelled) {
-            $query->where(function ($q) use ($targetDate) {
-                $q->whereNull('cancel_date')
-                    ->orWhere('cancel_date', '>', $targetDate);
-            });
+            $query->where('is_reactivated', false)
+                ->where(function ($q) use ($targetDate) {
+                    $q->whereNull('cancel_date')
+                        ->orWhere('cancel_date', '>', $targetDate);
+                });
+        } else {
+            // Even when including cancelled, exclude reactivated policies
+            $query->where('is_reactivated', false);
         }
         
         $policies = $query->with(['insuranceType'])->get();

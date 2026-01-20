@@ -12,6 +12,8 @@ export default function DeleteConfirmationDialog({
     itemName,
     itemType = "item",
     loading = false,
+    confirmText = "Eliminar Permanentemente",
+    cancelText = "Cancelar",
 }) {
     const defaultDescription = `Esta ação irá eliminar permanentemente ${itemName ? `"${itemName}"` : `este ${itemType}`} e todos os dados associados (documentos, histórico de estados, notas, etc.). Esta ação não pode ser desfeita.`;
 
@@ -42,7 +44,7 @@ export default function DeleteConfirmationDialog({
                         onClick={onClose}
                         disabled={loading}
                     >
-                        Cancelar
+                        {cancelText}
                     </Button>
                     <Button
                         type="button"
@@ -53,12 +55,12 @@ export default function DeleteConfirmationDialog({
                         {loading ? (
                             <>
                                 <FaSpinner size={16} className="mr-2 animate-spin" />
-                                A eliminar...
+                                A processar...
                             </>
                         ) : (
                             <>
                                 <Trash2 size={16} className="mr-2" />
-                                Eliminar Permanentemente
+                                {confirmText}
                             </>
                         )}
                     </Button>

@@ -42,6 +42,9 @@ export default function ReviewInsuranceProposal({
     const [approvedPolicy, setApprovedPolicy] = useState(null);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
+    const [isReactivateDialogOpen, setIsReactivateDialogOpen] = useState(false);
+    const [isProcessingAction, setIsProcessingAction] = useState(false);
 
     // Check for approval success flash data on component mount
     useEffect(() => {
@@ -69,6 +72,21 @@ export default function ReviewInsuranceProposal({
         return false;
     };
     const isCEO = checkCEO();
+
+    // Check if user is AdministrativeCoordinator or CEO
+    const checkCanManagePolicy = () => {
+        if (userRole === 'AdministrativeCoordinator' || userRole === 'CEO') return true;
+        if (auth?.user?.roles) {
+            if (Array.isArray(auth.user.roles)) {
+                return auth.user.roles.some(role => {
+                    const roleName = typeof role === 'string' ? role : role?.name;
+                    return roleName === 'AdministrativeCoordinator' || roleName === 'CEO';
+                });
+            }
+        }
+        return false;
+    };
+    const canManagePolicy = checkCanManagePolicy();
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status?.id || '',
@@ -170,6 +188,58 @@ export default function ReviewInsuranceProposal({
         });
     };
 
+    const handleCancelPolicy = () => {
+        if (!policy) return;
+        
+        setIsProcessingAction(true);
+        router.post(route('policy.cancel', { id: policy.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Apólice cancelada com sucesso',
+                    type: 'success',
+                });
+                router.reload({ only: ['policy', 'flash'] });
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.error || errors.message || 'Erro ao cancelar apólice',
+                    type: 'error',
+                });
+            },
+            onFinish: () => {
+                setIsProcessingAction(false);
+                setIsCancelDialogOpen(false);
+            },
+        });
+    };
+
+    const handleReactivatePolicy = () => {
+        if (!policy) return;
+        
+        setIsProcessingAction(true);
+        router.post(route('policy.reactivate', { id: policy.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Apólice reativada com sucesso',
+                    type: 'success',
+                });
+                router.reload({ only: ['policy', 'flash'] });
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.error || errors.message || 'Erro ao reativar apólice',
+                    type: 'error',
+                });
+            },
+            onFinish: () => {
+                setIsProcessingAction(false);
+                setIsReactivateDialogOpen(false);
+            },
+        });
+    };
+
 
     return (
         <AuthenticatedLayout
@@ -189,6 +259,32 @@ export default function ReviewInsuranceProposal({
                     : `Esta ação irá eliminar permanentemente a proposta "${proposal.number || `#${proposal.id}`}" e todos os dados associados (documentos, histórico de estados, etc.). Esta ação não pode ser desfeita.`
                 }
                 loading={isDeleting}
+            />
+
+            <DeleteConfirmationDialog
+                isOpen={isCancelDialogOpen}
+                onClose={() => setIsCancelDialogOpen(false)}
+                onConfirm={handleCancelPolicy}
+                title="Cancelar Apólice"
+                itemName={policy?.number || `Apólice #${policy?.id}`}
+                itemType="apólice"
+                description={`Tem a certeza que deseja cancelar a apólice "${policy?.number || `#${policy?.id}`}"? Esta ação irá definir a data de cancelamento para hoje. A apólice não será incluída em futuras comissões.`}
+                loading={isProcessingAction}
+                confirmText="Cancelar Apólice"
+                cancelText="Voltar"
+            />
+
+            <DeleteConfirmationDialog
+                isOpen={isReactivateDialogOpen}
+                onClose={() => setIsReactivateDialogOpen(false)}
+                onConfirm={handleReactivatePolicy}
+                title="Reativar Apólice"
+                itemName={policy?.number || `Apólice #${policy?.id}`}
+                itemType="apólice"
+                description={`Tem a certeza que deseja reativar a apólice "${policy?.number || `#${policy?.id}`}"? A data de cancelamento será removida. ${policy?.is_reactivated ? 'Nota: Esta apólice foi reativada anteriormente e não gerará novas comissões.' : ''}`}
+                loading={isProcessingAction}
+                confirmText="Reativar Apólice"
+                cancelText="Voltar"
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
@@ -386,6 +482,33 @@ export default function ReviewInsuranceProposal({
                                             />
                                         </div>
                                     </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
+                        {policy && canManagePolicy && (
+                            <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+                                <div className="flex flex-col sm:flex-row gap-3 justify-end">
+                                    {!policy.cancel_date ? (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsCancelDialogOpen(true)}
+                                            className="px-6 py-2 bg-red-500 text-white font-bold rounded-full hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                            disabled={isProcessingAction}
+                                        >
+                                            Cancelar Apólice
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsReactivateDialogOpen(true)}
+                                            className="px-6 py-2 bg-green-500 text-white font-bold rounded-full hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                            disabled={isProcessingAction}
+                                        >
+                                            Reativar Apólice
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         )}

@@ -4,11 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\CommissionPolicy;
+use App\Models\ProposalStatusHistory;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redirect;
+use Carbon\Carbon;
 
 class PolicyController extends Controller
 {
@@ -49,7 +52,7 @@ class PolicyController extends Controller
         try {
             DB::beginTransaction();
 
-            $policy = Policy::findOrFail($id);
+            $policy = Policy::with('proposal')->findOrFail($id);
             $policyNumber = $policy->number; // Store before deletion
 
             // #region agent log
@@ -112,6 +115,196 @@ class PolicyController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Failed to delete policy: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Cancel policy (AdministrativeCoordinator and CEO only)
+     */
+    public function cancel($id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only AdministrativeCoordinator and CEO can cancel
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
+            abort(403, 'Only administrative coordinators and CEO can cancel policies');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $policy = Policy::with('proposal')->findOrFail($id);
+
+            // Check if policy is already cancelled
+            if ($policy->cancel_date) {
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => 'A apólice já está cancelada.']);
+                }
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Policy is already cancelled',
+                ], 400);
+            }
+
+            // Set cancel_date to current date
+            $policy->update([
+                'cancel_date' => Carbon::now(),
+                'is_reactivated' => false, // Reset if it was previously reactivated
+            ]);
+
+            // Update policy status to cancelled if status exists
+            $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
+            if ($cancelledStatus) {
+                $policy->update(['policy_status_id' => $cancelledStatus->id]);
+            }
+
+            // Create status history entry for the associated proposal
+            if ($policy->proposal_id) {
+                $proposal = $policy->proposal()->with('status')->first();
+                if ($proposal && $proposal->status) {
+                    $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                        'proposal_status_id' => $proposal->status->id,
+                        'user_id' => $user->id,
+                        'description' => "Apólice {$policy->number} cancelada. Data de cancelamento: " . Carbon::now()->format('d/m/Y H:i:s')
+                    ]));
+                }
+            }
+
+            DB::commit();
+
+            Log::info('Policy cancelled', [
+                'policy_id' => $id,
+                'policy_number' => $policy->number,
+                'cancelled_by' => $user->id,
+                'user_role' => $user_role,
+                'cancel_date' => $policy->cancel_date,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->with('success', 'Apólice cancelada com sucesso.');
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Policy cancelled successfully',
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error cancelling policy: ' . $e->getMessage(), [
+                'policy_id' => $id,
+                'user_id' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao cancelar apólice: ' . $e->getMessage()]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to cancel policy: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Reactivate policy (AdministrativeCoordinator and CEO only)
+     */
+    public function reactivate($id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+        
+        // Only AdministrativeCoordinator and CEO can reactivate
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
+            abort(403, 'Only administrative coordinators and CEO can reactivate policies');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $policy = Policy::with('proposal')->findOrFail($id);
+
+            // Check if policy is cancelled
+            if (!$policy->cancel_date) {
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => 'A apólice não está cancelada.']);
+                }
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Policy is not cancelled',
+                ], 400);
+            }
+
+            // Check if policy was previously included in commissions
+            $wasInCommissions = CommissionPolicy::where('policy_number', $policy->number)
+                ->where('status', 'A') // Active status
+                ->exists();
+
+            // Clear cancel_date
+            $policy->update([
+                'cancel_date' => null,
+                'is_reactivated' => $wasInCommissions, // Set to true if it was in commissions before
+            ]);
+
+            // Update policy status to active
+            $activeStatus = PolicyStatus::where('slug', 'active')->first();
+            if ($activeStatus) {
+                $policy->update(['policy_status_id' => $activeStatus->id]);
+            }
+
+            // Create status history entry for the associated proposal
+            if ($policy->proposal_id) {
+                $proposal = $policy->proposal()->with('status')->first();
+                if ($proposal && $proposal->status) {
+                    $reactivatedNote = "Apólice {$policy->number} reativada. Data de reativação: " . Carbon::now()->format('d/m/Y H:i:s');
+                    if ($wasInCommissions) {
+                        $reactivatedNote .= " (Esta apólice não gerará novas comissões pois já foi incluída anteriormente)";
+                    }
+                    $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                        'proposal_status_id' => $proposal->status->id,
+                        'user_id' => $user->id,
+                        'description' => $reactivatedNote
+                    ]));
+                }
+            }
+
+            DB::commit();
+
+            Log::info('Policy reactivated', [
+                'policy_id' => $id,
+                'policy_number' => $policy->number,
+                'reactivated_by' => $user->id,
+                'user_role' => $user_role,
+                'was_in_commissions' => $wasInCommissions,
+                'is_reactivated' => $policy->is_reactivated,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->with('success', 'Apólice reativada com sucesso.');
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Policy reactivated successfully',
+            ]);
+
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error reactivating policy: ' . $e->getMessage(), [
+                'policy_id' => $id,
+                'user_id' => $user->id,
+            ]);
+
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao reativar apólice: ' . $e->getMessage()]);
+            }
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to reactivate policy: ' . $e->getMessage(),
             ], 500);
         }
     }

@@ -178,6 +178,8 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/apolices', PolicyController::class)->name('policies');
     Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
+    Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
+    Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');

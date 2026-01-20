@@ -48,6 +48,14 @@ class Policy extends Model
     }
 
     /**
+     * Check if policy has been reactivated
+     */
+    public function isReactivated(): bool
+    {
+        return (bool) $this->is_reactivated;
+    }
+
+    /**
      * Check if all payments for this policy are paid
      */
     public function hasAllPaymentsPaid(): bool
