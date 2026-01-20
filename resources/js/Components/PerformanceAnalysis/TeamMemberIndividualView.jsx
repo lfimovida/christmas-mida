@@ -29,10 +29,13 @@ export default function TeamMemberIndividualView({
 
         if (!selectedMemberSupervisorId) return [];
 
-        return teamMembers.filter(member =>
-            member.supervisor_id === selectedMemberSupervisorId &&
-            member.role_name === selectedMember.role_name
-        );
+        // Note: Convert both to numbers for comparison since supervisor_id may be a string
+        const targetSupervisorId = Number(selectedMemberSupervisorId);
+        return teamMembers.filter(member => {
+            const memberSupervisorId = member.supervisor_id != null ? Number(member.supervisor_id) : null;
+            return memberSupervisorId === targetSupervisorId &&
+                member.role_name === selectedMember.role_name;
+        });
     };
 
     // Handle member change in dropdown

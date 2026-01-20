@@ -221,17 +221,25 @@ export default function TeamAnalysis({
     };
 
     // Get subordinates of a specific member
+    // Note: Convert both to numbers for comparison since supervisor_id may be a string
     const getSubordinatesOf = (memberId) => {
-        return teamMembers.filter(member => member.supervisor_id === memberId);
+        const targetId = Number(memberId);
+        return teamMembers.filter(member => {
+            const memberSupervisorId = member.supervisor_id != null ? Number(member.supervisor_id) : null;
+            return memberSupervisorId === targetId;
+        });
     };
 
     // Find the supervisor of a specific member
+    // Note: Convert both to numbers for comparison since supervisor_id may be a string
     const findSupervisorOf = (memberId) => {
-        const member = teamMembers.find(m => m.id === memberId);
+        const targetId = Number(memberId);
+        const member = teamMembers.find(m => Number(m.id) === targetId);
         if (!member || !member.supervisor_id) {
             return null;
         }
-        return teamMembers.find(m => m.id === member.supervisor_id);
+        const supervisorId = Number(member.supervisor_id);
+        return teamMembers.find(m => Number(m.id) === supervisorId);
     };
 
     // Handle back to team list

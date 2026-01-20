@@ -35,8 +35,12 @@ export default function SubmissionCards({ selectedMember, teamMembers, auth, use
     };
 
     // Find the hierarchical superior
+    // Note: Convert both to numbers for comparison since supervisor_id may be a string
     const hierarchicalSuperior = selectedMember?.supervisor_id
-        ? teamMembers.find(member => member.id === selectedMember.supervisor_id)
+        ? (() => {
+            const supervisorId = Number(selectedMember.supervisor_id);
+            return teamMembers.find(member => Number(member.id) === supervisorId);
+        })()
         : null;
 
     const renderAvatar = (member) => {
