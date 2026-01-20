@@ -26,6 +26,18 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                         title="NOME DE AGENTE"
                         value={proposal.creator?.name || 'N/A'}
                     />
+                    {proposal.created_at && (
+                        <InputReadOnly
+                            title="DATA E HORA DE EMISSÃO"
+                            value={new Date(proposal.created_at).toLocaleString("pt-PT", {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                            })}
+                        />
+                    )}
                     <InputReadOnly
                         title={
                             proposal.supervisor

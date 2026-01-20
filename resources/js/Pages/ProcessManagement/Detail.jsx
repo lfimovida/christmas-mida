@@ -10,7 +10,7 @@ import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 
 // Contact Card Component
-function ContactCard({ title, name, phone, email }) {
+function ContactCard({ title, name, phone, email, emissionDate }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
@@ -22,6 +22,11 @@ function ContactCard({ title, name, phone, email }) {
                     <p className="text-black font-medium text-sm sm:text-base">{name}</p>
                     <p className="text-gray-600 text-xs sm:text-sm">{phone}</p>
                     <p className="text-gray-600 text-xs sm:text-sm">{email}</p>
+                    {emissionDate && (
+                        <p className="text-gray-500 text-xs mt-1">
+                            Emitido em: {emissionDate}
+                        </p>
+                    )}
                 </div>
             </div>
         </div>
@@ -1307,6 +1312,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             name={consultantData.name}
                                             phone={consultantData.phone}
                                             email={consultantData.email}
+                                            emissionDate={proposal?.created_at_formatted}
                                         />
                                         <ContactCard
                                             title="Superior Hierárquico"
@@ -1340,6 +1346,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             name={consultantData.name}
                                             phone={consultantData.phone}
                                             email={consultantData.email}
+                                            emissionDate={proposal?.created_at_formatted}
                                         />
                                         <ContactCard
                                             title="Superior Hierárquico"

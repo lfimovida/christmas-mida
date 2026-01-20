@@ -890,6 +890,8 @@ class ProcessManagementController extends Controller
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
             'pending_side' => $proposal->pending_side ?? 'Cliente',
+            'created_at' => $proposal->created_at ? $proposal->created_at->toISOString() : null,
+            'created_at_formatted' => $proposal->created_at ? $proposal->created_at->format('d-m-Y H:i') : null,
             'process_notes' => $processNotes,
             'creator' => $proposal->creator ? [
                 'id' => $proposal->creator->id,
