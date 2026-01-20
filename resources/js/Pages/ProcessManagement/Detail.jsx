@@ -449,7 +449,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
             {/* Documents Section */}
             <div>
                 <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
-                <div className="flex gap-3 sm:gap-4 overflow-x-auto p-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                <div className="flex flex-wrap gap-3 sm:gap-4 p-2">
                     {holderDocuments.map((doc) => (
                         <DocumentItem
                             key={doc.id}
