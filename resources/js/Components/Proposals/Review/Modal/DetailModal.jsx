@@ -74,10 +74,14 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
     if (!isOpen) return null;
 
     const insuredPeople = proposal.proposal_details.insured_people;
+    // Convert policyholder_first_insured to boolean to handle string "0" or "1"
+    const isPolicyholderFirstInsured = !!proposal.proposal_details.policyholder_first_insured && 
+        proposal.proposal_details.policyholder_first_insured !== "0" &&
+        proposal.proposal_details.policyholder_first_insured !== 0;
     const hasInsuredPeople =
-        (!proposal.proposal_details.policyholder_first_insured &&
+        (!isPolicyholderFirstInsured &&
             insuredPeople.length > 0) ||
-        (proposal.proposal_details.policyholder_first_insured &&
+        (isPolicyholderFirstInsured &&
             insuredPeople.length > 1);
 
     return (
@@ -150,31 +154,14 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                     />
                                     {hasInsuredPeople && (
                                         <>
-                                            {(() => {
-                                                // Debug log to verify insuredPeople data is present in modal
-                                                console.log('DEBUG: InsuredPeople in DetailModal', {
-                                                    hasInsuredPeople,
-                                                    insuredPeopleCount: proposal.proposal_details.insured_people?.length || 0,
-                                                    insuredPeople: proposal.proposal_details.insured_people?.map((person, i) => ({
-                                                        index: i,
-                                                        id: person.id,
-                                                        name: person.name,
-                                                        hasGender: !!person.gender,
-                                                        genderId: person.gender_id,
-                                                        willSkip: proposal.proposal_details.policyholder_first_insured && i === 0,
-                                                    })) || [],
-                                                    policyholderFirstInsured: proposal.proposal_details.policyholder_first_insured,
-                                                });
-                                                return null;
-                                            })()}
                                             {proposal.proposal_details.insured_people.map(
                                                 (person, i) => {
-                                                    if (
-                                                        proposal
-                                                            .proposal_details
-                                                            .policyholder_first_insured &&
-                                                        i === 0
-                                                    ) {
+                                                    // Convert policyholder_first_insured to boolean to handle string "0" or "1"
+                                                    const isPolicyholderFirstInsured = !!proposal.proposal_details.policyholder_first_insured && 
+                                                        proposal.proposal_details.policyholder_first_insured !== "0" &&
+                                                        proposal.proposal_details.policyholder_first_insured !== 0;
+                                                    
+                                                    if (isPolicyholderFirstInsured && i === 0) {
                                                         return null;
                                                     }
 

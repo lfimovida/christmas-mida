@@ -650,22 +650,6 @@ class ProposalsController extends Controller
             $proposal->proposalDetails->load(['insuredPeople.gender']);
         }
 
-        // Debug log to verify insuredPeople data is present before Inertia serialization
-        if ($proposal->proposalDetails && $proposal->proposalDetails->insuredPeople) {
-            \Log::info('DEBUG: InsuredPeople before Inertia render', [
-                'proposal_id' => $proposal->id,
-                'insured_people_count' => $proposal->proposalDetails->insuredPeople->count(),
-                'insured_people' => $proposal->proposalDetails->insuredPeople->map(function($person) {
-                    return [
-                        'id' => $person->id,
-                        'name' => $person->name,
-                        'has_gender' => isset($person->gender),
-                        'gender_id' => $person->gender_id,
-                    ];
-                })->toArray(),
-            ]);
-        }
-
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposal,
             'statuses' => $statuses,
