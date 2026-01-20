@@ -1,1 +1,0 @@
-import{j as r,a as o}from"./app-DiTATTys.js";import{S as e}from"./SecondaryButton-ny9U3m7m.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
