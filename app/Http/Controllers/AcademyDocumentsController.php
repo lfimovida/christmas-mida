@@ -305,12 +305,10 @@ class AcademyDocumentsController extends Controller
                 ->with('assignedUsers')
                 ->findOrFail($id);
 
-            // Check access: assigned to user, assigned role, or admin
+            // Check access: assigned to user or admin
             $isAdmin = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
             $hasAccess = $isAdmin ||
-                         $document->assignedUsers->contains('id', $user->id) ||
-                         ($document->assigned_role && $user->hasRole($document->assigned_role)) ||
-                         (!$document->assigned_role && $document->assignedUsers->isEmpty()); // Documents visible to all
+                         $document->assignedUsers->contains('id', $user->id);
 
             if (!$hasAccess) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -347,7 +345,19 @@ class AcademyDocumentsController extends Controller
 
     public function download($id)
     {
-        $document = Document::findOrFail($id);
+        $user = Auth::user();
+        $document = Document::where('academy_specific', true)
+            ->with('assignedUsers')
+            ->findOrFail($id);
+
+        // Check access: assigned to user or admin
+        $isAdmin = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $hasAccess = $isAdmin ||
+                     $document->assignedUsers->contains('id', $user->id);
+
+        if (!$hasAccess) {
+            abort(403, 'Não tem permissão para descarregar este documento.');
+        }
 
         // If it's an external link, redirect to the URL
         if (!$document->path && $document->url) {
@@ -407,14 +417,11 @@ class AcademyDocumentsController extends Controller
         $user = Auth::user();
         
         $documents = Document::where('academy_specific', true)
-            ->where(function ($query) use ($user) {
-                $query->where('assigned_role', 'Trainee')
-                    ->orWhereNull('assigned_role') // Documents visible to "Todos"
-                    ->orWhereHas('assignedUsers', function ($q) use ($user) {
-                        $q->where('users.id', $user->id);
-                    });
+            ->whereHas('assignedUsers', function ($q) use ($user) {
+                // Only show documents specifically assigned to this trainee
+                $q->where('users.id', $user->id);
             })
-            ->with(['creator'])
+            ->with(['creator', 'assignedUsers'])
             ->orderBy('created_at', 'desc')
             ->get();
 
