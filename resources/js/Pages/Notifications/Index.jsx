@@ -65,7 +65,18 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_insurance_proposal':
-                return `Nova proposta de seguro${data.client_name ? ` para ${data.client_name}` : ''}`;
+                const parts = [];
+                if (data.proposal_id) {
+                    parts.push(`#${data.proposal_id}`);
+                }
+                if (data.insurance_type && data.insurance_type !== 'N/A') {
+                    parts.push(data.insurance_type);
+                }
+                if (data.client_name) {
+                    parts.push(`para ${data.client_name}`);
+                }
+                const details = parts.length > 0 ? ` - ${parts.join(' - ')}` : '';
+                return `Nova proposta de seguro${details}`;
             case 'proposal_status_changed':
                 return `Proposta #${data.proposal_id || 'N/A'} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
