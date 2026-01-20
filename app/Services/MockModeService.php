@@ -309,6 +309,28 @@ class MockModeService
     }
 
     /**
+     * Update a mock process
+     */
+    public static function updateMockProcess(string $id, array $data): bool
+    {
+        if (!self::isMockModeEnabled()) {
+            return false;
+        }
+
+        $processes = Session::get('mock_processes', []);
+        foreach ($processes as $index => $process) {
+            if ($process['id'] === $id) {
+                $processes[$index] = array_merge($process, $data);
+                $processes[$index]['updated_at'] = now()->toDateTimeString();
+                Session::put('mock_processes', $processes);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Store mock performance analysis in session
      */
     public static function storeMockPerformanceAnalysis(array $analysis): string

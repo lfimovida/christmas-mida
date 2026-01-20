@@ -682,6 +682,44 @@ class ProcessManagementController extends Controller
 
             // Convert mock process to format expected by frontend
             $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
+            $accountHolders = $mockProcess['proposal_details']['account_holders'] ?? [];
+            $mockDocuments = $mockProcess['documents'] ?? [];
+            
+            // Attach documents to account holders
+            $accountHoldersWithDocs = array_map(function($holder, $index) use ($mockDocuments) {
+                // Use index as ID for mock holders if no ID exists
+                $holderId = $holder['id'] ?? 'mock_holder_' . $index;
+                $holderDocuments = array_filter($mockDocuments, function($doc) use ($holderId, $index) {
+                    $docHolderId = $doc['account_holder_id'] ?? null;
+                    return $docHolderId == $holderId || 
+                           $docHolderId == $index || 
+                           $docHolderId === (string)$index ||
+                           $docHolderId == 'mock_holder_' . $index;
+                });
+                
+                return array_merge($holder, [
+                    'id' => $holderId,
+                    'holderName' => $holder['name'] ?? $holder['holderName'] ?? 'N/A',
+                    'email' => $holder['email'] ?? '',
+                    'phone' => $holder['phone'] ?? $holder['phone_number'] ?? '',
+                    'phone_number' => $holder['phone'] ?? $holder['phone_number'] ?? '',
+                    'first_holder' => $holder['first_holder'] ?? ($index === 0),
+                    'documents' => array_map(function($doc) {
+                        return [
+                            'id' => $doc['id'],
+                            'name' => $doc['name'],
+                            'url' => $doc['url'],
+                            'size' => $doc['size'] ?? 0,
+                        ];
+                    }, array_values($holderDocuments)),
+                ]);
+            }, $accountHolders, array_keys($accountHolders));
+            
+            // Get proposal-level documents (no holder_id)
+            $proposalDocuments = array_filter($mockDocuments, function($doc) {
+                return empty($doc['account_holder_id']);
+            });
+            
             $proposalData = [
                 'id' => $mockProcess['id'],
                 'number' => null,
@@ -692,12 +730,26 @@ class ProcessManagementController extends Controller
                 'created_at' => $mockProcess['created_at'] ?? now()->toDateTimeString(),
                 'is_mock' => true,
                 'creator' => ['name' => $user->name, 'id' => $user->id],
-                'proposal_details' => [
+                'fundingProposal' => [
                     'requested_capital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
                     'loan_capital' => $mockProcess['proposal_details']['loan_capital'] ?? $mockProcess['proposal_details']['requested_capital'] ?? null,
-                    'account_holders' => $mockProcess['proposal_details']['account_holders'] ?? [],
+                    'financing_type' => $mockProcess['proposal_details']['financing_type'] ?? null,
+                    'notes' => $mockProcess['proposal_details']['notes'] ?? null,
+                    'down_payment' => $mockProcess['proposal_details']['down_payment'] ?? null,
+                    'accountHolders' => $accountHoldersWithDocs,
                 ],
+                'documents' => array_map(function($doc) {
+                    return [
+                        'id' => $doc['id'],
+                        'name' => $doc['name'],
+                        'url' => $doc['url'],
+                        'size' => $doc['size'] ?? 0,
+                    ];
+                }, array_values($proposalDocuments)),
             ];
+
+            // Generate mock CC documents for account holders
+            $ccDocuments = $this->getMockCCDocumentsForProcess($mockProcess['id'], $mockProcess['proposal_details']);
 
             $sideMenuData = $this->getSideMenuData();
 
@@ -710,6 +762,7 @@ class ProcessManagementController extends Controller
                 'canUseDragAndDrop' => false,
                 'userRole' => $user_role,
                 'isMock' => true,
+                'ccDocuments' => $ccDocuments,
             ]);
         }
 
@@ -1150,6 +1203,49 @@ class ProcessManagementController extends Controller
             'phone' => 'required|string|max:50',
         ]);
 
+        // Check if this is a mock process
+        if (str_starts_with($proposalId, 'mock_process_')) {
+            if (!MockModeService::isMockModeEnabled()) {
+                abort(404);
+            }
+
+            $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $proposalId);
+            if (!$mockProcess || $mockProcess['creator_id'] != Auth::id()) {
+                abort(404);
+            }
+
+            // Update account holder in mock process
+            $accountHolders = $mockProcess['proposal_details']['account_holders'] ?? [];
+            $holderIndex = null;
+            
+            // Find holder by ID (could be mock_holder_X or index)
+            foreach ($accountHolders as $index => $holder) {
+                $holderIdInArray = $holder['id'] ?? 'mock_holder_' . $index;
+                if ($holderIdInArray == $holderId || 
+                    (is_numeric($holderId) && $index == (int)$holderId) ||
+                    $holderId == 'mock_holder_' . $index) {
+                    $holderIndex = $index;
+                    break;
+                }
+            }
+
+            if ($holderIndex !== null && isset($accountHolders[$holderIndex])) {
+                $accountHolders[$holderIndex]['email'] = $validated['email'];
+                $accountHolders[$holderIndex]['phone'] = $validated['phone'];
+                $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
+                
+                $mockProcess['proposal_details']['account_holders'] = $accountHolders;
+                MockModeService::updateMockProcess($proposalId, $mockProcess);
+
+                return redirect()->back()->with('success', 'Account holder updated successfully');
+            }
+
+            abort(404, 'Account holder not found');
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
+
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         // Check if user can edit account holder
@@ -1176,13 +1272,86 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:5120', // 5MB max
-            'holder_id' => 'nullable|exists:account_holders,id',
+            'holder_id' => 'nullable',
             'document_type' => 'nullable|string|max:255',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro não foi carregado corretamente.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
             'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 5MB.',
+        ]);
+
+        // Check if this is a mock process
+        if (str_starts_with($proposalId, 'mock_process_')) {
+            if (!MockModeService::isMockModeEnabled()) {
+                abort(404);
+            }
+
+            $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $proposalId);
+            if (!$mockProcess || $mockProcess['creator_id'] != Auth::id()) {
+                abort(404);
+            }
+
+            $file = $request->file('file');
+            $user = Auth::user();
+            $user_role = $user->getRoleNames()->first();
+            
+            // For Trainee users in mock mode, don't store the file - just store metadata
+            $tempPath = null; // No file storage for trainees
+            
+            // Generate mock document ID
+            $documents = $mockProcess['documents'] ?? [];
+            $documentId = 'mock_doc_' . str_replace('mock_process_', '', $proposalId) . '_' . (count($documents) + 1);
+            
+            // Normalize holder_id - could be mock_holder_X or index
+            $holderId = $validated['holder_id'] ?? null;
+            if ($holderId !== null) {
+                // If it's numeric, convert to mock_holder_X format
+                if (is_numeric($holderId)) {
+                    $holderId = 'mock_holder_' . (int)$holderId;
+                }
+            }
+            
+            $document = [
+                'id' => $documentId,
+                'name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'url' => '#', // No real URL for mock documents
+                'temp_path' => $tempPath,
+                'proposal_id' => $proposalId,
+                'account_holder_id' => $holderId,
+                'document_type' => $validated['document_type'] ?? 'other',
+                'is_mock' => true,
+                'created_at' => now()->toDateTimeString(),
+            ];
+
+            $documents[] = $document;
+            $mockProcess['documents'] = $documents;
+            MockModeService::updateMockProcess($proposalId, $mockProcess);
+
+            // If this is an Inertia request, redirect back to reload the page
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+
+            // Otherwise return JSON (for API calls)
+            return response()->json([
+                'success' => true,
+                'message' => 'Document uploaded successfully',
+                'document' => [
+                    'id' => $documentId,
+                    'name' => $document['name'],
+                    'url' => $document['url'],
+                ],
+            ]);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
+
+        // Validate holder_id exists for real processes
+        $request->validate([
+            'holder_id' => 'nullable|exists:account_holders,id',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
@@ -1224,6 +1393,64 @@ class ProcessManagementController extends Controller
     public function deleteDocument(Request $request, $documentId)
     {
         $this->checkAccess();
+
+        // Check if this is a mock document
+        if (str_starts_with($documentId, 'mock_doc_')) {
+            if (!MockModeService::isMockModeEnabled()) {
+                abort(404);
+            }
+
+            // Extract proposal ID from document ID (format: mock_doc_{processNumber}_{index})
+            // Find all mock processes and search for the document
+            $mockProcesses = MockModeService::getMockProcesses();
+            $mockProcess = null;
+            $proposalId = null;
+            
+            foreach ($mockProcesses as $process) {
+                if ($process['creator_id'] != Auth::id()) {
+                    continue;
+                }
+                $documents = $process['documents'] ?? [];
+                foreach ($documents as $doc) {
+                    if ($doc['id'] === $documentId) {
+                        $mockProcess = $process;
+                        $proposalId = $process['id'];
+                        break 2;
+                    }
+                }
+            }
+            
+            if (!$mockProcess || !$proposalId) {
+                abort(404, 'Mock document not found');
+            }
+            
+            $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $proposalId);
+            if (!$mockProcess || $mockProcess['creator_id'] != Auth::id()) {
+                abort(404);
+            }
+
+            // Remove document from mock process
+            $documents = $mockProcess['documents'] ?? [];
+            $documents = array_filter($documents, function($doc) use ($documentId) {
+                return $doc['id'] !== $documentId;
+            });
+            $mockProcess['documents'] = array_values($documents);
+            MockModeService::updateMockProcess($proposalId, $mockProcess);
+
+            // If this is an Inertia request, redirect back to reload the page
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+
+            // Otherwise return JSON (for API calls)
+            return response()->json([
+                'success' => true,
+                'message' => 'Document deleted successfully',
+            ]);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
 
         $document = Document::findOrFail($documentId);
 
@@ -1312,6 +1539,44 @@ class ProcessManagementController extends Controller
             'down_payment' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
             'loan_capital' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
         ]);
+
+        // Check if this is a mock process
+        if (str_starts_with($id, 'mock_process_')) {
+            if (!MockModeService::isMockModeEnabled()) {
+                abort(404);
+            }
+
+            $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $id);
+            if (!$mockProcess || $mockProcess['creator_id'] != Auth::id()) {
+                abort(404);
+            }
+
+            // Update funding details in mock process
+            if (!isset($mockProcess['proposal_details'])) {
+                $mockProcess['proposal_details'] = [];
+            }
+
+            $mockProcess['proposal_details']['financing_type'] = $validated['financing_type'] ?? null;
+            $mockProcess['proposal_details']['notes'] = $validated['notes'] ?? null;
+            $mockProcess['proposal_details']['down_payment'] = $validated['down_payment'] ?? null;
+            $mockProcess['proposal_details']['loan_capital'] = $validated['loan_capital'] ?? null;
+
+            MockModeService::updateMockProcess($id, $mockProcess);
+
+            // If this is an Inertia request, redirect back to reload the page
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+
+            // Otherwise return JSON (for API calls)
+            return response()->json([
+                'success' => true,
+                'message' => 'Funding details updated successfully',
+            ]);
+        }
+
+        // Fail-safe: Ensure we're NOT in mock mode before database operations
+        MockModeService::ensureNotMockMode();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
@@ -1768,5 +2033,52 @@ class ProcessManagementController extends Controller
                 'message' => 'Failed to delete credit process: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Generate mock CC documents for a mock process
+     * Returns placeholder CC documents (2 per person: front and back) for all account holders
+     */
+    private function getMockCCDocumentsForProcess(string $processId, array $proposalDetails): array
+    {
+        $ccDocuments = [];
+        $accountHolders = $proposalDetails['account_holders'] ?? [];
+
+        foreach ($accountHolders as $index => $holder) {
+            if (isset($holder['name']) || isset($holder['holderName'])) {
+                $holderName = $holder['name'] ?? $holder['holderName'] ?? 'N/A';
+                
+                $ccDocuments[] = [
+                    'titular_name' => $holderName,
+                    'titular_type' => 'account_holder',
+                    'documents' => [
+                        [
+                            'id' => 'mock_cc_' . $processId . '_holder_' . $index . '_front',
+                            'name' => 'Cartão de Cidadão - Frente (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'front',
+                            'document_side' => 'front',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $processId . '_holder_' . $index . '_front']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $processId . '_holder_' . $index . '_front']),
+                            'is_mock' => true,
+                        ],
+                        [
+                            'id' => 'mock_cc_' . $processId . '_holder_' . $index . '_back',
+                            'name' => 'Cartão de Cidadão - Verso (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'back',
+                            'document_side' => 'back',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $processId . '_holder_' . $index . '_back']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $processId . '_holder_' . $index . '_back']),
+                            'is_mock' => true,
+                        ],
+                    ],
+                ];
+            }
+        }
+
+        return $ccDocuments;
     }
 }
