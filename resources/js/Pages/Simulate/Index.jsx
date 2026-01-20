@@ -14,6 +14,7 @@ import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
 import { FaPersonFalling } from "react-icons/fa6";
 import { FaEuroSign } from "react-icons/fa";
+import { useEffect } from "react";
 
 export default function Simulate({ title, type, ...props }) {
     const { auth } = usePage().props;
@@ -293,6 +294,27 @@ export default function Simulate({ title, type, ...props }) {
     };
 
     const seoData = getSeoData();
+    
+    // Add conversion tracking function for all public simulators
+    useEffect(() => {
+        if (isPublic) {
+            // Define the conversion tracking function globally
+            window.gtag_report_conversion = function(url) {
+                var callback = function () {
+                    if (typeof(url) != 'undefined') {
+                        window.location = url;
+                    }
+                };
+                if (typeof window.gtag === 'function') {
+                    window.gtag('event', 'conversion', {
+                        'send_to': 'AW-17872324702/WvvWCIiG_-gbEN6QmMpC',
+                        'event_callback': callback
+                    });
+                }
+                return false;
+            };
+        }
+    }, [isPublic]);
     
     if (isPublic) {
         return (

@@ -5,6 +5,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import { FaUser, FaSpinner } from "react-icons/fa";
+import { useEffect } from "react";
 
 export default function FinanciamentoPage({ flash }) {
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -14,11 +15,35 @@ export default function FinanciamentoPage({ flash }) {
         client_phone: "",
     });
 
+    // Add conversion tracking function
+    useEffect(() => {
+        // Define the conversion tracking function globally
+        window.gtag_report_conversion = function(url) {
+            var callback = function () {
+                if (typeof(url) != 'undefined') {
+                    window.location = url;
+                }
+            };
+            if (typeof window.gtag === 'function') {
+                window.gtag('event', 'conversion', {
+                    'send_to': 'AW-17872324702/WvvWCIiG_-gbEN6QmMpC',
+                    'event_callback': callback
+                });
+            }
+            return false;
+        };
+    }, []);
+
     const handleSubmit = (e) => {
         e.preventDefault();
         post(route('financiamento.store'), {
             onSuccess: () => {
                 reset();
+                
+                // Track conversion for financiamento form submission
+                if (typeof window.gtag_report_conversion === 'function') {
+                    window.gtag_report_conversion();
+                }
             },
         });
     };

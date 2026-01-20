@@ -402,6 +402,11 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             "Form submitted successfully",
                                             result
                                         );
+
+                                        // Track conversion for public simulator
+                                        if (isPublic && typeof window.gtag_report_conversion === 'function') {
+                                            window.gtag_report_conversion();
+                                        }
                                         
                                         // Scroll to results
                                         setTimeout(() => {
