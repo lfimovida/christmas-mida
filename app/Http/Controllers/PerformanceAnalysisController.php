@@ -6,7 +6,6 @@ use Illuminate\Support\Facades\Auth;
 use App\Models\PerformanceAnalysis;
 use App\Models\User;
 use Inertia\Inertia;
-use Illuminate\Support\Facades\Log;
 use App\Services\MockModeService;
 class PerformanceAnalysisController extends Controller
 {
@@ -392,19 +391,9 @@ class PerformanceAnalysisController extends Controller
             // Note: roles are already loaded via getDirectSubordinates()->with('roles')
             $allSubordinates = $user->getAllSubordinates();
             
-            Log::info('PerformanceAnalysis: loadTeamDataByRole - User ID: ' . $user->id . ', Role: ' . $user_role);
-            Log::info('PerformanceAnalysis: Total subordinates found: ' . $allSubordinates->count());
-            
             // Group subordinates by their actual role
             foreach ($allSubordinates as $subordinate) {
                 $roleName = $subordinate->roles->first()?->name;
-                
-                Log::info('PerformanceAnalysis: Processing subordinate', [
-                    'id' => $subordinate->id,
-                    'name' => $subordinate->name,
-                    'role' => $roleName,
-                    'supervisor_id' => $subordinate->supervisor_id
-                ]);
                 
                 switch ($roleName) {
                     case 'OperationsDirector':
@@ -425,14 +414,6 @@ class PerformanceAnalysisController extends Controller
                         break;
                 }
             }
-            
-            Log::info('PerformanceAnalysis: Grouped subordinates by role', [
-                'operationsDirector' => $operationsDirector->count(),
-                'coordinators' => $coordinators->count(),
-                'districtDirectors' => $districtDirectors->count(),
-                'directors' => $directors->count(),
-                'consultants' => $consultants->count()
-            ]);
         }
 
         // Process all team members with performance data
@@ -444,16 +425,7 @@ class PerformanceAnalysisController extends Controller
         // Get global top performers based on selected member or user role
         $globalTopPerformers = $this->getGlobalTopPerformers($user_role, $year, $month, $selectedMember);
 
-        Log::info('PerformanceAnalysis: Processed data counts', [
-            'coordinators' => count($processedData['coordinators']),
-            'operationsDirector' => count($processedData['operationsDirector']),
-            'districtDirectors' => count($processedData['districtDirectors']),
-            'directors' => count($processedData['directors']),
-            'consultants' => count($processedData['consultants']),
-            'teamMembers' => count($processedData['teamMembers'])
-        ]);
-
-        $returnData = [
+        return [
             'coordinators' => $processedData['coordinators'],
             'operationsDirector' => $processedData['operationsDirector'],
             'districtDirectors' => $processedData['districtDirectors'],
@@ -462,20 +434,6 @@ class PerformanceAnalysisController extends Controller
             'teamMembers' => $processedData['teamMembers'],
             'globalTopPerformers' => $globalTopPerformers
         ];
-        
-        // Log sample of teamMembers to verify supervisor_id is included
-        if (!empty($processedData['teamMembers'])) {
-            $sampleMember = $processedData['teamMembers'][0];
-            Log::info('PerformanceAnalysis: Sample team member', [
-                'id' => $sampleMember['id'] ?? 'N/A',
-                'name' => $sampleMember['name'] ?? 'N/A',
-                'role_name' => $sampleMember['role_name'] ?? 'N/A',
-                'supervisor_id' => $sampleMember['supervisor_id'] ?? 'N/A',
-                'has_supervisor_id' => isset($sampleMember['supervisor_id'])
-            ]);
-        }
-
-        return $returnData;
     }
 
     /**

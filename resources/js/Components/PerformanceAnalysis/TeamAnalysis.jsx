@@ -152,31 +152,6 @@ export default function TeamAnalysis({
         return roleTitles[roleName] || 'membro da equipa';
     };
 
-    // Debug: Log received props
-    React.useEffect(() => {
-        console.log('TeamAnalysis: Received props', {
-            teamMembersCount: teamMembers?.length || 0,
-            userRole,
-            authUserId: auth?.user?.id,
-            authUser: auth?.user,
-            districtDirectorsCount: districtDirectors?.length || 0,
-            directorsCount: directors?.length || 0,
-            consultantsCount: consultants?.length || 0,
-            coordinatorsCount: coordinators?.length || 0,
-            operationsDirectorCount: operationsDirector?.length || 0
-        });
-        
-        if (teamMembers && teamMembers.length > 0) {
-            console.log('TeamAnalysis: Sample team member', {
-                id: teamMembers[0].id,
-                name: teamMembers[0].name,
-                role_name: teamMembers[0].role_name,
-                supervisor_id: teamMembers[0].supervisor_id,
-                has_supervisor_id: 'supervisor_id' in (teamMembers[0] || {})
-            });
-        }
-    }, [teamMembers, userRole, auth, districtDirectors, directors, consultants, coordinators, operationsDirector]);
-
     // Check if there's a memberId in URL and set viewing member accordingly
     React.useEffect(() => {
         if (selectedMember) {
@@ -211,50 +186,20 @@ export default function TeamAnalysis({
     const getDirectSubordinates = () => {
         const currentUserId = auth?.user?.id;
         
-        console.log('TeamAnalysis: getDirectSubordinates called', {
-            currentUserId,
-            teamMembersCount: teamMembers?.length || 0,
-            hasAuth: !!auth,
-            hasAuthUser: !!auth?.user
-        });
-        
         if (!currentUserId || !teamMembers || teamMembers.length === 0) {
-            console.log('TeamAnalysis: getDirectSubordinates - returning empty (missing userId or teamMembers)');
             return [];
         }
 
         // Filter team members where supervisor_id matches current user's ID
         // This uses actual hierarchy relationships instead of assuming fixed role chains
-        const directSubs = teamMembers.filter(member => 
-            member.supervisor_id === currentUserId
-        );
-
-        console.log('TeamAnalysis: getDirectSubordinates - filtering results', {
-            totalTeamMembers: teamMembers.length,
-            directSubordinatesCount: directSubs.length,
-            sampleSupervisorIds: teamMembers.slice(0, 5).map(m => ({
-                id: m.id,
-                name: m.name,
-                supervisor_id: m.supervisor_id,
-                matches: m.supervisor_id === currentUserId
-            }))
+        // Note: Convert both to numbers for comparison since supervisor_id may be a string
+        const directSubs = teamMembers.filter(member => {
+            const memberSupervisorId = member.supervisor_id != null ? Number(member.supervisor_id) : null;
+            const userId = Number(currentUserId);
+            return memberSupervisorId === userId;
         });
 
-        // Group by role to maintain compatibility with existing code
-        // Note: The role-specific arrays (operationsDirector, coordinators, etc.) 
-        // are still provided for backward compatibility, but we now use actual relationships
-        const grouped = {
-            operationsDirector: directSubs.filter(m => m.role_name === 'OperationsDirector'),
-            coordinators: directSubs.filter(m => m.role_name === 'Coordinator' || m.role_name === 'NationalCoordinator'),
-            districtDirectors: directSubs.filter(m => m.role_name === 'JuniorDistrictDirector'),
-            directors: directSubs.filter(m => m.role_name === 'TeamDirector'),
-            consultants: directSubs.filter(m => m.role_name === 'Consultant')
-        };
-
-        console.log('TeamAnalysis: getDirectSubordinates - grouped by role', grouped);
-
         // Return all direct subordinates (flat array) for navigation
-        // The grouping above is available if needed for specific role filtering
         return directSubs;
     };
 
