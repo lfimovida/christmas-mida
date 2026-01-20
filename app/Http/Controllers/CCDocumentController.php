@@ -394,6 +394,11 @@ class CCDocumentController extends Controller
             $isIdentityDoc = ($document->document_type === 'cc' || 
                             ($document->identity_document_type && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values())));
             if (!$isIdentityDoc || !$document->is_sensitive) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'file' => 'Este endpoint é apenas para documentos de identidade'
+                    ]);
+                }
                 return response()->json([
                     'success' => false,
                     'message' => 'Este endpoint é apenas para documentos de identidade'
@@ -402,6 +407,12 @@ class CCDocumentController extends Controller
 
             DocumentStorageService::deleteDocument($document);
 
+            // If this is an Inertia request, redirect back to reload the page
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+
+            // Otherwise return JSON (for API calls)
             return response()->json([
                 'success' => true,
                 'message' => 'Documento de identidade eliminado com sucesso'
@@ -409,6 +420,13 @@ class CCDocumentController extends Controller
 
         } catch (\Exception $e) {
             Log::error('Identity document deletion error: ' . $e->getMessage());
+            
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors([
+                    'file' => 'Erro ao eliminar documento: ' . $e->getMessage()
+                ]);
+            }
+            
             return response()->json([
                 'success' => false,
                 'message' => 'Falha ao eliminar documento de identidade: ' . $e->getMessage()

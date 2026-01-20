@@ -399,6 +399,11 @@ class ProposalsController extends Controller
         $statuses =  ProposalStatus::insuranceStatuses();
         $proposal->proposalDetails->loadInsuranceDetails();
 
+        // Reload insuredPeople relationship after loadInsuranceDetails() to ensure it's preserved for serialization
+        // This fixes the issue where "Dados da 1ª pessoa segura" is missing in the modal on the server
+        if ($proposal->proposalDetails) {
+            $proposal->proposalDetails->load(['insuredPeople.gender']);
+        }
 
         $proposal['supervisor'] = $proposal->creator->supervisor;
         if ($proposal['supervisor']) {
@@ -475,6 +480,10 @@ class ProposalsController extends Controller
             $insuranceProposal->load('insuredPeople');
             if ($insuranceProposal->insuredPeople) {
                 foreach ($insuranceProposal->insuredPeople as $insuredPerson) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'F','location'=>'ProposalsController.php:482','message'=>'Checking CC documents for insured person','data'=>['insured_person_id'=>$insuredPerson->id,'insured_person_name'=>$insuredPerson->name,'proposal_id'=>$proposal->id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
+                    
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
                         ->where(function($q) {
@@ -486,6 +495,10 @@ class ProposalsController extends Controller
                         })
                         ->where('is_sensitive', true)
                         ->get();
+                    
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'F','location'=>'ProposalsController.php:493','message'=>'CC documents found for insured person','data'=>['insured_person_id'=>$insuredPerson->id,'count'=>$insuredCCs->count(),'documents'=>$insuredCCs->map(fn($d)=>['id'=>$d->id,'name'=>$d->name,'document_side'=>$d->document_side,'cc_side'=>$d->cc_side,'is_sensitive'=>$d->is_sensitive])->toArray()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
 
                     $insuredCCs = $insuredCCs->map(function ($doc) {
                             return [
@@ -507,31 +520,30 @@ class ProposalsController extends Controller
                             'titular_type' => 'insured_person',
                             'documents' => $insuredCCs,
                         ];
+                        // #region agent log
+                        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'F','location'=>'ProposalsController.php:515','message'=>'Added CC documents to array','data'=>['insured_person_id'=>$insuredPerson->id,'titular_name'=>$insuredPerson->name,'documents_count'=>$insuredCCs->count()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                        // #endregion
+                    } else {
+                        // #region agent log
+                        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'F','location'=>'ProposalsController.php:518','message'=>'No CC documents found - not adding to array','data'=>['insured_person_id'=>$insuredPerson->id,'insured_person_name'=>$insuredPerson->name],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                        // #endregion
                     }
                 }
             }
         }
+        
+        // #region agent log
+        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'F','location'=>'ProposalsController.php:520','message'=>'Final ccDocuments array','data'=>['total_groups'=>count($ccDocuments),'groups'=>$ccDocuments],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+        // #endregion
 
         // Prepare titulars data for CC upload (if user can edit)
         $canEditCC = ($user_role == 'AdministrativeCoordinator' || $proposal->creator_id == $user->id) && !$policy;
         $titularsForCC = [];
 
         if ($canEditCC && $insuranceProposal) {
-            // Check if policyholder is also the first insured person
-            // We do this by checking if the policyholder's taxpayer_number matches the first insured person's taxpayer_number
-            $policyholderTaxpayerNumber = null;
-            $firstInsuredPersonTaxpayerNumber = null;
-
-            if ($insuranceProposal->policyHolder) {
-                $policyholderTaxpayerNumber = $insuranceProposal->policyHolder->taxpayer_number;
-            }
-
-            if ($insuranceProposal->insuredPeople && $insuranceProposal->insuredPeople->count() > 0) {
-                $firstInsuredPersonTaxpayerNumber = $insuranceProposal->insuredPeople->first()->taxpayer_number;
-            }
-
-            $isPolicyholderFirstInsured = ($policyholderTaxpayerNumber && $firstInsuredPersonTaxpayerNumber &&
-                                          $policyholderTaxpayerNumber === $firstInsuredPersonTaxpayerNumber);
+            // Use the policyholder_first_insured field from the database instead of inferring it
+            // This field is set when the proposal is created and stores the user's actual answer
+            $isPolicyholderFirstInsured = $insuranceProposal->policyholder_first_insured ?? false;
 
             // Policyholder
             if ($insuranceProposal->policyHolder) {
@@ -594,8 +606,15 @@ class ProposalsController extends Controller
 
                 // If policyholder is first insured, skip the first insured person
                 $startIndex = $isPolicyholderFirstInsured ? 1 : 0;
+                
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'H','location'=>'ProposalsController.php:620','message'=>'Building titularsForCC - slicing insured people','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'startIndex'=>$startIndex,'total_insured_people'=>$insuredPeople->count(),'insured_people_ids'=>$insuredPeople->pluck('id')->toArray()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
 
                 foreach ($insuredPeople->slice($startIndex) as $insuredPerson) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'H','location'=>'ProposalsController.php:623','message'=>'Processing insured person for titularsForCC','data'=>['insured_person_id'=>$insuredPerson->id,'insured_person_name'=>$insuredPerson->name],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
                         ->where(function($q) {
@@ -650,6 +669,10 @@ class ProposalsController extends Controller
                 }
             }
         }
+        
+        // #region agent log
+        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run2','hypothesisId'=>'H','location'=>'ProposalsController.php:680','message'=>'Final titularsForCC array','data'=>['total_titulars'=>count($titularsForCC),'titulars'=>$titularsForCC],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+        // #endregion
 
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposal,

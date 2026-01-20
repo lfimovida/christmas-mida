@@ -649,6 +649,8 @@ class InsuranceProposalEmissionController extends Controller
                 $insuranceProposal->policyHolder()->save($policyholder);
             }
 
+            $insuredPeopleOrder = [];
+            $insuredPeopleIndex = 0;
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false) {
                     $data = $steps[$key];
@@ -658,8 +660,14 @@ class InsuranceProposalEmissionController extends Controller
                     }
                     $person = $this->createInsuredPersonObject($steps[$key]);
                     $insuranceProposal->insuredPeople()->save($person);
+                    $insuredPeopleOrder[] = ['key' => $key, 'index' => $insuredPeopleIndex, 'name' => $person->name, 'id' => $person->id];
+                    $insuredPeopleIndex++;
                 }
             }
+            
+            // #region agent log
+            file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C,D','location'=>'InsuranceProposalEmissionController.php:662','message'=>'Insured people created in order','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'insuredPeopleOrder'=>$insuredPeopleOrder],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+            // #endregion
 
             $insuranceProposal->save();
 
@@ -795,6 +803,10 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
         }
+        
+        // #region agent log
+        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C','location'=>'InsuranceProposalEmissionController.php:797','message'=>'Titulars array created for CC upload','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'titulars'=>$titulars,'steps_keys'=>array_keys($steps)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+        // #endregion
 
         return Inertia::render('Proposal/Insurances/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
@@ -966,29 +978,49 @@ class InsuranceProposalEmissionController extends Controller
         if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
             return;
         }
+        
+        // #region agent log
+        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'InsuranceProposalEmissionController.php:968','message'=>'CC documents in session','data'=>['cc_documents_keys'=>array_keys($proposalSession['cc_documents']),'cc_documents_count'=>count($proposalSession['cc_documents']),'isPolicyholderFirstInsured'=>$proposalSession['steps']['proposal.policyholder-question']['is_first_insured']??false],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+        // #endregion
 
         $insuranceProposal = $proposalDB->proposalDetails;
+        
+        // #region agent log
+        $insuredPeopleCollection = $insuranceProposal->insuredPeople;
+        $insuredPeopleCollectionData = [];
+        foreach ($insuredPeopleCollection as $idx => $person) {
+            $insuredPeopleCollectionData[] = ['collection_index' => $idx, 'id' => $person->id, 'name' => $person->name];
+        }
+        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,D','location'=>'InsuranceProposalEmissionController.php:970','message'=>'Insured people collection order','data'=>['insuredPeopleCollection'=>$insuredPeopleCollectionData,'count'=>$insuredPeopleCollection->count()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+        // #endregion
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
-                // Parse key: titular_type_index_document_type_side (new format)
-                // Or: titular_type_index_side (old format for backward compatibility)
-                $parts = explode('_', $key);
+                // Use data from ccData array instead of parsing the key
+                // This avoids issues when titular_type contains underscores (e.g., "insured_person")
+                $titularType = $ccData['titular_type'] ?? null;
+                $titularIndex = isset($ccData['titular_index']) ? (int)$ccData['titular_index'] : null;
+                $documentType = $ccData['document_type'] ?? 'cc';
+                $side = $ccData['side'] ?? 'front';
                 
-                $titularType = $parts[0];
-                $titularIndex = (int)$parts[1];
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'InsuranceProposalEmissionController.php:976','message'=>'Extracting CC document data','data'=>['key'=>$key,'titularType'=>$titularType,'titularIndex'=>$titularIndex,'documentType'=>$documentType,'side'=>$side],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
                 
-                // Check if this is new format (4+ parts with document_type) or old format (3 parts)
-                // New format: titular_type_index_document_type_side (4 parts minimum)
-                // Old format: titular_type_index_side (3 parts)
-                if (count($parts) >= 4) {
-                    // New format: titular_type_index_document_type_side
-                    $documentType = $parts[2];
-                    $side = $parts[3];
-                } else {
-                    // Old format: titular_type_index_side (backward compatibility)
-                    $documentType = $ccData['document_type'] ?? 'cc';
-                    $side = $parts[2] ?? $ccData['side'] ?? 'front';
+                // Fallback: If data is missing from ccData, try to parse the key (backward compatibility)
+                if ($titularType === null || $titularIndex === null) {
+                    $parts = explode('_', $key);
+                    if (count($parts) >= 2) {
+                        $titularType = $parts[0];
+                        $titularIndex = (int)$parts[1];
+                        if (count($parts) >= 4) {
+                            $documentType = $parts[2];
+                            $side = $parts[3];
+                        } else {
+                            $documentType = $ccData['document_type'] ?? 'cc';
+                            $side = $parts[2] ?? $ccData['side'] ?? 'front';
+                        }
+                    }
                 }
 
                 $titular = null;
@@ -996,6 +1028,9 @@ class InsuranceProposalEmissionController extends Controller
                 // Get titular based on type
                 if ($titularType === 'policyholder') {
                     $titular = $insuranceProposal->policyHolder;
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'InsuranceProposalEmissionController.php:998','message'=>'Policyholder lookup','data'=>['titularIndex'=>$titularIndex,'found'=>$titular?->id,'name'=>$titular?->name],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
                 } elseif ($titularType === 'insured_person') {
                     // Check if policyholder is first insured (if so, adjust index)
                     $isPolicyholderFirstInsured = $proposalSession['steps']['proposal.policyholder-question']['is_first_insured'] ?? false;
@@ -1008,14 +1043,24 @@ class InsuranceProposalEmissionController extends Controller
                         // So insured_person index 1 maps to insuredPeople[1]
                         $insuredPeople = $insuranceProposal->insuredPeople;
                         $titular = $insuredPeople->get($titularIndex); // titularIndex is already 1-based
+                        // #region agent log
+                        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'C,E','location'=>'InsuranceProposalEmissionController.php:1010','message'=>'Insured person lookup (policyholder is first)','data'=>['isPolicyholderFirstInsured'=>true,'titularIndex'=>$titularIndex,'found'=>$titular?->id,'name'=>$titular?->name,'collection_count'=>$insuredPeople->count()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                        // #endregion
                     } else {
                         // All insured people are separate from policyholder
                         // In session, insured_person index starts at 0
-                        $titular = $insuranceProposal->insuredPeople->get($titularIndex);
+                        $insuredPeople = $insuranceProposal->insuredPeople;
+                        $titular = $insuredPeople->get($titularIndex);
+                        // #region agent log
+                        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C,D,E','location'=>'InsuranceProposalEmissionController.php:1014','message'=>'Insured person lookup (policyholder separate)','data'=>['isPolicyholderFirstInsured'=>false,'titularIndex'=>$titularIndex,'found'=>$titular?->id,'name'=>$titular?->name,'collection_count'=>$insuredPeople->count(),'collection_indices'=>array_keys($insuredPeople->toArray())],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                        // #endregion
                     }
                 }
 
                 if (!$titular) {
+                    // #region agent log
+                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'InsuranceProposalEmissionController.php:1018','message'=>'Titular not found - skipping','data'=>['key'=>$key,'titularType'=>$titularType,'titularIndex'=>$titularIndex],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                    // #endregion
                     continue; // Skip if titular not found
                 }
 
@@ -1036,7 +1081,7 @@ class InsuranceProposalEmissionController extends Controller
                 );
 
                 // Store identity document using service
-                DocumentStorageService::storeIdentityDocument(
+                $document = DocumentStorageService::storeIdentityDocument(
                     $uploadedFile,
                     $proposalDB,
                     $titular,
@@ -1044,6 +1089,10 @@ class InsuranceProposalEmissionController extends Controller
                     $documentType,
                     $side
                 );
+                
+                // #region agent log
+                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'InsuranceProposalEmissionController.php:1046','message'=>'Document stored successfully','data'=>['key'=>$key,'titularId'=>$titular->id,'titularName'=>$titular->name,'documentId'=>$document->id,'insured_person_id'=>$document->insured_person_id,'policyholder_id'=>$document->policyholder_id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
+                // #endregion
 
                 // Delete temp file
                 Storage::disk('local')->delete($tempPath);

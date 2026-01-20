@@ -240,6 +240,12 @@ export default function ReviewInsuranceProposal({
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Cartões de Cidadão
                                 </h2>
+                                {/* #region agent log */}
+                                {(() => {
+                                    fetch('http://127.0.0.1:7242/ingest/4e2eff1e-85d7-40f5-ab0f-c280dc30e02e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ReviewInsuranceProposal.jsx:239',message:'CC Documents section render',data:{canEditCC, titularsForCCLength:titularsForCC?.length, ccDocumentsLength:ccDocuments?.length, ccDocuments:ccDocuments?.map(g=>({name:g.titular_name, type:g.titular_type, docsCount:g.documents?.length}))},timestamp:Date.now(),sessionId:'debug-session',runId:'run2',hypothesisId:'G'})}).catch(()=>{});
+                                    return null;
+                                })()}
+                                {/* #endregion */}
 
                                 {/* Show upload interface - it will display existing files with view/download buttons */}
                                 {canEditCC && titularsForCC.length > 0 ? (
@@ -268,16 +274,21 @@ export default function ReviewInsuranceProposal({
                                 ) : ccDocuments && ccDocuments.length > 0 ? (
                                     // Show display only if user can't edit
                                     <div className="space-y-4">
-                                        {ccDocuments.map((ccDocGroup, index) => (
-                                            <CCDocumentDisplay
-                                                key={index}
-                                                documents={ccDocGroup.documents}
-                                                titularName={ccDocGroup.titular_name}
-                                                titularType={ccDocGroup.titular_type}
-                                                canDelete={false}
-                                                proposalId={proposal.id}
-                                            />
-                                        ))}
+                                        {ccDocuments.map((ccDocGroup, index) => {
+                                            // #region agent log
+                                            fetch('http://127.0.0.1:7242/ingest/4e2eff1e-85d7-40f5-ab0f-c280dc30e02e',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({location:'ReviewInsuranceProposal.jsx:272',message:'Rendering CC document group',data:{index, titularName:ccDocGroup.titular_name, titularType:ccDocGroup.titular_type, documentsCount:ccDocGroup.documents?.length, titularId:ccDocGroup.titular_id},timestamp:Date.now(),sessionId:'debug-session',runId:'run2',hypothesisId:'G'})}).catch(()=>{});
+                                            // #endregion
+                                            return (
+                                                <CCDocumentDisplay
+                                                    key={index}
+                                                    documents={ccDocGroup.documents}
+                                                    titularName={ccDocGroup.titular_name}
+                                                    titularType={ccDocGroup.titular_type}
+                                                    canDelete={false}
+                                                    proposalId={proposal.id}
+                                                />
+                                            );
+                                        })}
                                     </div>
                                 ) : (
                                     <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
