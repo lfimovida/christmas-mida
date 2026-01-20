@@ -293,13 +293,6 @@ class CCDocumentController extends Controller
         try {
             $proposal = Proposal::findOrFail($proposalId);
             
-            // Debug log before access check
-            \Log::info('DEBUG: uploadForExistingProposal - Before access check', [
-                'proposal_id' => $proposalId,
-                'proposal_creator_id' => $proposal->creator_id,
-                'user_id' => Auth::id(),
-            ]);
-            
             // Check access
             $this->checkProposalAccess($proposal);
 
@@ -611,42 +604,15 @@ class CCDocumentController extends Controller
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
 
-        // Debug log to check access control
-        \Log::info('DEBUG: CCDocumentController checkProposalAccess', [
-            'user_id' => $user->id,
-            'user_id_type' => gettype($user->id),
-            'proposal_id' => $proposal->id,
-            'proposal_creator_id' => $proposal->creator_id,
-            'proposal_creator_id_type' => gettype($proposal->creator_id),
-            'user_role' => $userRole,
-            'ids_equal' => $proposal->creator_id == $user->id,
-            'ids_strict_equal' => $proposal->creator_id === $user->id,
-            'ids_string_comparison' => (string)$proposal->creator_id === (string)$user->id,
-        ]);
-
         // CEO and managers can access all proposals
         if (in_array($userRole, ['CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
-            \Log::info('DEBUG: Access granted - CEO/Manager role');
             return;
         }
 
         // Consultant can only access their own proposals
-        if ($userRole === 'Consultant') {
-            \Log::info('DEBUG: Consultant role - checking creator_id match', [
-                'creator_id' => $proposal->creator_id,
-                'user_id' => $user->id,
-                'match' => $proposal->creator_id == $user->id,
-            ]);
-            
-            if ($proposal->creator_id != $user->id) {
-                \Log::warning('DEBUG: Access denied - Consultant trying to access proposal they did not create', [
-                    'proposal_creator_id' => $proposal->creator_id,
-                    'user_id' => $user->id,
-                ]);
-                abort(403, 'You can only access your own proposals');
-            }
-            \Log::info('DEBUG: Access granted - Consultant owns proposal');
-            return;
+        // Use loose comparison (!=) instead of strict (!==) to handle type differences (string vs integer)
+        if ($userRole === 'Consultant' && $proposal->creator_id != $user->id) {
+            abort(403, 'You can only access your own proposals');
         }
 
         // Team roles can access their team's proposals
@@ -654,21 +620,10 @@ class CCDocumentController extends Controller
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
-            \Log::info('DEBUG: Team role - checking team membership', [
-                'team_member_ids' => $teamMemberIds,
-                'proposal_creator_id' => $proposal->creator_id,
-                'creator_in_team' => in_array($proposal->creator_id, $teamMemberIds),
-            ]);
-
             if (!in_array($proposal->creator_id, $teamMemberIds)) {
-                \Log::warning('DEBUG: Access denied - Team role trying to access proposal from outside team');
                 abort(403, 'You can only access proposals from your team');
             }
-            \Log::info('DEBUG: Access granted - Team member');
-            return;
         }
-
-        \Log::warning('DEBUG: Access denied - No matching role or condition');
     }
 }
 
