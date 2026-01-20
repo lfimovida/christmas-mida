@@ -16,7 +16,8 @@ export default function PersonalAnalysis({
     currentMonth,
     currentYear,
     readonly = false,
-    isHistorical = false
+    isHistorical = false,
+    auth = null
 }) {
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [validationErrors, setValidationErrors] = useState({});
@@ -220,6 +221,9 @@ export default function PersonalAnalysis({
         }
     };
 
+    // Check if user is a Trainee
+    const isTrainee = auth?.user?.roles?.some(role => role.name === 'Trainee' || role === 'Trainee') || false;
+
     return (
         <div className="flex flex-col">
             {/* Back Button for Historical View */}
@@ -245,7 +249,7 @@ export default function PersonalAnalysis({
             )}
 
             {/* View Historical Button for Current Month */}
-            {!isHistorical && !readonly && (
+            {!isHistorical && !readonly && !isTrainee && (
                 <div className="flex justify-end">
                     <button
                         type="button"

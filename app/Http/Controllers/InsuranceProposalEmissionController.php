@@ -917,14 +917,19 @@ class InsuranceProposalEmissionController extends Controller
      */
     private function buildMockProposalDetails(array $steps): array
     {
+        $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
+        
         $details = [
             'insurance_type_id' => $steps['proposal.insurance-type']['insurance'] ?? null,
-            'policyholder_first_insured' => $steps['proposal.policyholder-question']['is_first_insured'] ?? false,
+            'policyholder_first_insured' => $isPolicyholderFirstInsured,
         ];
 
         // Add policyholder data if exists
         if (isset($steps['proposal.policyholder'])) {
             $details['policyholder'] = $steps['proposal.policyholder'];
+        } elseif ($isPolicyholderFirstInsured && isset($steps['proposal.first-insured-person'])) {
+            // When policyholder is first insured, use first insured person as policyholder
+            $details['policyholder'] = $steps['proposal.first-insured-person'];
         }
 
         // Add insured people

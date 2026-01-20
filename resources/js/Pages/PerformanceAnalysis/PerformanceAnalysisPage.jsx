@@ -151,6 +151,7 @@ export default function PerformanceAnalysisPage({
                         currentYear={currentYear}
                         readonly={readonly}
                         isHistorical={isHistorical}
+                        auth={auth}
                     />
                 </div>
             )}

@@ -36,9 +36,11 @@ export default forwardRef(function MonetaryInputWithEuro(
     }, [isFocused]);
 
     // Sync with external value prop
+    // Since we call onChange immediately, props.value should stay in sync with user input
     useEffect(() => {
         if (props.value !== undefined && props.value !== null && props.value !== '') {
-            setDisplayValue(formatForDisplay(props.value));
+            const formatted = formatForDisplay(props.value);
+            setDisplayValue(formatted);
         } else {
             setDisplayValue("");
         }
@@ -65,14 +67,29 @@ export default forwardRef(function MonetaryInputWithEuro(
 
         // Update display with localized format
         setDisplayValue(value);
+
+        // Update value immediately (same behavior as MonetaryInput)
+        // Convert to backend format for immediate update
+        if (!value || value.trim() === '') {
+            onChange && onChange({ target: { name: props.name, value: "" } }); // Send empty value immediately
+        } else {
+            // Send raw value immediately (will be formatted on blur)
+            const backendValue = formatForBackend(value);
+            onChange && onChange({ target: { name: props.name, value: backendValue } }); // Send backend format immediately
+        }
     };
 
-    // Convert value when losing focus
+    // Convert value when losing focus (format for display)
     const handleBlur = () => {
-        if (displayValue) {
+        if (displayValue && displayValue.trim() !== '') {
             const backendValue = formatForBackend(displayValue);
-            setDisplayValue(formatForDisplay(backendValue)); // Keep UI format
-            onChange && onChange({ target: { name: props.name, value: backendValue } }); // Send backend format
+            // Format for display
+            setDisplayValue(formatForDisplay(backendValue));
+            // Value was already updated in onChange, so no need to call onChange again
+        } else {
+            // Clear value when field is empty
+            setDisplayValue("");
+            // Value was already updated in onChange, so no need to call onChange again
         }
     };
 

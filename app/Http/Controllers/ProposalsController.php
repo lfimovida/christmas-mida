@@ -310,6 +310,7 @@ class ProposalsController extends Controller
 
             // Build proposal_details with insurance_type
             $proposalDetails = $mockProposal['proposal_details'] ?? [];
+            
             if ($insuranceType) {
                 $proposalDetails['insurance_type'] = $insuranceType;
                 $proposalDetails['insurance_type_id'] = $insuranceTypeId;
@@ -319,6 +320,9 @@ class ProposalsController extends Controller
             if (isset($proposalDetails['policyholder'])) {
                 $proposalDetails['policy_holder'] = $proposalDetails['policyholder'];
                 unset($proposalDetails['policyholder']);
+            } elseif (($proposalDetails['policyholder_first_insured'] ?? false) && isset($proposalDetails['insured_people'][0])) {
+                // When policyholder is first insured, use first insured person as policy_holder
+                $proposalDetails['policy_holder'] = $proposalDetails['insured_people'][0];
             }
 
             // Ensure insured_people array exists and is properly formatted

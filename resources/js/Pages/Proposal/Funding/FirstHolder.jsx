@@ -28,15 +28,13 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         stepData?.requested_capital === "9999999" || stepData?.requested_capital === 9999999
     );
 
-    // Ensure requested_capital is set/cleared based on checkbox state
+    // Ensure requested_capital is set to max when checkbox is checked
+    // Only set max value, don't clear when unchecked (let user keep their value)
     useEffect(() => {
         if (useMaxCapital) {
             setData("requested_capital", "9999999");
-        } else {
-            // Clear the field when checkbox is unchecked
-            setData("requested_capital", "");
         }
-    }, [useMaxCapital, setData]);
+    }, [useMaxCapital]);
 
     const handleNextHolderChoice = (data) => {
         if (data == "Sim") {
