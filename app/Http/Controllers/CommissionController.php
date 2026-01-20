@@ -353,6 +353,181 @@ class CommissionController extends Controller
             ]);
         }
 
+        // Check if this is a calculated commission (for CEO debug)
+        if (is_string($commissionId) && str_starts_with($commissionId, 'calculated_')) {
+            // Only CEO can view calculated commissions
+            if (!$user->hasRole('CEO')) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Unauthorized',
+                ], 403);
+            }
+
+            // Parse calculated commission ID: calculated_{userId}_{year}_{month}
+            $parts = explode('_', $commissionId);
+            $targetUserId = (int)($parts[1] ?? 0);
+            $year = (int)($parts[2] ?? now()->year);
+            $month = (int)($parts[3] ?? now()->month);
+
+            if (!$targetUserId) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Invalid commission ID',
+                ], 400);
+            }
+
+            $targetUser = \App\Models\User::find($targetUserId);
+            if (!$targetUser) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'User not found',
+                ], 404);
+            }
+
+            // Calculate commission on-the-fly
+            try {
+                $role = $targetUser->getRoleNames()->first();
+                $commissionClasses = \App\Services\Commissions\GenericCommissionMethods::getCommissionClasses();
+
+                if (!isset($commissionClasses[$role])) {
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'No commission calculator for this role',
+                    ], 400);
+                }
+
+                $commissionCalculator = new $commissionClasses[$role]($targetUser, $month, $year);
+                $currentDate = Carbon::now();
+                $commissionSummary = $commissionCalculator->calculate($targetUser, $currentDate);
+
+                // Transform CommissionSummary to match database format
+                $personalTotals = $commissionSummary->getPersonal();
+                $teamTotals = $commissionSummary->getTeam();
+                $personalWalletTotals = $commissionSummary->getPersonalWallet();
+                $teamWalletTotals = $commissionSummary->getTeamWallet();
+
+                // Build insurance totals
+                $insuranceTotals = [];
+                if (!$personalTotals->isEmpty()) {
+                    $insuranceTotals['P'] = [
+                        'active_api' => (float) $personalTotals->active_api,
+                        'active_charged' => (float) $personalTotals->active_charged,
+                        'commission_receivable' => (float) $personalTotals->commission_receivable,
+                        'bonus_receivable' => (float) $personalTotals->bonus_receivable,
+                        'cancelled_api' => (float) $personalTotals->cancelled_api,
+                        'cancelled_charged' => (float) $personalTotals->cancelled_charged,
+                        'commission_refund' => (float) $personalTotals->commission_refund,
+                        'bonus_refund' => (float) $personalTotals->bonus_refund,
+                    ];
+                }
+                if (!$teamTotals->isEmpty()) {
+                    $insuranceTotals['T'] = [
+                        'active_api' => (float) $teamTotals->active_api,
+                        'active_charged' => (float) $teamTotals->active_charged,
+                        'commission_receivable' => (float) $teamTotals->commission_receivable,
+                        'bonus_receivable' => (float) $teamTotals->bonus_receivable,
+                        'cancelled_api' => (float) $teamTotals->cancelled_api,
+                        'cancelled_charged' => (float) $teamTotals->cancelled_charged,
+                        'commission_refund' => (float) $teamTotals->commission_refund,
+                        'bonus_refund' => (float) $teamTotals->bonus_refund,
+                    ];
+                }
+
+                // Transform policies
+                $policies = collect();
+                foreach (['P' => $personalTotals, 'T' => $teamTotals, 'WP' => $personalWalletTotals, 'WT' => $teamWalletTotals] as $type => $totals) {
+                    foreach ($totals->getActivePolicies() as $policyData) {
+                        $policyModel = $policyData['policy'] ?? null;
+                        if (!$policyModel) continue;
+                        
+                        $policies->push([
+                            'id' => 'calc_' . $type . '_' . $policyModel->id,
+                            'status' => 'A',
+                            'type' => $this->mapTypeToFrontend($type),
+                            'policy_number' => $policyModel->number ?? '',
+                            'start_date' => $policyModel->start_date ?? null,
+                            'cancel_date' => null,
+                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
+                            'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
+                            'total_api' => (float) ($policyData['total_api'] ?? 0),
+                            'total_commission' => (float) ($policyData['total_commission'] ?? 0),
+                            'charged_base_ammount' => (float) ($policyData['charged_base_ammount'] ?? 0),
+                            'base_api' => (float) ($policyData['base_api'] ?? 0),
+                            'base_rate' => (float) ($policyData['base_rate'] ?? 0),
+                            'base_commission' => (float) ($policyData['base_commission'] ?? 0),
+                            'charged_complementary_ammount' => (float) ($policyData['charged_complementary_ammount'] ?? 0),
+                            'complementary_api' => (float) ($policyData['complementary_api'] ?? 0),
+                            'complementary_rate' => (float) ($policyData['complementary_rate'] ?? 0),
+                            'complementary_commission' => (float) ($policyData['complementary_commission'] ?? 0),
+                            'months_paid' => (int) ($policyData['months_paid'] ?? 0),
+                            'policy_creator' => null,
+                        ]);
+                    }
+                    foreach ($totals->getCancelledPolicies() as $policyData) {
+                        $policyModel = $policyData['policy'] ?? null;
+                        if (!$policyModel) continue;
+                        
+                        $policies->push([
+                            'id' => 'calc_' . $type . '_' . $policyModel->id,
+                            'status' => 'C',
+                            'type' => $this->mapTypeToFrontend($type),
+                            'policy_number' => $policyModel->number ?? '',
+                            'start_date' => $policyModel->start_date ?? null,
+                            'cancel_date' => $policyModel->cancel_date ?? null,
+                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
+                            'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
+                            'total_api' => (float) ($policyData['total_api'] ?? 0),
+                            'total_commission' => (float) ($policyData['total_commission'] ?? 0),
+                            'charged_base_ammount' => (float) ($policyData['charged_base_ammount'] ?? 0),
+                            'base_api' => (float) ($policyData['base_api'] ?? 0),
+                            'base_rate' => (float) ($policyData['base_rate'] ?? 0),
+                            'base_commission' => (float) ($policyData['base_commission'] ?? 0),
+                            'charged_complementary_ammount' => (float) ($policyData['charged_complementary_ammount'] ?? 0),
+                            'complementary_api' => (float) ($policyData['complementary_api'] ?? 0),
+                            'complementary_rate' => (float) ($policyData['complementary_rate'] ?? 0),
+                            'complementary_commission' => (float) ($policyData['complementary_commission'] ?? 0),
+                            'months_paid' => (int) ($policyData['months_paid'] ?? 0),
+                            'policy_creator' => null,
+                        ]);
+                    }
+                }
+
+                return response()->json([
+                    'id' => $commissionId,
+                    'month' => $month,
+                    'year' => $year,
+                    'user_id' => $targetUser->id,
+                    'user' => [
+                        'id' => $targetUser->id,
+                        'name' => $targetUser->name,
+                        'email' => $targetUser->email,
+                    ],
+                    'status' => 'pending-receipt',
+                    'total_api' => (float) $commissionSummary->total_api,
+                    'gross_commission' => (float) $commissionSummary->gross_commission,
+                    'retention_fund' => (float) $commissionSummary->retention_fund,
+                    'net_amount' => (float) $commissionSummary->net_amount,
+                    'commission_refund_total' => (float) $commissionSummary->commission_refund_total,
+                    'total_charged' => (float) $commissionSummary->total_charged,
+                    'insurance_totals' => $insuranceTotals,
+                    'policies' => $policies->values()->toArray(),
+                    'has_receipt' => false,
+                    'receipt_file_name' => null,
+                    'created_at' => Carbon::create($year, $month, 1)->toDateTimeString(),
+                    'updated_at' => now()->toDateTimeString(),
+                    'is_calculated' => true,
+                ]);
+            } catch (\Exception $e) {
+                Log::error("Error calculating commission summary: " . $e->getMessage());
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Error calculating commission: ' . $e->getMessage(),
+                ], 500);
+            }
+        }
+
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 

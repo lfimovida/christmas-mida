@@ -257,6 +257,177 @@ class ComissoesController extends Controller
         ]);
     }
 
+    public function ceoDebug()
+    {
+        $user = Auth::user();
+        
+        // Only CEO role can access
+        if (!$user->hasRole('CEO')) {
+            abort(403, 'Only CEO role can access this page');
+        }
+
+        // Get filters from request
+        $userId = request()->get('user_id');
+        $startDate = request()->get('start_date');
+        $endDate = request()->get('end_date');
+
+        // Parse date range to get months
+        $monthsToCalculate = [];
+        if ($startDate && $endDate) {
+            $start = \Carbon\Carbon::parse($startDate);
+            $end = \Carbon\Carbon::parse($endDate);
+            
+            $current = $start->copy()->startOfMonth();
+            while ($current->lte($end->copy()->endOfMonth())) {
+                $monthsToCalculate[] = [
+                    'year' => $current->year,
+                    'month' => $current->month,
+                ];
+                $current->addMonth();
+            }
+        } elseif ($startDate) {
+            $start = \Carbon\Carbon::parse($startDate);
+            $monthsToCalculate[] = [
+                'year' => $start->year,
+                'month' => $start->month,
+            ];
+        } elseif ($endDate) {
+            $end = \Carbon\Carbon::parse($endDate);
+            $monthsToCalculate[] = [
+                'year' => $end->year,
+                'month' => $end->month,
+            ];
+        }
+
+        // Get users to calculate commissions for
+        $usersQuery = \App\Models\User::whereHas('roles', function($query) {
+            $query->whereIn('name', [
+                'Consultant', 
+                'TeamDirector', 
+                'JuniorDistrictDirector', 
+                'Coordinator', 
+                'NationalCoordinator', 
+                'OperationsDirector'
+            ]);
+        });
+
+        if ($userId) {
+            $usersQuery->where('id', $userId);
+        }
+
+        $users = $usersQuery->get();
+
+        $commissions = collect();
+        $commissionGenerator = new \App\Services\Commissions\CommissionGenerator();
+
+        // Calculate commissions for each user/month combination
+        foreach ($users as $userToCalculate) {
+            foreach ($monthsToCalculate as $monthData) {
+                try {
+                    $role = $userToCalculate->getRoleNames()->first();
+                    $commissionClasses = \App\Services\Commissions\GenericCommissionMethods::getCommissionClasses();
+
+                    if (!isset($commissionClasses[$role])) {
+                        continue; // Skip users without commission calculator
+                    }
+
+                    // Instantiate the calculator
+                    $commissionCalculator = new $commissionClasses[$role](
+                        $userToCalculate, 
+                        $monthData['month'], 
+                        $monthData['year']
+                    );
+
+                    // Calculate commission (without saving)
+                    $currentDate = \Carbon\Carbon::now();
+                    $commissionSummary = $commissionCalculator->calculate($userToCalculate, $currentDate);
+
+                    // Transform CommissionSummary to match database format
+                    $personalTotals = $commissionSummary->getPersonal();
+                    $teamTotals = $commissionSummary->getTeam();
+                    
+                    // Only include if there's meaningful data
+                    $hasData = $commissionSummary->total_api > 0 
+                        || $commissionSummary->gross_commission > 0 
+                        || $commissionSummary->net_amount > 0
+                        || $commissionSummary->commission_refund_total > 0;
+
+                    if ($hasData) {
+                        $commissions->push([
+                            'id' => 'calculated_' . $userToCalculate->id . '_' . $monthData['year'] . '_' . $monthData['month'],
+                            'user_id' => $userToCalculate->id,
+                            'user_name' => $userToCalculate->name,
+                            'user_email' => $userToCalculate->email,
+                            'month' => $monthData['month'],
+                            'year' => $monthData['year'],
+                            'status' => 'pending-receipt', // Calculated commissions are always pending
+                            'status_name' => 'Pendente de Recibo',
+                            'total_api' => (float) $commissionSummary->total_api,
+                            'gross_commission' => (float) $commissionSummary->gross_commission,
+                            'net_amount' => (float) $commissionSummary->net_amount,
+                            'retention_fund' => (float) $commissionSummary->retention_fund,
+                            'commission_refund_total' => (float) $commissionSummary->commission_refund_total,
+                            'total_charged' => (float) $commissionSummary->total_charged,
+                            'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
+                            'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
+                            'has_receipt' => false,
+                            'is_paid' => false,
+                            'receipt_file_name' => null,
+                            'created_at' => \Carbon\Carbon::create($monthData['year'], $monthData['month'], 1)->toDateTimeString(),
+                            'is_calculated' => true, // Flag to indicate this is a calculated (not saved) commission
+                        ]);
+                    }
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::error("Error calculating commission for user {$userToCalculate->id}, month {$monthData['month']}/{$monthData['year']}: " . $e->getMessage());
+                    // Continue with other users/months
+                }
+            }
+        }
+
+        // Sort commissions
+        $commissions = $commissions->sortByDesc(function ($commission) {
+            return $commission['year'] . '-' . str_pad($commission['month'], 2, '0', STR_PAD_LEFT);
+        })->values();
+
+        // Calculate aggregated totals for the date range
+        $aggregatedTotals = [
+            'total_commissions' => $commissions->count(),
+            'total_api' => $commissions->sum('total_api'),
+            'total_gross_commission' => $commissions->sum('gross_commission'),
+            'total_net_amount' => $commissions->sum('net_amount'),
+            'total_retention_fund' => $commissions->sum('retention_fund'),
+            'total_commission_refund' => $commissions->sum('commission_refund_total'),
+            'total_charged' => $commissions->sum('total_charged'),
+            'total_bonus_receivable' => $commissions->sum('bonus_receivable'),
+            'total_bonus_refund' => $commissions->sum('bonus_refund'),
+        ];
+
+        // Get all users for filter dropdown
+        $allUsers = \App\Models\User::with('roles')
+            ->get()
+            ->map(function ($user) {
+                return [
+                    'id' => $user->id,
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'role' => $user->roles->first()?->display_name ?? 'N/A',
+                ];
+            })
+            ->sortBy('name')
+            ->values();
+
+        return Inertia::render('Comissoes/CEODebug', [
+            'commissions' => $commissions,
+            'users' => $allUsers,
+            'aggregatedTotals' => $aggregatedTotals,
+            'filters' => [
+                'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ],
+        ]);
+    }
+
     private function mapTypeToFrontend($type)
     {
         switch ($type) {

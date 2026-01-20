@@ -275,6 +275,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
+    Route::get('/comissoes/ceo-debug', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO'])->name('commissions.ceo-debug');
 
     // Financial Escriturados Routes (Financial only)
     Route::middleware(['role:FinancialDirector'])->group(function () {
