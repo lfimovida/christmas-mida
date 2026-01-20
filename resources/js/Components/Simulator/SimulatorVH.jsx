@@ -12,6 +12,7 @@ import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
 import { FaInfoCircle } from "react-icons/fa";
+import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -630,9 +631,6 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 }
 
                                 setLoading(true);
-                                const csrfToken = document
-                                    .querySelector('meta[name="csrf-token"]')
-                                    .getAttribute("content");
 
                                 const submitData = {
                                     ...formData,
@@ -643,14 +641,33 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                 try {
                                     const routeName = isPublic ? "simulate-vh-public" : "simulate-vh";
-                                    const response = await fetch(route(routeName), {
-                                        method: "POST",
-                                        headers: {
-                                            "Content-Type": "application/json",
-                                            "X-CSRF-TOKEN": csrfToken,
+                                    const response = await fetchWithCsrfRetry(
+                                        route(routeName),
+                                        {
+                                            method: "POST",
+                                            headers: {
+                                                "Content-Type": "application/json",
+                                            },
+                                            body: JSON.stringify(submitData),
                                         },
-                                        body: JSON.stringify(submitData),
-                                    });
+                                        {
+                                            onRetry: () => {
+                                                handleToast({
+                                                    type: 'info',
+                                                    message: 'A renovar sessão...',
+                                                    description: 'A tentar novamente com um novo token de segurança.'
+                                                });
+                                            },
+                                            onRetryFailed: () => {
+                                                handleToast({
+                                                    type: 'warning',
+                                                    message: 'Sessão expirada',
+                                                    description: 'A recarregar a página para renovar a sessão...'
+                                                });
+                                                setTimeout(() => window.location.reload(), 1500);
+                                            }
+                                        }
+                                    );
 
                                     const result = await response.json();
 

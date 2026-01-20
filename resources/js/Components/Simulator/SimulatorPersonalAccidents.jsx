@@ -12,6 +12,7 @@ import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../ui/tooltip";
 import { FaInfoCircle } from "react-icons/fa";
+import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -327,20 +328,35 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
         setLoading(true);
 
-        const csrfToken = document
-            .querySelector('meta[name="csrf-token"]')
-            .getAttribute("content");
-
         try {
             const routeName = isPublic ? "simulate-personal-accidents-public" : "simulate-personal-accidents";
-            const response = await fetch(route(routeName), {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken,
+            const response = await fetchWithCsrfRetry(
+                route(routeName),
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify(payload),
                 },
-                body: JSON.stringify(payload),
-            });
+                {
+                    onRetry: () => {
+                        handleToast({
+                            type: 'info',
+                            message: 'A renovar sessão...',
+                            description: 'A tentar novamente com um novo token de segurança.'
+                        });
+                    },
+                    onRetryFailed: () => {
+                        handleToast({
+                            type: 'warning',
+                            message: 'Sessão expirada',
+                            description: 'A recarregar a página para renovar a sessão...'
+                        });
+                        setTimeout(() => window.location.reload(), 1500);
+                    }
+                }
+            );
 
             const result = await response.json();
 

@@ -12,6 +12,7 @@ import Loader from "../Loader";
 import MonetaryInput from "../MonetaryInput";
 import MonetaryInputWithEuro from "../MonetaryInputWithEuro";
 import { handleToast } from "@/Components/toast";
+import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 export default function SimulatorHealthRVS({ familyRelationships, isPublic = false }) {
     const [loading, setLoading] = useState(false);
@@ -332,12 +333,6 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                     setLoading(true);
                                     console.log(formData);
 
-                                    const csrfToken = document
-                                        .querySelector(
-                                            'meta[name="csrf-token"]'
-                                        )
-                                        .getAttribute("content");
-
                                     try {
                                         const routeName = isPublic ? "simulate-health-rvs-public" : "simulate-health-rvs";
                                         // For public version, set amount to 0 if not provided
@@ -345,16 +340,31 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                             ? { ...formData, amount: formData.amount || "0" }
                                             : formData;
                                         
-                                        const response = await fetch(
+                                        const response = await fetchWithCsrfRetry(
                                             route(routeName),
                                             {
                                                 method: "POST",
                                                 headers: {
-                                                    "Content-Type":
-                                                        "application/json",
-                                                    "X-CSRF-TOKEN": csrfToken,
+                                                    "Content-Type": "application/json",
                                                 },
                                                 body: JSON.stringify(submitData),
+                                            },
+                                            {
+                                                onRetry: () => {
+                                                    handleToast({
+                                                        type: 'info',
+                                                        message: 'A renovar sessão...',
+                                                        description: 'A tentar novamente com um novo token de segurança.'
+                                                    });
+                                                },
+                                                onRetryFailed: () => {
+                                                    handleToast({
+                                                        type: 'warning',
+                                                        message: 'Sessão expirada',
+                                                        description: 'A recarregar a página para renovar a sessão...'
+                                                    });
+                                                    setTimeout(() => window.location.reload(), 1500);
+                                                }
                                             }
                                         );
 

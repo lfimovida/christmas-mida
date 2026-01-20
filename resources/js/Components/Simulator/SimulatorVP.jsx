@@ -14,6 +14,7 @@ import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
+import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -194,10 +195,6 @@ export default function SimulatorVP({
         
         setLoading(true);
 
-        const csrfToken = document
-            .querySelector('meta[name="csrf-token"]')
-            .getAttribute("content");
-
         // Ensure mandatory coverages are always included
         const mandatoryCoverages = coverages
             .filter((item) => item.mandatory)
@@ -249,14 +246,33 @@ export default function SimulatorVP({
 
         try {
             const routeName = isPublic ? "simulate-vp-public" : "simulate-vp";
-            const response = await fetch(route(routeName), {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken,
+            const response = await fetchWithCsrfRetry(
+                route(routeName),
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify(updatedFormData)
                 },
-                body: JSON.stringify(updatedFormData)
-            });
+                {
+                    onRetry: () => {
+                        handleToast({
+                            type: 'info',
+                            message: 'A renovar sessão...',
+                            description: 'A tentar novamente com um novo token de segurança.'
+                        });
+                    },
+                    onRetryFailed: () => {
+                        handleToast({
+                            type: 'warning',
+                            message: 'Sessão expirada',
+                            description: 'A recarregar a página para renovar a sessão...'
+                        });
+                        setTimeout(() => window.location.reload(), 1500);
+                    }
+                }
+            );
 
             const result = await response.json();
 
