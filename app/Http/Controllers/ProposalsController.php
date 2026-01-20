@@ -315,6 +315,17 @@ class ProposalsController extends Controller
                 $proposalDetails['insurance_type_id'] = $insuranceTypeId;
             }
 
+            // Transform policyholder key from 'policyholder' to 'policy_holder' to match frontend expectations
+            if (isset($proposalDetails['policyholder'])) {
+                $proposalDetails['policy_holder'] = $proposalDetails['policyholder'];
+                unset($proposalDetails['policyholder']);
+            }
+
+            // Ensure insured_people array exists and is properly formatted
+            if (!isset($proposalDetails['insured_people'])) {
+                $proposalDetails['insured_people'] = [];
+            }
+
             // Convert mock proposal to format expected by frontend
             $proposalData = [
                 'id' => $mockProposal['id'],
@@ -329,6 +340,9 @@ class ProposalsController extends Controller
                 'proposal_details' => $proposalDetails,
             ];
 
+            // Generate placeholder CC documents for all people in the mock proposal
+            $ccDocuments = $this->generateMockCCDocuments($mockProposal, $proposalData['id']);
+
             return Inertia::render('Proposal/ReviewInsuranceProposal', [
                 'proposal' => $proposalData,
                 'statuses' => ProposalStatus::insuranceStatuses(),
@@ -337,7 +351,7 @@ class ProposalsController extends Controller
                 'userRole' => 'Formando',
                 'canEdit' => true,
                 'canEditCC' => false,
-                'ccDocuments' => [],
+                'ccDocuments' => $ccDocuments,
                 'titularsForCC' => [],
                 'isCoordinator' => false,
                 'isMock' => true,
@@ -1482,6 +1496,91 @@ class ProposalsController extends Controller
                 'message' => 'Failed to delete funding proposal: ' . $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Generate placeholder CC documents for all people in a mock proposal
+     */
+    private function generateMockCCDocuments(array $mockProposal, string $proposalId): array
+    {
+        $ccDocuments = [];
+        $proposalDetails = $mockProposal['proposal_details'] ?? [];
+        $isPolicyholderFirstInsured = $proposalDetails['policyholder_first_insured'] ?? false;
+        
+        // Get policyholder if exists and is not the first insured person
+        if (!$isPolicyholderFirstInsured) {
+            $policyholder = $proposalDetails['policyholder'] ?? null;
+            if ($policyholder && isset($policyholder['name'])) {
+                $ccDocuments[] = [
+                    'titular_name' => $policyholder['name'],
+                    'titular_type' => 'policyholder',
+                    'documents' => [
+                        [
+                            'id' => 'mock_cc_' . $proposalId . '_policyholder_front',
+                            'name' => 'Cartão de Cidadão - Frente (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'front',
+                            'document_side' => 'front',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $proposalId . '_policyholder_front']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $proposalId . '_policyholder_front']),
+                            'is_mock' => true,
+                        ],
+                        [
+                            'id' => 'mock_cc_' . $proposalId . '_policyholder_back',
+                            'name' => 'Cartão de Cidadão - Verso (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'back',
+                            'document_side' => 'back',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $proposalId . '_policyholder_back']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $proposalId . '_policyholder_back']),
+                            'is_mock' => true,
+                        ],
+                    ],
+                ];
+            }
+        }
+
+        // Get insured people
+        $insuredPeople = $proposalDetails['insured_people'] ?? [];
+        foreach ($insuredPeople as $index => $insuredPerson) {
+            if (isset($insuredPerson['name'])) {
+                // If policyholder is first insured, treat first insured person as policyholder
+                $titularType = ($isPolicyholderFirstInsured && $index === 0) ? 'policyholder' : 'insured_person';
+                
+                $ccDocuments[] = [
+                    'titular_name' => $insuredPerson['name'],
+                    'titular_type' => $titularType,
+                    'documents' => [
+                        [
+                            'id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_front',
+                            'name' => 'Cartão de Cidadão - Frente (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'front',
+                            'document_side' => 'front',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_front']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_front']),
+                            'is_mock' => true,
+                        ],
+                        [
+                            'id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_back',
+                            'name' => 'Cartão de Cidadão - Verso (Modo de Treino).pdf',
+                            'size' => 1024,
+                            'cc_side' => 'back',
+                            'document_side' => 'back',
+                            'identity_document_type' => 'cc',
+                            'view_url' => route('documents.cc.view', ['id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_back']),
+                            'download_url' => route('documents.cc.download', ['id' => 'mock_cc_' . $proposalId . '_insured_' . $index . '_back']),
+                            'is_mock' => true,
+                        ],
+                    ],
+                ];
+            }
+        }
+
+        return $ccDocuments;
     }
 }
 

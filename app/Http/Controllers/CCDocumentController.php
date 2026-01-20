@@ -525,6 +525,29 @@ class CCDocumentController extends Controller
     public function view($documentId)
     {
         try {
+            // Check if this is a mock document ID
+            if (str_starts_with($documentId, 'mock_cc_')) {
+                // Verify user is a Trainee in mock mode
+                $user = Auth::user();
+                if (!MockModeService::isMockModeEnabled() || $user->getRoleNames()->first() != 'Trainee') {
+                    abort(404, 'Document not found');
+                }
+
+                // Generate placeholder PDF
+                $pdfContent = $this->generatePlaceholderPDF($documentId);
+                $fileName = 'Cartão de Cidadão (Modo de Treino).pdf';
+
+                return response()->stream(function() use ($pdfContent) {
+                    echo $pdfContent;
+                }, 200, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Length' => strlen($pdfContent),
+                    'Content-Disposition' => 'inline; filename="' . addslashes($fileName) . '"',
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]);
+            }
+
             $document = Document::findOrFail($documentId);
             
             // Check access
@@ -564,6 +587,28 @@ class CCDocumentController extends Controller
     public function download($documentId)
     {
         try {
+            // Check if this is a mock document ID
+            if (str_starts_with($documentId, 'mock_cc_')) {
+                // Verify user is a Trainee in mock mode
+                $user = Auth::user();
+                if (!MockModeService::isMockModeEnabled() || $user->getRoleNames()->first() != 'Trainee') {
+                    abort(404, 'Document not found');
+                }
+
+                // Generate placeholder PDF
+                $pdfContent = $this->generatePlaceholderPDF($documentId);
+                $fileName = 'Cartão de Cidadão (Modo de Treino).pdf';
+
+                return response()->streamDownload(function() use ($pdfContent) {
+                    echo $pdfContent;
+                }, $fileName, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Length' => strlen($pdfContent),
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]);
+            }
+
             $document = Document::findOrFail($documentId);
             
             // Check access
@@ -594,6 +639,70 @@ class CCDocumentController extends Controller
             Log::error('Identity document download error: ' . $e->getMessage());
             abort(404, 'Document not found');
         }
+    }
+
+    /**
+     * Generate a placeholder PDF for mock documents
+     */
+    private function generatePlaceholderPDF(string $documentId): string
+    {
+        // Create a minimal valid PDF with placeholder text
+        // Using a simple, reliable PDF structure
+        $pdf = "%PDF-1.4\n";
+        
+        // Catalog object
+        $catalogObj = "1 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n";
+        
+        // Pages object
+        $pagesObj = "2 0 obj\n<<\n/Type /Pages\n/Kids [3 0 R]\n/Count 1\n>>\nendobj\n";
+        
+        // Page object
+        $pageObj = "3 0 obj\n<<\n/Type /Page\n/Parent 2 0 R\n/MediaBox [0 0 612 792]\n/Contents 4 0 R\n/Resources <<\n/Font <<\n/F1 5 0 R\n>>\n>>\n>>\nendobj\n";
+        
+        // Content stream
+        $content = "BT\n/F1 24 Tf\n100 700 Td\n(CARTAO DE CIDADAO) Tj\n0 -30 Td\n/F1 16 Tf\n(Modo de Treino) Tj\n0 -40 Td\n/F1 12 Tf\n(Documento de exemplo para formacao) Tj\n0 -30 Td\n(Este e um documento simulado) Tj\n0 -30 Td\n(Nao contem dados reais) Tj\nET\n";
+        $contentObj = "4 0 obj\n<<\n/Length " . strlen($content) . "\n>>\nstream\n" . $content . "endstream\nendobj\n";
+        
+        // Font object
+        $fontObj = "5 0 obj\n<<\n/Type /Font\n/Subtype /Type1\n/BaseFont /Helvetica\n>>\nendobj\n";
+        
+        // Calculate offsets
+        $offset1 = strlen($pdf);
+        $offset2 = $offset1 + strlen($catalogObj);
+        $offset3 = $offset2 + strlen($pagesObj);
+        $offset4 = $offset3 + strlen($pageObj);
+        $offset5 = $offset4 + strlen($contentObj);
+        
+        // Build PDF
+        $pdf .= $catalogObj;
+        $pdf .= $pagesObj;
+        $pdf .= $pageObj;
+        $pdf .= $contentObj;
+        $pdf .= $fontObj;
+        
+        // Xref table
+        $xrefStart = strlen($pdf);
+        $pdf .= "xref\n";
+        $pdf .= "0 6\n";
+        $pdf .= sprintf("%010d %05d f \n", 0, 65535);
+        $pdf .= sprintf("%010d %05d n \n", $offset1, 0);
+        $pdf .= sprintf("%010d %05d n \n", $offset2, 0);
+        $pdf .= sprintf("%010d %05d n \n", $offset3, 0);
+        $pdf .= sprintf("%010d %05d n \n", $offset4, 0);
+        $pdf .= sprintf("%010d %05d n \n", $offset5, 0);
+        
+        // Trailer
+        $trailerStart = strlen($pdf);
+        $pdf .= "trailer\n";
+        $pdf .= "<<\n";
+        $pdf .= "/Size 6\n";
+        $pdf .= "/Root 1 0 R\n";
+        $pdf .= ">>\n";
+        $pdf .= "startxref\n";
+        $pdf .= $xrefStart . "\n";
+        $pdf .= "%%EOF\n";
+        
+        return $pdf;
     }
 
     /**

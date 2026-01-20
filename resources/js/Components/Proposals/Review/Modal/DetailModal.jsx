@@ -8,47 +8,42 @@ import AreaInputReadOnly from "../AreaInputReadOnly";
 import InsurancePersonInfo from "./InsurancePersonInfo";
 
 const HomeLifeInsurance = ({ proposal }) => {
+    const insuranceDetails = proposal.proposal_details?.insurance_details;
+    if (!insuranceDetails) return null;
+    
     return (
         <>
             <InputReadOnly
                 title="É transferência ou seguro novo"
-                value={proposal.proposal_details.insurance_details.type.name}
+                value={insuranceDetails.type?.name || 'N/A'}
             />
 
             <InputReadOnly
                 title="Prazo para o final do empréstimo"
-                value={`${proposal.proposal_details.insurance_details.loan_deadline} anos`}
+                value={insuranceDetails.loan_deadline ? `${insuranceDetails.loan_deadline} anos` : 'N/A'}
             />
 
             <InputReadOnly
                 title="Valor do crédito em dívida"
-                value={
-                    proposal.proposal_details.insurance_details.credit_amount
-                }
+                value={insuranceDetails.credit_amount || 'N/A'}
             />
 
             <InputReadOnly
                 title="Banco Credor"
-                value={
-                    proposal.proposal_details.insurance_details.creditor_bank
-                }
+                value={insuranceDetails.creditor_bank || 'N/A'}
             />
 
-            {proposal.proposal_details.insurance_details.credits_number && (
+            {insuranceDetails.credits_number && (
                 <AreaInputReadOnly
                     title="NÚMERO DO(S) CRÉDITOS"
-                    value={
-                        proposal.proposal_details.insurance_details.credits_number
-                    }
+                    value={insuranceDetails.credits_number}
                 />
             )}
 
-            {proposal.proposal_details.insurance_details.policies_number && (
+            {insuranceDetails.policies_number && (
                 <AreaInputReadOnly
                     title="NÚMERO DA(S) APÓLICES"
-                    value={
-                        proposal.proposal_details.insurance_details.policies_number
-                    }
+                    value={insuranceDetails.policies_number}
                 />
             )}
         </>
@@ -73,9 +68,9 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
 
     if (!isOpen) return null;
 
-    const insuredPeople = proposal.proposal_details.insured_people;
+    const insuredPeople = proposal.proposal_details?.insured_people || [];
     // Convert policyholder_first_insured to boolean to handle string "0" or "1"
-    const isPolicyholderFirstInsured = !!proposal.proposal_details.policyholder_first_insured && 
+    const isPolicyholderFirstInsured = !!proposal.proposal_details?.policyholder_first_insured && 
         proposal.proposal_details.policyholder_first_insured !== "0" &&
         proposal.proposal_details.policyholder_first_insured !== 0;
     const hasInsuredPeople =
@@ -107,7 +102,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                 <div className="space-y-6">
                                     <InputReadOnly
                                         title="NOME DE AGENTE"
-                                        value={proposal.creator.name}
+                                        value={proposal.creator?.name || 'N/A'}
                                     />
                                     <InputReadOnly
                                         title={
@@ -124,14 +119,14 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
 
                                     <InputReadOnly
                                         title="SETOR DE NEGÓCIO"
-                                        value={proposal.business_sector.name}
+                                        value={proposal.business_sector?.name || 'N/A'}
                                     />
 
                                     <InputReadOnly
                                         title="TIPO DE SEGURO"
                                         value={
                                             proposal.proposal_details
-                                                .insurance_type.name
+                                                ?.insurance_type?.name || 'N/A'
                                         }
                                     />
 
@@ -139,25 +134,27 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                         title="O TOMADOR É A PRIMEIRA PESSOA SEGURA"
                                         value={
                                             proposal.proposal_details
-                                                .policyholder_first_insured
+                                                ?.policyholder_first_insured
                                                 ? "Sim"
                                                 : "Não"
                                         }
                                     />
 
-                                    <InsurancePersonInfo
-                                        title="Dados Tomador"
-                                        person={
-                                            proposal.proposal_details
-                                                .policy_holder
-                                        }
-                                    />
+                                    {proposal.proposal_details?.policy_holder && (
+                                        <InsurancePersonInfo
+                                            title="Dados Tomador"
+                                            person={
+                                                proposal.proposal_details
+                                                    .policy_holder
+                                            }
+                                        />
+                                    )}
                                     {hasInsuredPeople && (
                                         <>
-                                            {proposal.proposal_details.insured_people.map(
+                                            {insuredPeople.map(
                                                 (person, i) => {
                                                     // Convert policyholder_first_insured to boolean to handle string "0" or "1"
-                                                    const isPolicyholderFirstInsured = !!proposal.proposal_details.policyholder_first_insured && 
+                                                    const isPolicyholderFirstInsured = !!proposal.proposal_details?.policyholder_first_insured && 
                                                         proposal.proposal_details.policyholder_first_insured !== "0" &&
                                                         proposal.proposal_details.policyholder_first_insured !== 0;
                                                     
@@ -168,7 +165,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                     const adjustedIndex = i + 1;
 
                                                     return (
-                                                        <div key={person.id}>
+                                                        <div key={person?.id || i}>
                                                             <InsurancePersonInfo
                                                                 title={`Dados
                                                                  da ${adjustedIndex}ª pessoa segura`}
@@ -184,8 +181,8 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                             </div>
                             <div className="w-1/2 p-8 rounded-lg">
                                 <div className="space-y-6">
-                                    {proposal.proposal_details.insurance_type
-                                        .slug == "home-life" && (
+                                    {proposal.proposal_details?.insurance_type
+                                        ?.slug == "home-life" && (
                                         <HomeLifeInsurance
                                             proposal={proposal}
                                         />
@@ -194,14 +191,14 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                         title="Fracionamento"
                                         value={
                                             proposal.proposal_details
-                                                .payment_splitting.name
+                                                ?.payment_splitting?.name || 'N/A'
                                         }
                                     />
                                     <InputReadOnly
                                         title="IBAN"
-                                        value={proposal.proposal_details.iban}
+                                        value={proposal.proposal_details?.iban || 'N/A'}
                                     />
-                                    {proposal.proposal_details.start_date && (
+                                    {proposal.proposal_details?.start_date && (
                                         <InputReadOnly
                                             title="DATA DE INÍCIO DO CONTRATO"
                                             value={
@@ -211,41 +208,41 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                             }
                                         />
                                     )}
-                                    {proposal.proposal_details.insurance_details
-                                        .plan && (
+                                    {proposal.proposal_details?.insurance_details
+                                        ?.plan && (
                                         <InputReadOnly
                                             title="Plano de coberturas"
                                             value={
                                                 proposal.proposal_details
-                                                    .insurance_details.plan.name
+                                                    ?.insurance_details?.plan?.name || 'N/A'
                                             }
                                         />
                                     )}
-                                    {proposal.proposal_details.insurance_details
-                                        .risk && (
+                                    {proposal.proposal_details?.insurance_details
+                                        ?.risk && (
                                         <InputReadOnly
                                             title="Risco a abranger pelas coberturas"
                                             value={
                                                 proposal.proposal_details
-                                                    .insurance_details.risk.name
+                                                    ?.insurance_details?.risk?.name || 'N/A'
                                             }
                                         />
                                     )}
                                     {proposal.proposal_details
-                                        .insurance_coverages && (
+                                        ?.insurance_coverages && proposal.proposal_details.insurance_coverages.length > 0 && (
                                         <OptionsReadOnly
                                             title="Coberturas contratadas"
                                             options={(
                                                 proposal.proposal_details
                                                     .insurance_coverages || []
-                                            ).map((coverage) => coverage.name)}
+                                            ).map((coverage) => coverage?.name || 'N/A')}
                                             value={(
                                                 proposal.proposal_details
                                                     .insurance_coverages || []
-                                            ).map((coverage) => coverage.name)}
+                                            ).map((coverage) => coverage?.name || 'N/A')}
                                         />
                                     )}
-                                    {proposal.proposal_details.notes && (
+                                    {proposal.proposal_details?.notes && (
                                         <AreaInputReadOnly
                                             title="NOTAS"
                                             value={proposal.proposal_details.notes}

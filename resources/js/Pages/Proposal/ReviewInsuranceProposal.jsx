@@ -32,6 +32,11 @@ export default function ReviewInsuranceProposal({
     isMock = false,
     flash,
 }) {
+    // Safety check - ensure proposal exists
+    if (!proposal) {
+        return null;
+    }
+
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isApprovalSuccessModalOpen, setIsApprovalSuccessModalOpen] = useState(false);
     const [approvedPolicy, setApprovedPolicy] = useState(null);
@@ -66,7 +71,7 @@ export default function ReviewInsuranceProposal({
     const isCEO = checkCEO();
 
     const { data, setData, post, processing, errors } = useForm({
-        new_status: proposal.status.id,
+        new_status: proposal.status?.id || '',
         base_api: "",
         complementary_api: "",
         number: "",
@@ -97,14 +102,17 @@ export default function ReviewInsuranceProposal({
 
     const statusIsApproved = () => {
         const approvedStatus = sortedStatuses.find(
-            (status) => status.slug === "insurance-approved"
+            (status) => status?.slug === "insurance-approved"
         );
 
-        return approvedStatus && approvedStatus.id.toString() === data.new_status;
+        return approvedStatus && approvedStatus.id?.toString() === data.new_status;
     };
 
     // Sort statuses in the desired order
-    const sortedStatuses = statuses ? [...statuses].sort((a, b) => {
+    const sortedStatuses = statuses ? [...statuses].filter(s => s != null).sort((a, b) => {
+        // Safety check - if a or b is undefined/null, skip sorting
+        if (!a || !b) return 0;
+        
         const order = [
             'insurance-approved',
             'insurance-pending-validation',
@@ -116,8 +124,10 @@ export default function ReviewInsuranceProposal({
             'insurance-refused'
         ];
 
-        const indexA = order.indexOf(a.slug);
-        const indexB = order.indexOf(b.slug);
+        const slugA = a?.slug || '';
+        const slugB = b?.slug || '';
+        const indexA = order.indexOf(slugA);
+        const indexB = order.indexOf(slugB);
 
         // If both slugs are in the order array, sort by their position
         if (indexA !== -1 && indexB !== -1) {
@@ -129,7 +139,7 @@ export default function ReviewInsuranceProposal({
         if (indexB !== -1) return 1;
 
         // If neither is in the order array, sort alphabetically
-        return a.name.localeCompare(b.name);
+        return (a?.name || '').localeCompare(b?.name || '');
     }) : [];
 
     const onStatusChanged = (value) => {
@@ -247,9 +257,9 @@ export default function ReviewInsuranceProposal({
                                         <div className="space-y-4">
                                             {titularsForCC.map((titular, index) => (
                                                 <CCUploader
-                                                    key={`${titular.type}_${titular.id}`}
-                                                    titularName={titular.name}
-                                                    titularType={titular.type}
+                                                    key={`${titular?.type}_${titular?.id}`}
+                                                    titularName={titular?.name || 'N/A'}
+                                                    titularType={titular?.type}
                                                     titularIndex={index}
                                                     proposalId={proposal.id}
                                                     titularId={titular.id}

@@ -41,15 +41,15 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
 
                     <InputReadOnly
                         title="SETOR DE NEGÓCIO"
-                        value={proposal.business_sector.name}
+                        value={proposal.business_sector?.name || 'N/A'}
                     />
 
                     <InputReadOnly
                         title="TIPO DE SEGURO"
-                        value={proposal.proposal_details.insurance_type.name}
+                        value={proposal.proposal_details?.insurance_type?.name || 'N/A'}
                     />
 
-                    {proposal.proposal_details.start_date && (
+                    {proposal.proposal_details?.start_date && (
                         <InputReadOnly
                             title="DATA DE INÍCIO DO CONTRATO"
                             value={
@@ -63,7 +63,7 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                     <InputReadOnly
                         title="O TOMADOR É A PRIMEIRA PESSOA SEGURA"
                         value={
-                            proposal.proposal_details.policyholder_first_insured
+                            proposal.proposal_details?.policyholder_first_insured
                                 ? "Sim"
                                 : "Não"
                         }
