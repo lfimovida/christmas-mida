@@ -1,0 +1,1 @@
+import{j as t}from"./app-3lTgEl6r.js";import{m as r}from"./AuthenticatedLayout-C7FO43BP.js";import{R as s}from"./ResponsibilityCard-BVPIeEMz.js";function n({...a}){const i=()=>t.jsxs(t.Fragment,{children:["Candidatos",t.jsx("br",{}),"à Academia"]});return t.jsx(s,{title:i(),Icon:r,...a})}export{n as A};
