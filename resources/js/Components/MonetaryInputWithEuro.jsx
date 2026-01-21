@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import { FaEuroSign } from "react-icons/fa";
 
@@ -12,23 +12,14 @@ export default forwardRef(function MonetaryInputWithEuro(
         disabled = null,
         titleColor = 'text-primary',
         iconColor = 'text-accent',
-        onChange, // Parent function to handle final value
+        onChange,
+        value = "",
         ...props
     },
     ref
 ) {
     const input = ref ? ref : useRef();
     const finalIconColor = errorMessage ? "text-red-500" : iconColor;
-    const [displayValue, setDisplayValue] = useState("");
-    const [isFocusedState, setIsFocusedState] = useState(false);
-
-    // Format value for display (dot to comma)
-    const formatForDisplay = (value) => {
-        if (!value) return "";
-        const numValue = typeof value === 'string' ? parseFloat(value.replace(/\./g, "").replace(",", ".")) : value;
-        if (isNaN(numValue)) return "";
-        return numValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-    };
 
     useEffect(() => {
         if (isFocused) {
@@ -36,70 +27,28 @@ export default forwardRef(function MonetaryInputWithEuro(
         }
     }, [isFocused]);
 
-    // Sync with external value prop
-    // Only sync when input is not focused to avoid interfering with user typing
-    useEffect(() => {
-        if (!isFocusedState) {
-            if (props.value !== undefined && props.value !== null && props.value !== '') {
-                const formatted = formatForDisplay(props.value);
-                setDisplayValue(formatted);
-            } else {
-                setDisplayValue("");
-            }
-        }
-    }, [props.value, isFocusedState]);
-
-    // Convert to programmatic format before submission
-    const formatForBackend = (value) => {
-        return value.replace(/\./g, "").replace(",", ".");
-    };
-
     const handleInputChange = (e) => {
-        let value = e.target.value;
+        let inputValue = e.target.value;
 
-        // Allow only numbers, commas, and dots
-        value = value.replace(/[^0-9,.]/g, "");
+        // Allow only numbers and comma (for decimal separator)
+        inputValue = inputValue.replace(/[^0-9,]/g, "");
 
         // Ensure only one comma for decimals
-        if (value.includes(",")) {
-            let parts = value.split(",");
+        if (inputValue.includes(",")) {
+            let parts = inputValue.split(",");
             if (parts.length > 2) {
-                value = parts[0] + "," + parts.slice(1).join(""); // Keep only first comma
+                inputValue = parts[0] + "," + parts.slice(1).join("");
             }
         }
 
-        // Update display with localized format
-        setDisplayValue(value);
+        // Convert comma to dot for backend (standard decimal format)
+        const backendValue = inputValue.replace(",", ".");
 
-        // Update value immediately (same behavior as MonetaryInput)
-        // Convert to backend format for immediate update
-        if (!value || value.trim() === '') {
-            onChange && onChange({ target: { name: props.name, value: "" } }); // Send empty value immediately
-        } else {
-            // Send raw value immediately (will be formatted on blur)
-            const backendValue = formatForBackend(value);
-            onChange && onChange({ target: { name: props.name, value: backendValue } }); // Send backend format immediately
-        }
+        onChange && onChange({ target: { name: props.name, value: backendValue } });
     };
 
-    // Convert value when losing focus (format for display)
-    const handleBlur = () => {
-        setIsFocusedState(false);
-        if (displayValue && displayValue.trim() !== '') {
-            const backendValue = formatForBackend(displayValue);
-            // Format for display
-            setDisplayValue(formatForDisplay(backendValue));
-            // Value was already updated in onChange, so no need to call onChange again
-        } else {
-            // Clear value when field is empty
-            setDisplayValue("");
-            // Value was already updated in onChange, so no need to call onChange again
-        }
-    };
-
-    const handleFocus = () => {
-        setIsFocusedState(true);
-    };
+    // Convert backend value (dot) to display value (comma) for display
+    const displayValue = value ? value.toString().replace(".", ",") : "";
 
     return (
         <div className="flex flex-col">
@@ -131,8 +80,6 @@ export default forwardRef(function MonetaryInputWithEuro(
                         className="border-none bg-transparent focus:ring-0 outline-none"
                         value={displayValue}
                         onChange={handleInputChange}
-                        onFocus={handleFocus}
-                        onBlur={handleBlur}
                         disabled={disabled}
                     />
                 </div>
