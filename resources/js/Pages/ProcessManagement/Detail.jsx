@@ -293,8 +293,9 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true }) {
+function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true }) {
     const [isEditing, setIsEditing] = useState(false);
+    const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
     const [isSaving, setIsSaving] = useState(false);
@@ -308,6 +309,13 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
             setHolderDocuments(documents);
         }
     }, [proposalId, holderId, documents]);
+
+    // Update name, email, phone when props change
+    useEffect(() => {
+        setNameValue(holderName);
+        setEmailValue(email);
+        setPhoneValue(phone);
+    }, [holderName, email, phone]);
 
     const handleDocumentUpload = async (file) => {
         if (!proposalId) return;
@@ -368,6 +376,7 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
         setIsSaving(true);
         try {
             await router.patch(route('process.update-holder', { proposalId, holderId }), {
+                name: nameValue,
                 email: emailValue,
                 phone: phoneValue
             }, {
@@ -412,42 +421,73 @@ function HolderCard({ holderNumber, holderName, email, phone, holderId, proposal
                 )}
             </div>
 
-            {/* Contact Information - Side by Side */}
-            <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Email Field */}
+            {/* Contact Information */}
+            <div className="mb-6 space-y-4">
+                {/* Name Field */}
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Email</label>
+                    <label className="block text-sm font-bold text-gray-700 mb-2">Nome</label>
                     <input
-                        type="email"
-                        value={emailValue}
-                        onChange={(e) => setEmailValue(e.target.value)}
+                        type="text"
+                        value={nameValue}
+                        onChange={(e) => setNameValue(e.target.value)}
                         disabled={!isEditing}
                         className={`w-full px-4 py-2 border rounded-lg text-sm ${
                             isEditing
                                 ? 'bg-white border-gray-300 text-gray-700'
                                 : 'bg-gray-100 border-gray-300 text-gray-700'
                         }`}
-                        placeholder="cliente@email.pt"
+                        placeholder="Nome completo"
                     />
                 </div>
 
-                {/* Phone Contact Field */}
+                {/* Birth Date Field */}
                 <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
-                        Contacto Telefónico do Cliente
-                    </label>
+                    <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
                     <input
-                        type="tel"
-                        value={phoneValue}
-                        onChange={(e) => setPhoneValue(e.target.value)}
-                        disabled={!isEditing}
-                        className={`w-full px-4 py-2 border rounded-lg text-sm ${
-                            isEditing
-                                ? 'bg-white border-gray-300 text-gray-700'
-                                : 'bg-gray-100 border-gray-300 text-gray-700'
-                        }`}
-                        placeholder="+351 911 111 111"
+                        type="date"
+                        value={birthDate || ''}
+                        disabled
+                        className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
                     />
+                </div>
+
+                {/* Email and Phone - Side by Side */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {/* Email Field */}
+                    <div>
+                        <label className="block text-sm font-bold text-gray-700 mb-2">Email</label>
+                        <input
+                            type="email"
+                            value={emailValue}
+                            onChange={(e) => setEmailValue(e.target.value)}
+                            disabled={!isEditing}
+                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
+                                isEditing
+                                    ? 'bg-white border-gray-300 text-gray-700'
+                                    : 'bg-gray-100 border-gray-300 text-gray-700'
+                            }`}
+                            placeholder="cliente@email.pt"
+                        />
+                    </div>
+
+                    {/* Phone Contact Field */}
+                    <div>
+                        <label className="block text-sm font-bold text-gray-700 mb-2">
+                            Contacto Telefónico do Cliente
+                        </label>
+                        <input
+                            type="tel"
+                            value={phoneValue}
+                            onChange={(e) => setPhoneValue(e.target.value)}
+                            disabled={!isEditing}
+                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
+                                isEditing
+                                    ? 'bg-white border-gray-300 text-gray-700'
+                                    : 'bg-gray-100 border-gray-300 text-gray-700'
+                            }`}
+                            placeholder="+351 911 111 111"
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -1100,6 +1140,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         name: "N/A",
         email: "",
         phone: "",
+        birth_date: null,
         documents: []
     };
     const holder2Data = accountHolders.find(h => !h.first_holder) || {
@@ -1108,6 +1149,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         name: "N/A",
         email: "",
         phone: "",
+        birth_date: null,
         documents: []
     };
 
@@ -1402,6 +1444,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         holderName={holder1Data.holderName || holder1Data.name}
                                         email={holder1Data.email}
                                         phone={holder1Data.phone || holder1Data.phone_number}
+                                        birthDate={holder1Data.birth_date}
                                         holderId={holder1Data.id}
                                         proposalId={proposal?.id}
                                         documents={holder1Data.documents || []}
@@ -1414,6 +1457,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             holderName={holder2Data.holderName || holder2Data.name}
                                             email={holder2Data.email}
                                             phone={holder2Data.phone || holder2Data.phone_number}
+                                            birthDate={holder2Data.birth_date}
                                             holderId={holder2Data.id}
                                             proposalId={proposal?.id}
                                             documents={holder2Data.documents || []}

@@ -919,6 +919,8 @@ class ProcessManagementController extends Controller
                         'name' => $holderName,
                         'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
                         'documents' => $holderDocuments[$holder->id] ?? [],
                     ];
@@ -1201,6 +1203,7 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
+            'name' => 'required|string|max:255',
             'email' => 'required|email|max:255',
             'phone' => 'required|string|max:50',
         ]);
@@ -1232,6 +1235,7 @@ class ProcessManagementController extends Controller
             }
 
             if ($holderIndex !== null && isset($accountHolders[$holderIndex])) {
+                $accountHolders[$holderIndex]['name'] = $validated['name'];
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
@@ -1258,6 +1262,7 @@ class ProcessManagementController extends Controller
         $proposal->loadProposalDetails();
 
         $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
+        $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
         $holder->save();
@@ -1770,9 +1775,18 @@ class ProcessManagementController extends Controller
         $validationRules = [
             'requested_capital' => 'required|numeric|min:0',
             'client_name' => 'required|string|max:255',
+            'client_birth_date' => 'required|date|before_or_equal:today',
             'client_email' => 'required|email|max:255',
             'client_phone' => 'required|string|max:255',
             'priority' => 'nullable|in:alta,media,baixa',
+            'financing_type' => 'nullable|string|max:255',
+            'down_payment' => 'nullable|numeric|min:0',
+            'notes' => 'nullable|string',
+            'has_second_holder' => 'nullable|boolean',
+            'second_holder_name' => 'required_if:has_second_holder,true|nullable|string|max:255',
+            'second_holder_birth_date' => 'required_if:has_second_holder,true|nullable|date|before_or_equal:today',
+            'second_holder_email' => 'required_if:has_second_holder,true|nullable|email|max:255',
+            'second_holder_phone' => 'required_if:has_second_holder,true|nullable|string|max:255',
         ];
 
         // Only allow creator_id if user can create processes
@@ -1847,6 +1861,15 @@ class ProcessManagementController extends Controller
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $validated['requested_capital'];
             $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
+            if (isset($validated['financing_type'])) {
+                $fundingProposal->financing_type = $validated['financing_type'];
+            }
+            if (isset($validated['notes'])) {
+                $fundingProposal->notes = $validated['notes'];
+            }
+            if (isset($validated['down_payment'])) {
+                $fundingProposal->down_payment = $validated['down_payment'];
+            }
             $proposal->proposalDetails()->save($fundingProposal);
 
             // Create first account holder
@@ -1854,8 +1877,20 @@ class ProcessManagementController extends Controller
             $accountHolder->name = $validated['client_name'];
             $accountHolder->email = $validated['client_email'];
             $accountHolder->phone_number = $validated['client_phone'];
+            $accountHolder->birth_date = $validated['client_birth_date'];
             $accountHolder->first_holder = true;
             $fundingProposal->accountHolders()->save($accountHolder);
+
+            // Create second account holder if has_second_holder is true
+            if (!empty($validated['has_second_holder']) && isset($validated['second_holder_name'])) {
+                $secondHolder = new AccountHolder();
+                $secondHolder->name = $validated['second_holder_name'];
+                $secondHolder->email = $validated['second_holder_email'];
+                $secondHolder->phone_number = $validated['second_holder_phone'];
+                $secondHolder->birth_date = $validated['second_holder_birth_date'];
+                $secondHolder->first_holder = false;
+                $fundingProposal->accountHolders()->save($secondHolder);
+            }
 
             DB::commit();
 

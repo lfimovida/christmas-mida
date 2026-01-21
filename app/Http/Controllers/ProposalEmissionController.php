@@ -114,7 +114,7 @@ class ProposalEmissionController extends Controller
         }
 
         $business_sector_id = $request->input('business_sector');
-        $nextRoute = $business_sector_id == 1 ? 'proposal.insurance-type' : 'proposal.funding-information';
+        $nextRoute = $business_sector_id == 1 ? 'proposal.insurance-type' : 'proposal.first-holder';
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
@@ -185,7 +185,6 @@ class ProposalEmissionController extends Controller
             // Funding proposal step order
             $stepOrder = [
                 'proposal.business-sector',
-                'proposal.funding-information',
                 'proposal.first-holder',
                 'proposal.second-holder',
                 'proposal.funding-cc-upload',
@@ -228,7 +227,7 @@ class ProposalEmissionController extends Controller
         if ($businessSectorId == 1) {
             return redirect()->route('proposal.insurance-type');
         } else if ($businessSectorId == 2) {
-            return redirect()->route('proposal.funding-information');
+            return redirect()->route('proposal.first-holder');
         }
 
         // Default to business sector selection

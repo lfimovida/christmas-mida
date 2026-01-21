@@ -78,19 +78,10 @@ class FundingProposalEmissionController extends Controller
     }
 
 
-    public function fundingInformation(): Response
-    {
-        $proposal = session()->get('proposal');
-        $proposal['previous_route'] = 'proposal.business-sector';
-        $proposal['current_route'] = Route::currentRouteName();
-        session()->put('proposal', $proposal);
-        return Inertia::render('Proposal/Funding/Information', ['previousRoute' => $proposal['previous_route']]);
-    }
-
     public function firstHolder(): Response
     {
         $proposal = session()->get('proposal');
-        $proposal['previous_route'] = 'proposal.funding-information';
+        $proposal['previous_route'] = 'proposal.business-sector';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
@@ -426,23 +417,12 @@ class FundingProposalEmissionController extends Controller
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
-                // Parse key: titular_type_index_document_type_side (new format)
-                // Or: titular_type_index_side (old format for backward compatibility)
-                $parts = explode('_', $key);
-                
-                $titularType = $parts[0];
-                $titularIndex = (int)$parts[1];
-                
-                // Check if this is new format (5 parts) or old format (3 parts)
-                if (count($parts) >= 5) {
-                    // New format: titular_type_index_document_type_side
-                    $documentType = $parts[2];
-                    $side = $parts[3];
-                } else {
-                    // Old format: titular_type_index_side (backward compatibility)
-                    $documentType = $ccData['document_type'] ?? 'cc';
-                    $side = $parts[2] ?? $ccData['side'] ?? 'front';
-                }
+                // Use data from ccData array instead of parsing key (key parsing fails when titular_type contains underscore)
+                // The ccData array contains: titular_type, titular_index, document_type, side
+                $titularType = $ccData['titular_type'] ?? 'account_holder';
+                $titularIndex = (int)($ccData['titular_index'] ?? 0);
+                $documentType = $ccData['document_type'] ?? 'cc';
+                $side = $ccData['side'] ?? 'front';
 
                 // Get account holder from database
                 $accountHolders = $fundingProposal->accountHolders;

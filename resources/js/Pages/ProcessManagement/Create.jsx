@@ -3,18 +3,29 @@ import { Head, router, useForm } from "@inertiajs/react";
 import { FaArrowLeft, FaSpinner, FaSearch } from "react-icons/fa";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TextInput from "@/Components/TextInput";
+import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
+    const [hasSecondHolder, setHasSecondHolder] = useState(false);
     const { data, setData, post, processing, errors } = useForm({
         creator_id: null,
         requested_capital: "",
         client_name: "",
+        client_birth_date: "",
         client_email: "",
         client_phone: "",
         priority: "media",
+        financing_type: "",
+        down_payment: "",
+        notes: "",
+        has_second_holder: false,
+        second_holder_name: "",
+        second_holder_birth_date: "",
+        second_holder_email: "",
+        second_holder_phone: "",
     });
 
     // Filter users based on search query
@@ -43,7 +54,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
 
     return (
         <AuthenticatedLayout
-            bgColor="bg-lf-gray"
+            bgColor="bg-secondary"
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
@@ -52,7 +63,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
             }
         >
             <Head title="Criar Novo Processo de Crédito" />
-            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-lf-gray min-h-screen">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
                 {/* Header Section */}
                 <section className="mb-6">
                     <button
@@ -68,7 +79,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 </section>
 
                 {/* Form Section */}
-                <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-2xl">
+                <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-4xl mx-auto">
                     <form onSubmit={submit} className="space-y-6">
                         {/* Agent Association Section - Only for users who can create processes */}
                         {canCreateProcesso && (
@@ -173,6 +184,21 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
 
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Data de Nascimento *
+                                    </label>
+                                    <DateInput
+                                        name="client_birth_date"
+                                        value={data.client_birth_date}
+                                        onChange={(e) => setData('client_birth_date', e.target.value)}
+                                        max={new Date().toISOString().split('T')[0]}
+                                        className="w-full"
+                                        required
+                                    />
+                                    <InputError message={errors.client_birth_date} />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
                                         Email *
                                     </label>
                                     <TextInput
@@ -236,6 +262,150 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     </select>
                                     <InputError message={errors.priority} />
                                 </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Tipo de Financiamento
+                                    </label>
+                                    <TextInput
+                                        type="text"
+                                        value={data.financing_type}
+                                        onChange={(e) => setData('financing_type', e.target.value)}
+                                        className="w-full"
+                                    />
+                                    <InputError message={errors.financing_type} />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Valor de Entrada (€)
+                                    </label>
+                                    <TextInput
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={data.down_payment}
+                                        onChange={(e) => {
+                                            let value = e.target.value;
+                                            // Limit to 2 decimal places
+                                            if (value.includes('.')) {
+                                                const parts = value.split('.');
+                                                if (parts[1] && parts[1].length > 2) {
+                                                    value = parts[0] + '.' + parts[1].substring(0, 2);
+                                                }
+                                            }
+                                            setData('down_payment', value);
+                                        }}
+                                        className="w-full"
+                                    />
+                                    <InputError message={errors.down_payment} />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Notas sobre o processo
+                                    </label>
+                                    <textarea
+                                        value={data.notes}
+                                        onChange={(e) => setData('notes', e.target.value)}
+                                        rows={4}
+                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                                    />
+                                    <InputError message={errors.notes} />
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* 2nd Titular Section */}
+                        <div>
+                            <h3 className="text-primary font-bold text-lg mb-4">2º Titular</h3>
+                            <div className="space-y-4">
+                                <div>
+                                    <label className="flex items-center cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={hasSecondHolder}
+                                            onChange={(e) => {
+                                                const checked = e.target.checked;
+                                                setHasSecondHolder(checked);
+                                                setData('has_second_holder', checked);
+                                                if (!checked) {
+                                                    // Clear fields when unchecked
+                                                setData('second_holder_name', '');
+                                                setData('second_holder_birth_date', '');
+                                                setData('second_holder_email', '');
+                                                setData('second_holder_phone', '');
+                                                }
+                                            }}
+                                            className="mr-2 w-4 h-4 text-primary border-gray-300 rounded focus:ring-primary"
+                                        />
+                                        <span className="text-sm font-medium text-gray-700">
+                                            Tem 2º Titular
+                                        </span>
+                                    </label>
+                                    <InputError message={errors.has_second_holder} />
+                                </div>
+
+                                {hasSecondHolder && (
+                                    <div className="space-y-4 pl-6 border-l-2 border-gray-200">
+                                        <div>
+                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                                Nome do 2º Titular *
+                                            </label>
+                                            <TextInput
+                                                type="text"
+                                                value={data.second_holder_name}
+                                                onChange={(e) => setData('second_holder_name', e.target.value)}
+                                                className="w-full"
+                                                required={hasSecondHolder}
+                                            />
+                                            <InputError message={errors.second_holder_name} />
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                                Data de Nascimento do 2º Titular *
+                                            </label>
+                                            <DateInput
+                                                name="second_holder_birth_date"
+                                                value={data.second_holder_birth_date}
+                                                onChange={(e) => setData('second_holder_birth_date', e.target.value)}
+                                                max={new Date().toISOString().split('T')[0]}
+                                                className="w-full"
+                                                required={hasSecondHolder}
+                                            />
+                                            <InputError message={errors.second_holder_birth_date} />
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                                Email do 2º Titular *
+                                            </label>
+                                            <TextInput
+                                                type="email"
+                                                value={data.second_holder_email}
+                                                onChange={(e) => setData('second_holder_email', e.target.value)}
+                                                className="w-full"
+                                                required={hasSecondHolder}
+                                            />
+                                            <InputError message={errors.second_holder_email} />
+                                        </div>
+
+                                        <div>
+                                            <label className="block text-sm font-bold text-gray-700 mb-2">
+                                                Telefone do 2º Titular *
+                                            </label>
+                                            <TextInput
+                                                type="text"
+                                                value={data.second_holder_phone}
+                                                onChange={(e) => setData('second_holder_phone', e.target.value)}
+                                                className="w-full"
+                                                required={hasSecondHolder}
+                                            />
+                                            <InputError message={errors.second_holder_phone} />
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
 

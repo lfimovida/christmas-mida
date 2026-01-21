@@ -20,8 +20,6 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::group(['prefix' => 'financiamentos'], function () {
 
-            Route::get('/info-financiamentos', [FundingProposalEmissionController::class, 'fundingInformation'])->name('proposal.funding-information');
-
             Route::get('/primeiro-titular', [FundingProposalEmissionController::class, 'firstHolder'])->name('proposal.first-holder');
 
             Route::post('/primeiro-titular-post', [FundingProposalEmissionController::class, 'firstHolderPost'])->name('proposal.first-holder-post');
