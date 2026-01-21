@@ -20,6 +20,7 @@ export default forwardRef(function MonetaryInputWithEuro(
     const input = ref ? ref : useRef();
     const finalIconColor = errorMessage ? "text-red-500" : iconColor;
     const [displayValue, setDisplayValue] = useState("");
+    const [isFocusedState, setIsFocusedState] = useState(false);
 
     // Format value for display (dot to comma)
     const formatForDisplay = (value) => {
@@ -36,15 +37,17 @@ export default forwardRef(function MonetaryInputWithEuro(
     }, [isFocused]);
 
     // Sync with external value prop
-    // Since we call onChange immediately, props.value should stay in sync with user input
+    // Only sync when input is not focused to avoid interfering with user typing
     useEffect(() => {
-        if (props.value !== undefined && props.value !== null && props.value !== '') {
-            const formatted = formatForDisplay(props.value);
-            setDisplayValue(formatted);
-        } else {
-            setDisplayValue("");
+        if (!isFocusedState) {
+            if (props.value !== undefined && props.value !== null && props.value !== '') {
+                const formatted = formatForDisplay(props.value);
+                setDisplayValue(formatted);
+            } else {
+                setDisplayValue("");
+            }
         }
-    }, [props.value]);
+    }, [props.value, isFocusedState]);
 
     // Convert to programmatic format before submission
     const formatForBackend = (value) => {
@@ -81,6 +84,7 @@ export default forwardRef(function MonetaryInputWithEuro(
 
     // Convert value when losing focus (format for display)
     const handleBlur = () => {
+        setIsFocusedState(false);
         if (displayValue && displayValue.trim() !== '') {
             const backendValue = formatForBackend(displayValue);
             // Format for display
@@ -91,6 +95,10 @@ export default forwardRef(function MonetaryInputWithEuro(
             setDisplayValue("");
             // Value was already updated in onChange, so no need to call onChange again
         }
+    };
+
+    const handleFocus = () => {
+        setIsFocusedState(true);
     };
 
     return (
@@ -123,6 +131,7 @@ export default forwardRef(function MonetaryInputWithEuro(
                         className="border-none bg-transparent focus:ring-0 outline-none"
                         value={displayValue}
                         onChange={handleInputChange}
+                        onFocus={handleFocus}
                         onBlur={handleBlur}
                         disabled={disabled}
                     />
