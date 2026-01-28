@@ -5,6 +5,7 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
+import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
@@ -18,6 +19,9 @@ export default function RecrutamentoPage() {
         email: "",
         contacto: "",
     });
+
+    const [rgpdConsent, setRgpdConsent] = useState(false);
+    const [rgpdError, setRgpdError] = useState("");
 
     // Debug: Log flash messages
     useEffect(() => {
@@ -91,12 +95,20 @@ export default function RecrutamentoPage() {
             return;
         }
 
+        // Validate RGPD consent
+        if (!rgpdConsent) {
+            setRgpdError("Deve aceitar a Política de Privacidade para continuar.");
+            return;
+        }
+        setRgpdError("");
+
         post(route('recrutamento.store'), {
             preserveScroll: false,
             onSuccess: () => {
                 // Reset form after successful submission
                 reset();
                 setValidationErrors({});
+                setRgpdConsent(false);
             },
         });
     };
@@ -281,21 +293,13 @@ export default function RecrutamentoPage() {
                                 </div>
                             </div>
 
-                            {/* GDPR Consent Text */}
-                            <div className="text-sm text-neutral-900 leading-relaxed">
-                                <p>
-                                    Ao submeter este formulário, aceita o tratamento dos seus dados pessoais pela FRANCISCO MEIRELES BARBOSA, UNIPESSOAL LDA, em conformidade com o RGPD. Consulte a nossa{" "}
-                                    <Link
-                                        href={route("privacy-policy")}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-accent hover:underline font-medium"
-                                    >
-                                        Política de Privacidade
-                                    </Link>
-                                    {" "}para mais informações.
-                                </p>
-                            </div>
+                            {/* RGPD Consent */}
+                            <RGPDConsentCheckbox
+                                checked={rgpdConsent}
+                                onChange={setRgpdConsent}
+                                error={rgpdError}
+                                className="mt-6"
+                            />
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">

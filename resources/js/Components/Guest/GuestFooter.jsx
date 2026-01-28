@@ -22,6 +22,15 @@ export default function GuestFooter() {
                         <span className="font-medium text-sm sm:text-base">geral@lfimovida.pt</span>
                     </a>
 
+                    {/* Phone */}
+                    <a
+                        href="tel:+351912653866"
+                        className="flex space-x-2 items-center hover:opacity-80 transition-opacity"
+                    >
+                        <FaPhone className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0 text-accent" />
+                        <span className="font-medium text-sm sm:text-base">+351 912 653 866</span>
+                    </a>
+
                     {/* Address */}
                     <a
                         href="https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033"
@@ -36,6 +45,18 @@ export default function GuestFooter() {
                             5000 - 033 Andrães
                         </span>
                     </a>
+                </div>
+
+                {/* Company Identification */}
+                <div className="border-t border-white/20 pt-4 sm:pt-6">
+                    <div className="text-center sm:text-left">
+                        <p className="font-bold text-sm sm:text-base text-accent">
+                            GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
+                        </p>
+                        <p className="text-xs sm:text-sm text-white/80 mt-1">
+                            NIF: 515326720
+                        </p>
+                    </div>
                 </div>
 
                 {/* Social Media and Navigation */}
@@ -111,6 +132,29 @@ export default function GuestFooter() {
                         >
                             Livro de reclamações
                         </a>
+                    </div>
+                </div>
+
+                {/* Legal/Regulatory Information */}
+                <div className="border-t border-white/20 pt-4 sm:pt-6">
+                    <div className="text-xs sm:text-sm text-white/70 leading-relaxed space-y-3">
+                        <p>
+                            O "Grupo L&F" é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
+                            <a
+                                href="https://www.asf.com.pt"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-accent hover:underline"
+                            >
+                                https://www.asf.com.pt
+                            </a>
+                        </p>
+                        <p>
+                            O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
+                        </p>
+                        <p className="text-white/60 italic">
+                            A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.
+                        </p>
                     </div>
                 </div>
             </div>

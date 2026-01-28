@@ -6,6 +6,7 @@ import TitleWithUnderline from "@/Components/TitleWithUnderline";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
+import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import { FaUser } from "react-icons/fa";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
@@ -87,6 +88,9 @@ export default function AboutUsPage() {
         message: "",
     });
 
+    const [rgpdConsent, setRgpdConsent] = useState(false);
+    const [rgpdError, setRgpdError] = useState("");
+
     const contactFormRef = useRef(null);
     const successMessageRef = useRef(null);
 
@@ -108,10 +112,19 @@ export default function AboutUsPage() {
 
     const handleSubmit = (e) => {
         e.preventDefault();
+
+        // Validate RGPD consent
+        if (!rgpdConsent) {
+            setRgpdError("Deve aceitar a Política de Privacidade para continuar.");
+            return;
+        }
+        setRgpdError("");
+
         post(route('contact.store'), {
             preserveScroll: false,
             onSuccess: () => {
                 reset();
+                setRgpdConsent(false);
             },
         });
     };
@@ -349,6 +362,14 @@ export default function AboutUsPage() {
                                 />
                                 <InputError message={errors.message} />
                             </div>
+
+                            {/* RGPD Consent */}
+                            <RGPDConsentCheckbox
+                                checked={rgpdConsent}
+                                onChange={setRgpdConsent}
+                                error={rgpdError}
+                                className="mt-6"
+                            />
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">
