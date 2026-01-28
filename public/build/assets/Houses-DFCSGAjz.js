@@ -1,0 +1,1 @@
+import{j as s}from"./app-CuHrvNv5.js";import{z as r}from"./AuthenticatedLayout-B-QePTBb.js";import{R as i}from"./ResponsibilityCard-B2s07eC4.js";function a({...o}){return s.jsx(i,{Icon:r,title:"Casas",onClick:route("admin.houses.index"),...o})}export{a as H};

@@ -4,10 +4,14 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
+import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import { FaUser, FaSpinner } from "react-icons/fa";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export default function FinanciamentoPage({ flash }) {
+    const [rgpdConsent, setRgpdConsent] = useState(false);
+    const [rgpdError, setRgpdError] = useState("");
+
     const { data, setData, post, processing, errors, reset } = useForm({
         requested_capital: "",
         client_name: "",
@@ -36,10 +40,19 @@ export default function FinanciamentoPage({ flash }) {
 
     const handleSubmit = (e) => {
         e.preventDefault();
+
+        // Validate RGPD consent
+        if (!rgpdConsent) {
+            setRgpdError("Deve aceitar a Política de Privacidade para continuar.");
+            return;
+        }
+        setRgpdError("");
+
         post(route('financiamento.store'), {
             onSuccess: () => {
                 reset();
-                
+                setRgpdConsent(false);
+
                 // Track conversion for financiamento form submission
                 if (typeof window.gtag_report_conversion === 'function') {
                     window.gtag_report_conversion();
@@ -192,6 +205,14 @@ export default function FinanciamentoPage({ flash }) {
                                     <InputError message={errors.requested_capital} />
                                 </div>
                             </div>
+
+                            {/* RGPD Consent */}
+                            <RGPDConsentCheckbox
+                                checked={rgpdConsent}
+                                onChange={setRgpdConsent}
+                                error={rgpdError}
+                                className="mt-6"
+                            />
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">

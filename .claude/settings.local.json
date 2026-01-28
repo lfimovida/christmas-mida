@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls:*)",
+      "Bash(grep:*)",
+      "Bash(curl:*)",
+      "WebSearch",
+      "Bash(claude mcp list:*)",
+      "Bash(node:*)",
+      "Bash(claude mcp get:*)",
+      "Bash(claude mcp remove:*)",
+      "Bash(claude mcp add -s local --transport stdio -e CHROME_CDP_URL=http://localhost:9222 chrome-devtools -- npx -y chrome-devtools-mcp@latest)",
+      "Bash(claude mcp add chrome-devtools -s local --transport stdio -e CHROME_CDP_URL=http://localhost:9222 -- npx -y chrome-devtools-mcp@latest)"
+    ]
+  }
+}
