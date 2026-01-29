@@ -70,7 +70,7 @@ class AcademyCandidate extends Model
         }
 
         // Check if user with this email already exists
-        $existingUser = User::where('email', $this->email)->first();
+        $existingUser = User::where('email', Str::lower($this->email))->first();
         $isNewUser = false;
 
         if ($existingUser) {

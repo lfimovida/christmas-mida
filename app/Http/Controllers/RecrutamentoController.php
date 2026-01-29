@@ -15,7 +15,7 @@ class RecrutamentoController extends Controller
     {
         $validated = $request->validate([
             'nomeCompleto' => 'required|string|min:2|max:255',
-            'email' => 'required|email:rfc,dns|max:255',
+            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',

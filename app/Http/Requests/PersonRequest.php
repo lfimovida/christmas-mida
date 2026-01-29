@@ -34,7 +34,7 @@ class PersonRequest extends FormRequest
             'birth_date' => ['required', 'date', 'before_or_equal:today'],
             'citizenship' => 'required|string|max:100',
             'gender' => 'required|integer|exists:genders,id',
-            'email' => 'required|string|email|max:255',
+            'email' => 'required|string|lowercase|email|max:255',
             'phone_number' => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             'address' => 'required|string|max:500',
             'zip_code' => 'required|string|max:20',

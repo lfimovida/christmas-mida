@@ -15,7 +15,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
     const [assignedUser, setAssignedUser] = useState(filters?.assigned_user || '');
     const [previewDoc, setPreviewDoc] = useState(null);
     const [deleteDoc, setDeleteDoc] = useState(null);
-    
+
     // Check if user is AcademyDirector
     const isAcademyDirector = () => {
         const user = auth?.user;
@@ -25,7 +25,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
             return roleName === 'AcademyDirector';
         });
     };
-    
+
     // Check if user can edit/delete a document
     const canEditDocument = (doc) => {
         if (isAcademyDirector()) return true;
@@ -42,7 +42,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
             handleToast({ type: 'error', message: flash.error });
         }
     }, [flash]);
-    
+
     const isExternalLink = (doc) => {
         // If there's no path, it's an external link
         return !doc.path && doc.url && (doc.url.startsWith('http://') || doc.url.startsWith('https://'));
@@ -54,7 +54,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
         return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(ext);
     };
-    
+
     const isPdfFile = (doc) => {
         if (isExternalLink(doc)) return false;
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
@@ -63,10 +63,10 @@ export default function Index({ auth, documents, categories, filters, academyUse
 
     const handleFilter = () => {
         const route_name = isTrainer ? 'academy.trainer.documents.index' : 'academy.documents.index';
-        router.get(route(route_name), { 
-            category: category || undefined, 
+        router.get(route(route_name), {
+            category: category || undefined,
             assigned_role: assignedRole || undefined,
-            assigned_user: assignedUser || undefined 
+            assigned_user: assignedUser || undefined
         }, {
             preserveState: true,
             preserveScroll: true,
@@ -304,8 +304,8 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     <td className="px-6 py-4 whitespace-nowrap">
                                                         {doc.assigned_role ? (
                                                             <span className={`px-2 py-1 rounded text-sm ${
-                                                                doc.assigned_role === 'Trainee' 
-                                                                    ? 'bg-blue-100 text-blue-800' 
+                                                                doc.assigned_role === 'Trainee'
+                                                                    ? 'bg-blue-100 text-blue-800'
                                                                     : 'bg-green-100 text-green-800'
                                                             }`}>
                                                                 {doc.assigned_role === 'Trainee' ? 'Formandos' : 'Formadores'}
@@ -385,7 +385,8 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                 <svg className="mx-auto h-12 w-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                 </svg>
-                                <p className="text-gray-500 mt-4 mb-4">Nenhum documento encontrado</p>
+                                <p className="text-gray-500 mt-4 mb-4">Não há documentos disponíveis.</p>
+                                <p className="text-gray-400 text-sm mb-4">Os documentos da academia aparecerão aqui quando forem carregados.</p>
                                 <Link href={isTrainer ? route('academy.trainer.documents.create') : route('academy.documents.create')}>
                                     <PrimaryButton>Carregar Primeiro Documento</PrimaryButton>
                                 </Link>
@@ -393,7 +394,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                         )}
                     </div>
                 </div>
-                
+
                 {/* Preview Modal */}
                 <Modal show={!!previewDoc} onClose={() => setPreviewDoc(null)} maxWidth="2xl">
                     {previewDoc && (

@@ -684,19 +684,19 @@ class ProcessManagementController extends Controller
             $firstHolder = $mockProcess['proposal_details']['account_holders'][0] ?? null;
             $accountHolders = $mockProcess['proposal_details']['account_holders'] ?? [];
             $mockDocuments = $mockProcess['documents'] ?? [];
-            
+
             // Attach documents to account holders
             $accountHoldersWithDocs = array_map(function($holder, $index) use ($mockDocuments) {
                 // Use index as ID for mock holders if no ID exists
                 $holderId = $holder['id'] ?? 'mock_holder_' . $index;
                 $holderDocuments = array_filter($mockDocuments, function($doc) use ($holderId, $index) {
                     $docHolderId = $doc['account_holder_id'] ?? null;
-                    return $docHolderId == $holderId || 
-                           $docHolderId == $index || 
+                    return $docHolderId == $holderId ||
+                           $docHolderId == $index ||
                            $docHolderId === (string)$index ||
                            $docHolderId == 'mock_holder_' . $index;
                 });
-                
+
                 return array_merge($holder, [
                     'id' => $holderId,
                     'holderName' => $holder['name'] ?? $holder['holderName'] ?? 'N/A',
@@ -714,12 +714,12 @@ class ProcessManagementController extends Controller
                     }, array_values($holderDocuments)),
                 ]);
             }, $accountHolders, array_keys($accountHolders));
-            
+
             // Get proposal-level documents (no holder_id)
             $proposalDocuments = array_filter($mockDocuments, function($doc) {
                 return empty($doc['account_holder_id']);
             });
-            
+
             $proposalData = [
                 'id' => $mockProcess['id'],
                 'number' => null,
@@ -1204,7 +1204,7 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
+            'email' => 'required|string|lowercase|email|max:255',
             'phone' => 'required|string|max:50',
         ]);
 
@@ -1222,11 +1222,11 @@ class ProcessManagementController extends Controller
             // Update account holder in mock process
             $accountHolders = $mockProcess['proposal_details']['account_holders'] ?? [];
             $holderIndex = null;
-            
+
             // Find holder by ID (could be mock_holder_X or index)
             foreach ($accountHolders as $index => $holder) {
                 $holderIdInArray = $holder['id'] ?? 'mock_holder_' . $index;
-                if ($holderIdInArray == $holderId || 
+                if ($holderIdInArray == $holderId ||
                     (is_numeric($holderId) && $index == (int)$holderId) ||
                     $holderId == 'mock_holder_' . $index) {
                     $holderIndex = $index;
@@ -1239,7 +1239,7 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
-                
+
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
                 MockModeService::updateMockProcess($proposalId, $mockProcess);
 
@@ -1302,14 +1302,14 @@ class ProcessManagementController extends Controller
             $file = $request->file('file');
             $user = Auth::user();
             $user_role = $user->getRoleNames()->first();
-            
+
             // For Trainee users in mock mode, don't store the file - just store metadata
             $tempPath = null; // No file storage for trainees
-            
+
             // Generate mock document ID
             $documents = $mockProcess['documents'] ?? [];
             $documentId = 'mock_doc_' . str_replace('mock_process_', '', $proposalId) . '_' . (count($documents) + 1);
-            
+
             // Normalize holder_id - could be mock_holder_X or index
             $holderId = $validated['holder_id'] ?? null;
             if ($holderId !== null) {
@@ -1318,7 +1318,7 @@ class ProcessManagementController extends Controller
                     $holderId = 'mock_holder_' . (int)$holderId;
                 }
             }
-            
+
             $document = [
                 'id' => $documentId,
                 'name' => $file->getClientOriginalName(),
@@ -1412,7 +1412,7 @@ class ProcessManagementController extends Controller
             $mockProcesses = MockModeService::getMockProcesses();
             $mockProcess = null;
             $proposalId = null;
-            
+
             foreach ($mockProcesses as $process) {
                 if ($process['creator_id'] != Auth::id()) {
                     continue;
@@ -1426,11 +1426,11 @@ class ProcessManagementController extends Controller
                     }
                 }
             }
-            
+
             if (!$mockProcess || !$proposalId) {
                 abort(404, 'Mock document not found');
             }
-            
+
             $mockProcess = collect(MockModeService::getMockProcesses())->firstWhere('id', $proposalId);
             if (!$mockProcess || $mockProcess['creator_id'] != Auth::id()) {
                 abort(404);
@@ -1776,7 +1776,7 @@ class ProcessManagementController extends Controller
             'requested_capital' => 'required|numeric|min:0',
             'client_name' => 'required|string|max:255',
             'client_birth_date' => 'required|date|before_or_equal:today',
-            'client_email' => 'required|email|max:255',
+            'client_email' => 'required|string|lowercase|email|max:255',
             'client_phone' => 'required|string|max:255',
             'priority' => 'nullable|in:alta,media,baixa',
             'financing_type' => 'nullable|string|max:255',
@@ -1785,7 +1785,7 @@ class ProcessManagementController extends Controller
             'has_second_holder' => 'nullable|boolean',
             'second_holder_name' => 'required_if:has_second_holder,true|nullable|string|max:255',
             'second_holder_birth_date' => 'required_if:has_second_holder,true|nullable|date|before_or_equal:today',
-            'second_holder_email' => 'required_if:has_second_holder,true|nullable|email|max:255',
+            'second_holder_email' => 'required_if:has_second_holder,true|nullable|string|lowercase|email|max:255',
             'second_holder_phone' => 'required_if:has_second_holder,true|nullable|string|max:255',
         ];
 
@@ -2084,7 +2084,7 @@ class ProcessManagementController extends Controller
         foreach ($accountHolders as $index => $holder) {
             if (isset($holder['name']) || isset($holder['holderName'])) {
                 $holderName = $holder['name'] ?? $holder['holderName'] ?? 'N/A';
-                
+
                 $ccDocuments[] = [
                     'titular_name' => $holderName,
                     'titular_type' => 'account_holder',

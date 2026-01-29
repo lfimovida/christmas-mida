@@ -110,8 +110,11 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
             setSelectedUsers(selectedUsers.filter(id => id !== userId));
         } else {
             setSelectedUsers([...selectedUsers, userId]);
+            setData('assigned_role', ''); // Specific users take precedence; "Visível para" no longer applies
         }
     };
+
+    const hasSpecificUsers = selectedUsers.length > 0;
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -278,20 +281,26 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                 <InputError message={errors.category} />
                             </div>
 
-                            {/* Assigned Role */}
+                            {/* Assigned Role - disabled when specific users are selected */}
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Visível para
                                 </label>
                                 <select
-                                    value={data.assigned_role}
+                                    value={hasSpecificUsers ? '' : data.assigned_role}
                                     onChange={(e) => setData('assigned_role', e.target.value)}
-                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                    disabled={hasSpecificUsers}
+                                    className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${hasSpecificUsers ? 'bg-gray-100 cursor-not-allowed opacity-75' : ''}`}
                                 >
                                     <option value="">Todos da Academia</option>
                                     <option value="Trainee">Apenas Formandos</option>
                                     <option value="Trainer">Apenas Formadores</option>
                                 </select>
+                                {hasSpecificUsers && (
+                                    <p className="text-xs text-amber-600 mt-1 font-medium">
+                                        O documento ficará visível apenas para os utilizadores selecionados abaixo. Desmarque todos para voltar a usar &quot;Visível para&quot;.
+                                    </p>
+                                )}
                                 <InputError message={errors.assigned_role} />
                             </div>
 
@@ -325,7 +334,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     )}
                                 </div>
                                 <p className="text-xs text-gray-500 mt-1">
-                                    Se selecionar utilizadores específicos, apenas eles terão acesso ao documento.
+                                    Se selecionar utilizadores específicos, apenas eles terão acesso ao documento. O campo &quot;Visível para&quot; deixa de ser aplicado.
                                 </p>
                             </div>
 

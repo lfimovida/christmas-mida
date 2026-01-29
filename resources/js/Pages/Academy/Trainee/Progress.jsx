@@ -56,7 +56,7 @@ export default function Progress({ auth, trainee }) {
                             <div className="space-y-4">
                                 {(trainee.quiz_attempts || trainee.quizAttempts).map((attempt) => {
                                     const quiz = attempt.quiz;
-                                    
+
                                     // Helper function to get score badge color based on percentage
                                     const getScoreBadgeColor = (percentage) => {
                                         if (percentage >= 80) {
@@ -67,15 +67,15 @@ export default function Progress({ auth, trainee }) {
                                             return 'bg-red-100 text-red-800'; // 0-49% = Vermelho (nota baixa)
                                         }
                                     };
-                                    
+
                                     const getStatusBadge = () => {
                                         switch (attempt.status) {
                                             case 'completed':
                                                 return { label: 'Submetido', color: 'bg-yellow-100 text-yellow-800' };
                                             case 'graded':
                                                 const score = attempt.score || 0;
-                                                return { 
-                                                    label: `Avaliado: ${score}%`, 
+                                                return {
+                                                    label: `Avaliado: ${score}%`,
                                                     color: getScoreBadgeColor(score)
                                                 };
                                             case 'in_progress':
@@ -155,16 +155,16 @@ export default function Progress({ auth, trainee }) {
                         {(() => {
                             // Group quiz attempts by module
                             const attemptsByModule = {};
-                            
+
                             const quizAttempts = trainee.quiz_attempts || trainee.quizAttempts || [];
-                            
+
                             if (quizAttempts.length > 0) {
                                 quizAttempts.forEach((attempt) => {
                                     // Only show graded attempts
                                     if (attempt.status === 'graded' && attempt.quiz?.module) {
                                         const moduleId = attempt.quiz.module.id;
                                         const moduleName = attempt.quiz.module.nome;
-                                        
+
                                         if (!attemptsByModule[moduleId]) {
                                             attemptsByModule[moduleId] = {
                                                 module: attempt.quiz.module,
@@ -176,9 +176,9 @@ export default function Progress({ auth, trainee }) {
                                     }
                                 });
                             }
-                            
+
                             const modules = Object.values(attemptsByModule);
-                            
+
                             return modules.length > 0 ? (
                                 <div className="space-y-4">
                                     {modules.map((moduleData) => (

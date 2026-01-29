@@ -26,8 +26,40 @@ class AcademyDocumentsController extends Controller
 
     public function index(Request $request)
     {
+        $user = Auth::user();
+
         $query = Document::where('academy_specific', true)
             ->with(['creator', 'assignedUsers']);
+
+        // Academy Director (without top management roles) only sees: documents assigned to them + documents of formandos/formadores + "visible to all academy" (assigned_role null)
+        $isAcademyDirectorOnly = $user->hasRole('AcademyDirector')
+            && !$user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+
+        if ($isAcademyDirectorOnly) {
+            $traineeUserIds = AcademyTrainee::pluck('user_id')->toArray();
+            $trainerUserIds = AcademyTrainer::pluck('user_id')->toArray();
+
+            $query->where(function ($q) use ($user, $traineeUserIds, $trainerUserIds) {
+                // Assigned to the director
+                $q->whereHas('assignedUsers', function ($subQ) use ($user) {
+                    $subQ->where('users.id', $user->id);
+                })
+                // Or visible to all academy (Visível para todos da academia - assigned_role null)
+                ->orWhereNull('assigned_role')
+                // Or visible to Trainee role (documentos dos formandos)
+                ->orWhere('assigned_role', 'Trainee')
+                // Or visible to Trainer role (documentos dos formadores)
+                ->orWhere('assigned_role', 'Trainer')
+                // Or assigned to at least one trainee
+                ->orWhereHas('assignedUsers', function ($subQ) use ($traineeUserIds) {
+                    $subQ->whereIn('users.id', $traineeUserIds);
+                })
+                // Or assigned to at least one trainer
+                ->orWhereHas('assignedUsers', function ($subQ) use ($trainerUserIds) {
+                    $subQ->whereIn('users.id', $trainerUserIds);
+                });
+            });
+        }
 
         // Filter by category
         if ($request->has('category') && $request->category) {
@@ -73,16 +105,16 @@ class AcademyDocumentsController extends Controller
     {
         $user = Auth::user();
         $document = Document::where('academy_specific', true)->with('assignedUsers')->findOrFail($id);
-        
+
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
-        
+
         if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
             abort(403, 'Não tem permissão para editar este documento.');
         }
-        
+
         $academyUsers = $this->getAcademyUsers();
 
         return Inertia::render('Academy/Documents/Edit', [
@@ -91,6 +123,35 @@ class AcademyDocumentsController extends Controller
             'academyUsers' => $academyUsers,
             'isTrainer' => $isTrainer && !$isAcademyDirector, // Only true if trainer and not AcademyDirector
         ]);
+    }
+
+    /**
+     * Check if Academy Director (without top management roles) can access this document.
+     * Director can only access: documents assigned to them + documents of formandos/formadores.
+     */
+    protected function academyDirectorCanAccessDocument(Document $document, User $user): bool
+    {
+        if (!$user->hasRole('AcademyDirector') || $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator'])) {
+            return false;
+        }
+
+        if ($document->assignedUsers->contains('id', $user->id)) {
+            return true;
+        }
+        // Visible to all academy (Visível para todos da academia)
+        if ($document->assigned_role === null) {
+            return true;
+        }
+        if (in_array($document->assigned_role, ['Trainee', 'Trainer'], true)) {
+            return true;
+        }
+        $traineeUserIds = AcademyTrainee::pluck('user_id')->toArray();
+        $trainerUserIds = AcademyTrainer::pluck('user_id')->toArray();
+        $assignedIds = $document->assignedUsers->pluck('id')->toArray();
+        if (array_intersect($assignedIds, $traineeUserIds) || array_intersect($assignedIds, $trainerUserIds)) {
+            return true;
+        }
+        return false;
     }
 
     protected function getAcademyUsers()
@@ -117,7 +178,7 @@ class AcademyDocumentsController extends Controller
     public function store(Request $request)
     {
         $uploadFile = $request->input('upload_file') === '1';
-        
+
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
@@ -189,7 +250,7 @@ class AcademyDocumentsController extends Controller
         // Check if request came from trainer route
         $isTrainerRoute = $request->route()->getName() === 'academy.trainer.documents.store';
         $redirectRoute = $isTrainerRoute ? 'academy.trainer.documents.index' : 'academy.documents.index';
-        
+
         return redirect()->route($redirectRoute)->with('success', 'Documento carregado com sucesso.');
     }
 
@@ -197,19 +258,19 @@ class AcademyDocumentsController extends Controller
     {
         $user = Auth::user();
         $document = Document::where('academy_specific', true)->findOrFail($id);
-        
+
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
-        
+
         if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
             abort(403, 'Não tem permissão para editar este documento.');
         }
-        
+
         $isTrainerContext = $isTrainer && !$isAcademyDirector;
         $uploadFile = $request->input('upload_file') === '1';
-        
+
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
@@ -305,10 +366,12 @@ class AcademyDocumentsController extends Controller
                 ->with('assignedUsers')
                 ->findOrFail($id);
 
-            // Check access: assigned to user or admin
-            $isAdmin = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
-            $hasAccess = $isAdmin ||
-                         $document->assignedUsers->contains('id', $user->id);
+            // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
+            $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+            $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
+            $hasAccess = $isTopManagement
+                || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
+                || $document->assignedUsers->contains('id', $user->id);
 
             if (!$hasAccess) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
@@ -350,10 +413,12 @@ class AcademyDocumentsController extends Controller
             ->with('assignedUsers')
             ->findOrFail($id);
 
-        // Check access: assigned to user or admin
-        $isAdmin = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
-        $hasAccess = $isAdmin ||
-                     $document->assignedUsers->contains('id', $user->id);
+        // Check access: top management sees all; Academy Director only sees assigned + formandos/formadores; others only if assigned
+        $isTopManagement = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirectorOnly = $user->hasRole('AcademyDirector') && !$isTopManagement;
+        $hasAccess = $isTopManagement
+            || ($isAcademyDirectorOnly && $this->academyDirectorCanAccessDocument($document, $user))
+            || $document->assignedUsers->contains('id', $user->id);
 
         if (!$hasAccess) {
             abort(403, 'Não tem permissão para descarregar este documento.');
@@ -384,16 +449,16 @@ class AcademyDocumentsController extends Controller
     {
         $user = Auth::user();
         $document = Document::where('academy_specific', true)->findOrFail($id);
-        
+
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
         $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
-        
+
         if (!$isAcademyDirector && !($isTrainer && $isCreator)) {
             abort(403, 'Não tem permissão para eliminar este documento.');
         }
-        
+
         $isTrainerContext = $isTrainer && !$isAcademyDirector;
 
         // Delete the file from storage
@@ -415,7 +480,7 @@ class AcademyDocumentsController extends Controller
     public function traineeDocuments()
     {
         $user = Auth::user();
-        
+
         $documents = Document::where('academy_specific', true)
             ->whereHas('assignedUsers', function ($q) use ($user) {
                 // Only show documents specifically assigned to this trainee
@@ -467,6 +532,18 @@ class AcademyDocumentsController extends Controller
             $query->where('category', $request->category);
         }
 
+        // Filter by assigned role (Visível para)
+        if ($request->has('assigned_role') && $request->assigned_role) {
+            $query->where('assigned_role', $request->assigned_role);
+        }
+
+        // Filter by assigned user
+        if ($request->has('assigned_user') && $request->assigned_user) {
+            $query->whereHas('assignedUsers', function ($q) use ($request) {
+                $q->where('users.id', $request->assigned_user);
+            });
+        }
+
         $documents = $query->orderBy('created_at', 'desc')->get();
 
         // Get only trainees in their classes
@@ -483,7 +560,7 @@ class AcademyDocumentsController extends Controller
         return Inertia::render('Academy/Documents/Index', [
             'documents' => $documents,
             'categories' => $this->categories,
-            'filters' => $request->only(['category']),
+            'filters' => $request->only(['category', 'assigned_role', 'assigned_user']),
             'academyUsers' => $academyUsers,
             'isTrainer' => true,
         ]);

@@ -43,7 +43,7 @@ export default function LoginInput({
                     type={inputType}
                     name={name}
                     value={value}
-                    className={"w-full border-none bg-white lowercase"}
+                    className={"w-full border-none bg-white"}
                     autoComplete={autoComplete}
                     onChange={onChangeCallback}
                 />

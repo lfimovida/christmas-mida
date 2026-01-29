@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class AcademyCandidatesController extends Controller
@@ -33,7 +34,7 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
-        
+
         $query = AcademyCandidate::query();
 
         // If not admin, only show candidates they referred
@@ -82,6 +83,7 @@ class AcademyCandidatesController extends Controller
                 ->withErrors(['error' => 'Email não fornecido.']);
         }
 
+        $email = Str::lower($email);
         $candidate = AcademyCandidate::where('email', $email)
             ->orderBy('created_at', 'desc')
             ->first();
@@ -98,7 +100,7 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
-        
+
         $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer'])
             ->findOrFail($id);
 
@@ -157,10 +159,15 @@ class AcademyCandidatesController extends Controller
                 return ['id' => $user->id, 'name' => $user->name];
             });
 
-        // Get all users for referrer dropdown (admin only)
-        $allUsers = $isAdmin ? User::orderBy('name')->get(['id', 'name'])->map(function($user) {
-            return ['id' => $user->id, 'name' => $user->name];
-        }) : [];
+        // Get all users for referrer dropdown (admin only). Exclude Trainees (formandos don't refer candidates) and the candidate themselves if already registered.
+        $excludeUserId = $candidate->trainee?->user_id ?? null;
+        $allUsers = $isAdmin ? User::orderBy('name')
+            ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Trainee'))
+            ->when($excludeUserId, fn($q) => $q->where('id', '!=', $excludeUserId))
+            ->get(['id', 'name'])
+            ->map(function($u) {
+                return ['id' => $u->id, 'name' => $u->name];
+            }) : [];
 
         return Inertia::render('Academy/Candidates/Show', [
             'candidate' => $candidate,
@@ -178,10 +185,13 @@ class AcademyCandidatesController extends Controller
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
 
-        // Get all users for referrer dropdown (admin only)
-        $allUsers = $isAdmin ? User::orderBy('name')->get(['id', 'name'])->map(function($user) {
-            return ['id' => $user->id, 'name' => $user->name];
-        }) : [];
+        // Get all users for referrer dropdown (admin only). Exclude Trainees (formandos don't refer candidates).
+        $allUsers = $isAdmin ? User::orderBy('name')
+            ->whereDoesntHave('roles', fn($q) => $q->where('name', 'Trainee'))
+            ->get(['id', 'name'])
+            ->map(function($user) {
+                return ['id' => $user->id, 'name' => $user->name];
+            }) : [];
 
         // Get users by role for dropdowns
         $teamDirectors = User::whereHas('roles', function($query) {
@@ -227,7 +237,7 @@ class AcademyCandidatesController extends Controller
 
         $validated = $request->validate([
             'nome_completo' => 'required|string|min:2|max:255',
-            'email' => 'required|email:rfc,dns|max:255',
+            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',
@@ -300,7 +310,7 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
-        
+
         $candidate = AcademyCandidate::findOrFail($id);
 
         // Check access: non-admin users can only update candidates they referred
@@ -310,7 +320,7 @@ class AcademyCandidatesController extends Controller
 
         $validated = $request->validate([
             'nome_completo' => 'required|string|min:2|max:255',
-            'email' => 'required|email:rfc,dns|max:255',
+            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',
@@ -377,7 +387,7 @@ class AcademyCandidatesController extends Controller
     public function register($id)
     {
         $user = Auth::user();
-        
+
         // Only admin roles can register candidates as trainees
         if (!$this->isAdminRole($user)) {
             abort(403, 'Não tem permissão para registar candidatos como formandos.');
@@ -435,7 +445,7 @@ class AcademyCandidatesController extends Controller
     public function destroy($id)
     {
         $user = Auth::user();
-        
+
         // Only admin roles can delete candidates
         if (!$this->isAdminRole($user)) {
             abort(403, 'Não tem permissão para eliminar candidatos.');

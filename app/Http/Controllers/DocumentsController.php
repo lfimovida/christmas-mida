@@ -21,7 +21,7 @@ class DocumentsController extends Controller
         $user = Auth::user();
 
         // Check if user is admin (can manage documents)
-        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
 
         if ($isAdmin) {
             // Admins see all documents
@@ -79,7 +79,7 @@ class DocumentsController extends Controller
             $document = Document::with('assignedUsers')->findOrFail($id);
 
             // Check access: public or assigned to user or admin
-            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
+            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
             $hasAccess = $document->is_public ||
                          $document->assignedUsers->contains('id', $user->id) ||
                          $isAdmin;
@@ -122,7 +122,7 @@ class DocumentsController extends Controller
             $document = Document::with('assignedUsers')->findOrFail($id);
 
             // Check access: public or assigned to user or admin
-            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'MarketingDirector']);
+            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
             $hasAccess = $document->is_public ||
                          $document->assignedUsers->contains('id', $user->id) ||
                          $isAdmin;
@@ -357,14 +357,14 @@ class DocumentsController extends Controller
         // Ensure is_public is properly converted to boolean
         $isPublic = filter_var($validated['is_public'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $document->is_public = $isPublic;
-        
+
         // If document is public, clear role and user assignments
         if ($isPublic) {
             $document->assigned_role = null;
             $document->assignedUsers()->detach();
         } else {
             $document->assigned_role = $validated['assigned_role'] ?? null;
-            
+
             // Update user assignments only if document is not public
             if (isset($validated['assigned_user_ids']) && !empty($validated['assigned_user_ids'])) {
                 $document->assignedUsers()->sync($validated['assigned_user_ids']);

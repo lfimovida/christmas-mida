@@ -13,13 +13,13 @@ class ContactController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:255',
-            'email' => 'required|email|max:255',
+            'email' => 'required|string|lowercase|email|max:255',
             'message' => 'required|string|max:5000',
         ]);
 
         $contactEmail = config('mail.contact.contact');
         $mailDriver = config('mail.default');
-        
+
         if (!$contactEmail) {
             return back()->withErrors([
                 'email' => 'O email de contacto não está configurado. Por favor, contacte o administrador.'
@@ -37,7 +37,7 @@ class ContactController extends Controller
         try {
             // Use the new notification service
             EmailNotificationService::send('contact_form_submitted', $validated);
-            
+
             return redirect()->route('about')->with('success', 'A sua mensagem foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
             Log::error('Error sending contact email: ' . $e->getMessage());

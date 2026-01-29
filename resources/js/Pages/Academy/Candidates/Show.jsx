@@ -730,25 +730,6 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <p className="font-medium">{candidate.contacto || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Estado</p>
-                                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
-                                            candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                                            candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
-                                            candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                            candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
-                                            candidate.status === 'completed' ? 'bg-green-100 text-green-800' :
-                                            'bg-gray-100 text-gray-800'
-                                        }`}>
-                                            {getStatusLabel(candidate.status)}
-                                        </span>
-                                    </div>
-                                    {candidate.referrer && (
-                                        <div>
-                                            <p className="text-sm text-gray-500">Referenciador</p>
-                                            <p className="font-medium">{candidate.referrer.name}</p>
-                                        </div>
-                                    )}
-                                    <div>
                                         <p className="text-sm text-gray-500">Data de Nascimento</p>
                                         <p className="font-medium">
                                             {candidate.data_nascimento
@@ -771,6 +752,23 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 ? new Date(candidate.validade_cc).toLocaleDateString('pt-PT')
                                                 : '-'}
                                         </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Estado</p>
+                                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
+                                            candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
+                                            candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
+                                            candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
+                                            candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
+                                            candidate.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                            'bg-gray-100 text-gray-800'
+                                        }`}>
+                                            {getStatusLabel(candidate.status)}
+                                        </span>
+                                    </div>
+                                    <div>
+                                        <p className="text-sm text-gray-500">Referenciador (Agente)</p>
+                                        <p className="font-medium">{candidate.referrer?.name || '-'}</p>
                                     </div>
                                 </div>
                             </div>

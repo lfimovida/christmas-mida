@@ -36,11 +36,6 @@ class DocumentsManagementAccess
         // Build allowed roles based on route
         $allowedRoles = $baseRoles;
 
-        if ($isDocumentsRoute) {
-            // Add MarketingDirector for documents management
-            $allowedRoles[] = 'MarketingDirector';
-        }
-
         if ($isVouchersRoute) {
             // Add FinancialDirector for vouchers management
             $allowedRoles[] = 'FinancialDirector';

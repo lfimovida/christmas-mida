@@ -8,6 +8,7 @@ use App\Services\Commissions\ConsultantCommission;
 use Illuminate\Console\Command;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ValidateCommissionGeneration extends Command
 {
@@ -16,7 +17,7 @@ class ValidateCommissionGeneration extends Command
 
     public function handle()
     {
-        $email = $this->argument('email');
+        $email = Str::lower($this->argument('email'));
         $policyNumber = $this->argument('policy_number');
         $month = (int) $this->argument('month');
         $year = (int) $this->argument('year');
@@ -81,7 +82,7 @@ class ValidateCommissionGeneration extends Command
         $this->info("Checking visiblePolicies filter:");
         $this->info("  Unlock start date: " . ($user->unlock_start_date ?? 'NULL'));
         $this->info("  Policy start date: {$policy->start_date}");
-        
+
         if ($user->unlock_start_date) {
             $unlockDate = Carbon::parse($user->unlock_start_date);
             $policyStartDate = Carbon::parse($policy->start_date);
@@ -91,7 +92,7 @@ class ValidateCommissionGeneration extends Command
                 $this->info("  ✓ Policy start date is AFTER unlock start date");
             }
         }
-        
+
         if ($policyStartDate->gt($targetDate)) {
             $this->error("  ✗ Policy start date is AFTER target date - will be filtered out!");
         } else {
@@ -105,13 +106,13 @@ class ValidateCommissionGeneration extends Command
         $this->info("  Policy month: " . Carbon::parse($policy->start_date)->month);
         $this->info("  Target year: {$year}");
         $this->info("  Target month: {$month}");
-        
+
         if (Carbon::parse($policy->start_date)->year != $year) {
             $this->error("  ✗ Year doesn't match!");
         } else {
             $this->info("  ✓ Year matches");
         }
-        
+
         if (Carbon::parse($policy->start_date)->month != $month) {
             $this->error("  ✗ Month doesn't match!");
         } else {
@@ -150,20 +151,20 @@ class ValidateCommissionGeneration extends Command
 
         $policies = $visiblePoliciesQuery->get();
         $this->info("Found " . $policies->count() . " policies matching criteria:");
-        
+
         if ($policies->isEmpty()) {
             $this->error("  ✗ No policies found - commissions will be zero!");
-            
+
             // Debug: check individual filters
             $this->line("");
             $this->info("Debugging individual filters:");
-            
+
             $allPolicies = $user->policies()->get();
             $this->info("  Total policies for user: " . $allPolicies->count());
-            
+
             $visiblePolicies = $user->visiblePolicies($targetDate)->get();
             $this->info("  Visible policies (after unlock/date filter): " . $visiblePolicies->count());
-            
+
             $monthPolicies = $user->policies()->whereYear('start_date', $year)->whereMonth('start_date', $month)->get();
             $this->info("  Policies matching month/year: " . $monthPolicies->count());
         } else {
@@ -178,7 +179,7 @@ class ValidateCommissionGeneration extends Command
         try {
             $commissionCalculator = new ConsultantCommission($user, $month, $year);
             $result = $commissionCalculator->calculateTotalToReceiveInMonth();
-            
+
             $this->info("Commission calculation result:");
             $this->info("  Total API: €{$result[0]}");
             $this->info("  Total Commission: €{$result[1]}");

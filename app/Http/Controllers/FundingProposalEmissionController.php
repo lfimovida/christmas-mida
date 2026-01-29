@@ -93,7 +93,7 @@ class FundingProposalEmissionController extends Controller
         $validated = $request->validate([
             "name" => 'required|string|max:255',
             "birth_date" => ['required', 'date', 'before_or_equal:today'],
-            "email" => 'required|email|max:255',
+            "email" => 'required|string|lowercase|email|max:255',
             "phone_number" => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             "requested_capital" => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
             "add_next_holder" => 'required|boolean',
@@ -145,6 +145,8 @@ class FundingProposalEmissionController extends Controller
             "birth_date" => ['required', 'date', 'before_or_equal:today'],
             "email" => [
                 'required',
+                'string',
+                'lowercase',
                 'email',
                 'max:255',
                 function ($attribute, $value, $fail) {
@@ -170,7 +172,7 @@ class FundingProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
-        
+
         // Convert POST route to GET route for back button (if applicable)
         $currentRoute = $proposal['current_route'];
         $previousRoute = str_replace('-post', '', $currentRoute);
@@ -254,10 +256,10 @@ class FundingProposalEmissionController extends Controller
             $this->processCCDocumentsFromSession($proposalDB, $proposal);
 
             DB::commit();
-            
+
             // Clear session after successful submission
             session()->forget('proposal');
-            
+
             // For Inertia requests, return back() with flash data
             // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
@@ -265,12 +267,12 @@ class FundingProposalEmissionController extends Controller
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de financiamento emitida com sucesso!');
-                
+
                 // Return back() - frontend uses only: [] to prevent navigation
                 // This keeps all existing props intact
                 return back();
             }
-            
+
             // For non-Inertia requests, redirect normally
             return redirect()->route('proposal.business-sector')->with('success', 'Proposta de financiamento emitida com sucesso!');
         } catch (\Exception $e) {
@@ -278,14 +280,14 @@ class FundingProposalEmissionController extends Controller
             DB::rollBack();
 
             \Log::error('Funding proposal submission error: ' . $e->getMessage());
-            
+
             // Handle the exception with proper error response
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'general' => 'Erro ao submeter proposta: ' . $e->getMessage()
                 ]);
             }
-            
+
             throw $e;
         }
     }
@@ -296,7 +298,7 @@ class FundingProposalEmissionController extends Controller
     private function handleMockFundingProposalSubmission(Request $request, array $proposal)
     {
         $steps = $proposal['steps'];
-        
+
         // Build mock proposal structure
         $mockProposal = [
             'business_sector_id' => 2, // Funding
@@ -323,7 +325,7 @@ class FundingProposalEmissionController extends Controller
 
         // Store in session
         $mockId = MockModeService::storeMockProposal($mockProposal);
-        
+
         // Also create a mock process so it appears in credit processes page
         $mockProcess = [
             'business_sector_id' => 2, // Funding
@@ -335,20 +337,20 @@ class FundingProposalEmissionController extends Controller
             'proposal_details' => $mockProposal['proposal_details'],
         ];
         MockModeService::storeMockProcess($mockProcess);
-        
+
         // Clear session proposal data
         session()->forget('proposal');
-        
+
         // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
-            
+
             return back();
         }
-        
+
         // For non-Inertia requests, redirect normally
         return redirect()->route('proposal.business-sector')->with('success', 'Proposta de financiamento (Modo de Treino) emitida com sucesso!');
     }
@@ -373,7 +375,7 @@ class FundingProposalEmissionController extends Controller
         // Extract titulars information for display
         $titulars = [];
         $steps = $proposal['steps'] ?? [];
-        
+
         if (isset($steps['proposal.first-holder'])) {
             $titulars[] = [
                 'name' => $steps['proposal.first-holder']['name'] ?? 'Titular 1',
@@ -408,7 +410,7 @@ class FundingProposalEmissionController extends Controller
         if (MockModeService::isMockModeEnabled()) {
             return;
         }
-        
+
         if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
             return;
         }
@@ -427,7 +429,7 @@ class FundingProposalEmissionController extends Controller
                 // Get account holder from database
                 $accountHolders = $fundingProposal->accountHolders;
                 $titular = $accountHolders->get($titularIndex);
-                
+
                 if (!$titular) {
                     continue; // Skip if titular not found
                 }

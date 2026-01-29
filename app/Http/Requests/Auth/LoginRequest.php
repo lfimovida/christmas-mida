@@ -20,6 +20,16 @@ class LoginRequest extends FormRequest
     }
 
     /**
+     * Prepare the data for validation (normalize email to lowercase for caps-lock support).
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('email') && is_string($this->email)) {
+            $this->merge(['email' => Str::lower($this->string('email'))]);
+        }
+    }
+
+    /**
      * Get the validation rules that apply to the request.
      *
      * @return array<string, \Illuminate\Contracts\Validation\Rule|array|string>

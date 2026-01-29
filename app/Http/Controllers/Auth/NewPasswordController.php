@@ -34,9 +34,9 @@ class NewPasswordController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        $request->validate([
+        $validated = $request->validate([
             'token' => 'required',
-            'email' => 'required|email',
+            'email' => 'required|string|lowercase|email',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
@@ -44,7 +44,7 @@ class NewPasswordController extends Controller
         // will update the password on an actual user model and persist it to the
         // database. Otherwise we will parse the error and return the response.
         $status = Password::reset(
-            $request->only('email', 'password', 'password_confirmation', 'token'),
+            array_merge($validated, ['password' => $request->password, 'password_confirmation' => $request->password_confirmation]),
             function ($user) use ($request) {
                 Log::info('Legitimate password reset via NewPasswordController', [
                     'user_id' => $user->id,

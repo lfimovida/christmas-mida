@@ -8,14 +8,14 @@ import InputError from '@/Components/InputError';
 
 export default function Edit({ auth, document, categories, academyUsers, isTrainer = false }) {
     const isExternalLink = !document.path && document.url && (document.url.startsWith('http://') || document.url.startsWith('https://'));
-    
+
     const [selectedUsers, setSelectedUsers] = useState(
         document.assigned_users ? document.assigned_users.map(u => u.id) : []
     );
     const [filePreview, setFilePreview] = useState(null);
     const [isPdf, setIsPdf] = useState(false);
     const [uploadFile, setUploadFile] = useState(!isExternalLink); // Checkbox state - true if has file, false if external link
-    
+
     const { data, setData, put, processing, errors, progress } = useForm({
         file: null,
         url: document.url || '',
@@ -35,7 +35,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        
+
         // Validation: must have either URL or file
         if (!uploadFile && !data.url?.trim()) {
             setData('url', '');
@@ -44,7 +44,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
         if (uploadFile && !data.file && !document.path) {
             return; // Error will be shown by backend validation - only required if no existing file
         }
-        
+
         // Build form data with current values including selectedUsers
         const formData = new FormData();
         if (uploadFile && data.file) {
@@ -77,7 +77,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                 file: file,
                 name: newName,
             }));
-            
+
             // Create preview for images
             if (file.type.startsWith('image/')) {
                 setFilePreview(URL.createObjectURL(file));
@@ -101,8 +101,11 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
             setSelectedUsers(selectedUsers.filter(id => id !== userId));
         } else {
             setSelectedUsers([...selectedUsers, userId]);
+            setData('assigned_role', ''); // Specific users take precedence; "Visível para" no longer applies
         }
     };
+
+    const hasSpecificUsers = selectedUsers.length > 0;
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -231,7 +234,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                     </div>
                                     {progress && (
                                         <div className="mt-2 bg-gray-200 rounded-full h-2">
-                                            <div 
+                                            <div
                                                 className="bg-blue-600 h-2 rounded-full transition-all"
                                                 style={{ width: `${progress.percentage}%` }}
                                             />
@@ -275,20 +278,26 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                 <InputError message={errors.category} />
                             </div>
 
-                            {/* Assigned Role */}
+                            {/* Assigned Role - disabled when specific users are selected */}
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Visível para
                                 </label>
                                 <select
-                                    value={data.assigned_role}
+                                    value={hasSpecificUsers ? '' : data.assigned_role}
                                     onChange={(e) => setData('assigned_role', e.target.value)}
-                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                    disabled={hasSpecificUsers}
+                                    className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${hasSpecificUsers ? 'bg-gray-100 cursor-not-allowed opacity-75' : ''}`}
                                 >
                                     <option value="">Todos da Academia</option>
                                     <option value="Trainee">Apenas Formandos</option>
                                     <option value="Trainer">Apenas Formadores</option>
                                 </select>
+                                {hasSpecificUsers && (
+                                    <p className="text-xs text-amber-600 mt-1 font-medium">
+                                        O documento ficará visível apenas para os utilizadores selecionados abaixo. Desmarque todos para voltar a usar &quot;Visível para&quot;.
+                                    </p>
+                                )}
                                 <InputError message={errors.assigned_role} />
                             </div>
 
@@ -322,7 +331,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                     )}
                                 </div>
                                 <p className="text-xs text-gray-500 mt-1">
-                                    Se selecionar utilizadores específicos, apenas eles terão acesso ao documento.
+                                    Se selecionar utilizadores específicos, apenas eles terão acesso ao documento. O campo &quot;Visível para&quot; deixa de ser aplicado.
                                 </p>
                             </div>
 

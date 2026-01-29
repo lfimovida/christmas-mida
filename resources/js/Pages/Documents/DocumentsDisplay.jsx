@@ -188,6 +188,18 @@ const DocumentDisplay = ({ auth, documents }) => {
                 )}
                 <div className="px-20 py-12 bg-white rounded-3xl">
                     <div className="space-y-5">
+                        {Object.keys(currentFolderContents).length === 0 ? (
+                            <div className="text-center py-12">
+                                <IoDocumentTextSharp className="mx-auto text-gray-300" size={64} />
+                                <p className="text-gray-500 text-lg mt-4">
+                                    Não há documentos disponíveis.
+                                </p>
+                                <p className="text-gray-400 text-sm mt-1">
+                                    Os documentos atribuídos a si aparecerão aqui quando estiverem disponíveis.
+                                </p>
+                            </div>
+                        ) : (
+                            <>
                         <div className="grid grid-cols-4 gap-4">
                             <span className="text-xs font-black">Name</span>
                             <span className="text-center text-xs font-black">
@@ -271,6 +283,8 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 );
                             }
                         })}
+                            </>
+                        )}
                     </div>
                 </div>
             </div>

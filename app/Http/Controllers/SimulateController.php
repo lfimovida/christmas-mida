@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use App\Services\MockModeService;
 
 class SimulateController extends Controller
@@ -35,7 +36,7 @@ class SimulateController extends Controller
         ];
 
         $message = $messages[$errorCode] ?? "Erro de validação (código: {$errorCode})";
-        
+
         if ($field) {
             // Translate common field names to Portuguese
             $fieldTranslations = [
@@ -49,11 +50,11 @@ class SimulateController extends Controller
                 'risks 52' => 'Doenças Graves (Percentagem)',
                 'risk52Value' => 'Doenças Graves (Percentagem)',
             ];
-            
+
             $fieldName = $fieldTranslations[$field] ?? $field;
             return "{$message} - Campo: {$fieldName}";
         }
-        
+
         return $message;
     }
 
@@ -64,7 +65,7 @@ class SimulateController extends Controller
     {
         // Try to parse as JSON first
         $data = json_decode($responseBody, true);
-        
+
         if (json_last_error() === JSON_ERROR_NONE && is_array($data)) {
             // Check for error codes in response
             foreach ($data as $key => $value) {
@@ -80,7 +81,7 @@ class SimulateController extends Controller
                     return $this->getErrorMessage((int)$value, $key);
                 }
             }
-            
+
             // If we have field errors but couldn't parse codes, format them nicely
             $errorMessages = [];
             foreach ($data as $key => $value) {
@@ -94,7 +95,7 @@ class SimulateController extends Controller
                 return implode(' | ', $errorMessages);
             }
         }
-        
+
         // If no structured error found, return the raw response
         return $responseBody;
     }
@@ -105,7 +106,7 @@ class SimulateController extends Controller
     private function getRVToken($apiType = 'vp')
     {
         $url = 'https://sims.realvidaseguros.pt/authentication/authenticate';
-        
+
         // Use different credentials based on API type
         if ($apiType === 'vh') {
             // VH uses different credentials
@@ -128,12 +129,12 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 $token = $data['token'] ?? null;
-                
+
                 if (empty($token)) {
                     Log::error("Token retrieval: Token not found in response", ['response' => $data]);
                     throw new \Exception('Token not found in authentication response');
                 }
-                
+
                 return $token;
             }
 
@@ -159,14 +160,14 @@ class SimulateController extends Controller
         // Working payload uses NUMBERS for: capital, deadLine, parcel, paymentType, risks
         // Working payload does NOT include award field
         // Dates remain as ISO strings
-        
+
         $filteredFormData = [];
-        
+
         // Required fields - match working payload exactly
         if (isset($formData['numberOfInsurances'])) {
             $filteredFormData['numberOfInsurances'] = (int)$formData['numberOfInsurances'];
         }
-        
+
         if (isset($formData['birthDay1Insurance']) && !empty($formData['birthDay1Insurance'])) {
             try {
                 $date = new \DateTime($formData['birthDay1Insurance']);
@@ -175,7 +176,7 @@ class SimulateController extends Controller
                 Log::warning("Invalid date format for birthDay1Insurance: " . $formData['birthDay1Insurance']);
             }
         }
-        
+
         // birthDay2Insurance - only include if numberOfInsurances > 1 and not empty
         if (isset($formData['numberOfInsurances']) && $formData['numberOfInsurances'] > 1) {
             if (isset($formData['birthDay2Insurance']) && !empty($formData['birthDay2Insurance'])) {
@@ -187,7 +188,7 @@ class SimulateController extends Controller
                 }
             }
         }
-        
+
         // Use NUMBERS (not strings) - matching working Postman payload
         // If capital < 120000, send 120000 to API (minimum required), but keep original in formData for storage
         if (isset($formData['capital'])) {
@@ -196,14 +197,14 @@ class SimulateController extends Controller
             $filteredFormData['capital'] = $apiCapital;
             // Keep original capital in formData for storage (will be saved correctly)
         }
-        
+
         // Always set deadLine to 1 since API only provides for one year
         $filteredFormData['deadLine'] = 1;
-        
+
         if (isset($formData['parcel'])) {
             $filteredFormData['parcel'] = (int)$formData['parcel'];
         }
-        
+
         if (isset($formData['date']) && !empty($formData['date'])) {
             try {
                 $date = new \DateTime($formData['date']);
@@ -212,11 +213,11 @@ class SimulateController extends Controller
                 Log::warning("Invalid date format for date: " . $formData['date']);
             }
         }
-        
+
         if (isset($formData['paymentType'])) {
             $filteredFormData['paymentType'] = (int)$formData['paymentType'];
         }
-        
+
         // Risks - array of NUMBERS (not strings) - matching working Postman payload
         if (isset($formData['risks'])) {
             if (is_array($formData['risks'])) {
@@ -225,7 +226,7 @@ class SimulateController extends Controller
                 $filteredFormData['risks'] = [(int)$formData['risks']];
             }
         }
-        
+
         // Add risk18value if risk 18 is in the risks array
         // Documentation: Required if Subsídio Diário por Hospitalização por Acidente (18) is selected
         // Value must be between 10 and 50 euros
@@ -242,7 +243,7 @@ class SimulateController extends Controller
                 }
             }
         }
-        
+
         // Add risk52Value if risk 52 is in the risks array
         // Documentation: Required if Doenças Graves (52) is selected
         // API expects numeric codes: 1=10%, 2=25%, 3=50%, 4=75%, 5=100%, 6=Máx. (150.000,00€)
@@ -250,7 +251,7 @@ class SimulateController extends Controller
             if (isset($formData['risk52Value']) && $formData['risk52Value'] !== null && $formData['risk52Value'] !== '') {
                 // Convert to integer - should be a code between 1-6
                 $risk52Code = (int)$formData['risk52Value'];
-                
+
                 // Validate code is in expected range (1-6)
                 if ($risk52Code >= 1 && $risk52Code <= 6) {
                     $filteredFormData['risk52Value'] = $risk52Code;
@@ -286,7 +287,7 @@ class SimulateController extends Controller
                 }
             }
         }
-        
+
         // Determine version based on numberOfInsurances:
         // Version 71 for 1 person (numberOfInsurances = 1)
         // Version 72 for 2 people (numberOfInsurances = 2)
@@ -294,34 +295,34 @@ class SimulateController extends Controller
         if (isset($filteredFormData['numberOfInsurances']) && $filteredFormData['numberOfInsurances'] == 2) {
             $version = 72;
         }
-        
+
         // DO NOT include award field - removed per user request
         $finalPayload = $filteredFormData;
-        
+
         // Ensure deadLine is definitely an integer (numeric type in JSON)
         if (isset($finalPayload['deadLine'])) {
             $finalPayload['deadLine'] = (int)$finalPayload['deadLine'];
         }
-        
+
         // Log the final payload to verify it matches working format
         Log::info("VP Filtered Data (Final Payload):", $finalPayload);
         $jsonPayload = json_encode($finalPayload, JSON_PRETTY_PRINT);
         Log::info("VP Payload JSON: " . $jsonPayload);
-        
+
         // Verify deadLine is a number in JSON (not a string)
         if (isset($finalPayload['deadLine'])) {
             $deadLineInJson = json_encode($finalPayload['deadLine']);
             Log::info("VP deadLine JSON representation: " . $deadLineInJson . " (should be a number, not quoted)");
         }
-        
+
         $url = "https://sims.realvidaseguros.pt/sims/fulllife/8/{$version}";
         Log::info("VP API URL: " . $url);
-        
+
         try {
             $response = Http::withToken($token)
                 ->asJson()
                 ->post($url, $finalPayload);
-            
+
             Log::info("VP API Response Status: " . $response->status());
             Log::info("VP API Response Body: " . $response->body());
 
@@ -388,7 +389,7 @@ class SimulateController extends Controller
         if (!empty($amount)) {
             $payload['valorPretendido'] = $amount;
         }
-        
+
         Log::info("Health Payload:", $payload);
 
         $url = 'https://sims.realvidaseguros.pt/sims/health/aggregate/ext';
@@ -396,7 +397,7 @@ class SimulateController extends Controller
             $response = Http::withToken($token)
                 ->asJson()
                 ->post($url, $payload);
-            
+
             Log::info("Health API Response Status: " . $response->status());
             Log::info("Health API Response Body: " . $response->body());
 
@@ -435,7 +436,7 @@ class SimulateController extends Controller
 
         // Transform data according to API requirements (QuoteRequestV2Dto structure)
         $payload = [];
-        
+
         // Required: birthday (date-time format)
         if (isset($formData['birthday']) && !empty($formData['birthday'])) {
             try {
@@ -448,7 +449,7 @@ class SimulateController extends Controller
         } else {
             throw new \Exception('birthday is required but was not provided');
         }
-        
+
         // Required: payment (enum: 65=Yearly, 77=Monthly, 83=Semester, 84=Quarterly)
         if (isset($formData['payment'])) {
             $payment = (int) $formData['payment'];
@@ -460,7 +461,7 @@ class SimulateController extends Controller
         } else {
             throw new \Exception('payment is required but was not provided');
         }
-        
+
         // Required: version (enum: 29=Extra Profissional, 30=Profissional e Extra Profissional)
         if (isset($formData['version'])) {
             $version = (int) $formData['version'];
@@ -472,7 +473,7 @@ class SimulateController extends Controller
         } else {
             throw new \Exception('version is required but was not provided');
         }
-        
+
         // Optional: professionCode (nullable, 1-999)
         if (isset($formData['professionCode'])) {
             $professionCode = (int) $formData['professionCode'];
@@ -482,12 +483,12 @@ class SimulateController extends Controller
                 Log::warning("professionCode out of valid range (1-999): " . $professionCode);
             }
         }
-        
+
         // Optional: professionRisk
         if (isset($formData['professionRisk'])) {
             $payload['professionRisk'] = (int) $formData['professionRisk'];
         }
-        
+
         // Optional: quoteQuestions (array of QuoteQuestionDto)
         if (isset($formData['quoteQuestions']) && is_array($formData['quoteQuestions'])) {
             $payload['quoteQuestions'] = $formData['quoteQuestions'];
@@ -502,18 +503,18 @@ class SimulateController extends Controller
             if (empty($token)) {
                 throw new \Exception('Authentication token is required but was not provided');
             }
-            
+
             Log::info("Personal Accidents API Request", [
                 'url' => $url,
                 'payload' => $payload,
                 'token_present' => !empty($token),
                 'token_length' => $token ? strlen($token) : 0
             ]);
-            
+
             $response = Http::withToken($token)
                 ->asJson()
                 ->post($url, $payload);
-            
+
             Log::info("Personal Accidents API Response Status: " . $response->status());
             Log::info("Personal Accidents API Response Body: " . $response->body());
 
@@ -526,7 +527,7 @@ class SimulateController extends Controller
             // Parse error response
             $responseBody = $response->body();
             $errorMessage = $this->parseApiError($responseBody);
-            
+
             // If error message is empty, try to get more details
             if (empty($errorMessage) || $errorMessage === '') {
                 $errorMessage = 'Unknown error';
@@ -541,7 +542,7 @@ class SimulateController extends Controller
                     $errorMessage = "HTTP " . $response->status() . " - Empty response body";
                 }
             }
-            
+
             throw new \Exception('API call failed: ' . $errorMessage);
         } catch (\Exception $e) {
             if (strpos($e->getMessage(), 'API call failed') === false) {
@@ -560,24 +561,24 @@ class SimulateController extends Controller
 
         // VH uses SOAP WebService, different from REST APIs
         $url = 'https://online.realvidaseguros.pt/apiSimuladorRH/WsSimuladorRH.asmx';
-        
+
         $username = env("RV_USERNAME_VH", env("RV_USERNAME"));
         $password = env("RV_PASSWORD_VH", env("RV_PASSWORD"));
 
         // Build SOAP request
         // Note: This is a simplified version - you may need to adjust based on actual SOAP structure
         $soapBody = $this->buildVHSoapRequest($formData, $username, $password);
-        
+
         try {
             // Use the correct SOAPAction from WSDL
             $soapAction = 'http://tempuri.org/ObterResultadosSimulacaoRVHObjJson';
-            
+
             $response = Http::withHeaders([
                 'Content-Type' => 'text/xml; charset=utf-8',
                 'SOAPAction' => $soapAction
             ])->withBody($soapBody, 'text/xml')
             ->post($url);
-            
+
             Log::info("VH API Response Status: " . $response->status());
             Log::info("VH API Response Body: " . $response->body());
 
@@ -610,7 +611,7 @@ class SimulateController extends Controller
                 Log::warning("Invalid date format for dataInicio: " . $formData['dataInicio']);
             }
         }
-        
+
         // Format birth dates - required for first person, optional for second
         $dtNasc1PSeg = '0001-01-01T00:00:00';
         if (!empty($formData['dataNascimento1'])) {
@@ -621,7 +622,7 @@ class SimulateController extends Controller
                 Log::warning("Invalid date format for dataNascimento1: " . $formData['dataNascimento1']);
             }
         }
-        
+
         $dtNasc2PSeg = '0001-01-01T00:00:00';
         if (!empty($formData['dataNascimento2'])) {
             try {
@@ -631,10 +632,10 @@ class SimulateController extends Controller
                 Log::warning("Invalid date format for dataNascimento2: " . $formData['dataNascimento2']);
             }
         }
-        
+
         // Determine version based on number of people
         $versao = ($formData['numPessoas'] ?? 1) == 2 ? 'PlanoRH2Cab' : 'PlanoRH1Cab';
-        
+
         // Determine payment splitting (Fraccionamento)
         // parcel 77 = Multibanco (typically annual), 68 = Direct Debit (typically monthly)
         $fraccionamento = 'Mensal'; // Default to monthly
@@ -646,33 +647,33 @@ class SimulateController extends Controller
                 $fraccionamento = 'Mensal';
             }
         }
-        
+
         // Capital (required)
         $capital = $formData['capitalEmDivida'] ?? '0';
-        
+
         // Spread (required, double)
         $spread = $formData['spread'] ?? '0';
-        
+
         // Prazo (term in years, required)
         $prazoAnos = (int)($formData['prazo'] ?? 1);
         // Projeccao (projection term in years, required)
         $prazoProjeccao = (int)($formData['projeccao'] ?? $prazoAnos); // Use projeccao if provided, otherwise fallback to prazoAnos
-        
+
         // Euribor (required, double, nullable)
         $euribor = $formData['euribor'] ?? '0';
-        
+
         // ActualizacaoCapitais (required, boolean)
         $actualizacaoCapitais = isset($formData['capitalAtualizado']) && $formData['capitalAtualizado'] ? 'true' : 'false';
-        
+
         // ITP60 (required, boolean) - check if "Invalidez Total e Permanente 60%" is in risks array
         $itp60 = 'false';
         if (isset($formData['risks']) && is_array($formData['risks'])) {
             $itp60 = in_array('Invalidez Total e Permanente 60%', $formData['risks']) ? 'true' : 'false';
         }
-        
+
         // DebitoConta (required, boolean) - true if parcel is 68 (Direct Debit)
         $debitoConta = (isset($formData['parcel']) && (int)$formData['parcel'] == 68) ? 'true' : 'false';
-        
+
         // Build SOAP request according to WSDL structure
         $soap = '<?xml version="1.0" encoding="utf-8"?>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
@@ -699,7 +700,7 @@ class SimulateController extends Controller
         </ObterResultadosSimulacaoRVHObjJson>
     </soap:Body>
 </soap:Envelope>';
-        
+
         return $soap;
     }
 
@@ -715,27 +716,27 @@ class SimulateController extends Controller
             if ($xml === false) {
                 throw new \Exception('Invalid XML response');
             }
-            
+
             // Register namespaces
             $xml->registerXPathNamespace('soap', 'http://schemas.xmlsoap.org/soap/envelope/');
             $xml->registerXPathNamespace('tns', 'http://tempuri.org/');
-            
+
             // Extract the result data
             $result = $xml->xpath('//soap:Body//tns:ObterResultadosSimulacaoRVHObjJsonResult');
-            
+
             if (empty($result)) {
                 // Try without namespace prefix
                 $result = $xml->xpath('//ObterResultadosSimulacaoRVHObjJsonResult');
             }
-            
+
             if (empty($result)) {
                 // Fallback: try to find any result element
                 $result = $xml->xpath('//*[local-name()="ObterResultadosSimulacaoRVHObjJsonResult"]');
             }
-            
+
             if (!empty($result)) {
                 $resultXml = $result[0];
-                
+
                 // Extract all fields from DadosSimulacaoResultadoRHProj
                 $data = [
                     'premioMorte' => (string)($resultXml->PremioMorte ?? 0),
@@ -751,7 +752,7 @@ class SimulateController extends Controller
                     'spread' => (string)($resultXml->Spread ?? 0),
                     'desconto' => (string)($resultXml->Desconto ?? 0),
                 ];
-                
+
                 // Extract DetalheSimulacaoProjectado array if present
                 if (isset($resultXml->DetalheSimulacaoProjectado)) {
                     $detalhes = [];
@@ -764,14 +765,14 @@ class SimulateController extends Controller
                     }
                     $data['detalheSimulacaoProjectado'] = $detalhes;
                 }
-                
+
                 return $data;
             }
-            
+
             // Fallback: convert entire XML to array
             $json = json_encode($xml);
             $data = json_decode($json, true);
-            
+
             return $data;
         } catch (\Exception $e) {
             Log::error("Error parsing VH SOAP response: " . $e->getMessage());
@@ -894,10 +895,10 @@ class SimulateController extends Controller
 
             // Save simulation
             $simulation = $this->saveSimulation('health', $request->all(), $result, false);
-            
+
             $response = is_array($result) ? $result : ['data' => $result];
             $response['simulation_id'] = $simulation ? $simulation->id : null;
-            
+
             return response()->json($response, 200);
         } catch (\Exception $e) {
             Log::error("Health Simulation Error: " . $e->getMessage());
@@ -933,7 +934,7 @@ class SimulateController extends Controller
                 $errorMessage = strip_tags($errorMessage);
                 $errorMessage = str_replace(['<br />', '<br>'], ' ', $errorMessage);
                 $errorMessage = trim($errorMessage);
-                
+
                 return response()->json([
                     'success' => false,
                     'error' => $errorMessage,
@@ -942,7 +943,7 @@ class SimulateController extends Controller
 
             // Save simulation
             $simulation = $this->saveSimulation('vh', $request->all(), $result, false);
-            
+
             return response()->json([
                 'success' => true,
                 'data' => $result,
@@ -961,7 +962,7 @@ class SimulateController extends Controller
     {
         try {
             $token = $this->getRVToken('personal-accidents');
-            
+
             if (empty($token)) {
                 Log::error("Personal Accidents Professions: Token is empty");
                 return response()->json([
@@ -969,25 +970,25 @@ class SimulateController extends Controller
                     'error' => 'Failed to retrieve authentication token.',
                 ], 401);
             }
-            
+
             // Use APG API endpoint
             $baseUrl = 'https://sims.realvidaseguros.pt';
             $url = "{$baseUrl}/sims/apg/profession";
-                
+
             Log::info("Personal Accidents Professions Request", [
                 'url' => $url,
                 'token_present' => !empty($token),
                 'token_length' => strlen($token)
             ]);
-            
+
             $response = Http::withToken($token)->get($url);
-            
+
             Log::info("Personal Accidents Professions Response", [
                 'url' => $url,
                 'status' => $response->status(),
                 'body' => $response->body(),
             ]);
-            
+
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Personal Accidents Professions Success", ['data' => $data]);
@@ -996,15 +997,15 @@ class SimulateController extends Controller
                     'data' => $data,
                 ], 200);
             }
-            
+
             $errorBody = $response->body();
             $errorMessage = !empty($errorBody) ? $errorBody : "HTTP " . $response->status() . " - Empty response body";
-            
+
             Log::error("Personal Accidents Professions Failed", [
                 'status' => $response->status(),
                 'error' => $errorMessage
             ]);
-            
+
             return response()->json([
                 'success' => false,
                 'error' => 'Failed to fetch professions: ' . $errorMessage,
@@ -1024,7 +1025,7 @@ class SimulateController extends Controller
     {
         try {
             $token = $this->getRVToken('personal-accidents');
-            
+
             if (empty($token)) {
                 Log::error("Personal Accidents Questions: Token is empty");
                 return response()->json([
@@ -1032,22 +1033,22 @@ class SimulateController extends Controller
                     'error' => 'Failed to retrieve authentication token.',
                 ], 401);
             }
-            
+
             $url = "https://sims.realvidaseguros.pt/sims/apg/question/{$professionId}";
-            
+
             Log::info("Personal Accidents Questions Request", [
                 'url' => $url,
                 'professionId' => $professionId,
                 'token_present' => !empty($token)
             ]);
-            
+
             $response = Http::withToken($token)->get($url);
-            
+
             Log::info("Personal Accidents Questions Response", [
                 'status' => $response->status(),
                 'body' => $response->body()
             ]);
-            
+
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Personal Accidents Questions Success", ['data' => $data]);
@@ -1056,15 +1057,15 @@ class SimulateController extends Controller
                     'data' => $data,
                 ], 200);
             }
-            
+
             $errorBody = $response->body();
             $errorMessage = !empty($errorBody) ? $errorBody : "HTTP " . $response->status() . " - Empty response body";
-            
+
             Log::error("Personal Accidents Questions Failed", [
                 'status' => $response->status(),
                 'error' => $errorMessage
             ]);
-            
+
             return response()->json([
                 'success' => false,
                 'error' => 'Failed to fetch questions: ' . $errorMessage,
@@ -1086,7 +1087,7 @@ class SimulateController extends Controller
 
         try {
             $token = $this->getRVToken('personal-accidents');
-            
+
             if (empty($token)) {
                 Log::error("Personal Accidents: Failed to retrieve authentication token");
                 return response()->json([
@@ -1094,12 +1095,12 @@ class SimulateController extends Controller
                     'error' => 'Failed to retrieve authentication token. Please check your credentials.',
                 ], 401);
             }
-            
+
             $result = $this->getSimulationResultForPersonalAccidents($request->all(), $token);
 
             // Save simulation
             $simulation = $this->saveSimulation('personal-accidents', $request->all(), $result, false);
-            
+
             return response()->json([
                 'success' => true,
                 'data' => $result,
@@ -1120,6 +1121,9 @@ class SimulateController extends Controller
     private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null)
     {
         try {
+            if ($email !== null && $email !== '') {
+                $email = Str::lower($email);
+            }
             // Extract summary data from API response
             $premiumTotal = null;
             $premiumFractioned = null;
@@ -1147,9 +1151,9 @@ class SimulateController extends Controller
                     'capital' => $capital,
                     'deadline' => $deadline,
                 ];
-                
+
                 $mockId = MockModeService::storeMockSimulation($mockSimulation);
-                
+
                 // Return mock simulation object-like structure
                 return (object)[
                     'id' => $mockId,
@@ -1347,7 +1351,7 @@ class SimulateController extends Controller
                 $errorMessage = strip_tags($errorMessage);
                 $errorMessage = str_replace(['<br />', '<br>'], ' ', $errorMessage);
                 $errorMessage = trim($errorMessage);
-                
+
                 return response()->json([
                     'success' => false,
                     'error' => $errorMessage,
@@ -1444,10 +1448,10 @@ class SimulateController extends Controller
 
             // Save simulation
             $simulation = $this->saveSimulation('health', $request->all(), $result, false);
-            
+
             $response = is_array($result) ? $result : ['data' => $result];
             $response['simulation_id'] = $simulation ? $simulation->id : null;
-            
+
             return response()->json($response, 200);
         } catch (\Exception $e) {
             Log::error("Health RVS Simulation Error: " . $e->getMessage());
@@ -1552,6 +1556,7 @@ class SimulateController extends Controller
             $query = Simulation::where('is_public', true);
 
             if (!empty($email)) {
+                $email = Str::lower($email);
                 $query->where('email', $email);
             }
 
@@ -1587,22 +1592,22 @@ class SimulateController extends Controller
         $tab = $request->get('tab', 'my'); // 'my' or 'public'
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        
+
         // Roles that can see ALL public simulations (unassigned and assigned)
         $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
         $canSeeAllPublic = in_array($userRole, $directorRoles);
-        
+
         if ($tab === 'public') {
             // Public simulations: is_public = true and no user_id
             $query = Simulation::where('is_public', true)
                 ->whereNull('user_id')
                 ->with('assignedTo');
-            
+
             if (!$canSeeAllPublic) {
                 // Non-directors only see simulations assigned to them
                 $query->where('assigned_id', $user->id);
             }
-            
+
             $simulations = $query->orderBy('created_at', 'desc')->paginate(20);
         } else {
             // My simulations: linked to authenticated user
@@ -1636,27 +1641,27 @@ class SimulateController extends Controller
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        
+
         // Check permission
         $directorRoles = ['CEO', 'MarketingDirector', 'OperationsDirector'];
         if (!in_array($userRole, $directorRoles)) {
             abort(403, 'Não tem permissão para atribuir simulações.');
         }
-        
+
         $validated = $request->validate([
             'assigned_id' => 'nullable|exists:users,id',
         ]);
-        
+
         $simulation = Simulation::where('is_public', true)
             ->whereNull('user_id')
             ->findOrFail($id);
-        
+
         $simulation->update([
             'assigned_id' => $validated['assigned_id'],
         ]);
-        
-        return back()->with('success', $validated['assigned_id'] 
-            ? 'Simulação atribuída com sucesso.' 
+
+        return back()->with('success', $validated['assigned_id']
+            ? 'Simulação atribuída com sucesso.'
             : 'Atribuição removida com sucesso.');
     }
 

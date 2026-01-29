@@ -53,7 +53,7 @@ class InsuranceProposalEmissionController extends Controller
         $person->birth_date = $data['birth_date'];
         $person->citizenship = $data['citizenship'];
         $person->gender_id = $data['gender'];
-        $person->email = $data['email'];
+        $person->email = $data['email'] ?? null;
         $person->phone_number = $data['phone_number'];
         $person->address = $data['address'];
         $person->zip_code = $data['zip_code'];
@@ -386,14 +386,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
-        
+
         // Convert POST route to GET route for back button
         $currentRoute = $proposal['current_route'];
         $previousRoute = str_replace('-post', '', $currentRoute);
         $proposal['previous_route'] = $previousRoute;
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        
+
         // Redirect to CC upload step
         return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
@@ -430,14 +430,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
-        
+
         // Convert POST route to GET route for back button
         $currentRoute = $proposal['current_route'];
         $previousRoute = str_replace('-post', '', $currentRoute);
         $proposal['previous_route'] = $previousRoute;
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        
+
         // Redirect to CC upload step
         return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
@@ -475,14 +475,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
-        
+
         // Convert POST route to GET route for back button
         $currentRoute = $proposal['current_route'];
         $previousRoute = str_replace('-post', '', $currentRoute);
         $proposal['previous_route'] = $previousRoute;
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        
+
         // Redirect to CC upload step
         return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
@@ -514,14 +514,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
-        
+
         // Convert POST route to GET route for back button
         $currentRoute = $proposal['current_route'];
         $previousRoute = str_replace('-post', '', $currentRoute);
         $proposal['previous_route'] = $previousRoute;
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        
+
         // Redirect to CC upload step
         return redirect()->intended(route('proposal.insurance-cc-upload'));
     }
@@ -664,7 +664,7 @@ class InsuranceProposalEmissionController extends Controller
                     $insuredPeopleIndex++;
                 }
             }
-            
+
             // #region agent log
             file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C,D','location'=>'InsuranceProposalEmissionController.php:662','message'=>'Insured people created in order','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'insuredPeopleOrder'=>$insuredPeopleOrder],'timestamp'=>time()*1000])."\n", FILE_APPEND);
             // #endregion
@@ -678,10 +678,10 @@ class InsuranceProposalEmissionController extends Controller
 
             // Commit the transaction
             DB::commit();
-            
+
             // Return the proposal so we can use its ID (before email notification)
             $freshProposal = $proposalDB->fresh();
-            
+
             // Send email notification asynchronously (best effort - never block the flow)
             try {
                 // Safely access insurance type name
@@ -691,11 +691,11 @@ class InsuranceProposalEmissionController extends Controller
                     $freshProposal->proposalDetails->load('insuranceType');
                     $insuranceTypeName = $freshProposal->proposalDetails->insuranceType?->name ?? 'N/A';
                 }
-                
+
                 // Unload all relationships from the model before passing to notification
                 // This prevents serialization issues with dynamic relationships that can return null
                 $freshProposal->unsetRelations();
-                
+
                 // Dispatch email notification in background (best effort)
                 \App\Services\EmailNotificationService::send('new_insurance_proposal', [
                     'proposal_id' => $freshProposal->id,
@@ -705,7 +705,7 @@ class InsuranceProposalEmissionController extends Controller
                 // Log but don't throw - email notifications are best effort
                 \Illuminate\Support\Facades\Log::warning('Failed to send new insurance proposal notification (non-blocking): ' . $e->getMessage());
             }
-            
+
             return $freshProposal;
         } catch (\Exception $e) {
             // Rollback the transaction on failure
@@ -722,7 +722,7 @@ class InsuranceProposalEmissionController extends Controller
     public function insuranceCCUpload(): Response
     {
         $proposal = session()->get('proposal');
-        
+
         // If session is cleared but we have flash data indicating successful submission,
         // allow access to show the success popup
         if (!$proposal || !isset($proposal['steps'])) {
@@ -750,10 +750,10 @@ class InsuranceProposalEmissionController extends Controller
         // Extract titulars information for display
         $titulars = [];
         $steps = $proposal['steps'] ?? [];
-        
+
         // Policyholder
         $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-        
+
         if ($isPolicyholderFirstInsured) {
             // Policyholder is the first insured person
             if (isset($steps['proposal.first-insured-person'])) {
@@ -764,7 +764,7 @@ class InsuranceProposalEmissionController extends Controller
                     'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
                 ];
             }
-            
+
             // Add other insured people (skip first-insured-person as it's already added as policyholder)
             $insuredPersonIndex = 1;
             foreach ($steps as $key => $step) {
@@ -788,7 +788,7 @@ class InsuranceProposalEmissionController extends Controller
                     'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
                 ];
             }
-            
+
             // Add all insured people
             $insuredPersonIndex = 0;
             foreach ($steps as $key => $step) {
@@ -803,7 +803,7 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
         }
-        
+
         // #region agent log
         file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C','location'=>'InsuranceProposalEmissionController.php:797','message'=>'Titulars array created for CC upload','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'titulars'=>$titulars,'steps_keys'=>array_keys($steps)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
         // #endregion
@@ -840,10 +840,10 @@ class InsuranceProposalEmissionController extends Controller
             MockModeService::ensureNotMockMode();
 
             $proposalDB = $this->storeProposalInformationOnDatabase();
-            
+
             // Clear session after successful submission
             session()->forget('proposal');
-            
+
             // For Inertia requests, return back() with flash data
             // Frontend uses only: [] to prevent navigation, so popup stays visible
             if ($request->header('X-Inertia')) {
@@ -851,23 +851,23 @@ class InsuranceProposalEmissionController extends Controller
                 session()->flash('proposal_submitted', true);
                 session()->flash('proposal_id', $proposalDB->id);
                 session()->flash('success', 'Proposta de seguro emitida com sucesso!');
-                
+
                 // Return back() - frontend uses only: [] to prevent navigation
                 // This keeps all existing props intact
                 return back();
             }
-            
+
             // For non-Inertia requests, redirect normally
             return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro emitida com sucesso!');
         } catch (\Exception $e) {
             \Log::error('Insurance proposal submission error: ' . $e->getMessage());
-            
+
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'general' => 'Erro ao submeter proposta: ' . $e->getMessage()
                 ]);
             }
-            
+
             throw $e;
         }
     }
@@ -878,7 +878,7 @@ class InsuranceProposalEmissionController extends Controller
     private function handleMockProposalSubmission(Request $request, array $proposal)
     {
         $steps = $proposal['steps'];
-        
+
         // Build mock proposal structure
         $insuranceTypeId = $steps['proposal.insurance-type']['insurance'] ?? null;
         $mockProposal = [
@@ -894,20 +894,20 @@ class InsuranceProposalEmissionController extends Controller
 
         // Store in session
         $mockId = MockModeService::storeMockProposal($mockProposal);
-        
+
         // Clear session proposal data
         session()->forget('proposal');
-        
+
         // For Inertia requests, return back() with flash data
         if ($request->header('X-Inertia')) {
             session()->flash('proposal_submitted', true);
             session()->flash('proposal_id', $mockId);
             session()->flash('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
             session()->flash('is_mock', true);
-            
+
             return back();
         }
-        
+
         // For non-Inertia requests, redirect normally
         return redirect()->route('proposal.business-sector')->with('success', 'Proposta de seguro (Modo de Treino) emitida com sucesso!');
     }
@@ -918,7 +918,7 @@ class InsuranceProposalEmissionController extends Controller
     private function buildMockProposalDetails(array $steps): array
     {
         $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-        
+
         $details = [
             'insurance_type_id' => $steps['proposal.insurance-type']['insurance'] ?? null,
             'policyholder_first_insured' => $isPolicyholderFirstInsured,
@@ -979,17 +979,17 @@ class InsuranceProposalEmissionController extends Controller
         if (MockModeService::isMockModeEnabled()) {
             return;
         }
-        
+
         if (!isset($proposalSession['cc_documents']) || empty($proposalSession['cc_documents'])) {
             return;
         }
-        
+
         // #region agent log
         file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'InsuranceProposalEmissionController.php:968','message'=>'CC documents in session','data'=>['cc_documents_keys'=>array_keys($proposalSession['cc_documents']),'cc_documents_count'=>count($proposalSession['cc_documents']),'isPolicyholderFirstInsured'=>$proposalSession['steps']['proposal.policyholder-question']['is_first_insured']??false],'timestamp'=>time()*1000])."\n", FILE_APPEND);
         // #endregion
 
         $insuranceProposal = $proposalDB->proposalDetails;
-        
+
         // #region agent log
         $insuredPeopleCollection = $insuranceProposal->insuredPeople;
         $insuredPeopleCollectionData = [];
@@ -1007,11 +1007,11 @@ class InsuranceProposalEmissionController extends Controller
                 $titularIndex = isset($ccData['titular_index']) ? (int)$ccData['titular_index'] : null;
                 $documentType = $ccData['document_type'] ?? 'cc';
                 $side = $ccData['side'] ?? 'front';
-                
+
                 // #region agent log
                 file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'B','location'=>'InsuranceProposalEmissionController.php:976','message'=>'Extracting CC document data','data'=>['key'=>$key,'titularType'=>$titularType,'titularIndex'=>$titularIndex,'documentType'=>$documentType,'side'=>$side],'timestamp'=>time()*1000])."\n", FILE_APPEND);
                 // #endregion
-                
+
                 // Fallback: If data is missing from ccData, try to parse the key (backward compatibility)
                 if ($titularType === null || $titularIndex === null) {
                     $parts = explode('_', $key);
@@ -1029,7 +1029,7 @@ class InsuranceProposalEmissionController extends Controller
                 }
 
                 $titular = null;
-                
+
                 // Get titular based on type
                 if ($titularType === 'policyholder') {
                     $titular = $insuranceProposal->policyHolder;
@@ -1039,7 +1039,7 @@ class InsuranceProposalEmissionController extends Controller
                 } elseif ($titularType === 'insured_person') {
                     // Check if policyholder is first insured (if so, adjust index)
                     $isPolicyholderFirstInsured = $proposalSession['steps']['proposal.policyholder-question']['is_first_insured'] ?? false;
-                    
+
                     if ($isPolicyholderFirstInsured) {
                         // When policyholder is first insured:
                         // - insuredPeople[0] is the policyholder
@@ -1094,7 +1094,7 @@ class InsuranceProposalEmissionController extends Controller
                     $documentType,
                     $side
                 );
-                
+
                 // #region agent log
                 file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'E','location'=>'InsuranceProposalEmissionController.php:1046','message'=>'Document stored successfully','data'=>['key'=>$key,'titularId'=>$titular->id,'titularName'=>$titular->name,'documentId'=>$document->id,'insured_person_id'=>$document->insured_person_id,'policyholder_id'=>$document->policyholder_id],'timestamp'=>time()*1000])."\n", FILE_APPEND);
                 // #endregion

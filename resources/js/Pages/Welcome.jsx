@@ -51,7 +51,7 @@ export default function WelcomePage() {
     return (
         <>
             <SeoHead
-                title="Seguros, Intermediação de crédito e Imobiliária"
+                title="Grupo L&F - Seguros, Intermediação de crédito e Imobiliária"
                 description="Intermediação de seguros, crédito habitação e Imobiliária. Soluções personalizadas, com acompanhamento online em todo o país. Contacta-nos."
                 canonical="/inicio"
                 ogImage="/img/logo.png"

@@ -99,7 +99,7 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
-        
+
         $setting = $notificationType->setting;
         if (!$setting) {
             $setting = new EmailNotificationSetting();
@@ -140,7 +140,7 @@ class EmailSettingsController extends Controller
 
         // Get recipients from settings
         $recipients = \App\Services\EmailNotificationService::getRecipients($setting, null);
-        
+
         if (empty($recipients)) {
             return redirect()->back()->with('error', 'Não há destinatários configurados para esta notificação. Configure os destinatários antes de testar.');
         }
@@ -156,7 +156,7 @@ class EmailSettingsController extends Controller
 
             // Send synchronously to each recipient
             $notificationClass = 'App\\Notifications\\' . str_replace('_', '', ucwords($notificationType->key, '_')) . 'Notification';
-            
+
             if (!class_exists($notificationClass)) {
                 Log::error("Notification class '{$notificationClass}' not found for type '{$notificationType->key}'");
                 return redirect()->back()->with('error', 'Classe de notificação não encontrada.');
@@ -167,7 +167,7 @@ class EmailSettingsController extends Controller
             $getViewMethod->setAccessible(true);
             $getSubjectMethod = $reflection->getMethod('getSubject');
             $getSubjectMethod->setAccessible(true);
-            
+
             $notification = new $notificationClass($testData);
             $view = $getViewMethod->invoke($notification);
             $subject = $getSubjectMethod->invoke($notification);
@@ -175,7 +175,7 @@ class EmailSettingsController extends Controller
             $sentCount = 0;
             foreach ($recipients as $recipient) {
                 $email = $recipient instanceof \App\Models\User ? $recipient->email : $recipient;
-                
+
                 \Illuminate\Support\Facades\Mail::send(
                     $view,
                     [
@@ -209,7 +209,7 @@ class EmailSettingsController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'email' => 'required|email',
+            'email' => 'required|string|lowercase|email',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -224,7 +224,7 @@ class EmailSettingsController extends Controller
         try {
             // Get notification class name
             $notificationClass = 'App\\Notifications\\' . str_replace('_', '', ucwords($notificationType->key, '_')) . 'Notification';
-            
+
             if (!class_exists($notificationClass)) {
                 Log::error("Notification class '{$notificationClass}' not found for type '{$notificationType->key}'");
                 return redirect()->back()->with('error', 'Classe de notificação não encontrada.');
@@ -243,7 +243,7 @@ class EmailSettingsController extends Controller
             $getViewMethod->setAccessible(true);
             $getSubjectMethod = $reflection->getMethod('getSubject');
             $getSubjectMethod->setAccessible(true);
-            
+
             $view = $getViewMethod->invoke($notification);
             $subject = $getSubjectMethod->invoke($notification);
 
@@ -297,7 +297,7 @@ class EmailSettingsController extends Controller
         foreach ($validated['settings'] as $settingData) {
             $notificationType = EmailNotificationType::findOrFail($settingData['id']);
             $setting = $notificationType->setting;
-            
+
             if (!$setting) {
                 $setting = new EmailNotificationSetting();
                 $setting->email_notification_type_id = $notificationType->id;
