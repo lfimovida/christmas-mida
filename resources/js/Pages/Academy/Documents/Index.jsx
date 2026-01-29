@@ -150,9 +150,9 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                     className="w-full"
                                 >
                                     <option value="">Todos</option>
+                                    <option value="AcademyDirector">Diretores da academia</option>
                                     <option value="Trainee">Formandos</option>
                                     <option value="Trainer">Formadores</option>
-                                    <option value="AcademyDirector">Diretores da academia</option>
                                 </SelectInput>
                             </div>
                             <div className="w-full sm:w-48">

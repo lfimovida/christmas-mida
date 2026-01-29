@@ -293,9 +293,9 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     className={`w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 ${hasSpecificUsers ? 'bg-gray-100 cursor-not-allowed opacity-75' : ''}`}
                                 >
                                     <option value="">Todos da Academia</option>
+                                    <option value="AcademyDirector">Diretores da academia</option>
                                     <option value="Trainee">Apenas Formandos</option>
                                     <option value="Trainer">Apenas Formadores</option>
-                                    <option value="AcademyDirector">Diretores da academia</option>
                                 </select>
                                 {hasSpecificUsers && (
                                     <p className="text-xs text-amber-600 mt-1 font-medium">
