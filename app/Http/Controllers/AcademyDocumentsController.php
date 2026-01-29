@@ -50,6 +50,8 @@ class AcademyDocumentsController extends Controller
                 ->orWhere('assigned_role', 'Trainee')
                 // Or visible to Trainer role (documentos dos formadores)
                 ->orWhere('assigned_role', 'Trainer')
+                // Or visible to Academy Director role (documentos dos diretores da academia)
+                ->orWhere('assigned_role', 'AcademyDirector')
                 // Or assigned to at least one trainee
                 ->orWhereHas('assignedUsers', function ($subQ) use ($traineeUserIds) {
                     $subQ->whereIn('users.id', $traineeUserIds);
@@ -142,7 +144,7 @@ class AcademyDocumentsController extends Controller
         if ($document->assigned_role === null) {
             return true;
         }
-        if (in_array($document->assigned_role, ['Trainee', 'Trainer'], true)) {
+        if (in_array($document->assigned_role, ['Trainee', 'Trainer', 'AcademyDirector'], true)) {
             return true;
         }
         $traineeUserIds = AcademyTrainee::pluck('user_id')->toArray();

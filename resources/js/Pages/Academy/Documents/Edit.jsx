@@ -292,6 +292,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                     <option value="">Todos da Academia</option>
                                     <option value="Trainee">Apenas Formandos</option>
                                     <option value="Trainer">Apenas Formadores</option>
+                                    <option value="AcademyDirector">Diretores da academia</option>
                                 </select>
                                 {hasSpecificUsers && (
                                     <p className="text-xs text-amber-600 mt-1 font-medium">

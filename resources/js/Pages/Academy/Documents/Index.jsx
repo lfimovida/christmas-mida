@@ -152,6 +152,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                     <option value="">Todos</option>
                                     <option value="Trainee">Formandos</option>
                                     <option value="Trainer">Formadores</option>
+                                    <option value="AcademyDirector">Diretores da academia</option>
                                 </SelectInput>
                             </div>
                             <div className="w-full sm:w-48">
@@ -255,7 +256,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     <>
                                                         <span>•</span>
                                                         <span className="px-2 py-0.5 bg-blue-100 text-blue-800 rounded">
-                                                            {doc.assigned_role === 'Trainee' ? 'Formandos' : 'Formadores'}
+                                                            {doc.assigned_role === 'Trainee' ? 'Formandos' : doc.assigned_role === 'Trainer' ? 'Formadores' : 'Diretores da academia'}
                                                         </span>
                                                     </>
                                                 )}
@@ -306,9 +307,11 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                             <span className={`px-2 py-1 rounded text-sm ${
                                                                 doc.assigned_role === 'Trainee'
                                                                     ? 'bg-blue-100 text-blue-800'
-                                                                    : 'bg-green-100 text-green-800'
+                                                                    : doc.assigned_role === 'Trainer'
+                                                                        ? 'bg-green-100 text-green-800'
+                                                                        : 'bg-amber-100 text-amber-800'
                                                             }`}>
-                                                                {doc.assigned_role === 'Trainee' ? 'Formandos' : 'Formadores'}
+                                                                {doc.assigned_role === 'Trainee' ? 'Formandos' : doc.assigned_role === 'Trainer' ? 'Formadores' : 'Diretores da academia'}
                                                             </span>
                                                         ) : (
                                                             <span className="text-gray-500">Todos</span>
