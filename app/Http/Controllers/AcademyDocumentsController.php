@@ -28,7 +28,9 @@ class AcademyDocumentsController extends Controller
     {
         $user = Auth::user();
 
+        // Only list "library" documents; exclude candidate-specific documents (they are shown on the candidate page)
         $query = Document::where('academy_specific', true)
+            ->whereNull('candidate_id')
             ->with(['creator', 'assignedUsers']);
 
         // Academy Director (without top management roles) only sees: documents assigned to them + documents of formandos/formadores + "visible to all academy" (assigned_role null)
@@ -516,7 +518,9 @@ class AcademyDocumentsController extends Controller
             $q->whereIn('class_id', $trainerClassIds);
         })->pluck('user_id')->toArray();
 
+        // Only list "library" documents; exclude candidate-specific documents
         $query = Document::where('academy_specific', true)
+            ->whereNull('candidate_id')
             ->where(function ($q) use ($user, $traineeUserIds) {
                 // Documents assigned to trainer or to trainees in their classes
                 $q->whereHas('assignedUsers', function ($subQ) use ($user, $traineeUserIds) {
