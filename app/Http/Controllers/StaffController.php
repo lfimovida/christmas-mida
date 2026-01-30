@@ -260,16 +260,17 @@ class StaffController extends Controller
     {
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
-        // Convert empty strings to null for optional fields
+        // Convert empty strings to null for optional fields; normalize email to lowercase for storage and unique check (user may type either case)
         $request->merge([
             'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
             'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
             'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
+            'email' => $request->email ? Str::lower($request->email) : '',
         ]);
 
         $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
+            'email' => 'required|string|email|max:255|unique:' . User::class,
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',

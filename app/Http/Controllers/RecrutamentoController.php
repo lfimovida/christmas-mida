@@ -6,6 +6,7 @@ use App\Models\AcademyCandidate;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use libphonenumber\PhoneNumberUtil;
 use libphonenumber\NumberParseException;
 
@@ -13,9 +14,10 @@ class RecrutamentoController extends Controller
 {
     public function store(Request $request)
     {
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'nomeCompleto' => 'required|string|min:2|max:255',
-            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
+            'email' => 'required|string|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',

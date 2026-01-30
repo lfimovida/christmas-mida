@@ -41,9 +41,10 @@ class RegisteredUserController extends Controller
             return $role->name;
         });
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255|unique:' . User::class,
+            'email' => 'required|string|email|max:255|unique:' . User::class,
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'role' => 'required', Rule::in($roles_names),
             'register_date' => 'required'

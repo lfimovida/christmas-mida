@@ -84,10 +84,10 @@ class AcademyCandidate extends Model
             $user = $existingUser;
             $user->assignRole('Trainee');
         } else {
-            // Create new user with random password
+            // Create new user with random password; store email in lowercase for consistency (no duplicate emails with different case)
             $user = User::create([
                 'name' => $this->nome_completo,
-                'email' => $this->email,
+                'email' => Str::lower($this->email),
                 'password' => Str::random(32), // hashed cast handles hashing automatically
                 'register_date' => now(),
             ]);

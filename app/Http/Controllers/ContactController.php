@@ -5,15 +5,17 @@ namespace App\Http\Controllers;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ContactController extends Controller
 {
     public function store(Request $request)
     {
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255',
+            'email' => 'required|string|email|max:255',
             'message' => 'required|string|max:5000',
         ]);
 

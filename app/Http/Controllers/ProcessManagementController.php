@@ -1202,9 +1202,10 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255',
+            'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
         ]);
 
@@ -1772,11 +1773,15 @@ class ProcessManagementController extends Controller
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
+        $request->merge([
+            'client_email' => $request->client_email ? Str::lower($request->client_email) : '',
+            'second_holder_email' => $request->second_holder_email ? Str::lower($request->second_holder_email) : '',
+        ]);
         $validationRules = [
             'requested_capital' => 'required|numeric|min:0.01|max:999999999999.99',
             'client_name' => 'required|string|max:255',
             'client_birth_date' => 'required|date|before_or_equal:today',
-            'client_email' => 'required|string|lowercase|email|max:255',
+            'client_email' => 'required|string|email|max:255',
             'client_phone' => ['required', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
             'priority' => 'nullable|in:alta,media,baixa',
             'financing_type' => 'nullable|string|max:255',
@@ -1785,7 +1790,7 @@ class ProcessManagementController extends Controller
             'has_second_holder' => 'nullable|boolean',
             'second_holder_name' => 'required_if:has_second_holder,true|nullable|string|max:255',
             'second_holder_birth_date' => 'required_if:has_second_holder,true|nullable|date|before_or_equal:today',
-            'second_holder_email' => 'required_if:has_second_holder,true|nullable|string|lowercase|email|max:255',
+            'second_holder_email' => 'required_if:has_second_holder,true|nullable|string|email|max:255',
             'second_holder_phone' => ['required_if:has_second_holder,true', 'nullable', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
         ];
 

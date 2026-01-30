@@ -6,6 +6,7 @@ use App\Models\House;
 use App\Models\RealEstateLead;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 
 class RealEstateAgentController extends Controller
@@ -104,10 +105,11 @@ class RealEstateAgentController extends Controller
             abort(403, 'Apenas agentes imobiliários podem criar leads.');
         }
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'house_id' => 'required|exists:houses,id',
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255',
+            'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:255',
             'inquiry_date' => 'required|date',
             'status' => 'nullable|in:interested,viewing,offer,closed,lost',
@@ -147,9 +149,10 @@ class RealEstateAgentController extends Controller
             abort(403, 'Este lead não pertence a si.');
         }
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'name' => 'required|string|max:255',
-            'email' => 'required|string|lowercase|email|max:255',
+            'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:255',
             'inquiry_date' => 'required|date',
             'status' => 'required|in:interested,viewing,offer,closed,lost',

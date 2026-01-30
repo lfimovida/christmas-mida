@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\InsuranceType;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class PersonRequest extends FormRequest
@@ -14,6 +15,16 @@ class PersonRequest extends FormRequest
     public function authorize(): bool
     {
         return true;
+    }
+
+    /**
+     * Prepare the data for validation (normalize email to lowercase).
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('email') && is_string($this->email)) {
+            $this->merge(['email' => Str::lower($this->string('email'))]);
+        }
     }
 
     /**
@@ -34,7 +45,7 @@ class PersonRequest extends FormRequest
             'birth_date' => ['required', 'date', 'before_or_equal:today'],
             'citizenship' => 'required|string|max:100',
             'gender' => 'required|integer|exists:genders,id',
-            'email' => 'required|string|lowercase|email|max:255',
+            'email' => 'required|string|email|max:255',
             'phone_number' => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             'address' => 'required|string|max:500',
             'zip_code' => 'required|string|max:20',

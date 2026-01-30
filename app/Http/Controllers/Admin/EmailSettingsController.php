@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -208,8 +209,9 @@ class EmailSettingsController extends Controller
     {
         $this->checkAccess();
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'email' => 'required|string|lowercase|email',
+            'email' => 'required|string|email',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);

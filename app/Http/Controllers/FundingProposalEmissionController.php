@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
 
@@ -90,10 +91,11 @@ class FundingProposalEmissionController extends Controller
 
     public function firstHolderPost(Request $request)
     {
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             "name" => 'required|string|max:255',
             "birth_date" => ['required', 'date', 'before_or_equal:today'],
-            "email" => 'required|string|lowercase|email|max:255',
+            "email" => 'required|string|email|max:255',
             "phone_number" => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             "add_next_holder" => 'required|boolean',
         ], [
@@ -134,13 +136,13 @@ class FundingProposalEmissionController extends Controller
 
     public function secondHolderPost(Request $request)
     {
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             "name" => 'required|string|max:255',
             "birth_date" => ['required', 'date', 'before_or_equal:today'],
             "email" => [
                 'required',
                 'string',
-                'lowercase',
                 'email',
                 'max:255',
                 function ($attribute, $value, $fail) {

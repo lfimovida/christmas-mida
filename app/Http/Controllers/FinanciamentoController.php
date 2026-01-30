@@ -10,15 +10,17 @@ use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class FinanciamentoController extends Controller
 {
     public function store(Request $request)
     {
+        $request->merge(['client_email' => $request->client_email ? Str::lower($request->client_email) : '']);
         $validated = $request->validate([
             'requested_capital' => 'required|numeric|min:0',
             'client_name' => 'required|string|max:255',
-            'client_email' => 'required|string|lowercase|email|max:255',
+            'client_email' => 'required|string|email|max:255',
             'client_phone' => 'required|string|max:255',
         ]);
 

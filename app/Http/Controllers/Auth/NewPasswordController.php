@@ -34,9 +34,10 @@ class NewPasswordController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'token' => 'required',
-            'email' => 'required|string|lowercase|email',
+            'email' => 'required|string|email',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 

@@ -141,15 +141,6 @@ export default function Create({
         return role.name == "Consultant";
     }
 
-    const getMailError = () => {
-            if (data.email) {
-                return 'Email já está registado na plataforma';
-            } else {
-                return 'Insira o email';
-            }
-
-    }
-
     return (
         <GenericResponsibilityLayout
             auth={auth}
@@ -203,7 +194,7 @@ export default function Create({
                                     onChange={(e) =>
                                         setData("email", e.target.value)
                                     }
-                                    errorMessage={errors.email && getMailError()}
+                                    errorMessage={errors.email}
                                 />
 
                                 <PhoneNumberInput

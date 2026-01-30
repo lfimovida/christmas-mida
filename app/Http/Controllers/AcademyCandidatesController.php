@@ -235,9 +235,10 @@ class AcademyCandidatesController extends Controller
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'nome_completo' => 'required|string|min:2|max:255',
-            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
+            'email' => 'required|string|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',
@@ -318,9 +319,10 @@ class AcademyCandidatesController extends Controller
             abort(403, 'Não tem permissão para editar este candidato.');
         }
 
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'nome_completo' => 'required|string|min:2|max:255',
-            'email' => 'required|string|lowercase|email:rfc,dns|max:255',
+            'email' => 'required|string|email:rfc,dns|max:255',
             'contacto' => [
                 'required',
                 'string',
