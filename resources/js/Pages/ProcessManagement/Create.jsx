@@ -81,6 +81,12 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 {/* Form Section */}
                 <section className="bg-white rounded-2xl p-6 sm:p-8 shadow-below max-w-4xl mx-auto">
                     <form onSubmit={submit} className="space-y-6">
+                        {(errors.error || errors.general) && (
+                            <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-800" role="alert">
+                                <p className="font-medium">Não foi possível criar o processo</p>
+                                <p className="mt-1">{errors.error || errors.general}</p>
+                            </div>
+                        )}
                         {/* Agent Association Section - Only for users who can create processes */}
                         {canCreateProcesso && (
                             <div>
@@ -267,12 +273,17 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                     <label className="block text-sm font-bold text-gray-700 mb-2">
                                         Tipo de Financiamento
                                     </label>
-                                    <TextInput
-                                        type="text"
+                                    <select
                                         value={data.financing_type}
                                         onChange={(e) => setData('financing_type', e.target.value)}
-                                        className="w-full"
-                                    />
+                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                    >
+                                        <option value="">— Selecionar —</option>
+                                        <option value="Financiamento a 100%">Financiamento a 100%</option>
+                                        <option value="Nova Aquisição">Nova Aquisição</option>
+                                        <option value="Transferência">Transferência</option>
+                                        <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                    </select>
                                     <InputError message={errors.financing_type} />
                                 </div>
 

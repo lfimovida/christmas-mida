@@ -90,10 +90,10 @@ export default function ReviewInsuranceProposal({
 
     const { data, setData, post, processing, errors } = useForm({
         new_status: proposal.status?.id || '',
-        base_api: "",
-        complementary_api: "",
-        number: "",
-        notes: "",
+        base_api: proposal.review_base_api ?? "",
+        complementary_api: proposal.review_complementary_api ?? "",
+        number: proposal.review_number ?? "",
+        notes: proposal.review_notes ?? "",
     });
 
     const submit = (e) => {
@@ -624,6 +624,7 @@ export default function ReviewInsuranceProposal({
                                                     />
                                                     <input
                                                         type="text"
+                                                        value={data.number}
                                                         className={`mt-2 rounded-lg bg-primary-light w-full ${
                                                             errors.number
                                                                 ? "border border-red-500 focus:border-red-500 focus:ring-0"

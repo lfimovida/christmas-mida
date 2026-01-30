@@ -9,153 +9,85 @@ import { FaLinkedinIn } from "react-icons/fa";
 
 export default function GuestFooter() {
     return (
-        <footer className="bg-neutral-900 py-6 sm:py-8 md:py-10 text-white px-4 sm:px-6 md:px-8 lg:px-12">
-            <div className="flex flex-col space-y-6 sm:space-y-8">
-                {/* Contact Information */}
-                <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-4 sm:gap-6 md:gap-8">
-                    {/* Email */}
-                    <a
-                        href="mailto:geral@lfimovida.pt"
-                        className="flex space-x-2 items-center hover:opacity-80 transition-opacity"
-                    >
-                        <IoIosMail className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0 text-accent" />
-                        <span className="font-medium text-sm sm:text-base">geral@lfimovida.pt</span>
-                    </a>
-
-                    {/* Phone */}
-                    <a
-                        href="tel:+351912653866"
-                        className="flex space-x-2 items-center hover:opacity-80 transition-opacity"
-                    >
-                        <FaPhone className="w-4 h-4 sm:w-5 sm:h-5 flex-shrink-0 text-accent" />
-                        <span className="font-medium text-sm sm:text-base">+351 912 653 866</span>
-                    </a>
-
-                    {/* Address */}
-                    <a
-                        href="https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex space-x-2 items-start hover:opacity-80 transition-opacity"
-                    >
-                        <FaLocationDot className="w-5 h-5 sm:w-6 sm:h-6 flex-shrink-0 mt-0.5 text-accent" />
-                        <span className="font-medium text-sm sm:text-base leading-relaxed text-left">
-                            Regia Douro Park - Parque de Ciência e Tecnologia,<br />
-                            Edifício Incubadora, Sala Cowork,<br />
-                            5000 - 033 Andrães
-                        </span>
-                    </a>
-                </div>
-
-                {/* Company Identification */}
-                <div className="border-t border-white/20 pt-4 sm:pt-6">
-                    <div className="text-center sm:text-left">
-                        <p className="font-bold text-sm sm:text-base text-accent">
+        <footer className="bg-neutral-900 text-white">
+            <div className="px-4 sm:px-6 md:px-8 lg:px-12 py-6 sm:py-8 flex flex-col gap-6">
+                {/* Bloco único: empresa + contacto — sem espaços vazios */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 lg:gap-8">
+                    <div className="lg:col-span-2">
+                        <p className="text-accent font-semibold text-[10px] sm:text-xs uppercase tracking-wider mb-2">
+                            Identificação Legal
+                        </p>
+                        <p className="font-bold text-white text-sm sm:text-base leading-tight">
                             GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
                         </p>
-                        <p className="text-xs sm:text-sm text-white/80 mt-1">
-                            NIF: 515326720
-                        </p>
+                        <p className="text-white/80 text-xs sm:text-sm mt-1">NIF: 515326720</p>
                     </div>
-                </div>
-
-                {/* Social Media and Navigation */}
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 sm:gap-6 border-t border-white/20 pt-4 sm:pt-6">
-                    {/* Social Media Icons */}
-                    <div className="flex space-x-3 sm:space-x-4 items-center justify-center sm:justify-start">
+                    <div>
                         <a
-                            href="https://web.facebook.com/seguroslf"
+                            href="https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033"
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity"
-                            aria-label="Facebook"
+                            className="group flex gap-2 items-start text-white/80 text-xs sm:text-sm hover:text-white transition-colors"
                         >
-                            <FaFacebook size={12} className="text-accent" />
-                        </a>
-                        <a
-                            href="https://wa.me/351912653866"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity"
-                            aria-label="WhatsApp"
-                        >
-                            <FaWhatsapp size={12} className="text-accent" />
-                        </a>
-                        <a
-                            href="https://www.instagram.com/lf_seguros_financiamentos/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity"
-                            aria-label="Instagram"
-                        >
-                            <FaInstagram size={12} className="text-accent" />
-                        </a>
-                        <a
-                            href="https://linkedin.com/company/lfsegurosefinanciamentos"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="bg-white rounded-full p-[3px] cursor-pointer hover:opacity-80 transition-opacity"
-                            aria-label="LinkedIn"
-                        >
-                            <FaLinkedinIn size={12} className="text-accent" />
+                            <FaLocationDot className="w-4 h-4 flex-shrink-0 mt-0.5 text-accent group-hover:opacity-90" />
+                            <span className="leading-snug">
+                                Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães
+                            </span>
                         </a>
                     </div>
-
-                    {/* Navigation Links */}
-                    <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 sm:gap-3 text-xs sm:text-sm">
-                        <Link
-                            href={route("terms-of-use")}
-                            className="font-medium text-white hover:underline cursor-pointer"
-                        >
-                            Condições gerais de utilização
-                        </Link>
-                        <span className="font-medium text-white hidden sm:inline">|</span>
-                        <Link
-                            href={route("privacy-policy")}
-                            className="font-medium text-white hover:underline cursor-pointer"
-                        >
-                            Política de Privacidade
-                        </Link>
-                        <span className="font-medium text-white hidden sm:inline">|</span>
-                        <Link
-                            href={route("cookies")}
-                            className="font-medium text-white hover:underline cursor-pointer"
-                        >
-                            Cookies
-                        </Link>
-                        <span className="font-medium text-white hidden sm:inline">|</span>
+                    <div className="flex flex-col gap-2">
                         <a
-                            href="https://www.livroreclamacoes.pt"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-medium text-white hover:underline cursor-pointer"
+                            href="mailto:geral@lfimovida.pt"
+                            className="flex gap-2 items-center text-white/80 text-xs sm:text-sm hover:text-white transition-colors w-fit"
                         >
-                            Livro de reclamações
+                            <IoIosMail className="w-4 h-4 flex-shrink-0 text-accent" />
+                            <span>geral@lfimovida.pt</span>
+                        </a>
+                        <a
+                            href="tel:+351912653866"
+                            className="flex gap-2 items-center text-white/80 text-xs sm:text-sm hover:text-white transition-colors w-fit"
+                        >
+                            <FaPhone className="w-4 h-4 flex-shrink-0 text-accent" />
+                            <span>+351 912 653 866</span>
                         </a>
                     </div>
                 </div>
 
-                {/* Legal/Regulatory Information */}
-                <div className="border-t border-white/20 pt-4 sm:pt-6">
-                    <div className="text-xs sm:text-sm text-white/70 leading-relaxed space-y-3">
-                        <p>
-                            O "Grupo L&F" é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
-                            <a
-                                href="https://www.asf.com.pt"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-accent hover:underline"
-                            >
-                                https://www.asf.com.pt
-                            </a>
-                        </p>
-                        <p>
-                            O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
-                        </p>
-                        <p className="text-white/60 italic">
-                            A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.
-                        </p>
+                {/* Social + links — linha única, bem junta */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-white/10">
+                    <div className="flex gap-2 sm:gap-3 items-center">
+                        <a href="https://web.facebook.com/seguroslf" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Facebook">
+                            <FaFacebook size={14} />
+                        </a>
+                        <a href="https://wa.me/351912653866" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="WhatsApp">
+                            <FaWhatsapp size={14} />
+                        </a>
+                        <a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Instagram">
+                            <FaInstagram size={14} />
+                        </a>
+                        <a href="https://linkedin.com/company/lfsegurosefinanciamentos" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="LinkedIn">
+                            <FaLinkedinIn size={14} />
+                        </a>
                     </div>
+                    <nav className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/70">
+                        <Link href={route("terms-of-use")} className="hover:text-white hover:underline transition-colors">Condições gerais de utilização</Link>
+                        <span className="text-white/40">·</span>
+                        <Link href={route("privacy-policy")} className="hover:text-white hover:underline transition-colors">Política de Privacidade</Link>
+                        <span className="text-white/40">·</span>
+                        <Link href={route("cookies")} className="hover:text-white hover:underline transition-colors">Cookies</Link>
+                        <span className="text-white/40">·</span>
+                        <a href="https://www.livroreclamacoes.pt" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline transition-colors">Livro de reclamações</a>
+                    </nav>
+                </div>
+
+                {/* Aviso legal */}
+                <div className="pt-4 border-t border-white/10 text-[11px] sm:text-xs text-white/50 leading-relaxed">
+                    <p>
+                        O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
+                        <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.asf.com.pt</a>.
+                        O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
+                    </p>
+                    <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
                 </div>
             </div>
         </footer>

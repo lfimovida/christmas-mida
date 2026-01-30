@@ -1773,20 +1773,48 @@ class ProcessManagementController extends Controller
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
         $validationRules = [
-            'requested_capital' => 'required|numeric|min:0',
+            'requested_capital' => 'required|numeric|min:0.01|max:999999999999.99',
             'client_name' => 'required|string|max:255',
             'client_birth_date' => 'required|date|before_or_equal:today',
             'client_email' => 'required|string|lowercase|email|max:255',
-            'client_phone' => 'required|string|max:255',
+            'client_phone' => ['required', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
             'priority' => 'nullable|in:alta,media,baixa',
             'financing_type' => 'nullable|string|max:255',
-            'down_payment' => 'nullable|numeric|min:0',
+            'down_payment' => 'nullable|numeric|min:0|max:999999.99',
             'notes' => 'nullable|string',
             'has_second_holder' => 'nullable|boolean',
             'second_holder_name' => 'required_if:has_second_holder,true|nullable|string|max:255',
             'second_holder_birth_date' => 'required_if:has_second_holder,true|nullable|date|before_or_equal:today',
             'second_holder_email' => 'required_if:has_second_holder,true|nullable|string|lowercase|email|max:255',
-            'second_holder_phone' => 'required_if:has_second_holder,true|nullable|string|max:255',
+            'second_holder_phone' => ['required_if:has_second_holder,true', 'nullable', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
+        ];
+
+        $validationMessages = [
+            'requested_capital.required' => 'O capital requisitado é obrigatório.',
+            'requested_capital.numeric' => 'O capital requisitado deve ser um número.',
+            'requested_capital.min' => 'O capital requisitado deve ser pelo menos 0,01.',
+            'requested_capital.max' => 'O capital requisitado não pode exceder o limite.',
+            'client_name.required' => 'O nome do cliente é obrigatório.',
+            'client_name.max' => 'O nome não pode ter mais de 255 caracteres.',
+            'client_birth_date.required' => 'A data de nascimento é obrigatória.',
+            'client_birth_date.date' => 'A data de nascimento deve ser uma data válida.',
+            'client_birth_date.before_or_equal' => 'A data de nascimento deve ser hoje ou no passado.',
+            'client_email.required' => 'O email é obrigatório.',
+            'client_email.email' => 'O email deve ser um endereço válido.',
+            'client_phone.required' => 'O telefone é obrigatório.',
+            'client_phone.regex' => 'O telefone deve ter entre 7 e 20 caracteres (números, espaços, hífens ou +).',
+            'priority.in' => 'A prioridade deve ser Alta, Média ou Baixa.',
+            'down_payment.numeric' => 'O valor de entrada deve ser um número.',
+            'down_payment.min' => 'O valor de entrada não pode ser negativo.',
+            'down_payment.max' => 'O valor de entrada não pode exceder 999.999,99 €.',
+            'second_holder_name.required_if' => 'O nome do 2º titular é obrigatório quando tem segundo titular.',
+            'second_holder_birth_date.required_if' => 'A data de nascimento do 2º titular é obrigatória.',
+            'second_holder_birth_date.date' => 'A data de nascimento do 2º titular deve ser válida.',
+            'second_holder_email.required_if' => 'O email do 2º titular é obrigatório.',
+            'second_holder_email.email' => 'O email do 2º titular deve ser válido.',
+            'second_holder_phone.required_if' => 'O telefone do 2º titular é obrigatório.',
+            'second_holder_phone.regex' => 'O telefone do 2º titular deve ter entre 7 e 20 caracteres.',
+            'creator_id.exists' => 'O agente selecionado não é válido.',
         ];
 
         // Only allow creator_id if user can create processes
@@ -1794,7 +1822,7 @@ class ProcessManagementController extends Controller
             $validationRules['creator_id'] = 'nullable|integer|exists:users,id';
         }
 
-        $validated = $request->validate($validationRules);
+        $validated = $request->validate($validationRules, $validationMessages);
 
         // Check if mock mode is enabled
         if (MockModeService::isMockModeEnabled()) {
@@ -1858,18 +1886,15 @@ class ProcessManagementController extends Controller
             ]));
 
             // Create funding proposal
+            $requestedCapital = (float) $validated['requested_capital'];
+            $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
+
             $fundingProposal = new FundingProposal();
-            $fundingProposal->requested_capital = $validated['requested_capital'];
-            $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
-            if (isset($validated['financing_type'])) {
-                $fundingProposal->financing_type = $validated['financing_type'];
-            }
-            if (isset($validated['notes'])) {
-                $fundingProposal->notes = $validated['notes'];
-            }
-            if (isset($validated['down_payment'])) {
-                $fundingProposal->down_payment = $validated['down_payment'];
-            }
+            $fundingProposal->requested_capital = $requestedCapital;
+            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
+            $fundingProposal->notes = $validated['notes'] ?? null;
+            $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
             $proposal->proposalDetails()->save($fundingProposal);
 
             // Create first account holder
@@ -1913,7 +1938,15 @@ class ProcessManagementController extends Controller
                 ->with('success', 'Processo criado com sucesso!');
         } catch (\Exception $e) {
             DB::rollBack();
-            return redirect()->back()->withErrors(['error' => 'Erro ao criar processo: ' . $e->getMessage()]);
+            $message = $e->getMessage();
+            $userMessage = 'Ocorreu um erro ao criar o processo. Por favor, tente novamente.';
+            if (str_contains($message, 'Out of range') || str_contains($message, '22003') || str_contains($message, 'out of range')) {
+                $userMessage = 'Um dos valores numéricos (capital requisitado ou valor de entrada) excede o limite permitido. Por favor, utilize valores até 999.999.999.999,99 € no capital e até 999.999,99 € no valor de entrada.';
+            } elseif (str_contains($message, 'down_payment') || str_contains($message, 'requested_capital') || str_contains($message, 'loan_capital')) {
+                $userMessage = 'Os valores de capital ou valor de entrada estão fora dos limites. Capital requisitado: até 999.999.999.999,99 €. Valor de entrada: até 999.999,99 €.';
+            }
+            \Illuminate\Support\Facades\Log::error('ProcessManagementController store error: ' . $message, ['exception' => $e]);
+            return redirect()->back()->withErrors(['error' => $userMessage]);
         }
     }
 
@@ -1925,6 +1958,10 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
 
         // Build mock process structure
+        $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
+        $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
+        $loanCapital = max(0, $requestedCapital - $downPayment);
+
         $mockProcess = [
             'business_sector_id' => 2, // Funding
             'creator_id' => $user->id,
@@ -1935,8 +1972,10 @@ class ProcessManagementController extends Controller
                 ->where('slug', 'funding-pending-validation')
                 ->first()?->id ?? 1,
             'proposal_details' => [
-                'requested_capital' => $validated['requested_capital'],
-                'loan_capital' => $validated['requested_capital'],
+                'requested_capital' => $requestedCapital,
+                'financing_type' => !empty($validated['financing_type']) ? $validated['financing_type'] : null,
+                'down_payment' => $downPayment > 0 ? $downPayment : null,
+                'loan_capital' => $loanCapital,
                 'account_holders' => [
                     [
                         'name' => $validated['client_name'],
@@ -2062,7 +2101,7 @@ class ProcessManagementController extends Controller
             ]);
 
             if (request()->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['error' => 'Erro ao eliminar processo: ' . $e->getMessage()]);
+                return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
             }
 
             return response()->json([

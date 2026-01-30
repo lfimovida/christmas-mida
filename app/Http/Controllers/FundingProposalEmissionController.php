@@ -95,7 +95,6 @@ class FundingProposalEmissionController extends Controller
             "birth_date" => ['required', 'date', 'before_or_equal:today'],
             "email" => 'required|string|lowercase|email|max:255',
             "phone_number" => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
-            "requested_capital" => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
             "add_next_holder" => 'required|boolean',
         ], [
             'name.required' => 'O nome é obrigatório.',
@@ -108,10 +107,6 @@ class FundingProposalEmissionController extends Controller
             'email.max' => 'O email não pode ter mais de 255 caracteres.',
             'phone_number.required' => 'O número de telefone é obrigatório.',
             'phone_number.regex' => 'O número de telefone deve ter entre 7 e 20 caracteres e conter apenas números, espaços, hífens e o símbolo +.',
-            'requested_capital.required' => 'O capital solicitado é obrigatório.',
-            'requested_capital.numeric' => 'O capital solicitado deve ser um número.',
-            'requested_capital.min' => 'O capital solicitado deve ser pelo menos 0,01.',
-            'requested_capital.max' => 'O capital solicitado não pode exceder 999.999.999.999,99.',
             'add_next_holder.required' => 'É necessário indicar se deseja adicionar outro titular.',
             'add_next_holder.boolean' => 'O valor para adicionar outro titular é inválido.',
         ]);
@@ -125,8 +120,7 @@ class FundingProposalEmissionController extends Controller
         }
 
         $this->cleanupSecondHolderIfExists();
-        // Redirect to CC upload step
-        return redirect()->intended(route('proposal.funding-cc-upload'));
+        return redirect()->intended(route('proposal.funding-details'));
     }
 
     public function secondHolder(): Response
@@ -180,7 +174,50 @@ class FundingProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        // Redirect to CC upload step
+        return redirect()->intended(route('proposal.funding-details'));
+    }
+
+    public function fundingDetails(): Response
+    {
+        $proposal = session()->get('proposal');
+        if (!$proposal || !isset($proposal['steps']['proposal.first-holder'])) {
+            abort(404);
+        }
+        $proposal['current_route'] = Route::currentRouteName();
+        $proposal['previous_route'] = isset($proposal['steps']['proposal.second-holder'])
+            ? 'proposal.second-holder'
+            : 'proposal.first-holder';
+        session()->put('proposal', $proposal);
+
+        return Inertia::render('Proposal/Funding/FundingDetails', [
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+        ]);
+    }
+
+    public function fundingDetailsPost(Request $request)
+    {
+        $validated = $request->validate([
+            'requested_capital' => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
+            'financing_type' => ['nullable', 'string', 'max:255'],
+            'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
+            'notes' => ['nullable', 'string'],
+        ], [
+            'requested_capital.required' => 'O capital solicitado é obrigatório.',
+            'requested_capital.numeric' => 'O capital solicitado deve ser um número.',
+            'requested_capital.min' => 'O capital solicitado deve ser pelo menos 0,01.',
+            'requested_capital.max' => 'O capital solicitado não pode exceder 999.999.999.999,99.',
+        ]);
+
+        $validated['financing_type'] = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
+        $validated['down_payment'] = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : null;
+        $validated['notes'] = !empty(trim($validated['notes'] ?? '')) ? trim($validated['notes']) : null;
+
+        $proposal = session()->get('proposal');
+        $proposal['steps']['proposal.funding-details'] = $validated;
+        $proposal['current_route'] = 'proposal.funding-details';
+        session()->put('proposal', $proposal);
+
         return redirect()->intended(route('proposal.funding-cc-upload'));
     }
 
@@ -233,10 +270,27 @@ class FundingProposalEmissionController extends Controller
                 'description' => "Submetido para validação"
             ]));
             $proposalDB->save();
+            $firstHolder = $steps['proposal.first-holder'];
+            $fundingDetails = $steps['proposal.funding-details'] ?? [];
+            if (empty($fundingDetails) && (isset($firstHolder['requested_capital']) || isset($firstHolder['financing_type']) || isset($firstHolder['down_payment']))) {
+                $fundingDetails = [
+                    'requested_capital' => $firstHolder['requested_capital'] ?? null,
+                    'financing_type' => $firstHolder['financing_type'] ?? null,
+                    'down_payment' => $firstHolder['down_payment'] ?? null,
+                    'notes' => $firstHolder['notes'] ?? null,
+                ];
+            }
+            $requestedCapital = (float) ($fundingDetails['requested_capital'] ?? $firstHolder['requested_capital'] ?? 0);
+            $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
+                ? (float) $fundingDetails['down_payment']
+                : 0;
+
             $fundingProposal = new FundingProposal();
-            $fundingProposal->requested_capital = $steps['proposal.first-holder']['requested_capital'];
-            // Set loan_capital to requested_capital initially
-            $fundingProposal->loan_capital = $steps['proposal.first-holder']['requested_capital'];
+            $fundingProposal->requested_capital = $requestedCapital;
+            $fundingProposal->financing_type = $fundingDetails['financing_type'] ?? null;
+            $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
+            $fundingProposal->notes = $fundingDetails['notes'] ?? null;
+            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
             $proposalDB->proposalDetails()->save($fundingProposal);
 
 
@@ -299,6 +353,22 @@ class FundingProposalEmissionController extends Controller
     {
         $steps = $proposal['steps'];
 
+        $firstHolder = $steps['proposal.first-holder'] ?? [];
+        $fundingDetails = $steps['proposal.funding-details'] ?? [];
+        if (empty($fundingDetails) && (isset($firstHolder['requested_capital']) || isset($firstHolder['financing_type']) || isset($firstHolder['down_payment']))) {
+            $fundingDetails = [
+                'requested_capital' => $firstHolder['requested_capital'] ?? null,
+                'financing_type' => $firstHolder['financing_type'] ?? null,
+                'down_payment' => $firstHolder['down_payment'] ?? null,
+                'notes' => $firstHolder['notes'] ?? null,
+            ];
+        }
+        $requestedCapital = isset($fundingDetails['requested_capital']) ? (float) $fundingDetails['requested_capital'] : (isset($firstHolder['requested_capital']) ? (float) $firstHolder['requested_capital'] : 0);
+        $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
+            ? (float) $fundingDetails['down_payment']
+            : 0;
+        $loanCapital = max(0, $requestedCapital - $downPayment);
+
         // Build mock proposal structure
         $mockProposal = [
             'business_sector_id' => 2, // Funding
@@ -306,8 +376,11 @@ class FundingProposalEmissionController extends Controller
             'creator_id' => Auth::id(),
             'steps' => $steps,
             'proposal_details' => [
-                'requested_capital' => $steps['proposal.first-holder']['requested_capital'] ?? null,
-                'loan_capital' => $steps['proposal.first-holder']['requested_capital'] ?? null,
+                'requested_capital' => $requestedCapital ?: null,
+                'financing_type' => $fundingDetails['financing_type'] ?? null,
+                'down_payment' => $downPayment > 0 ? $downPayment : null,
+                'loan_capital' => $loanCapital,
+                'notes' => $fundingDetails['notes'] ?? null,
                 'account_holders' => [],
             ],
         ];
@@ -365,9 +438,10 @@ class FundingProposalEmissionController extends Controller
             abort(404);
         }
 
-        // Convert POST route to GET route for back button (if applicable)
-        $currentRoute = $proposal['current_route'] ?? null;
-        $previousRoute = $currentRoute ? str_replace('-post', '', $currentRoute) : null;
+        // Previous step is always funding-details (dados do financiamento) when that step exists
+        $previousRoute = isset($proposal['steps']['proposal.funding-details'])
+            ? 'proposal.funding-details'
+            : (($currentRoute = $proposal['current_route'] ?? null) ? str_replace('-post', '', $currentRoute) : null);
         $proposal['previous_route'] = $previousRoute;
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);

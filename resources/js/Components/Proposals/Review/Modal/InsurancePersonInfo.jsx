@@ -62,7 +62,7 @@ export default function InsurancePersonInfo({ title, person }) {
                         title="Nacionalidade"
                         value={person?.citizenship || 'N/A'}
                     />
-                    <InputReadOnly title="Género" value={getGenderName(person?.gender_id)} />
+                    <InputReadOnly title="Género" value={getGenderName(person?.gender_id ?? person?.gender)} />
                     <InputReadOnly title="Email" value={person?.email || 'N/A'} />
                     <InputReadOnly title="Contato Telefónico" value={person?.phone_number || 'N/A'} />
                     <InputReadOnly title="MORADA COMPLETA" value={person?.address || 'N/A'} />

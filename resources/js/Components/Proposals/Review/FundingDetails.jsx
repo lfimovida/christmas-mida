@@ -47,7 +47,7 @@ export default function FundingDetailsProposal({ proposal }) {
                     <InputReadOnly
                         title="Primeiro Titular"
                         value={
-                            proposal.proposal_details?.account_holders?.[0]?.name || 
+                            proposal.proposal_details?.account_holders?.[0]?.name ||
                             "N/A"
                         }
                     />

@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
-import { useForm, router } from "@inertiajs/react";
+import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
@@ -8,8 +7,6 @@ import BackButton from "@/Components/BackButton";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
-import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
-import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 import { fillFormWithTestData } from "@/utils/testDataFiller";
@@ -20,21 +17,8 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         birth_date: stepData?.birth_date || "",
         email: stepData?.email || "",
         phone_number: stepData?.phone_number || "",
-        requested_capital: stepData?.requested_capital || "",
         add_next_holder: null,
     });
-
-    const [useMaxCapital, setUseMaxCapital] = useState(
-        stepData?.requested_capital === "9999999" || stepData?.requested_capital === 9999999
-    );
-
-    // Ensure requested_capital is set to max when checkbox is checked
-    // Only set max value, don't clear when unchecked (let user keep their value)
-    useEffect(() => {
-        if (useMaxCapital) {
-            setData("requested_capital", "9999999");
-        }
-    }, [useMaxCapital]);
 
     const handleNextHolderChoice = (data) => {
         if (data == "Sim") {
@@ -46,23 +30,8 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         }
     };
 
-    const handleMaxCapitalChange = (e) => {
-        const isChecked = e.target.checked;
-        setUseMaxCapital(isChecked);
-
-        if (isChecked) {
-            setData("requested_capital", "9999999");
-        } else {
-            setData("requested_capital", "");
-        }
-    };
-
     const submit = (e) => {
         e.preventDefault();
-        // Ensure max capital value is set before submission if checkbox is checked
-        if (useMaxCapital) {
-            setData("requested_capital", "9999999");
-        }
         post(route("proposal.first-holder-post"));
     };
 
@@ -123,33 +92,6 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                             "Insira um número de telemóvel válido"
                         }
                     />
-
-                    <div>
-                        {!useMaxCapital && (
-                            <MonetaryInputWithEuro
-                                id="requested_capital"
-                                name="requested_capital"
-                                title="CAPITAL REQUISITADO"
-                                value={data.requested_capital}
-                                onChange={(e) =>
-                                    setData("requested_capital", e.target.value)
-                                }
-                                errorMessage={
-                                    errors.requested_capital &&
-                                    "Insira o capital requisitado"
-                                }
-                            />
-                        )}
-
-                        <div className={!useMaxCapital ? "mt-2" : ""}>
-                            <CheckboxInput
-                                name="use_max_capital"
-                                labelName="Máximo capital possível"
-                                checked={useMaxCapital}
-                                onChange={handleMaxCapitalChange}
-                            />
-                        </div>
-                    </div>
 
                     <div className="mt-2">
                         <SingleSelectionInput

@@ -27,12 +27,12 @@ class DashboardController extends Controller
         $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
-        
+
         // Special case: CreditManager should always redirect to credit dashboard
         if ($user_role === 'CreditManager') {
             return redirect()->intended(route('dashboard.credit'));
         }
-        
+
         $roles_reference_map = config('lf.role_reference');
 
         $role_reference = $roles_reference_map[$user_role] ?? '';
@@ -48,7 +48,7 @@ class DashboardController extends Controller
             ->whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
-        
+
         $maxValueAPI = config("commissions.insurances.api_for_wallet_unlock.{$user_role}", 20000);
 
         // Get Funding values
@@ -63,7 +63,7 @@ class DashboardController extends Controller
         $aprovadasCount = $user->policies()
             ->where('policy_status_id', $activeStatus->id ?? 0)
             ->count();
-        
+
         $canceladasCount = $user->policies()
             ->where('policy_status_id', $cancelledStatus->id ?? 0)
             ->count();
@@ -71,7 +71,7 @@ class DashboardController extends Controller
         // Get Proposal Statuses
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
-        
+
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
         $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('slug', 'like', 'insurance-pending%')
@@ -82,7 +82,7 @@ class DashboardController extends Controller
             ->where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
-        
+
         $pendentesInsuranceCount = $user->proposals()
             ->where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
@@ -98,7 +98,7 @@ class DashboardController extends Controller
 
         // Get user's funding counts
         $efetuadasCount = $user->fundings()->count(); // Escrituras efetuadas = all fundings
-        
+
         $agendadasCount = $user->proposals()
             ->where('business_sector_id', $fundingSector->id ?? 0)
             ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
@@ -164,7 +164,7 @@ class DashboardController extends Controller
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-        
+
         // Insurance: Yearly production (monthly totals for selected year)
         $yearlyProductionInsurance = $user->policies()
             ->where('policy_status_id', $activeStatus->id ?? 0)
@@ -174,18 +174,18 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('total_api', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Insurance: Get production data for charts - monthly (by day for selected month)
         // Get number of days in selected month
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
-        
+
         // Get policies by day for selected month
         $dailyProductionInsurance = $user->policies()
             ->where('policy_status_id', $activeStatus->id ?? 0)
@@ -196,12 +196,12 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(start_date)'))
             ->pluck('total_api', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Funding: Yearly production (monthly totals for selected year)
         $yearlyProductionFunding = $user->fundings()
             ->whereYear('deed_date', $productionYearlyYear)
@@ -209,16 +209,16 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionFundingArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
         }
-        
+
         // Funding: Get production data for charts - monthly (by day for selected month)
         $monthlyProductionFunding = [];
-        
+
         // Get fundings by day for selected month
         $dailyProductionFunding = $user->fundings()
             ->whereYear('deed_date', $productionMonthlyYear)
@@ -227,7 +227,7 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(deed_date)'))
             ->pluck('total_amount', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
@@ -294,7 +294,7 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
 
         $currentYear = now()->year;
-        
+
         // Get cancelled policies by month for current year
         $cancelados = Policy::whereNotNull('cancel_date')
             ->whereYear('cancel_date', $currentYear)
@@ -342,27 +342,27 @@ class DashboardController extends Controller
         // Get weekly data for current month
         $currentMonth = now()->month;
         $currentYear = now()->year;
-        
+
         // Get weeks of current month
         $weeksData = [];
         $weekLabels = ["1ª Semana", "2ª Semana", "3ª Semana", "4ª Semana"];
-        
+
         for ($week = 1; $week <= 4; $week++) {
             $startDay = ($week - 1) * 7 + 1;
             $endDay = min($week * 7, now()->daysInMonth);
-            
+
             $canceladosWeek = Policy::whereNotNull('cancel_date')
                 ->whereYear('cancel_date', $currentYear)
                 ->whereMonth('cancel_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(cancel_date)'), [$startDay, $endDay])
                 ->count();
-                
+
             $recuperadosWeek = Policy::whereNull('cancel_date')
                 ->whereYear('start_date', $currentYear)
                 ->whereMonth('start_date', $currentMonth)
                 ->whereBetween(DB::raw('DAY(start_date)'), [$startDay, $endDay])
                 ->count();
-            
+
             $weeksData['cancelados'][] = $canceladosWeek;
             $weeksData['recuperados'][] = $recuperadosWeek;
         }
@@ -409,23 +409,23 @@ class DashboardController extends Controller
             ->whereHas('status', function($query) {
                 $query->where('slug', 'insurance-approved');
             })->count();
-        
+
         // For leads tracking, we'll use different statuses to represent the funnel
         $atenderam1Contacto = Proposal::where('business_sector_id', $insuranceSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'like', 'insurance-pending%');
             })->count();
-            
+
         $receberam2Contacto = Proposal::where('business_sector_id', $insuranceSector->id)
             ->whereHas('status', function($query) {
                 $query->whereIn('slug', ['insurance-pending-acceptance', 'insurance-pending-validation']);
             })->count();
-            
+
         $participaramApresentacao = Proposal::where('business_sector_id', $insuranceSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'insurance-pending-acceptance');
             })->count();
-            
+
         $inscreveramLf = Proposal::where('business_sector_id', $insuranceSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'insurance-approved');
@@ -437,22 +437,22 @@ class DashboardController extends Controller
             ->whereHas('status', function($query) {
                 $query->where('slug', 'funding-deeded');
             })->count();
-        
+
         $atenderam1ContactoFunding = Proposal::where('business_sector_id', $fundingSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'like', 'funding-pending%');
             })->count();
-            
+
         $receberam2ContactoFunding = Proposal::where('business_sector_id', $fundingSector->id)
             ->whereHas('status', function($query) {
                 $query->whereIn('slug', ['funding-pending-acceptance', 'funding-pending-validation']);
             })->count();
-            
+
         $participaramApresentacaoFunding = Proposal::where('business_sector_id', $fundingSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'funding-pending-deed');
             })->count();
-            
+
         $inscreveramLfFunding = Proposal::where('business_sector_id', $fundingSector->id)
             ->whereHas('status', function($query) {
                 $query->where('slug', 'funding-deeded');
@@ -532,7 +532,7 @@ class DashboardController extends Controller
             ->count();
 
         // Calculate variation
-        $variacaoContratos = $contratosAssinadosAnterior > 0 
+        $variacaoContratos = $contratosAssinadosAnterior > 0
             ? round((($contratosAssinados - $contratosAssinadosAnterior) / $contratosAssinadosAnterior) * 100, 1)
             : ($contratosAssinados > 0 ? 100 : 0);
 
@@ -620,7 +620,7 @@ class DashboardController extends Controller
         $currentValueAPI = Policy::whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
-        
+
         $maxValueAPI = 32000; // Team target
 
         // Get Funding values for team
@@ -644,7 +644,7 @@ class DashboardController extends Controller
         $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
-        
+
         $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
@@ -677,7 +677,7 @@ class DashboardController extends Controller
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-        
+
         // Insurance: Yearly production (monthly totals for selected year) - for all team
         $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
@@ -686,18 +686,18 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('total_api', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Insurance: Get production data for charts - monthly (by day for selected month)
         // Get number of days in selected month
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
-        
+
         // Get policies by day for selected month
         $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
@@ -707,12 +707,12 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(start_date)'))
             ->pluck('total_api', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Funding: Yearly production (monthly totals for selected year) - for all team
         $yearlyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionYearlyYear)
@@ -720,16 +720,16 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionFundingArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
         }
-        
+
         // Funding: Get production data for charts - monthly (by day for selected month)
         $monthlyProductionFunding = [];
-        
+
         // Get fundings by day for selected month
         $dailyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
@@ -738,7 +738,7 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(deed_date)'))
             ->pluck('total_amount', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
@@ -798,7 +798,7 @@ class DashboardController extends Controller
         $currentValueAPI = Policy::whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
-        
+
         $maxValueAPI = 32000;
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
         $maxValueFunding = 375000;
@@ -817,7 +817,7 @@ class DashboardController extends Controller
         $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
-        
+
         $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
@@ -848,7 +848,7 @@ class DashboardController extends Controller
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-        
+
         $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear)
@@ -856,15 +856,15 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('total_api', 'month')
             ->toArray();
-        
+
         $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
-        
+
         $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
@@ -873,23 +873,23 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(start_date)'))
             ->pluck('total_api', 'day')
             ->toArray();
-        
+
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         $yearlyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionYearlyYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
             ->toArray();
-        
+
         $yearlyProductionFundingArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
         }
-        
+
         $monthlyProductionFunding = [];
         $dailyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
@@ -898,7 +898,7 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(deed_date)'))
             ->pluck('total_amount', 'day')
             ->toArray();
-        
+
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
@@ -955,7 +955,7 @@ class DashboardController extends Controller
         $currentValueAPI = Policy::whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
-        
+
         $maxValueAPI = 32000;
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
         $maxValueFunding = 375000;
@@ -974,7 +974,7 @@ class DashboardController extends Controller
         $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
-        
+
         $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
@@ -1005,7 +1005,7 @@ class DashboardController extends Controller
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-        
+
         $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear)
@@ -1013,15 +1013,15 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('total_api', 'month')
             ->toArray();
-        
+
         $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
-        
+
         $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
@@ -1030,23 +1030,23 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(start_date)'))
             ->pluck('total_api', 'day')
             ->toArray();
-        
+
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         $yearlyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionYearlyYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
             ->toArray();
-        
+
         $yearlyProductionFundingArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
         }
-        
+
         $monthlyProductionFunding = [];
         $dailyProductionFunding = DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
@@ -1055,7 +1055,7 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('DAY(deed_date)'))
             ->pluck('total_amount', 'day')
             ->toArray();
-        
+
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
@@ -1112,7 +1112,7 @@ class DashboardController extends Controller
         $currentValueAPI = Policy::whereNull('cancel_date')
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
-        
+
         $maxValueAPI = 32000;
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
         $maxValueFunding = 375000;
@@ -1131,7 +1131,7 @@ class DashboardController extends Controller
         $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
-        
+
         $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
@@ -1206,11 +1206,11 @@ class DashboardController extends Controller
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
-        
+
         $totalGastosSalaries = SalaryPayment::where('year', $currentYear)
             ->where('month', $currentMonth)
             ->sum('amount');
-        
+
         $totalGastos = $totalGastosCommissions + $totalGastosSalaries;
 
         // Get last month expenses
@@ -1219,26 +1219,26 @@ class DashboardController extends Controller
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
-        
+
         $ultimoMesSalaries = SalaryPayment::where('year', $previousYear)
             ->where('month', $previousMonth)
             ->sum('amount');
-        
+
         $ultimoMes = $ultimoMesCommissions + $ultimoMesSalaries;
 
         // Monthly objective (could be configurable, using last month * 1.1 as example)
         $objetivoMensal = $ultimoMes * 1.1;
 
         // Calculate variations
-        $variacaoGastos = $ultimoMes > 0 
+        $variacaoGastos = $ultimoMes > 0
             ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
             : ($totalGastos > 0 ? 100 : 0);
 
-        $variacaoUltimoMes = $ultimoMes > 0 
+        $variacaoUltimoMes = $ultimoMes > 0
             ? round((($totalGastos - $ultimoMes) / $ultimoMes) * 100, 1)
             : ($totalGastos > 0 ? 100 : 0);
 
-        $variacaoObjetivo = $objetivoMensal > 0 
+        $variacaoObjetivo = $objetivoMensal > 0
             ? round((($totalGastos - $objetivoMensal) / $objetivoMensal) * 100, 1)
             : ($totalGastos > 0 ? 100 : 0);
 
@@ -1406,12 +1406,12 @@ class DashboardController extends Controller
         $user_role = Auth::user()->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
-        
+
         $currentYear = now()->year;
         $currentMonth = now()->month;
         $previousMonth = $currentMonth > 1 ? $currentMonth - 1 : 12;
         $previousYear = $currentMonth > 1 ? $currentYear : $currentYear - 1;
-        
+
         // Get commission expenses by month for current year (despesas)
         $despesas = CommissionPolicy::whereHas('commission', function($query) use ($currentYear) {
                 $query->where('year', $currentYear);
@@ -1458,12 +1458,12 @@ class DashboardController extends Controller
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
-        
+
         // Include salary payments
         $totalGastosSalaries = SalaryPayment::where('year', $currentYear)
             ->where('month', $currentMonth)
             ->sum('amount');
-        
+
         $totalGastos = $totalGastosCommissions + $totalGastosSalaries;
 
         $totalEntradas = PolicyPayment::where('payment_status', 'paid')
@@ -1477,11 +1477,11 @@ class DashboardController extends Controller
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
-        
+
         $totalGastosAnteriorSalaries = SalaryPayment::where('year', $previousYear)
             ->where('month', $previousMonth)
             ->sum('amount');
-        
+
         $totalGastosAnterior = $totalGastosAnteriorCommissions + $totalGastosAnteriorSalaries;
 
         $totalEntradasAnterior = PolicyPayment::where('payment_status', 'paid')
@@ -1490,11 +1490,11 @@ class DashboardController extends Controller
             ->sum('premium_total');
 
         // Calculate variations
-        $variacaoGastos = $totalGastosAnterior > 0 
+        $variacaoGastos = $totalGastosAnterior > 0
             ? round((($totalGastos - $totalGastosAnterior) / $totalGastosAnterior) * 100, 1)
             : ($totalGastos > 0 ? 100 : 0);
 
-        $variacaoEntradas = $totalEntradasAnterior > 0 
+        $variacaoEntradas = $totalEntradasAnterior > 0
             ? round((($totalEntradas - $totalEntradasAnterior) / $totalEntradasAnterior) * 100, 1)
             : ($totalEntradas > 0 ? 100 : 0);
 
@@ -1520,12 +1520,12 @@ class DashboardController extends Controller
                 ];
             })
             ->toArray();
-        
+
         // Add salary payments as expense item
         $salaryTotal = SalaryPayment::where('year', $currentYear)
             ->where('month', $currentMonth)
             ->sum('amount');
-        
+
         if ($salaryTotal > 0) {
             $expenseItems[] = [
                 'text' => 'Salários Internos',
@@ -1533,7 +1533,7 @@ class DashboardController extends Controller
                 'icon' => null
             ];
         }
-        
+
         // Sort by value descending and take top 8
         usort($expenseItems, function($a, $b) {
             return $b['value'] <=> $a['value'];
@@ -1555,7 +1555,7 @@ class DashboardController extends Controller
                 ];
             })
             ->toArray();
-        
+
         // Add salary payments grouped by user
         $salaryPaymentsByUser = SalaryPayment::where('year', $currentYear)
             ->where('month', $currentMonth)
@@ -1571,9 +1571,9 @@ class DashboardController extends Controller
             })
             ->values()
             ->toArray();
-        
+
         $maisCaras = array_merge($maisCaras, $salaryPaymentsByUser);
-        
+
         // Sort by value descending and take top 4
         usort($maisCaras, function($a, $b) {
             return $b['value'] <=> $a['value'];
@@ -1673,11 +1673,11 @@ class DashboardController extends Controller
                       ->where('month', $currentMonth);
             })
             ->sum('total_commission');
-        
+
         $gastosMesSalaries = SalaryPayment::where('year', $currentYear)
             ->where('month', $currentMonth)
             ->sum('amount');
-        
+
         $gastosMes = $gastosMesCommissions + $gastosMesSalaries;
 
         // Get previous month values for comparison
@@ -1691,19 +1691,19 @@ class DashboardController extends Controller
                       ->where('month', $previousMonth);
             })
             ->sum('total_commission');
-        
+
         $gastosMesAnteriorSalaries = SalaryPayment::where('year', $previousYear)
             ->where('month', $previousMonth)
             ->sum('amount');
-        
+
         $gastosMesAnterior = $gastosMesAnteriorCommissions + $gastosMesAnteriorSalaries;
 
         // Calculate variations
-        $variacaoEntradas = $entradasMesAnterior > 0 
+        $variacaoEntradas = $entradasMesAnterior > 0
             ? round((($entradasMes - $entradasMesAnterior) / $entradasMesAnterior) * 100, 1)
             : ($entradasMes > 0 ? 100 : 0);
 
-        $variacaoGastos = $gastosMesAnterior > 0 
+        $variacaoGastos = $gastosMesAnterior > 0
             ? round((($gastosMes - $gastosMesAnterior) / $gastosMesAnterior) * 100, 1)
             : ($gastosMes > 0 ? 100 : 0);
 
@@ -1795,14 +1795,14 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
 
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
-        
+
         // Get funding statistics - count by stage to match processos page
         $totalFundings = \App\Models\Funding::count();
         $totalFundingAmount = round(\App\Models\Funding::sum('deed_amount'), 2);
-        
+
         // Get funding proposals by stage (matching processos page stages)
         $baseQuery = Proposal::where('business_sector_id', $fundingSector->id ?? 0);
-        
+
         // Count by stage to match processos workflow
         $pendingDeedCount = (clone $baseQuery)->where('stage', 'Escrituras Agendada')->count();
         $pendingValidationCount = (clone $baseQuery)->where('stage', 'Documentos Submetidos')->count();
@@ -1810,7 +1810,7 @@ class DashboardController extends Controller
         $deededCount = (clone $baseQuery)->where('stage', 'Escriturado')->count();
         $discontinuedCount = (clone $baseQuery)->where('stage', 'Descontinuado')->count();
         $refusedCount = (clone $baseQuery)->where('stage', 'Cancelado')->count();
-        
+
         // Get monthly funding amounts for current year
         $currentYear = now()->year;
         $monthlyFundings = \App\Models\Funding::whereYear('deed_date', $currentYear)
@@ -1818,12 +1818,12 @@ class DashboardController extends Controller
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total', 'month')
             ->toArray();
-        
+
         $monthlyFundingsArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $monthlyFundingsArray[] = round($monthlyFundings[$i] ?? 0, 2);
         }
-        
+
         // Get top users by escrituradas (stage = 'Escriturado') proposals amount
         $topUsersByFunding = User::whereHas('proposals', function($query) use ($fundingSector) {
                 $query->where('business_sector_id', $fundingSector->id ?? 0)
@@ -1840,7 +1840,7 @@ class DashboardController extends Controller
                     ->where('business_sector_id', $fundingSector->id ?? 0)
                     ->where('stage', 'Escriturado')
                     ->get();
-                
+
                 $totalFunding = 0;
                 foreach ($deededProposals as $proposal) {
                     $funding = \App\Models\Funding::where('proposal_id', $proposal->id)->first();
@@ -1848,9 +1848,9 @@ class DashboardController extends Controller
                         $totalFunding += $funding->deed_amount;
                     }
                 }
-                
+
                 $avatarPath = $user->photo ? "/storage/{$user->photo}" : null;
-                
+
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
@@ -1913,11 +1913,11 @@ class DashboardController extends Controller
         if (!$user) {
             return null;
         }
-        
+
         // Extract first name only
         $nameParts = explode(' ', $user->name ?? '');
         $firstName = $nameParts[0] ?? 'N/A';
-        
+
         return [
             'id' => $user->id,
             'name' => $firstName,
@@ -1943,100 +1943,100 @@ class DashboardController extends Controller
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-        
+
         $user = null;
         if ($selectedUserId) {
             $user = User::find($selectedUserId);
         }
-        
+
         // Build base query for insurance policies
         $insuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear);
-        
+
         // If user_id is provided, filter for that user
         if ($user) {
             $insuranceQuery->where('user_id', $user->id);
         }
-        
+
         // Insurance: Yearly production (monthly totals for selected year)
         $yearlyProductionInsurance = $insuranceQuery
             ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
             ->groupBy(DB::raw('MONTH(start_date)'))
             ->pluck('total_api', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionInsuranceArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Insurance: Get production data for charts - monthly (by day for selected month)
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
-        
+
         // Build query for monthly insurance
         $monthlyInsuranceQuery = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
             ->whereMonth('start_date', $productionMonthlyMonth);
-        
+
         if ($user) {
             $monthlyInsuranceQuery->where('user_id', $user->id);
         }
-        
+
         // Get policies by day for selected month
         $dailyProductionInsurance = $monthlyInsuranceQuery
             ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
             ->groupBy(DB::raw('DAY(start_date)'))
             ->pluck('total_api', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
         }
-        
+
         // Funding: Yearly production (monthly totals for selected year)
         $fundingQuery = DB::table('fundings')
             ->whereYear('deed_date', $productionYearlyYear);
-        
+
         if ($user) {
             $fundingQuery->where('user_id', $user->id);
         }
-        
+
         $yearlyProductionFunding = $fundingQuery
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
             ->toArray();
-        
+
         // Fill array with 0 for missing months
         $yearlyProductionFundingArray = [];
         for ($i = 1; $i <= 12; $i++) {
             $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
         }
-        
+
         // Funding: Get production data for charts - monthly (by day for selected month)
         $monthlyProductionFunding = [];
-        
+
         // Build query for monthly funding
         $monthlyFundingQuery = DB::table('fundings')
             ->whereYear('deed_date', $productionMonthlyYear)
             ->whereMonth('deed_date', $productionMonthlyMonth);
-        
+
         if ($user) {
             $monthlyFundingQuery->where('user_id', $user->id);
         }
-        
+
         // Get fundings by day for selected month
         $dailyProductionFunding = $monthlyFundingQuery
             ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('DAY(deed_date)'))
             ->pluck('total_amount', 'day')
             ->toArray();
-        
+
         // Fill array with 0 for missing days (up to days in selected month)
         for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
@@ -2090,7 +2090,7 @@ class DashboardController extends Controller
         $user_role = Auth::user()->getRoleNames()->first();
         $user_role = str_replace(' ', '', $user_role);
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
-        
+
         // No access lock - just allow access (god mode is handled on homepage)
         $godModeEnabled = request()->get('mode') === 'god';
 
@@ -2118,19 +2118,19 @@ class DashboardController extends Controller
                 $user = $policies->first()->user;
                 $walletValue = $policies->sum(fn($policy) => $policy->getValorCarteira());
                 $policyCount = $policies->count();
-                
+
                 // Get wallet unlock information
                 $walletUnlocked = $user->wallet_unlocked ?? false;
                 $unlockStartDate = $user->unlock_start_date ? Carbon::parse($user->unlock_start_date)->format('Y-m-d') : null;
-                
+
                 // Calculate current API from the policies in wallet (all_paid policies)
                 // API is base_api + complementary_api from the same policies that are in the wallet
                 $currentAPI = $policies->sum(fn($policy) => $policy->totalApi());
-                
+
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
                 $requiredAPI = config("commissions.insurances.api_for_wallet_unlock.{$userRole}", 20000);
-                
+
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
                     $nameParts = explode(' ', $user->name ?? '');
@@ -2149,7 +2149,7 @@ class DashboardController extends Controller
                         'api_percentage' => $requiredAPI > 0 ? round(($currentAPI / $requiredAPI) * 100, 1) : 0
                     ];
                 }
-                
+
                 return [
                     'id' => $userId,
                     'name' => $user->name ?? 'N/A',
@@ -2171,7 +2171,7 @@ class DashboardController extends Controller
         // Get expected wallet payments - commission policies with type WP (Personal Wallet) or WT (Team Wallet)
         $currentYear = now()->year;
         $currentMonth = now()->month;
-        
+
         $paidCommissionStatus = CommissionStatus::where('slug', 'paid')->first();
         $pendingCommissionStatus = CommissionStatus::where('slug', 'pending-payment')->first();
         $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
@@ -2188,15 +2188,15 @@ class DashboardController extends Controller
             ->map(function($policies, $userId) use ($isCoordinator) {
                 $user = $policies->first()->user;
                 $totalExpected = $policies->sum('total_commission');
-                
+
                 // Get current month expected payments
                 $currentMonthExpected = $policies->filter(function($policy) {
                     $commission = $policy->commission;
-                    return $commission && 
-                           $commission->year == now()->year && 
+                    return $commission &&
+                           $commission->year == now()->year &&
                            $commission->month == now()->month;
                 })->sum('total_commission');
-                
+
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
                     $nameParts = explode(' ', $user->name ?? '');
@@ -2210,7 +2210,7 @@ class DashboardController extends Controller
                         'avatar' => null // Hide avatar
                     ];
                 }
-                
+
                 return [
                     'id' => $userId,
                     'name' => $user->name ?? 'N/A',

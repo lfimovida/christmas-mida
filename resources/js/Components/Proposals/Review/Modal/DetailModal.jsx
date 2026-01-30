@@ -228,6 +228,13 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                             }
                                         />
                                     )}
+                                    {proposal.proposal_details?.insurance_details
+                                        ?.insured_amount != null && proposal.proposal_details.insurance_details.insured_amount !== '' && (
+                                        <InputReadOnly
+                                            title="Capital Seguro"
+                                            value={proposal.proposal_details.insurance_details.insured_amount}
+                                        />
+                                    )}
                                     {proposal.proposal_details
                                         ?.insurance_coverages && proposal.proposal_details.insurance_coverages.length > 0 && (
                                         <OptionsReadOnly

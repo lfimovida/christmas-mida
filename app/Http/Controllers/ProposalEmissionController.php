@@ -187,6 +187,7 @@ class ProposalEmissionController extends Controller
                 'proposal.business-sector',
                 'proposal.first-holder',
                 'proposal.second-holder',
+                'proposal.funding-details',
                 'proposal.funding-cc-upload',
                 'proposal.funding-emit',
             ];

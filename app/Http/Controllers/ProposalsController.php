@@ -5,6 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Bank;
 use App\Models\BusinessSector;
 use App\Models\Funding;
+use App\Models\HomeLifeInsuranceType;
+use App\Models\InsuranceCoverage;
+use App\Models\InsurancePlan;
+use App\Models\InsuranceRisk;
+use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\Proposal;
@@ -213,8 +218,14 @@ class ProposalsController extends Controller
             $allMockProposals = MockModeService::getMockProposals();
             $allMockPolicies = MockModeService::getMockPolicies();
 
-            // Filter mock proposals by date range and convert to array format
+            // Proposal IDs that already have a mock policy (same behaviour as real: show only the policy, not the proposal)
+            $mockProposalIdsWithPolicies = array_values(array_unique(array_filter(array_column($allMockPolicies, 'proposal_id'))));
+
+            // Filter mock proposals by date range and convert to array format; exclude proposals that already have a policy
             foreach ($allMockProposals as $mockProposal) {
+                if (in_array($mockProposal['id'] ?? null, $mockProposalIdsWithPolicies, true)) {
+                    continue;
+                }
                 $createdAt = isset($mockProposal['created_at']) ? \Carbon\Carbon::parse($mockProposal['created_at']) : now();
                 if ($createdAt->format('Y-m-d') >= $startDate && $createdAt->format('Y-m-d') <= $endDate) {
                     // Convert to format similar to real proposals
@@ -310,7 +321,7 @@ class ProposalsController extends Controller
 
             // Build proposal_details with insurance_type
             $proposalDetails = $mockProposal['proposal_details'] ?? [];
-            
+
             if ($insuranceType) {
                 $proposalDetails['insurance_type'] = $insuranceType;
                 $proposalDetails['insurance_type_id'] = $insuranceTypeId;
@@ -330,7 +341,23 @@ class ProposalsController extends Controller
                 $proposalDetails['insured_people'] = [];
             }
 
-            // Convert mock proposal to format expected by frontend
+            // Enrich mock proposal_details with payment_splitting, iban, start_date, notes, insurance_details, insurance_coverages for review page
+            $proposalDetails = $this->enrichMockProposalDetailsForReview($proposalDetails);
+
+            // Build status history for "Ver atualizações de estado" (format expected by StatusHistoryModal)
+            $statusHistory = [];
+            foreach ($mockProposal['status_history'] ?? [] as $entry) {
+                $statusHistory[] = [
+                    'created_at' => $entry['created_at'] ?? now()->toDateTimeString(),
+                    'description' => $entry['description'] ?? null,
+                    'user' => [
+                        'name' => $entry['user_name'] ?? $user->name,
+                        'roles' => [['display_name' => 'Formando']],
+                    ],
+                ];
+            }
+
+            // Convert mock proposal to format expected by frontend (include saved review form data)
             $proposalData = [
                 'id' => $mockProposal['id'],
                 'business_sector_id' => $mockProposal['business_sector_id'] ?? 1,
@@ -342,7 +369,16 @@ class ProposalsController extends Controller
                 'creator' => ['name' => $user->name, 'id' => $user->id],
                 'business_sector' => ['name' => 'Seguros'],
                 'proposal_details' => $proposalDetails,
+                'review_notes' => $mockProposal['notes'] ?? null,
+                'review_base_api' => $mockProposal['base_api'] ?? null,
+                'review_complementary_api' => $mockProposal['complementary_api'] ?? null,
+                'review_number' => $mockProposal['number'] ?? null,
             ];
+
+            // Resolve status name for display
+            $currentStatusId = $mockProposal['proposal_status_id'] ?? 1;
+            $statusObj = ProposalStatus::find($currentStatusId);
+            $proposalData['status']['name'] = $statusObj ? $statusObj->name : 'Pendente de Validação';
 
             // Generate placeholder CC documents for all people in the mock proposal
             $ccDocuments = $this->generateMockCCDocuments($mockProposal, $proposalData['id']);
@@ -350,7 +386,7 @@ class ProposalsController extends Controller
             return Inertia::render('Proposal/ReviewInsuranceProposal', [
                 'proposal' => $proposalData,
                 'statuses' => ProposalStatus::insuranceStatuses(),
-                'statusHistory' => [],
+                'statusHistory' => $statusHistory,
                 'policy' => null,
                 'userRole' => 'Formando',
                 'canEdit' => true,
@@ -858,6 +894,7 @@ class ProposalsController extends Controller
 
     /**
      * Handle mock insurance proposal update (session-based, no database)
+     * Persists notes, base_api, complementary_api, number and status history for "Ver atualizações de estado".
      */
     private function handleMockInsuranceProposalUpdate(Request $request, string $id)
     {
@@ -878,10 +915,26 @@ class ProposalsController extends Controller
 
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
 
-        // Update mock proposal status
+        // Persist form fields and status history on the mock proposal
         $updateData = [
             'proposal_status_id' => $newStatus->id,
+            'notes' => $validatedData['notes'] ?? null,
+            'base_api' => $validatedData['base_api'] ?? null,
+            'complementary_api' => $validatedData['complementary_api'] ?? null,
+            'number' => $validatedData['number'] ?? null,
         ];
+
+        // Append to status history for "Ver atualizações de estado"
+        $statusHistory = $mockProposal['status_history'] ?? [];
+        $statusHistory[] = [
+            'proposal_status_id' => $newStatus->id,
+            'status_name' => $newStatus->name,
+            'user_id' => $user->id,
+            'user_name' => $user->name,
+            'description' => $validatedData['notes'] ?? null,
+            'created_at' => now()->toDateTimeString(),
+        ];
+        $updateData['status_history'] = $statusHistory;
 
         // If approved, create mock policy
         if ($newStatus->slug == 'insurance-approved') {
@@ -889,6 +942,9 @@ class ProposalsController extends Controller
             $insuranceType = \App\Models\InsuranceType::find($insuranceTypeId);
             $rvCode = $insuranceType ? $insuranceType->rv_code : 'MOCK';
             $policyNumber = $rvCode . '/' . ($validatedData['number'] ?? '001');
+
+            $policyholder = $mockProposal['proposal_details']['policy_holder'] ?? $mockProposal['proposal_details']['policyholder'] ?? null;
+            $taxpayerNumber = is_array($policyholder) ? ($policyholder['taxpayer_number'] ?? '') : '';
 
             $mockPolicy = [
                 'proposal_id' => $id,
@@ -899,13 +955,21 @@ class ProposalsController extends Controller
                 'insurance_type_id' => $insuranceTypeId,
                 'policy_status_id' => PolicyStatus::where('slug', 'active')->first()?->id ?? 1,
                 'user_id' => $user->id,
-                'taxpayer_number' => $mockProposal['proposal_details']['policyholder']['taxpayer_number'] ?? '',
+                'taxpayer_number' => $taxpayerNumber,
             ];
 
             MockModeService::storeMockPolicy($mockPolicy);
         }
 
         MockModeService::updateMockProposal($id, $updateData);
+
+        // If approved, redirect back to review page with policy so success modal can show
+        if ($newStatus->slug == 'insurance-approved' && isset($mockPolicy)) {
+            return redirect()->route('proposal.review-insurance-specific', ['id' => $id])
+                ->with('approval_success', true)
+                ->with('policy', $mockPolicy)
+                ->with('success', 'Proposta (Modo de Treino) aprovada com sucesso!');
+        }
 
         return redirect()->intended(route('proposal.review'))->with('success', 'Proposta (Modo de Treino) atualizada com sucesso!');
     }
@@ -1510,7 +1574,7 @@ class ProposalsController extends Controller
         $ccDocuments = [];
         $proposalDetails = $mockProposal['proposal_details'] ?? [];
         $isPolicyholderFirstInsured = $proposalDetails['policyholder_first_insured'] ?? false;
-        
+
         // Get policyholder if exists and is not the first insured person
         if (!$isPolicyholderFirstInsured) {
             $policyholder = $proposalDetails['policyholder'] ?? null;
@@ -1552,7 +1616,7 @@ class ProposalsController extends Controller
             if (isset($insuredPerson['name'])) {
                 // If policyholder is first insured, treat first insured person as policyholder
                 $titularType = ($isPolicyholderFirstInsured && $index === 0) ? 'policyholder' : 'insured_person';
-                
+
                 $ccDocuments[] = [
                     'titular_name' => $insuredPerson['name'],
                     'titular_type' => $titularType,
@@ -1585,6 +1649,88 @@ class ProposalsController extends Controller
         }
 
         return $ccDocuments;
+    }
+
+    /**
+     * Enrich mock proposal_details with payment_splitting, iban, start_date, notes,
+     * insurance_details and insurance_coverages so the review page shows all submitted data.
+     */
+    private function enrichMockProposalDetailsForReview(array $proposalDetails): array
+    {
+        $insuranceTypeId = (int) ($proposalDetails['insurance_type_id'] ?? 0);
+        $step = null;
+        if ($insuranceTypeId === 1 && isset($proposalDetails['health_data'])) {
+            $step = $proposalDetails['health_data'];
+        } elseif ($insuranceTypeId === 2 && isset($proposalDetails['home_life_data'])) {
+            $step = $proposalDetails['home_life_data'];
+        } elseif ($insuranceTypeId === 3 && isset($proposalDetails['personal_accidents_data'])) {
+            $step = $proposalDetails['personal_accidents_data'];
+        } elseif ($insuranceTypeId === 4 && isset($proposalDetails['full_life_data'])) {
+            $step = $proposalDetails['full_life_data'];
+        }
+
+        if ($step) {
+            // payment_splitting
+            $paymentSplittingId = $step['payment_splitting'] ?? null;
+            if ($paymentSplittingId) {
+                $ps = PaymentSplitting::find($paymentSplittingId);
+                $proposalDetails['payment_splitting'] = $ps ? ['id' => $ps->id, 'name' => $ps->name] : null;
+            }
+            // iban, start_date, notes
+            $proposalDetails['iban'] = $step['iban'] ?? null;
+            $proposalDetails['start_date'] = $step['start_date'] ?? null;
+            $proposalDetails['notes'] = $step['notes'] ?? null;
+
+            // insurance_coverages
+            $selectedCoverageIds = $step['selected_coverages'] ?? [];
+            if (!empty($selectedCoverageIds)) {
+                $coverages = InsuranceCoverage::whereIn('id', $selectedCoverageIds)->get();
+                $proposalDetails['insurance_coverages'] = $coverages->map(fn ($c) => ['id' => $c->id, 'name' => $c->name])->values()->all();
+            } else {
+                $proposalDetails['insurance_coverages'] = [];
+            }
+
+            // insurance_details (type-specific for modal "Ver mais")
+            $insuranceDetails = [];
+            if ($insuranceTypeId === 2) {
+                // Home Life: type, loan_deadline, credit_amount, creditor_bank, credits_number, policies_number
+                $typeId = $step['type'] ?? null;
+                if ($typeId) {
+                    $type = HomeLifeInsuranceType::find($typeId);
+                    $insuranceDetails['type'] = $type ? ['id' => $type->id, 'name' => $type->name] : null;
+                }
+                $insuranceDetails['loan_deadline'] = $step['loan_deadline'] ?? null;
+                $insuranceDetails['credit_amount'] = $step['credit_amount'] ?? null;
+                $insuranceDetails['creditor_bank'] = $step['creditor_bank'] ?? null;
+                $insuranceDetails['credits_number'] = $step['credits_number'] ?? null;
+                $insuranceDetails['policies_number'] = $step['policies_number'] ?? null;
+            } elseif ($insuranceTypeId === 1) {
+                // Health: plan
+                $planId = $step['coverages_plan'] ?? null;
+                if ($planId) {
+                    $plan = InsurancePlan::find($planId);
+                    $insuranceDetails['plan'] = $plan ? ['id' => $plan->id, 'name' => $plan->name] : null;
+                }
+            } elseif ($insuranceTypeId === 3) {
+                // Personal Accidents: plan, risk
+                $planId = $step['coverages_plan'] ?? null;
+                if ($planId) {
+                    $plan = InsurancePlan::find($planId);
+                    $insuranceDetails['plan'] = $plan ? ['id' => $plan->id, 'name' => $plan->name] : null;
+                }
+                $riskId = $step['risk'] ?? null;
+                if ($riskId) {
+                    $risk = InsuranceRisk::find($riskId);
+                    $insuranceDetails['risk'] = $risk ? ['id' => $risk->id, 'name' => $risk->name] : null;
+                }
+            } elseif ($insuranceTypeId === 4) {
+                // Full Life (Vida Pleno): capital seguro (insured_amount)
+                $insuranceDetails['insured_amount'] = $step['insured_amount'] ?? null;
+            }
+            $proposalDetails['insurance_details'] = $insuranceDetails;
+        }
+
+        return $proposalDetails;
     }
 }
 

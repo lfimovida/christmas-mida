@@ -278,10 +278,10 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
 
                 <div className="flex justify-between items-center">
                     {isCEO && (
-                        <SecondaryButton 
+                        <SecondaryButton
                             type="button"
                             onClick={handleArchive}
-                            className="bg-red-600 hover:bg-red-700 text-white"
+                            className="!bg-red-600 !hover:bg-red-700 !text-white"
                         >
                             Arquivar Utilizador
                         </SecondaryButton>

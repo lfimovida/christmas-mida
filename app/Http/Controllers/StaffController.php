@@ -495,7 +495,7 @@ class StaffController extends Controller
         $oldRole = $user->getRoleNames()->first();
         if ($oldRole !== $role_name) {
             $user->syncRoles([$role_name]);
-            
+
             // Send user role changed notification
             try {
                 \App\Services\EmailNotificationService::send('user_role_changed', [

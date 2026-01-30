@@ -28,6 +28,9 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
             Route::post('/segundo-titular-post', [FundingProposalEmissionController::class, 'secondHolderPost'])->name('proposal.second-holder-post');
 
+            Route::get('/dados-financiamento', [FundingProposalEmissionController::class, 'fundingDetails'])->name('proposal.funding-details');
+            Route::post('/dados-financiamento-post', [FundingProposalEmissionController::class, 'fundingDetailsPost'])->name('proposal.funding-details-post');
+
             Route::get('/carregar-cc', [FundingProposalEmissionController::class, 'fundingCCUpload'])->name('proposal.funding-cc-upload');
 
             Route::get('/emitir', [FundingProposalEmissionController::class, 'emit'])->name('proposal.funding-emit');

@@ -944,9 +944,11 @@ class InsuranceProposalEmissionController extends Controller
         $insuranceTypeId = $steps['proposal.insurance-type']['insurance'] ?? null;
         if ($insuranceTypeId) {
             switch ($insuranceTypeId) {
-                case 1: // Health
-                    if (isset($steps['proposal.health-hospitalization-insurance-step-1'])) {
-                        $details['health_data'] = $steps['proposal.health-hospitalization-insurance-step-1'];
+                case 1: // Health (step 1: iban, payment_splitting, start_date, coverages_plan; step 2: selected_coverages, notes)
+                    $healthStep1 = $steps['proposal.health-hospitalization-insurance-step-1'] ?? [];
+                    $healthStep2 = $steps['proposal.health-hospitalization-insurance-step-2'] ?? [];
+                    if (!empty($healthStep1) || !empty($healthStep2)) {
+                        $details['health_data'] = array_merge($healthStep1, $healthStep2);
                     }
                     break;
                 case 2: // Home Life
