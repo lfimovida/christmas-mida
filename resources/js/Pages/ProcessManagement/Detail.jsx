@@ -1132,9 +1132,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : ""
     };
 
-    // Get account holders
+    // Get account holders (first_holder can be 1/0 or "1"/"0" depending on serialization/env)
     const accountHolders = fundingProposal.accountHolders || [];
-    const holder1Data = accountHolders.find(h => h.first_holder) || {
+    const isFirstHolder = (h) => h.first_holder === true || h.first_holder === 1 || h.first_holder === '1';
+    const isSecondHolder = (h) => h.first_holder === false || h.first_holder === 0 || h.first_holder === '0';
+    const holder1Data = accountHolders.find(isFirstHolder) || {
         id: null,
         holderName: "N/A",
         name: "N/A",
@@ -1143,7 +1145,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         birth_date: null,
         documents: []
     };
-    const holder2Data = accountHolders.find(h => !h.first_holder) || {
+    const holder2Data = accountHolders.find(isSecondHolder) || {
         id: null,
         holderName: "N/A",
         name: "N/A",
