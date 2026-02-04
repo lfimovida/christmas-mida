@@ -1,0 +1,118 @@
+Bug,Prioridade,Estado Resolução,Data de Inserção,Notas
+Erro na password de vários perfis,1- Muito Alta,Validada,2026/01/07,
+"Administrativo: Deve ser criado um botão para reativação de apólices, neste tipo de apólices (recuperadas) não são consideradas como um novo produto, por isso não entram novamente para a comissão, porque já foram incluídas anteriormente.",1- Muito Alta,Validada,2026/01/13,Adicionados botões de cancelar e reativar apólices (administrativo e CEO)
+"Ana Bicho - A consultora criou duas propostas de seguro de saúde com a mãe como tomador e duas filhas como pessoas seguras, mas ao consultar só aparece o CC da mãe e o nome da 2ª filha, os dados da 1ª filha não aparecem e ao tentar carregar os CC novamente dá erro; a data de início já está definida para dia 22.",1- Muito Alta,Validada,2026/01/20,
+Página externa - Subir secção dos produtos para ficar a seguir ao banner inicial,1- Muito Alta,Validada,2026/01/12,
+Integração do Meta Pixel no site - instruções em baixo,1- Muito Alta,Validada,2026/01/14,
+Instalação da Google tag no site,1- Muito Alta,Validada,2026/01/19,Instruções enviadas por email
+"Correções urgentes no site - Conformidade RGPD
+
+Página de Política de Privacidade acessível - ja temos
+
+Em todos os formulários é obrigatório:
+- checkbox de consentimentos;
+- link para a política de privacidade;
+- texto a explicar o que acontece depois dos contactos.",1- Muito Alta,Validada,2026/01/23,
+Gestão de créditos: Não aparecem os dados que deviam aparecer. Deve ser verificada se a introdução de dados no formulario de emissão de propostas equivale aos dados apresentados na gestão. Se assim for os dados corretamente corrigidos devem aparecer na gestão de processos.,1- Muito Alta,Validada,2020/01/21,
+"Administrativo - Não recebeu notificação de que o consultor Rui Pingo lançou uma proposta de seguros -   
+Ele recebeu notificação correta por email, mas no site aparece isto e redireciona para os candidatos da academia, não é suposto. Aqui devia ser redirecionado para as propostas",2- Alta,Validada,2026/01/07,AC: Já deverá funcionar corretamente para as novas notificações. Adicionámos mais detalhes nas notificações tambêm para ficarem mais claras. (20/01)
+"Gestora de crédito: Deve ser possível atribuir um consultor responsável pelo processo, mesmo que seja a GC a emitir.",2- Alta,Validada,2026/01/07,
+"Administrativo: Quando clico em Revisão de proposta - ver ""dados do tomador""/ ""dados da 2° pessoa segura"", só me aparece um página em branco",2- Alta,Validada,2026/01/08,
+"Administrativo - as notas que são adicionadas com o lançamento da proposta, não aparecem",2- Alta,Validada,2026/01/12,"M: Ainda não lhe aparece as notas na revisão (15/01/2026 12:59) AC: Fiz o teste com uma nova e já lá estava, podem testar de novo pf?"
+DE Luís Bicho - Não consegue aceder ao site. Palavra passe errada. Tentou com a base e não funcionou.,2- Alta,Validada,2026/01/09,"Penso que funciona, alguma coisa em contrário digam.
+
+M: Aqui o erro era da pessoa. Mas há mais pessoas a queixar-se do mesmo, por exemplo o Rui Pingo. Ao resolver a questão da password deve resolver estas dúvidas."
+Olhinho para ver o que escreveste no campo da password,2- Alta,Validada,2026/01/09,
+"Academia - User de “formando” deve ter funcionalidades de consultor, mas sem que as emissões influenciem os dados reais.",2- Alta,Validada,2026/01/12,
+Consultores - Ao emitir uma apólice não aparece data de início de emissão,2- Alta,Validada,2026/01/13,
+Administrativo: O administrativo não consegue ver as datas de início das propostas.,2- Alta,Validada,2026/01/14,
+"Gestor de crédito: deve ser possível dar upload de documentos acima de 2 mb, há documentos com tamanhos maiores",2- Alta,Validada,2026/01/14,Alterado todo o documento interno para 5MB. No futuro vamos colocar otimização dos ficheiros.
+Notificações: Só aparecem as não lidas e nos users agora só diz “nova notificação”),2- Alta,Validada,2026/01/15,
+Emissão de propostas: Registo automatico de data e hora em que as emissões de propostas (seguros/financiamentos) foram feitas,2- Alta,Validada,2026/01/19,
+Ativação de fragmento de conversão google,2- Alta,Validada,2026/01/20,Instruções no email - AC: adicionado só nos simuladores públicos
+"Academia: quando estamos a colocar os dados dos novos formandos, aparece o mesmo erro do numero do CC que aparecia nas propostas dos seguros",2- Alta,Validada,2026/01/15,
+Gestora de crédito - Nas etapas dos processos deve adicionar-se as seguintes: RGPD enviado (antes do RGPD submetido); Documentos requisitados (antes de documentos submetidos); Simulação banco (antes de simulação enviada);,3- Média,Validada,2026/01/07,"M: Tens escrituras agendada, devia dizer escritura"
+Gestora de crédito - não consigo avançar da etapa - Documentos Submetidos,3- Média,Validada,2026/01/09,
+Consultor Luis Bicho - não lhe aparece o separador para colocar data de inicio da apólice,3- Média,Validada,2026/01/12,
+Tiago Teixeira - Não consegue aceder à avaliação de performance da sua equipa,3- Média,Validada,2026/01/07,"M: Continua a não lhe aparecer ninguém (15/01/2026 12:42) AC: Fiz o teste com o Tiago e deve-lhe aparecer o João Marques, Miguel Soares, Rui Enes e Ana Vieira."
+"Gestora de crédito - na gestão dos processos, ao inserir documentos, a gestora de crédito não conseguiu inserir mais que oito, porque não conseguia andar para o lado e ver o botão de adicionar. Deve ter uma seta para andar para o lado direito, quando o nº de documentos passar do limite. Ela contorna isso se diminuir o zoom da página.",3- Média,Validada,2026/01/13,
+"Formando: Na área da revisão de propostas, ao clicar em ver mais, aparece apenas uma página branca.",3- Média,Validada,2026/01/19,
+Formando: Foi carregado um pdf de cartão de cidadão que não aparece na revisão de propostas,3- Média,Validada,2026/01/19,"Os cartões de cidadão submetidos não são realmente guardados no ambiente de formando, é só para teste. Enão na revisão de propostas só mostramos um placeholder."
+"Formando: Ao editar os detalhes de um financiamento proposto, dá erro 404. ",3- Média,Validada,2026/01/19,
+Formando: Os documentos inseridos ao emitir proposta não aparecem. E quando clico para inserir novos dá erro 404,3- Média,Validada,2026/01/19,"Os cartões de cidadão submetidos não são realmente guardados no ambiente de formando, é só para teste. Enão na revisão de propostas só mostramos um placeholder."
+Formando: A submissão de avaliação de performance não ficar registada no histórico de avaliações,1- Muito Alta,Validada,2026/01/19,Removido histórico nos formandos por agora. Como os dados não são para a bd fica difícil esta funcionalidade. Penso que para teste deve dar mas abram o ticket de novo se necessário.
+Formando: Tem uma comissão estranha - deve ser para testar.,1- Muito Alta,Validada,2026/01/19,"Isso, é a título de exemplo, mostra uma comissão fictícia no mês anterior e permite demosntrar a visualização do resumo e upload do recibo."
+"Formando: Acede a todos os documentos da plataforma penso eu, na área dos documentos. Dados sensiveis.",1- Muito Alta,Validada,2026/01/19,
+"Academia - Na secção de gestão de candidatos da academia, não dá para eliminar candidatos no user do administrativo - e pode ser necessário - resolvemos isto a recusar a candidatura dummy inserida “Ulisses”",1- Muito Alta,Validada,2026/01/07,
+Gestora de Crédito: Deve ser possível eliminar processos. Ela consegue dar a volta ao cancelar o processo.,4- Baixa,Validada,2026/01/07,Possível do lado do CEO.
+Alteração das tags das páginas - Algumas não estão corretamente configuradas nesse aspeto.,4- Baixa,Validada,2026/01/13,Importante validar. Mas tentámos garantir Grupo L&F em tudo.
+"Emissão de propostas: Quando o cliente não tem um capital que queira requisitar, devia ser possível escrever máximo de capital possível (dito por Tiago Teixeira)",4- Baixa,Validada,2026/01/08,"Alteração nas propostas de financiamento
+
+M: O erro foi corrigido, no entanto a checkbox para fazer essa seleção está fora do campo. Deveria estar a seguir ao titulo “CAPITAL REQUISITADO” e por exemplo ter duas checkboxs, uma definitiva “Máximo capital possível” e uma personalizável ”Inserir Capital” que ao ser selecionada o consultor tem um espaço onde pode inserir o capital, por exemplo."
+"Formando: Não consegue guardar notas, consegue inserir mas não fica registado",1- Muito Alta,Validada,2026/01/19,
+"Assim que poderem devem editar isto: 
+
+Grupo L&F - Seguros, Intermediação de crédito e Imobiliária
+
+Intermediação de seguros, crédito habitação e Imobiliária. Soluções personalizadas, com acompanhamento online em todo o país. Contacta-nos.",1- Muito Alta,Erro Continua,2026/01/13,"Pode demorar algum tempo para o Google “apanhar” a mudança.
+
+M: Confirma-se. Mas não está exatamente o que eu disse. Grupo L&F deve estar em primeiro lugar.
+
+M: Agora aparece duas vezes Grupo L&F"
+"Correções urgentes no site - Identificação Legal (no rodape ou página ""sobre"").
+
+Tem de estar visível:
+- Nome da empresa: GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
+- NIF: 515326720
+- Morada: Já tem
+- Email: geral@lfimovida.pt
+- Telefone: +351 912 653 866
+- Texto em rodapé: O “Grupo L&F” é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em https://www.asf.com.pt
+O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
+A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.",1- Muito Alta,Validada,2026/01/23,"Confirmo, mas o rodapé terá de ser alterado, pois está gigante. Vou rever o design e depois envio-vos."
+Formando: Na área do formando o simulador dá erro.,1- Muito Alta,Em curso,2026/01/19,"Aqui é importante ir vendo, porque vamos ter uma academia a começar em breve e poderíamos ir testando"
+Formando: Emissão e gestão de financiamentos com erro 500,1- Muito Alta,Concluído,2026/01/30,
+Simulador: Incluir cobertura nova de doenças graves no vida habitação.,1- Muito Alta,Não iniciado,2026/01/29,
+Site: Deve existir um url especifico para cada página de conclusão. Ex: /simulacao-concluida-vida-habitacao,1- Muito Alta,Não iniciado,2026/01/21,
+"Formando: Reparei agora que só inseri uma proposta de seguros e o sistema gerou duas. Uma dá para rever perfeitamente e a outra não, como referido acima.",1- Muito Alta,Validada,2026/01/19,
+Aceitar emails em caps lock,1- Muito Alta,Concluído,2026/01/29,
+"Data de entrada como consultor deve ser introduzida nos registos internos, para que a contagem da carteira inicie",1- Muito Alta,Não iniciado,2026/01/29,
+Documentos sensíveis expostos a users,1- Muito Alta,Concluído,2026/01/29,Quando o administrativo adiciona o documento pela área de gestão de candidatos da academia não consegue atribuir visibilidade.
+Diretora Financeira: Vai começar a fazer mapas e ainda não tem acesso a essas informações no site.,1- Muito Alta,Não iniciado,2026/02/02,
+Gestora de crédito: Quando há dois titulares só aparecem os dados do primeiro. Faltam do segundo,2- Alta,Validada,2026/01/27,
+"Gestora de Crédito: Quando um consultor submete um processo de financiamento não consegue definir: 
+- O tipo de financiamento (Financiamento a 100%; Nova Aquisição; Transferência; Crédito Pessoal)
+-Valor de entrada;
+-Dados do 2º titular (nome; email; telemóvel).",2- Alta,Validada,2026/01/15,M: O consultor que emite também deve conseguir inserir esta informação
+"Acresentar ao user da academia o form de acompanhamento aos novos consultores nos 30 dias depois da formação, é um formulario obrigatorio de preechimento pelo formador que faz o acompanhamento. A nova formação vai começar a 2 de fevereiro temos de estar prontos até lá - este formulário deve estar com visibilidade até ao coordenador",1- Muito Alta,Não iniciado,2026/01/23,https://docs.google.com/forms/d/1JstL0zkTlDG8xnW7nd8je1UhQuK02fGUgngpQRphDWo/edit
+Diretor da Academia não tem acesso aos formandos,1- Muito Alta,Não iniciado,2026/02/02,
+Diretora Financeira: Deve poder alterar/atualizar manualmente o valor do montante de todas as TRANSFERENCIAS de financiamentos. Neste caso o valor vai mudando até à escritura e por isso depois da escritura ela deve poder fazer isto para que a comissão bata certo. ,1- Muito Alta,Não iniciado,2026/01/30,
+"A cada emissão de Propostas Crédito  dos User deve sair um email automático com o RGPD para o cliente. Na emissão de propostas deve ter uma nota no campo do email do cliente, para que o consultor tome atenção em colocar um email verdadeira, porque senão depois o rgpd vai para a pessoa errada. E se em 7 dias não for assinado tem um email de recusa e o consultor é informado.",2- Alta,Não iniciado,2026/01/13,M: Acrescentei um ponto importante a pedido do Francisco
+Cálculo de comissões na plataforma,2- Alta,Em curso,,lfimovida.pt/comissoes/ceo-debug
+Emissão de propostas: Não aceita NIFs estrangeiros (não lê letras),2- Alta,Não iniciado,2026/01/30,
+Títulos demasiado grandes e texto não enquadrado em algumas secções. Também a imagem do banner principal está desenquadrada. Para comparação podem verificar o user que desenhei do consultor com o rebranding.,2- Alta,Não iniciado,2026/01/28,"É urgente rever este campo. As alterações de fevereiro que fiz não ficam bem. Temos de ter atenção à responsividade.
+Tentei fazer uma batota e meti um fundo branco para compensar. Quando corrigirem este ponto avisem pfv."
+"Menu com funcionalidades, incluido no menu hamburguer",3- Média,Não iniciado,2026/01/29,
+"Os filtros devem funcionar logo à seleção, sem ter que clicar em “filtrar” para funcionar.",3- Média,Não iniciado,2026/01/15,"AC: Alterei prioridade. A que funcionalidade diz isto respeito?
+M: Na funcionalidade dos candidatos por exemplo."
+"Emissão de apólices: no vida habitação, não está a assumir os centimos, não consigo colocar “,” nem “.”",3- Média,Não iniciado,2026/01/16,"AC: Não conseguimos replicar local, mudámos prioridade por não ser bloqueante, vejam se discordam."
+Academia: Não deve ser permitido passar para registado o candidato que não tenha todos os documentos,3- Média,Não iniciado,2026/01/19,"AC: Baixei prioridade para média, neste momento quem gere deve ter esse cuidado mas como está garantida a funcionalidade acho que podemos pegar noutras coisas. Caso discordem mudem."
+RGPD: Fazer a passagem dos rgpds para o site,3- Média,Não iniciado,2026/01/15,M: Enviei email com rgpd para exemplo
+Consultor/DE/DDJ: Organização por pastas nos documentos. Margarida envia pastas novamente,3- Média,Não iniciado,2026/01/22,M: Podem fazer download das pastas aqui: https://www.swisstransfer.com/d/7760131b-153b-4b6a-97a4-4aa5da45ad3c
+"Seguros e Financiamentos: Acrescentar um campo na gestão de processos para atribuir o processo a outra pessoa. No caso de haver necessidade do coordenador ou de um diretor de fazerem a criação do processo, ou porque o consultor ainda não pode emitir ou por outro motivo.",3- Média,Não iniciado,2026/01/27,
+Dora com problemas no acesso ao site.,3- Média,Não iniciado,2026/01/28,
+"Revisão de propostas - Administrativo: Depois de aprovar proposta, ao colocar valor de api base/complementar, sempre que coloca um virgula o número seguinte não pode ser igual a zero (mas pode ser manha do mac).",3- Média,Não iniciado,2026/01/30,
+Registos Internos: Deve ter também a localização/morada da pessoa,3- Média,Não iniciado,,
+Dashboards: É importante começar a ver este ponto.,3- Média,Não iniciado,2026/02/02,
+Nos emails de atualização dos processos deve no dos financiamentos dizer o nome do cliente e nos dos seguros dizer o nome do agente que produziu.,3- Média,Não iniciado,2026/02/03,
+Gestão dos emails: Devia ter a possibilidade de a fazer,4- Baixa,Não iniciado,2026/01/15,"AC: Mudei prioridade, acho que funcionalmente está okay e para já podemos rever textos se necessário do nosso lado. Porque esta é uma funcionalidade que vai dar trabalho e precisa de bastante teste. Vejam o que acham.
+M: Não há urgencia, mas assim que seja possível o marketing precisa de entrar mais a sério nessa questão. Até mesmo em termos de estética visual."
+"Administrativo: após emissão da proposta na real, eu tenho que verificar os apis e alterar o status para aprovada. mas quando clico no botão “confirmar” aparece um erro com fundo roxo. mas quando vou a secção Apólices, ela está lá",4- Baixa,Não iniciado,2026/01/08,
+No user do Consultor Arlindo: Fiz um teste na área do Arlindo e na gestão do processo de crédito teste que deixei lá o botão “editar” os detalhes do processo dá erro 500,4- Baixa,Não iniciado,2026/01/09,
+"Temos de criar uma solução para os créditos para a contrução, pois eles são entegues de maneira faziada ao cliente a L&F e o Consultor e a restante estrutura só recebe pelo montante escriturado que é entregue ao cliente. temos de cirar mais um Botão. ",4- Baixa,Não iniciado,2020/01/20,
+Financiamento: Tipo de financiamento pode ter um dropdown com as opções,4- Baixa,Não iniciado,2026/01/22,
+"O candidatos dos publicos, tem de ter a localidade e fazer o uploud do corriculo. ",4- Baixa,Não iniciado,2026/01/23,
+Notícias: As notícias novas devem destacar-se das outras. ,4- Baixa,Não iniciado,2026/01/27,
+Imagem de banner cabeçalho mal recortada. A imagem devia estar em png e ter layers por trás e nota-se. Terá de ser corrigida. Se não conseguirem fazer scale avisem-me que eu mando a imagem correta.,4- Baixa,Não iniciado,2026/01/28,Imagem corrigida já enviada
+Secção newsletter - A imagem está muito pequena e parece perdida na secção. É possível dar scale?,4- Baixa,Não iniciado,2026/01/28,
+"Administrativo: Teve erro ao tentar remover um documento incorretamente carregado numa proposta. Erro que apareceu da segunda tentativa de remoção ""Documento não encontrado na sessão""",4- Baixa,Não iniciado,2026/01/30,
