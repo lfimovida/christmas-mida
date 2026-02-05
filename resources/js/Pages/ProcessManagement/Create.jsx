@@ -62,7 +62,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 </h2>
             }
         >
-            <Head title="Grupo L&F | Criar Novo Processo de Crédito" />
+            <Head title="Criar Novo Processo de Crédito" />
             <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
                 {/* Header Section */}
                 <section className="mb-6">

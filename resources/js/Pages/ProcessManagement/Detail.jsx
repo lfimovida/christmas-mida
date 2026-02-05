@@ -1286,7 +1286,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 </div>
             }
         >
-            <Head title={`Grupo L&F | Processo N° GC ${processId}`} />
+            <Head title={`Processo N° GC ${processId}`} />
 
             <DeleteConfirmationDialog
                 isOpen={isDeleteDialogOpen}
