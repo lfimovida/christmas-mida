@@ -2,6 +2,10 @@ import { CiClock1 } from "react-icons/ci";
 import { Link } from "@inertiajs/react";
 
 function NewsCard({ news, index = 0 }) {
+    // Check if news is new (published within last 3 days)
+    const isNew = news.published_at &&
+        (new Date() - new Date(news.published_at)) < 3 * 24 * 60 * 60 * 1000;
+
     // Alternate between primary and accent (secondary) colors
     const isPrimary = index % 2 === 0;
     
@@ -29,12 +33,18 @@ function NewsCard({ news, index = 0 }) {
     const charLimit = 25;
 
     const cardContent = (
-        <div
-            className={
-                `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-3xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
-                CardSizeClasses
-            }
-        >
+        <div className="relative">
+            {isNew && (
+                <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md z-10">
+                    NOVO
+                </span>
+            )}
+            <div
+                className={
+                    `flex flex-col items-center justify-center space-y-1 sm:space-y-2 rounded-2xl sm:rounded-3xl p-4 sm:p-5 md:p-6 ${cardColor} ` +
+                    CardSizeClasses
+                }
+            >
             <div
                 className={`inline-flex items-center space-x-1 text-${textColor}`}
             >
@@ -61,6 +71,7 @@ function NewsCard({ news, index = 0 }) {
             >
                 Novidades
             </span>
+            </div>
         </div>
     );
 

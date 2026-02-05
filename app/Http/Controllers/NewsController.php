@@ -48,6 +48,7 @@ class NewsController extends Controller
                     'likes' => $item->likes,
                     'views' => $item->views,
                     'time_elapsed' => $item->time_elapsed,
+                    'published_at' => $item->published_at?->toISOString(),
                 ];
             });
 
