@@ -33,9 +33,9 @@ class RealEstateAgentController extends Controller
         // Get total inquiries (leads)
         $totalInquiries = RealEstateLead::where('agent_id', $user->id)->count();
 
-        // Get recent inquiries (last 30 days)
+        // Get recent inquiries (current month)
         $recentInquiries = RealEstateLead::where('agent_id', $user->id)
-            ->where('inquiry_date', '>=', now()->subDays(30))
+            ->where('inquiry_date', '>=', now()->startOfMonth())
             ->count();
 
         return Inertia::render('RealEstateAgent/Statistics', [

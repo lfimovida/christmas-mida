@@ -101,7 +101,7 @@ export default function CEODebugCommissionList({
         setFilters(updatedFilters);
         
         // Update URL and reload
-        router.get(route('commissions.ceo-debug'), updatedFilters, {
+        router.get(route('commissions.test'), updatedFilters, {
             preserveState: true,
             preserveScroll: true,
         });

@@ -9,7 +9,7 @@ export default function CEODebugCommissionsCard({ ...props }) {
             onClick={
                 props.specificRoute
                     ? route(props.specificRoute)
-                    : route("commissions.ceo-debug")
+                    : route("commissions.test")
             }
             {...props}
         />

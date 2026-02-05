@@ -17,9 +17,9 @@ class RealEstateAnalyticsController extends Controller
      */
     public function index(Request $request)
     {
-        // Get date range from request, default to last 30 days
-        $startDate = $request->input('start_date', now()->subDays(30)->format('Y-m-d'));
-        $endDate = $request->input('end_date', now()->format('Y-m-d'));
+        // Get date range from request, default to current calendar month
+        $startDate = $request->input('start_date', now()->startOfMonth()->format('Y-m-d'));
+        $endDate = $request->input('end_date', now()->endOfMonth()->format('Y-m-d'));
         
         // Parse dates
         $startDateTime = \Carbon\Carbon::parse($startDate)->startOfDay();

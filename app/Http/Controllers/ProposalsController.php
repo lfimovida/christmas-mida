@@ -87,8 +87,9 @@ class ProposalsController extends Controller
             // For Trainee users, skip database queries - they only see mock data
             $proposals = collect();
             $policies = collect();
-            $startDate = $request->start_date ?? now()->subDays(30)->format('Y-m-d');
-            $endDate = $request->end_date ?? now()->format('Y-m-d');
+            // Default to current calendar month (1st day to last day)
+            $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
+            $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
             $users = collect(); // Trainee users don't need user dropdown
 
         } else {
@@ -139,9 +140,9 @@ class ProposalsController extends Controller
                 $proposalsQuery->where('proposal_status_id', $request->status_id);
             }
 
-            // Filter by date range - default to last 30 days if not provided
-            $startDate = $request->start_date ?? now()->subDays(30)->format('Y-m-d');
-            $endDate = $request->end_date ?? now()->format('Y-m-d');
+            // Filter by date range - default to current calendar month (1st day to last day)
+            $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
+            $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
 
             $proposalsQuery->whereDate('created_at', '>=', $startDate);
             $proposalsQuery->whereDate('created_at', '<=', $endDate);
