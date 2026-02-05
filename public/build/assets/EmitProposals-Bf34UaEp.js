@@ -1,1 +1,0 @@
-import{j as s}from"./app-CN1LNai-.js";import{t as r}from"./AuthenticatedLayout-DnToAO51.js";import{R as t}from"./ResponsibilityCard-CShCLX25.js";function m({...o}){return s.jsx(t,{Icon:r,title:"Emitir Propostas",onClick:route("proposal.business-sector"),...o})}export{m as E};

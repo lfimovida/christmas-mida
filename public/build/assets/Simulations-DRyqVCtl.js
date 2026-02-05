@@ -1,1 +1,0 @@
-import{j as o}from"./app-CN1LNai-.js";import{V as t}from"./AuthenticatedLayout-DnToAO51.js";import{R as r}from"./ResponsibilityCard-CShCLX25.js";function a({...i}){return o.jsx(r,{Icon:t,title:"Ver Simulações",onClick:route("simulations.index"),...i})}export{a as S};
