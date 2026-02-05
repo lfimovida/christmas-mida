@@ -168,7 +168,6 @@ export default function Show({ auth, trainee }) {
                                         <thead>
                                             <tr>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Turma</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Módulo</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
@@ -178,7 +177,6 @@ export default function Show({ auth, trainee }) {
                                             {trainee.enrollments.map((enrollment) => (
                                                 <tr key={enrollment.id} className="hover:bg-gray-50">
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.academy_class?.nome || enrollment.academyClass?.nome || '-'}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap">-</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.attendance_count}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.absences_count}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{getStatusBadge(enrollment.status)}</td>
