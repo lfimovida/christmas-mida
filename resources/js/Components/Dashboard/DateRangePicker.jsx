@@ -18,19 +18,19 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) =>
         return new Date();
     };
 
-    // Default to last 30 days if no initial dates provided
+    // Default to current month if no initial dates provided
     const getDefaultStartDate = () => {
         if (initialStartDate) return getInitialDate(initialStartDate);
         const now = new Date();
-        const last30DaysStart = new Date(now);
-        last30DaysStart.setDate(now.getDate() - 30);
-        return last30DaysStart;
+        // First day of current month
+        return new Date(now.getFullYear(), now.getMonth(), 1);
     };
 
     const getDefaultEndDate = () => {
         if (initialEndDate) return getInitialDate(initialEndDate);
         const now = new Date();
-        return now;
+        // Last day of current month
+        return new Date(now.getFullYear(), now.getMonth() + 1, 0);
     };
 
     const [state, setState] = useState([
