@@ -261,9 +261,9 @@ class ComissoesController extends Controller
     {
         $user = Auth::user();
         
-        // Only CEO role can access
-        if (!$user->hasRole('CEO')) {
-            abort(403, 'Only CEO role can access this page');
+        // Only CEO and Financial Director roles can access
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            abort(403, 'Only CEO and Financial Director roles can access this page');
         }
 
         // Get filters from request

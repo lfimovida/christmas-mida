@@ -15,9 +15,9 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
     // Hide InternalPayments for Coordinator and NationalCoordinator
     const shouldShowInternalPayments = userRole !== 'Coordinator' && userRole !== 'NationalCoordinator';
     
-    // Show CEO Debug Commissions only for CEO role
-    const shouldShowCEODebug = userRole === 'CEO';
-    
+    // Show CEO Debug Commissions for CEO and Financial Director roles
+    const shouldShowCEODebug = userRole === 'CEO' || userRole === 'FinancialDirector';
+
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {isGodMode() && <DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
@@ -25,8 +25,8 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
             {shouldShowInternalPayments && <InternalPaymentsCard />}
             {shouldShowCEODebug && (
                 <CEODebugCommissionsCard
-                    title="Debug Comissões"
-                    specificRoute="commissions.ceo-debug"
+                    title="Validação das comissões - TESTE"
+                    specificRoute="commissions.test"
                 />
             )}
         </ResponsibilityContainer>
