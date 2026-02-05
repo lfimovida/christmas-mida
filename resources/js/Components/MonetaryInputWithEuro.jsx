@@ -30,8 +30,11 @@ export default forwardRef(function MonetaryInputWithEuro(
     const handleInputChange = (e) => {
         let inputValue = e.target.value;
 
-        // Allow only numbers and comma (for decimal separator)
-        inputValue = inputValue.replace(/[^0-9,]/g, "");
+        // Allow only numbers, comma, and period (for decimal separator)
+        inputValue = inputValue.replace(/[^0-9,.]/g, "");
+
+        // Normalize period to comma for consistent handling (Portuguese format)
+        inputValue = inputValue.replace(".", ",");
 
         // Ensure only one comma for decimals
         if (inputValue.includes(",")) {
