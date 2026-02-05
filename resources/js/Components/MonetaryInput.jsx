@@ -34,9 +34,8 @@ export default forwardRef(function MonetaryInput(
 
             <input
                 {...props}
-                type="number"
-                step="0.01"
-                min="0"
+                type="text"
+                inputMode="decimal"
                 ref={input}
                 className={
                     "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
