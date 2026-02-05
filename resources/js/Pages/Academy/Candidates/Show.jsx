@@ -534,22 +534,6 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         />
                                         <InputError message={errors.validade_cc || validationErrors.validade_cc} />
                                     </div>
-                                    <div>
-                                        <InputLabel htmlFor="status" value="Estado" />
-                                        <SelectInput
-                                            id="status"
-                                            value={data.status}
-                                            onChange={(e) => setData('status', e.target.value)}
-                                            className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${errors.status ? 'ring-2 ring-red-500' : ''}`}
-                                        >
-                                            <option value="pending">Pendente</option>
-                                            <option value="registered">Registado</option>
-                                            <option value="rejected">Recusado</option>
-                                            <option value="in_training">Em Formação</option>
-                                            <option value="completed">Completo</option>
-                                        </SelectInput>
-                                        <InputError message={errors.status} />
-                                    </div>
                                     {isAdmin && (
                                         <div>
                                             <InputLabel htmlFor="referrer_id" value="Referenciador (Agente)" />

@@ -353,7 +353,6 @@ class AcademyCandidatesController extends Controller
             'nome_ddj' => 'nullable|string|max:255',
             'nome_coordenador' => 'nullable|string|max:255',
             'localidade' => 'nullable|string|max:255',
-            'status' => 'nullable|in:pending,registered,rejected,in_training,completed',
             'referrer_id' => ['nullable', 'exists:users,id'],
         ], [
             'nome_completo.required' => 'O nome completo é obrigatório.',
