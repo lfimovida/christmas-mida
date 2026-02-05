@@ -85,6 +85,17 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 errorMessage={errors.phone_number && 'Insira o número de telefone'}
             />
 
+            <TextInput
+                id="morada"
+                name="morada"
+                title="Morada"
+                value={data.morada}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("morada", e.target.value)}
+                errorMessage={errors.morada}
+                optional={true}
+            />
+
             <NumberInput
                 id="taxpayer_number"
                 name="taxpayer_number"
@@ -172,17 +183,6 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
                 labelName="Interno (pagamento de salário)"
                 checked={data.is_interno || false}
                 onChange={(e) => setData("is_interno", e.target.checked)}
-            />
-
-            <TextInput
-                id="morada"
-                name="morada"
-                title="Morada"
-                value={data.morada}
-                className="mt-1 block w-full"
-                onChange={(e) => setData("morada", e.target.value)}
-                errorMessage={errors.morada}
-                optional={true}
             />
         </div>
     );

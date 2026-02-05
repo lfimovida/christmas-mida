@@ -210,6 +210,17 @@ export default function Create({
                                 />
 
                                 <TextInput
+                                    id="morada"
+                                    name="morada"
+                                    title="Morada"
+                                    value={data.morada}
+                                    className="mt-1 block w-full"
+                                    onChange={(e) => setData("morada", e.target.value)}
+                                    errorMessage={errors.morada}
+                                    optional={true}
+                                />
+
+                                <TextInput
                                     id="iban"
                                     name="iban"
                                     title="IBAN"
@@ -287,17 +298,6 @@ export default function Create({
                                     labelName="Interno (pagamento de salário)"
                                     checked={data.is_interno || false}
                                     onChange={(e) => setData("is_interno", e.target.checked)}
-                                />
-
-                                <TextInput
-                                    id="morada"
-                                    name="morada"
-                                    title="Morada"
-                                    value={data.morada}
-                                    className="mt-1 block w-full"
-                                    onChange={(e) => setData("morada", e.target.value)}
-                                    errorMessage={errors.morada}
-                                    optional={true}
                                 />
 
                                 <DocumentsUploaderInput
