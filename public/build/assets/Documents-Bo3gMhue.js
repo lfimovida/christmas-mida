@@ -1,1 +1,0 @@
-import{j as r}from"./app-CN1LNai-.js";import{w as s}from"./AuthenticatedLayout-DnToAO51.js";import{R as n}from"./ResponsibilityCard-CShCLX25.js";function c({title:o,...t}){return r.jsx(n,{Icon:s,title:o||"Documentos",onClick:route("documents"),...t})}export{c as D};

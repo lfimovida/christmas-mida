@@ -56,7 +56,7 @@ export default function SeoHead({
         <Head>
             {/* Basic Meta Tags */}
             {/* Pass just the page title - Inertia's title formatter will add app name */}
-            {title && <title>{title}</title>}
+            {title && <title>{`${appName} | ${title}`}</title>}
             {description && <meta name="description" content={description} />}
             
             {/* Robots Meta Tag */}

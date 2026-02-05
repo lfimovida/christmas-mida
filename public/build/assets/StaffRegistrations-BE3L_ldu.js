@@ -1,1 +1,0 @@
-import{j as t}from"./app-CN1LNai-.js";import{P as r}from"./AuthenticatedLayout-DnToAO51.js";import{R as s}from"./ResponsibilityCard-CShCLX25.js";function a({...o}){return t.jsx(s,{Icon:r,title:"Registos Internos",onClick:route("staff"),...o})}export{a as S};

@@ -1,1 +1,0 @@
-import{j as t}from"./app-CN1LNai-.js";import{w as n}from"./AuthenticatedLayout-DnToAO51.js";import{R as r}from"./ResponsibilityCard-CShCLX25.js";function i({...o}){return t.jsx(r,{title:"Gerir Documentos",Icon:n,onClick:route("documents.manage"),...o})}export{i as D};
