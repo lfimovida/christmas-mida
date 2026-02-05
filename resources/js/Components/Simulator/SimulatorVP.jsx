@@ -296,6 +296,11 @@ export default function SimulatorVP({
             setIsResult(true);
             console.log("Form submitted successfully", result);
 
+            // Update URL for Google Analytics tracking (public simulator only)
+            if (isPublic) {
+                window.history.pushState({}, '', '/simulacao-concluida-vida-pleno');
+            }
+
             // Track conversion for public simulator
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
@@ -937,6 +942,10 @@ export default function SimulatorVP({
                             onNewSimulation={() => {
                                 setIsResult(false);
                                 setResultData(null);
+                                // Restore original URL for Google Analytics tracking (public simulator only)
+                                if (isPublic) {
+                                    window.history.pushState({}, '', '/simular/vida-pleno');
+                                }
                             }}
                             ref={printRef} 
                         />

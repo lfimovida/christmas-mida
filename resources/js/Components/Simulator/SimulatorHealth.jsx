@@ -403,6 +403,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             result
                                         );
 
+                                        // Update URL for Google Analytics tracking (public simulator only)
+                                        if (isPublic) {
+                                            window.history.pushState({}, '', '/simulacao-concluida-saude');
+                                        }
+
                                         // Track conversion for public simulator
                                         if (isPublic && typeof window.gtag_report_conversion === 'function') {
                                             window.gtag_report_conversion();
@@ -432,7 +437,12 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationId={resultData.simulation_id} isPublic={isPublic} />}
+                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationId={resultData.simulation_id} isPublic={isPublic} onNewSimulation={() => {
+                    // Restore original URL for Google Analytics tracking (public simulator only)
+                    if (isPublic) {
+                        window.history.pushState({}, '', '/simular/saude');
+                    }
+                }} />}
             </GuestLayout>
         </>
     );

@@ -380,6 +380,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             setIsResult(true);
             console.log("Form submitted successfully", result);
 
+            // Update URL for Google Analytics tracking (public simulator only)
+            if (isPublic) {
+                window.history.pushState({}, '', '/simulacao-concluida-acidentes-pessoais');
+            }
+
             // Track conversion for public simulator
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
@@ -774,6 +779,10 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                 onClick={() => {
                                     setIsResult(false);
                                     setResultData(null);
+                                    // Restore original URL for Google Analytics tracking (public simulator only)
+                                    if (isPublic) {
+                                        window.history.pushState({}, '', '/simular/acidentes-pessoais');
+                                    }
                                     window.scrollTo({ top: 0, behavior: 'smooth' });
                                 }}
                                 className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"

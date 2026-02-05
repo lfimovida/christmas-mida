@@ -209,7 +209,7 @@ const CardResultRVS = ({ name, mandatory, optional, optional2, monthlyPremium, p
     );
 };
 
-export default function SimulatorHealthResultRVS({ data, simulationId, isPublic = false }) {
+export default function SimulatorHealthResultRVS({ data, simulationId, isPublic = false, onNewSimulation }) {
     // Format currency
     const formatCurrency = (value) => {
         if (!value) return "0,00";
@@ -510,6 +510,9 @@ export default function SimulatorHealthResultRVS({ data, simulationId, isPublic 
                     </Button>
                     <Button
                         onClick={() => {
+                            if (onNewSimulation) {
+                                onNewSimulation();
+                            }
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
