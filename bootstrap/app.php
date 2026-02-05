@@ -83,6 +83,20 @@ return Application::configure(basePath: dirname(__DIR__))
             return redirect()->route('login');
         });
 
+        // Handle CSRF token mismatch - return 419 so frontend can retry
+        $exceptions->render(function (\Illuminate\Session\TokenMismatchException $e, \Illuminate\Http\Request $request) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'message' => 'CSRF token mismatch. Please refresh and try again.',
+                    'error' => 'Token Mismatch'
+                ], 419);
+            }
+
+            // For non-JSON requests, return 419 status with error page
+            // This allows frontend fetchWithCsrfRetry to detect and retry
+            return response()->view('errors.419', [], 419);
+        });
+
         // Handle database and other exceptions in production
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
             // Skip ValidationException - Laravel handles this properly (returns 422)
