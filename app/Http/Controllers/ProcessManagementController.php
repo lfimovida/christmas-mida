@@ -14,6 +14,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -2046,12 +2047,9 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
 
-        // Roles that can reassign processes
-        $canReassign = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-
-        if (!$canReassign) {
+        // Check permission using service
+        if (!ProcessAssignmentService::canReassign($user)) {
             abort(403, 'You do not have permission to reassign processes');
         }
 
@@ -2066,27 +2064,19 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to edit this process');
         }
 
-        // Get list of valid assignees based on user role (same logic as create method)
-        $validUserIds = [];
-        if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
-            // Top roles can assign to all eligible roles
-            $validUserIds = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
-                ->where('id', '!=', $user->id)
-                ->pluck('id')
-                ->toArray();
-        } elseif ($userRole === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector can assign to their subordinates
-            $validUserIds = $user->getAllSubordinates()->pluck('id')->toArray();
-        } elseif ($userRole === 'TeamDirector') {
-            // TeamDirector can assign to their direct subordinates (Consultants)
-            $validUserIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+        // Check if already assigned to the same user
+        if (ProcessAssignmentService::isSameAssignment($proposal->creator_id, (int) $validated['creator_id'])) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->with('info', 'O processo já está atribuído a este utilizador');
+            }
+            return response()->json([
+                'success' => true,
+                'message' => 'Process is already assigned to this user',
+            ]);
         }
 
-        // Also allow assigning to self
-        $validUserIds[] = $user->id;
-
-        // Validate that the new creator_id is a valid assignee
-        if (!in_array($validated['creator_id'], $validUserIds)) {
+        // Re-validate assignee is still valid (fixes race condition)
+        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['creator_id'])) {
             abort(403, 'You cannot assign to this user');
         }
 
@@ -2115,42 +2105,7 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
-
-        // Roles that can reassign processes
-        $canReassign = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-
-        if (!$canReassign) {
-            return response()->json(['users' => []]);
-        }
-
-        $users = [];
-        if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
-            // Top roles can assign to all eligible roles
-            $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
-                ->where('id', '!=', $user->id)
-                ->orderBy('name')
-                ->get(['id', 'name', 'email'])
-                ->toArray();
-        } elseif ($userRole === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector can assign to their subordinates
-            $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
-            if (!empty($subordinateIds)) {
-                $users = User::whereIn('id', $subordinateIds)
-                    ->orderBy('name')
-                    ->get(['id', 'name', 'email'])
-                    ->toArray();
-            }
-        } elseif ($userRole === 'TeamDirector') {
-            // TeamDirector can assign to their direct subordinates (Consultants)
-            $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
-            if (!empty($subordinateIds)) {
-                $users = User::whereIn('id', $subordinateIds)
-                    ->orderBy('name')
-                    ->get(['id', 'name', 'email'])
-                    ->toArray();
-            }
-        }
+        $users = ProcessAssignmentService::getAssignableUsers($user);
 
         return response()->json(['users' => $users]);
     }

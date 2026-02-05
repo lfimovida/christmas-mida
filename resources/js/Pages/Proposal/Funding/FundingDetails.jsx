@@ -4,7 +4,7 @@ import { useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
-import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
@@ -47,7 +47,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                 <div className="flex flex-col gap-5">
                     <div>
                         {!useMaxCapital && (
-                            <MonetaryInputWithEuro
+                            <MonetaryInput
                                 id="requested_capital"
                                 name="requested_capital"
                                 title="Capital requisitado"
@@ -88,7 +88,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                         )}
                     </div>
 
-                    <MonetaryInputWithEuro
+                    <MonetaryInput
                         id="down_payment"
                         name="down_payment"
                         title="Valor de Entrada"

@@ -254,9 +254,11 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-pending-side');
 
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
+            ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])

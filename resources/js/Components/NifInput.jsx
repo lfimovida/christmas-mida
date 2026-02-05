@@ -47,11 +47,23 @@ export default forwardRef(function NifInput(
             onForeignChange(e.target.checked);
             // Clear the value when toggling modes
             if (props.onChange) {
+                // Create a proper synthetic event with all expected properties
                 const syntheticEvent = {
                     target: {
                         name: props.name,
-                        value: ''
-                    }
+                        value: '',
+                        type: 'text',
+                    },
+                    currentTarget: {
+                        name: props.name,
+                        value: '',
+                        type: 'text',
+                    },
+                    type: 'change',
+                    preventDefault: () => {},
+                    stopPropagation: () => {},
+                    persist: () => {},
+                    nativeEvent: e.nativeEvent,
                 };
                 props.onChange(syntheticEvent);
             }

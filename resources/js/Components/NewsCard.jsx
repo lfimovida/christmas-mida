@@ -3,8 +3,16 @@ import { Link } from "@inertiajs/react";
 
 function NewsCard({ news, index = 0 }) {
     // Check if news is new (published within last 3 days)
-    const isNew = news.published_at &&
-        (new Date() - new Date(news.published_at)) < 3 * 24 * 60 * 60 * 1000;
+    // Using UTC dates for consistent calculation across timezones
+    const isNew = news.published_at && (() => {
+        const now = new Date();
+        const publishedAt = new Date(news.published_at);
+        // Use UTC timestamps for consistent 3-day comparison
+        const nowUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        const publishedUtc = Date.UTC(publishedAt.getUTCFullYear(), publishedAt.getUTCMonth(), publishedAt.getUTCDate());
+        const threeDaysMs = 3 * 24 * 60 * 60 * 1000;
+        return (nowUtc - publishedUtc) < threeDaysMs;
+    })();
 
     // Alternate between primary and accent (secondary) colors
     const isPrimary = index % 2 === 0;
@@ -35,7 +43,11 @@ function NewsCard({ news, index = 0 }) {
     const cardContent = (
         <div className="relative">
             {isNew && (
-                <span className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md z-10">
+                <span
+                    className="absolute -top-2 -right-2 bg-red-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md z-10"
+                    aria-label="Novo"
+                    role="status"
+                >
                     NOVO
                 </span>
             )}

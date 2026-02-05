@@ -12,7 +12,7 @@ import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistor
 import DateInput from "@/Components/DateInput";
 import FundingDetailsProposal from "@/Components/Proposals/Review/FundingDetails";
 import PrimaryButton from "@/Components/PrimaryButton";
-import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import MonetaryInput from "@/Components/MonetaryInput";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
@@ -301,7 +301,7 @@ export default function ReviewFundingProposal({
                                         }
                                     />
 
-                                    <MonetaryInputWithEuro
+                                    <MonetaryInput
                                         title="Valor escriturado"
                                         className="mt-2 rounded-lg"
                                         onChange={(e) =>

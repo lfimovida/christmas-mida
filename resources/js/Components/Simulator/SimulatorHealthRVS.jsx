@@ -12,7 +12,6 @@ import InputError from "../InputError";
 import SimulatorHealthResultRVS from "./SimulatorHealthResultRVS";
 import Loader from "../Loader";
 import MonetaryInput from "../MonetaryInput";
-import MonetaryInputWithEuro from "../MonetaryInputWithEuro";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
@@ -293,7 +292,7 @@ export default function SimulatorHealthRVS({ familyRelationships, isPublic = fal
                                 </div>
 
                                 <div className="p-2 md:p-4 w-full md:w-1/3 rounded-3xl">
-                                    <MonetaryInputWithEuro
+                                    <MonetaryInput
                                         name="amount"
                                         value={formData.amount}
                                         onChange={handleInputChange}

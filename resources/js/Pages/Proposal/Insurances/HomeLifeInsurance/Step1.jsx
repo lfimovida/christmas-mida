@@ -11,7 +11,7 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import BackButton from "@/Components/BackButton";
-import MonetaryInputWithEuro from "@/Components/MonetaryInputWithEuro";
+import MonetaryInput from "@/Components/MonetaryInput";
 import { fillFormWithTestData } from "@/utils/testDataFiller";
 
 export default function HomeLifeInsuranceStep1Form({
@@ -93,7 +93,7 @@ export default function HomeLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <MonetaryInputWithEuro
+                    <MonetaryInput
                         id="credit_amount"
                         name="credit_amount"
                         title="Valor do crédito em dívida"

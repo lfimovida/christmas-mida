@@ -43,17 +43,19 @@
             margin-bottom: 24px;
             line-height: 1.6;
         }
-        a {
+        button {
             display: inline-block;
             padding: 12px 24px;
             background: #667eea;
             color: white;
-            text-decoration: none;
+            border: none;
             border-radius: 6px;
             transition: background 0.3s;
             cursor: pointer;
+            font-size: 16px;
+            font-family: inherit;
         }
-        a:hover {
+        button:hover {
             background: #5568d3;
         }
     </style>
@@ -63,7 +65,7 @@
         <h1>419</h1>
         <h2>Sessão Expirada</h2>
         <p>A sua sessão expirou. Por favor, atualize a página e tente novamente.</p>
-        <a href="javascript:location.reload()">Atualizar Página</a>
+        <button type="button" onclick="location.reload()">Atualizar Página</button>
     </div>
 </body>
 </html>

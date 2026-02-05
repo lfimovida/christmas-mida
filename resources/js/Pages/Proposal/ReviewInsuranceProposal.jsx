@@ -3,7 +3,6 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
 import { Trash2 } from "lucide-react";
-import { FaSpinner } from "react-icons/fa";
 import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -17,84 +16,7 @@ import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
-
-// Assignment Card Component - for reassigning proposal to another user
-function AssignmentCard({ proposalId, currentCreatorId, assignableUsers = [], onAssignmentChange }) {
-    const [selectedUserId, setSelectedUserId] = useState(currentCreatorId ? String(currentCreatorId) : "");
-    const [isSaving, setIsSaving] = useState(false);
-
-    const handleAssign = async () => {
-        if (!proposalId || !selectedUserId || String(selectedUserId) === String(currentCreatorId)) return;
-
-        setIsSaving(true);
-        try {
-            await router.patch(route('proposals.update-assignment', { id: proposalId }), {
-                creator_id: selectedUserId
-            }, {
-                preserveScroll: true,
-                preserveState: false,
-                onSuccess: () => {
-                    handleToast({ message: 'Proposta reatribuída com sucesso!', type: 'success' });
-                    if (onAssignmentChange) {
-                        onAssignmentChange(selectedUserId);
-                    }
-                },
-                onError: (errors) => {
-                    console.error('Error reassigning proposal:', errors);
-                    handleToast({ message: 'Erro ao reatribuir proposta', type: 'error' });
-                },
-                onFinish: () => {
-                    setIsSaving(false);
-                }
-            });
-        } catch (error) {
-            console.error('Error reassigning proposal:', error);
-            handleToast({ message: 'Erro ao reatribuir proposta', type: 'error' });
-            setIsSaving(false);
-        }
-    };
-
-    return (
-        <div className="bg-white rounded-3xl p-4 sm:p-6 lg:p-8">
-            <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                Reatribuir Proposta
-            </h2>
-            <div className="space-y-4">
-                <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">
-                        Novo Responsável
-                    </label>
-                    <select
-                        value={selectedUserId}
-                        onChange={(e) => setSelectedUserId(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                    >
-                        <option value="">Selecione um utilizador...</option>
-                        {assignableUsers.map((user) => (
-                            <option key={user.id} value={user.id}>
-                                {user.name} ({user.email})
-                            </option>
-                        ))}
-                    </select>
-                </div>
-                <button
-                    onClick={handleAssign}
-                    disabled={!selectedUserId || String(selectedUserId) === String(currentCreatorId) || isSaving}
-                    className="w-full sm:w-auto bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                >
-                    {isSaving ? (
-                        <>
-                            <FaSpinner className="animate-spin" />
-                            A reatribuir...
-                        </>
-                    ) : (
-                        "Reatribuir"
-                    )}
-                </button>
-            </div>
-        </div>
-    );
-}
+import AssignmentCard from "@/Components/AssignmentCard";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -479,9 +401,12 @@ export default function ReviewInsuranceProposal({
                         {/* Assignment Section - Only show for users with reassign permission */}
                         {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && (
                             <AssignmentCard
-                                proposalId={proposal?.id}
+                                itemId={proposal?.id}
                                 currentCreatorId={proposal?.creator?.id}
                                 assignableUsers={assignableUsers}
+                                routeName="proposals.update-assignment"
+                                title="Reatribuir Proposta"
+                                itemType="proposta"
                             />
                         )}
                     </div>

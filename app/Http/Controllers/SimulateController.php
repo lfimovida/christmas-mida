@@ -17,6 +17,41 @@ use App\Services\MockModeService;
 class SimulateController extends Controller
 {
     /**
+     * Validate NIF (Portuguese or foreign)
+     * Portuguese NIF: exactly 9 digits
+     * Foreign NIF: 5-20 alphanumeric characters
+     *
+     * @param string|null $nif The NIF to validate
+     * @param bool $isForeign Whether this is a foreign NIF
+     * @param bool $isOptional Whether the NIF is optional (empty allowed)
+     * @return string|null Error message or null if valid
+     */
+    private function validateNIF(?string $nif, bool $isForeign = false, bool $isOptional = true): ?string
+    {
+        if (empty($nif)) {
+            return $isOptional ? null : 'O NIF é obrigatório.';
+        }
+
+        if ($isForeign) {
+            if (!preg_match('/^[a-zA-Z0-9]+$/', $nif)) {
+                return 'O NIF estrangeiro deve conter apenas letras e números.';
+            }
+            if (strlen($nif) < 5) {
+                return 'O NIF estrangeiro deve ter pelo menos 5 caracteres.';
+            }
+            if (strlen($nif) > 20) {
+                return 'O NIF estrangeiro não pode ter mais de 20 caracteres.';
+            }
+        } else {
+            if (!preg_match('/^\d{9}$/', $nif)) {
+                return 'O NIF deve ter exatamente 9 dígitos.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Error code mapping for Real Vida Seguros API
      */
     private function getErrorMessage($errorCode, $field = null)
@@ -849,6 +884,19 @@ class SimulateController extends Controller
     {
         Log::info("VP Simulation Request:", $request->all());
 
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -874,6 +922,19 @@ class SimulateController extends Controller
     {
         Log::info("Health Simulation Request:", $request->all());
 
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -897,6 +958,19 @@ class SimulateController extends Controller
     public function simulateVH(Request $request)
     {
         Log::info("VH Simulation Request:", $request->all());
+
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -1260,6 +1334,19 @@ class SimulateController extends Controller
     {
         Log::info("VP Public Simulation Request:", $request->all());
 
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
+
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1292,6 +1379,19 @@ class SimulateController extends Controller
     public function simulateVHPublic(Request $request)
     {
         Log::info("VH Public Simulation Request:", $request->all());
+
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -1339,6 +1439,19 @@ class SimulateController extends Controller
     {
         Log::info("Health Public Simulation Request:", $request->all());
 
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1372,6 +1485,19 @@ class SimulateController extends Controller
     {
         Log::info("Health RVS Simulation Request:", $request->all());
 
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1395,6 +1521,19 @@ class SimulateController extends Controller
     public function simulateHealthPublicRVS(Request $request)
     {
         Log::info("Health Public RVS Simulation Request:", $request->all());
+
+        // Validate NIF if provided
+        $nifError = $this->validateNIF(
+            $request->input('policyHolderNIF'),
+            $request->boolean('policyHolderNIFIsForeign'),
+            true // NIF is optional
+        );
+        if ($nifError) {
+            return response()->json([
+                'success' => false,
+                'error' => $nifError,
+            ], 400);
+        }
 
         try {
             $token = $this->getRVToken('health');

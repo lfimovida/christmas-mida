@@ -17,6 +17,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use App\Services\DocumentStorageService;
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -1694,12 +1695,9 @@ class ProposalsController extends Controller
     public function updateAssignment(Request $request, $id)
     {
         $user = Auth::user();
-        $userRole = $user->getRoleNames()->first();
 
-        // Roles that can reassign proposals
-        $canReassign = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-
-        if (!$canReassign) {
+        // Check permission using service
+        if (!ProcessAssignmentService::canReassign($user)) {
             abort(403, 'You do not have permission to reassign proposals');
         }
 
@@ -1710,27 +1708,19 @@ class ProposalsController extends Controller
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
 
-        // Get list of valid assignees based on user role
-        $validUserIds = [];
-        if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
-            // Top roles can assign to all eligible roles
-            $validUserIds = \App\Models\User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
-                ->where('id', '!=', $user->id)
-                ->pluck('id')
-                ->toArray();
-        } elseif ($userRole === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector can assign to their subordinates
-            $validUserIds = $user->getAllSubordinates()->pluck('id')->toArray();
-        } elseif ($userRole === 'TeamDirector') {
-            // TeamDirector can assign to their direct subordinates (Consultants)
-            $validUserIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+        // Check if already assigned to the same user
+        if (ProcessAssignmentService::isSameAssignment($proposal->creator_id, (int) $validated['creator_id'])) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->with('info', 'A proposta já está atribuída a este utilizador');
+            }
+            return response()->json([
+                'success' => true,
+                'message' => 'Proposal is already assigned to this user',
+            ]);
         }
 
-        // Also allow assigning to self
-        $validUserIds[] = $user->id;
-
-        // Validate that the new creator_id is a valid assignee
-        if (!in_array($validated['creator_id'], $validUserIds)) {
+        // Re-validate assignee is still valid (fixes race condition)
+        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['creator_id'])) {
             abort(403, 'You cannot assign to this user');
         }
 
