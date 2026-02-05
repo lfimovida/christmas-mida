@@ -173,6 +173,17 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
                 checked={data.is_interno || false}
                 onChange={(e) => setData("is_interno", e.target.checked)}
             />
+
+            <TextInput
+                id="morada"
+                name="morada"
+                title="Morada"
+                value={data.morada}
+                className="mt-1 block w-full"
+                onChange={(e) => setData("morada", e.target.value)}
+                errorMessage={errors.morada}
+                optional={true}
+            />
         </div>
     );
 };
@@ -191,6 +202,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         register_date: user.register_date ? format(new Date(user.register_date), 'yyyy-MM-dd') : "",
         iban: user.iban || "",
         is_interno: user.is_interno || false,
+        morada: user.morada || "",
         photo: null
     });
 

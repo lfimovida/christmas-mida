@@ -281,6 +281,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
         ]);
 
@@ -305,6 +306,7 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            'morada' => $request->morada,
             'photo' => $photoPath,
         ];
 
@@ -434,6 +436,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
         ]);
 
@@ -457,6 +460,7 @@ class StaffController extends Controller
             'iban' => $request->iban,
             'register_date' => $request->register_date,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            'morada' => $request->morada,
         ];
 
         // Add photo to data if uploaded
