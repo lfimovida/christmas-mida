@@ -23,6 +23,21 @@ export default forwardRef(function MonetaryInput(
         }
     }, [isFocused]);
 
+    const handleChange = (e) => {
+        const inputValue = e.target.value;
+        // Allow only digits, dots, and commas
+        const filtered = inputValue.replace(/[^0-9.,]/g, "");
+        // Convert comma to dot for consistency
+        const normalized = filtered.replace(",", ".");
+        // Ensure only one decimal point
+        const parts = normalized.split(".");
+        const sanitized = parts.length > 2
+            ? parts[0] + "." + parts.slice(1).join("")
+            : normalized;
+
+        onChange({ target: { value: sanitized } });
+    };
+
     return (
         <div className="flex flex-col">
             <TitleWithErrorInput
@@ -47,7 +62,7 @@ export default forwardRef(function MonetaryInput(
                     className
                 }
                 value={value}
-                onChange={onChange}
+                onChange={handleChange}
                 disabled={disabled}
             />
         </div>
