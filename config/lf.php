@@ -38,11 +38,12 @@ return [
         ['name' => "Aconselhamento Médico Telefónico", "mandatory" => true, 'rv_code' => 55]
     ],
     'vh_coverages' => [
-        // All coverages are optional - can be adjusted if business requirements change
-        ["name" => "Morte", "mandatory" => false],
-        ["name" => "Morte Por Acidente (Oferta)", "mandatory" => false],
-        ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => false],
-        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => false],
+        // Mandatory coverages
+        ["name" => "Morte", "mandatory" => true],
+        ["name" => "Morte Por Acidente (Oferta)", "mandatory" => true],
+        ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => true],
+        ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => true],
+        // Optional coverages
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false],
         ['name' => "Doenças Graves", "mandatory" => false]
     ],

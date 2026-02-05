@@ -78,6 +78,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::patch('/calendario/{id}', [AcademyScheduleController::class, 'update'])->name('academy.schedule.update');
     Route::patch('/calendario/{id}/estado', [AcademyScheduleController::class, 'updateStatus'])->name('academy.schedule.update-status');
     Route::post('/calendario/{id}/concluir', [AcademyScheduleController::class, 'markAsComplete'])->name('academy.schedule.complete');
+    Route::post('/calendario/{id}/presencas', [AcademyScheduleController::class, 'recordAttendance'])->name('academy.schedule.attendance');
     Route::delete('/calendario/{id}', [AcademyScheduleController::class, 'destroy'])->name('academy.schedule.destroy');
     
     // Documents
@@ -149,6 +150,7 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin|Operatio
     Route::patch('/calendario/{id}', [AcademyScheduleController::class, 'update'])->name('academy.trainer.schedule.update');
     Route::patch('/calendario/{id}/estado', [AcademyScheduleController::class, 'updateStatus'])->name('academy.trainer.schedule.update-status');
     Route::post('/calendario/{id}/concluir', [AcademyScheduleController::class, 'markAsComplete'])->name('academy.trainer.schedule.complete');
+    Route::post('/calendario/{id}/presencas', [AcademyScheduleController::class, 'recordAttendance'])->name('academy.trainer.schedule.attendance');
     
     // Modules - view only
     Route::get('/modulos', [AcademyModulesController::class, 'index'])->name('academy.trainer.modules.index');

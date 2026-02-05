@@ -68,4 +68,9 @@ class AcademySchedule extends Model
     {
         return $this->belongsTo(AcademyTrainee::class, 'trainee_id');
     }
+
+    public function attendances()
+    {
+        return $this->hasMany(AcademyScheduleAttendance::class, 'schedule_id');
+    }
 }

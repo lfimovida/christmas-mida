@@ -10,6 +10,7 @@ use App\Models\AcademyTrainee;
 use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyQuiz;
 use App\Models\AcademyQuizAssignment;
+use App\Models\AcademyScheduleAttendance;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -57,8 +58,8 @@ class AcademyScheduleController extends Controller
     {
         $validated = $request->validate([
             'schedule_type' => 'required|in:aula,other',
-            'class_id' => 'nullable|exists:academy_classes,id',
-            'module_id' => 'nullable|exists:academy_modules,id',
+            'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
+            'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -73,7 +74,8 @@ class AcademyScheduleController extends Controller
             $validated['formador_id'] = null;
             $validated['trainee_id'] = null;
         } else {
-            // For 'other' type, clear module
+            // For 'other' type, clear class and module
+            $validated['class_id'] = null;
             $validated['module_id'] = null;
         }
 
@@ -87,7 +89,7 @@ class AcademyScheduleController extends Controller
 
     public function show($id)
     {
-        $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate'])
+        $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'attendances'])
             ->findOrFail($id);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -95,12 +97,22 @@ class AcademyScheduleController extends Controller
         $trainers = AcademyTrainer::with('user')->where('is_active', true)->get();
         $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
 
+        // Load enrolled trainees for attendance (only for 'aula' type with a class)
+        $enrollments = [];
+        if ($schedule->schedule_type === 'aula' && $schedule->class_id) {
+            $enrollments = AcademyClassEnrollment::where('class_id', $schedule->class_id)
+                ->where('status', 'enrolled')
+                ->with('trainee.user', 'trainee.candidate')
+                ->get();
+        }
+
         return Inertia::render('Academy/Schedule/Show', [
             'schedule' => $schedule,
             'classes' => $classes,
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'enrollments' => $enrollments,
         ]);
     }
 
@@ -201,8 +213,8 @@ class AcademyScheduleController extends Controller
 
         $validated = $request->validate([
             'schedule_type' => 'required|in:aula,other',
-            'class_id' => 'nullable|exists:academy_classes,id',
-            'module_id' => 'nullable|exists:academy_modules,id',
+            'class_id' => 'required_if:schedule_type,aula|nullable|exists:academy_classes,id',
+            'module_id' => 'required_if:schedule_type,aula|nullable|exists:academy_modules,id',
             'formador_id' => 'nullable|exists:academy_trainers,id',
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
@@ -217,7 +229,8 @@ class AcademyScheduleController extends Controller
             $validated['formador_id'] = null;
             $validated['trainee_id'] = null;
         } else {
-            // For 'other' type, clear module
+            // For 'other' type, clear class and module
+            $validated['class_id'] = null;
             $validated['module_id'] = null;
         }
 
@@ -392,6 +405,80 @@ class AcademyScheduleController extends Controller
         }
 
         return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * Record attendance for a class session
+     */
+    public function recordAttendance(Request $request, $id)
+    {
+        $schedule = AcademySchedule::findOrFail($id);
+
+        if ($schedule->schedule_type !== 'aula' || !$schedule->class_id) {
+            return redirect()->back()->with('error', 'Presenças só podem ser registadas para aulas.');
+        }
+
+        $validated = $request->validate([
+            'attendances' => 'required|array',
+            'attendances.*.trainee_id' => 'required|exists:academy_trainees,id',
+            'attendances.*.status' => 'required|in:present,absent',
+        ]);
+
+        // Get enrolled trainee IDs for this class
+        $enrolledTraineeIds = AcademyClassEnrollment::where('class_id', $schedule->class_id)
+            ->where('status', 'enrolled')
+            ->pluck('trainee_id')
+            ->toArray();
+
+        foreach ($validated['attendances'] as $record) {
+            // Only allow attendance for enrolled trainees
+            if (!in_array($record['trainee_id'], $enrolledTraineeIds)) {
+                continue;
+            }
+
+            AcademyScheduleAttendance::updateOrCreate(
+                [
+                    'schedule_id' => $schedule->id,
+                    'trainee_id' => $record['trainee_id'],
+                ],
+                [
+                    'status' => $record['status'],
+                ]
+            );
+        }
+
+        // Recalculate attendance_count and absences_count for each enrolled trainee
+        foreach ($enrolledTraineeIds as $traineeId) {
+            $enrollment = AcademyClassEnrollment::where('class_id', $schedule->class_id)
+                ->where('trainee_id', $traineeId)
+                ->first();
+
+            if ($enrollment) {
+                // Count all attendance records for this trainee across all schedules of this class
+                $presences = AcademyScheduleAttendance::where('trainee_id', $traineeId)
+                    ->where('status', 'present')
+                    ->whereHas('schedule', function ($q) use ($schedule) {
+                        $q->where('class_id', $schedule->class_id)
+                          ->where('schedule_type', 'aula');
+                    })
+                    ->count();
+
+                $absences = AcademyScheduleAttendance::where('trainee_id', $traineeId)
+                    ->where('status', 'absent')
+                    ->whereHas('schedule', function ($q) use ($schedule) {
+                        $q->where('class_id', $schedule->class_id)
+                          ->where('schedule_type', 'aula');
+                    })
+                    ->count();
+
+                $enrollment->update([
+                    'attendance_count' => $presences,
+                    'absences_count' => $absences,
+                ]);
+            }
+        }
+
+        return redirect()->back()->with('success', 'Presenças registadas com sucesso.');
     }
 
     /**

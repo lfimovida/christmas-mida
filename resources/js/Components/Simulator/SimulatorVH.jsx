@@ -134,11 +134,11 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         };
     };
 
-    // Set all coverages as mandatory except the last one
+    // Pre-select mandatory coverages
     useEffect(() => {
         if (coverages && coverages.length > 0) {
             const mandatoryCoverages = coverages
-                .slice(0, -1) // All except the last one
+                .filter((item) => item.mandatory)
                 .map((item) => item.name);
 
             setFormData((prev) => ({
@@ -502,9 +502,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     <div className="w-full flex p-8 bg-white rounded-3xl">
                         <div className="w-full">
                             {coverages.map((item, index) => {
-                                // All coverages are mandatory except the last one
-                                const isLast = index === coverages.length - 1;
-                                const isMandatory = !isLast;
+                                const isMandatory = item.mandatory === true;
                                 const isChecked = formData.risks.includes(item.name);
 
                                 return (

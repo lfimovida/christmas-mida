@@ -1,16 +1,42 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
 import TextInput from '@/Components/TextInput';
 import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
+import { handleToast } from '@/Components/toast';
 
-export default function Show({ auth, schedule, classes, modules, trainers, trainees, isTrainer = false }) {
+export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [markingComplete, setMarkingComplete] = useState(false);
+    const [savingAttendance, setSavingAttendance] = useState(false);
+    const [attendanceSaved, setAttendanceSaved] = useState(false);
+    const { flash } = usePage().props;
+
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({ type: 'success', message: flash.success });
+        }
+        if (flash?.error) {
+            handleToast({ type: 'error', message: flash.error });
+        }
+    }, [flash]);
+
+    // Build initial attendance state from existing records
+    const buildInitialAttendance = () => {
+        const map = {};
+        (enrollments || []).forEach(enrollment => {
+            const traineeId = enrollment.trainee_id;
+            const existing = (schedule.attendances || []).find(a => a.trainee_id === traineeId);
+            map[traineeId] = existing ? existing.status : null; // null = not yet marked
+        });
+        return map;
+    };
+
+    const [attendanceMap, setAttendanceMap] = useState(buildInitialAttendance);
     
     const { data, setData, patch, processing, errors, reset } = useForm({
         schedule_type: schedule.schedule_type || 'other',
@@ -79,7 +105,11 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     };
 
     const handleMarkAsComplete = () => {
-        if (!confirm('Tem certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.')) {
+        const attendanceNotRecorded = !hasExistingAttendance && enrollments.length > 0;
+        const confirmMessage = attendanceNotRecorded
+            ? 'Atenção: as presenças ainda não foram registadas para esta aula.\n\nTem certeza que deseja marcar como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.'
+            : 'Tem certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.';
+        if (!confirm(confirmMessage)) {
             return;
         }
         setMarkingComplete(true);
@@ -93,6 +123,55 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         const routeName = isTrainer ? 'academy.trainer.schedule.update-status' : 'academy.schedule.update-status';
         router.patch(route(routeName, schedule.id), { status: newStatus });
     };
+
+    const toggleAttendance = (traineeId, status) => {
+        setAttendanceMap(prev => ({
+            ...prev,
+            [traineeId]: prev[traineeId] === status ? null : status,
+        }));
+    };
+
+    const markAllAs = (status) => {
+        setAttendanceMap(prev => {
+            const updated = { ...prev };
+            Object.keys(updated).forEach(id => { updated[id] = status; });
+            return updated;
+        });
+    };
+
+    const handleSaveAttendance = () => {
+        const attendances = Object.entries(attendanceMap)
+            .filter(([, status]) => status !== null)
+            .map(([traineeId, status]) => ({
+                trainee_id: parseInt(traineeId),
+                status,
+            }));
+
+        if (attendances.length === 0) {
+            return;
+        }
+
+        setSavingAttendance(true);
+        setAttendanceSaved(false);
+        const routeName = isTrainer ? 'academy.trainer.schedule.attendance' : 'academy.schedule.attendance';
+        router.post(route(routeName, schedule.id), { attendances }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setAttendanceSaved(true);
+                setTimeout(() => setAttendanceSaved(false), 4000);
+            },
+            onFinish: () => setSavingAttendance(false),
+        });
+    };
+
+    const attendanceStats = {
+        total: Object.keys(attendanceMap).length,
+        present: Object.values(attendanceMap).filter(s => s === 'present').length,
+        absent: Object.values(attendanceMap).filter(s => s === 'absent').length,
+        unmarked: Object.values(attendanceMap).filter(s => s === null).length,
+    };
+
+    const hasExistingAttendance = (schedule.attendances || []).length > 0;
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -344,32 +423,46 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
 
                                 {/* Status Controls */}
                                 {schedule.status !== 'completed' && (
-                                    <div className="flex flex-wrap gap-2">
-                                        <span className="text-sm text-gray-500 self-center mr-2">Alterar estado:</span>
-                                        {schedule.status !== 'scheduled' && (
-                                            <button
-                                                onClick={() => handleUpdateStatus('scheduled')}
-                                                className="px-3 py-1 text-sm rounded-md bg-gray-100 hover:bg-gray-200 text-gray-700"
-                                            >
-                                                Agendado
-                                            </button>
-                                        )}
-                                        {schedule.status !== 'in_progress' && (
-                                            <button
-                                                onClick={() => handleUpdateStatus('in_progress')}
-                                                className="px-3 py-1 text-sm rounded-md bg-yellow-100 hover:bg-yellow-200 text-yellow-800"
-                                            >
-                                                Em Progresso
-                                            </button>
-                                        )}
-                                        {schedule.status !== 'cancelled' && (
-                                            <button
-                                                onClick={() => handleUpdateStatus('cancelled')}
-                                                className="px-3 py-1 text-sm rounded-md bg-red-100 hover:bg-red-200 text-red-800"
-                                            >
-                                                Cancelar
-                                            </button>
-                                        )}
+                                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+                                        <p className="text-sm font-medium text-gray-700 mb-3">Alterar estado para:</p>
+                                        <div className="flex flex-wrap gap-2">
+                                            {schedule.status !== 'scheduled' && (
+                                                <button
+                                                    onClick={() => handleUpdateStatus('scheduled')}
+                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-gray-300 bg-white text-gray-700 shadow-sm hover:bg-gray-50 hover:border-gray-400 transition-colors"
+                                                >
+                                                    <span className="w-2 h-2 rounded-full bg-gray-400"></span>
+                                                    Agendado
+                                                </button>
+                                            )}
+                                            {schedule.status !== 'in_progress' && (
+                                                <button
+                                                    onClick={() => handleUpdateStatus('in_progress')}
+                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-yellow-300 bg-white text-yellow-800 shadow-sm hover:bg-yellow-50 hover:border-yellow-400 transition-colors"
+                                                >
+                                                    <span className="w-2 h-2 rounded-full bg-yellow-500"></span>
+                                                    Em Progresso
+                                                </button>
+                                            )}
+                                            {schedule.schedule_type === 'other' && (
+                                                <button
+                                                    onClick={() => handleUpdateStatus('completed')}
+                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-green-300 bg-white text-green-700 shadow-sm hover:bg-green-50 hover:border-green-400 transition-colors"
+                                                >
+                                                    <span className="w-2 h-2 rounded-full bg-green-500"></span>
+                                                    Concluído
+                                                </button>
+                                            )}
+                                            {schedule.status !== 'cancelled' && (
+                                                <button
+                                                    onClick={() => handleUpdateStatus('cancelled')}
+                                                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium rounded-lg border border-red-300 bg-white text-red-700 shadow-sm hover:bg-red-50 hover:border-red-400 transition-colors"
+                                                >
+                                                    <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                                                    Cancelado
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
                                 )}
 
@@ -424,6 +517,177 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                         </>
                                     )}
                                 </div>
+
+                                {/* Attendance Section */}
+                                {schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length > 0 && schedule.status !== 'cancelled' && (
+                                    <div className="border-t pt-6">
+                                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+                                            <div>
+                                                <h4 className="text-lg font-semibold text-gray-800">
+                                                    Presenças
+                                                    {hasExistingAttendance && (
+                                                        <span className="ml-2 text-sm font-normal text-green-600">(registadas)</span>
+                                                    )}
+                                                </h4>
+                                                <div className="flex items-center gap-3 mt-1.5">
+                                                    <span className="inline-flex items-center gap-1 text-sm text-gray-600">
+                                                        <span className="w-2.5 h-2.5 rounded-full bg-green-500"></span>
+                                                        {attendanceStats.present} presente{attendanceStats.present !== 1 ? 's' : ''}
+                                                    </span>
+                                                    <span className="inline-flex items-center gap-1 text-sm text-gray-600">
+                                                        <span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>
+                                                        {attendanceStats.absent} falta{attendanceStats.absent !== 1 ? 's' : ''}
+                                                    </span>
+                                                    {attendanceStats.unmarked > 0 && (
+                                                        <span className="inline-flex items-center gap-1 text-sm text-amber-600">
+                                                            <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                                                            {attendanceStats.unmarked} por marcar
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                            <div className="flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => markAllAs('present')}
+                                                    className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-green-50 hover:text-green-800 transition-colors border-r border-gray-300"
+                                                >
+                                                    Todos Presente
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => markAllAs('absent')}
+                                                    className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-red-50 hover:text-red-800 transition-colors"
+                                                >
+                                                    Todos Falta
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Desktop table */}
+                                        <div className="hidden sm:block overflow-hidden rounded-lg border border-gray-200">
+                                            <table className="min-w-full divide-y divide-gray-200">
+                                                <thead className="bg-gray-50">
+                                                    <tr>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Formando</th>
+                                                        <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase w-48">Presença</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody className="divide-y divide-gray-200 bg-white">
+                                                    {enrollments.map((enrollment) => {
+                                                        const traineeId = enrollment.trainee_id;
+                                                        const status = attendanceMap[traineeId];
+                                                        return (
+                                                            <tr key={traineeId} className={status === null ? 'bg-amber-50/30' : ''}>
+                                                                <td className="px-4 py-3 text-sm text-gray-900">
+                                                                    {getTraineeName(enrollment.trainee)}
+                                                                </td>
+                                                                <td className="px-4 py-3">
+                                                                    <div className="flex justify-center">
+                                                                        <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => toggleAttendance(traineeId, 'present')}
+                                                                                className={`px-4 py-1.5 text-sm font-medium transition-all border-r border-gray-300 ${
+                                                                                    status === 'present'
+                                                                                        ? 'bg-green-600 text-white shadow-inner'
+                                                                                        : 'bg-white text-gray-500 hover:bg-green-50 hover:text-green-700'
+                                                                                }`}
+                                                                            >
+                                                                                Presente
+                                                                            </button>
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => toggleAttendance(traineeId, 'absent')}
+                                                                                className={`px-4 py-1.5 text-sm font-medium transition-all ${
+                                                                                    status === 'absent'
+                                                                                        ? 'bg-red-600 text-white shadow-inner'
+                                                                                        : 'bg-white text-gray-500 hover:bg-red-50 hover:text-red-700'
+                                                                                }`}
+                                                                            >
+                                                                                Falta
+                                                                            </button>
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        {/* Mobile cards */}
+                                        <div className="sm:hidden space-y-2">
+                                            {enrollments.map((enrollment) => {
+                                                const traineeId = enrollment.trainee_id;
+                                                const status = attendanceMap[traineeId];
+                                                return (
+                                                    <div key={traineeId} className={`rounded-lg p-3 border ${
+                                                        status === 'present' ? 'border-green-200 bg-green-50/50'
+                                                        : status === 'absent' ? 'border-red-200 bg-red-50/50'
+                                                        : 'border-gray-200 bg-gray-50'
+                                                    }`}>
+                                                        <p className="text-sm font-medium text-gray-900 mb-2">
+                                                            {getTraineeName(enrollment.trainee)}
+                                                        </p>
+                                                        <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm w-full">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => toggleAttendance(traineeId, 'present')}
+                                                                className={`flex-1 px-3 py-2 text-sm font-medium transition-all border-r border-gray-300 ${
+                                                                    status === 'present'
+                                                                        ? 'bg-green-600 text-white shadow-inner'
+                                                                        : 'bg-white text-gray-500 hover:bg-green-50'
+                                                                }`}
+                                                            >
+                                                                Presente
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => toggleAttendance(traineeId, 'absent')}
+                                                                className={`flex-1 px-3 py-2 text-sm font-medium transition-all ${
+                                                                    status === 'absent'
+                                                                        ? 'bg-red-600 text-white shadow-inner'
+                                                                        : 'bg-white text-gray-500 hover:bg-red-50'
+                                                                }`}
+                                                            >
+                                                                Falta
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {/* Save button */}
+                                        <div className="mt-4 flex items-center justify-end gap-3">
+                                            {attendanceSaved && (
+                                                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 animate-fade-in">
+                                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                                                    </svg>
+                                                    Presenças guardadas com sucesso
+                                                </span>
+                                            )}
+                                            <PrimaryButton
+                                                onClick={handleSaveAttendance}
+                                                disabled={savingAttendance || attendanceStats.unmarked === attendanceStats.total}
+                                            >
+                                                {savingAttendance ? 'A guardar...' : 'Guardar Presenças'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {/* No enrollments message */}
+                                {schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length === 0 && schedule.status !== 'cancelled' && (
+                                    <div className="border-t pt-6">
+                                        <p className="text-sm text-gray-500">
+                                            Nenhum formando inscrito nesta turma. Inscreva formandos para poder registar presenças.
+                                        </p>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     )}

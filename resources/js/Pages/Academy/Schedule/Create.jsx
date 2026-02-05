@@ -35,14 +35,13 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
 
     const handleStartTimeChange = (e) => {
         const startTime = e.target.value;
-        setData('start_time', startTime);
-        
+
         // Auto-set end_time to 1 hour later if start_time is provided
         if (startTime) {
             const start = new Date(startTime);
             const end = new Date(start);
             end.setHours(end.getHours() + 1);
-            
+
             // Format as datetime-local for input
             const year = end.getFullYear();
             const month = String(end.getMonth() + 1).padStart(2, '0');
@@ -50,7 +49,16 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
             const hours = String(end.getHours()).padStart(2, '0');
             const minutes = String(end.getMinutes()).padStart(2, '0');
             const endTimeStr = `${year}-${month}-${day}T${hours}:${minutes}`;
-            setData('end_time', endTimeStr);
+
+            // Must set both at once using callback form to avoid stale closure issue
+            // (calling setData twice with string keys causes the second call to overwrite the first)
+            setData(prevData => ({
+                ...prevData,
+                start_time: startTime,
+                end_time: endTimeStr,
+            }));
+        } else {
+            setData('start_time', startTime);
         }
     };
 
@@ -87,15 +95,13 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
             if (selectedClass) {
                 const selectedModule = modules?.find(m => String(m.id) === String(data.module_id));
                 if (!selectedModule || selectedModule.tipo !== selectedClass.tipo) {
-                    // Module doesn't match class tipo, reset it
                     setData('module_id', '');
                 }
             }
         } else if (!data.class_id && data.module_id) {
-            // No class selected but module is selected - reset module
             setData('module_id', '');
         }
-    }, [data.class_id, data.module_id, classes, modules]);
+    }, [data.class_id]); // Only react to class changes — module_id is an output, not a trigger
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;
@@ -310,6 +316,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                         type="datetime-local"
                                         value={data.end_time}
                                         onChange={(e) => setData('end_time', e.target.value)}
+                                        min={data.start_time || undefined}
                                         className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                                     />
                                     <InputError message={errors.end_time} />
