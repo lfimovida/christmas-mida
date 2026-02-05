@@ -671,6 +671,12 @@ class SimulateController extends Controller
             $itp60 = in_array('Invalidez Total e Permanente 60%', $formData['risks']) ? 'true' : 'false';
         }
 
+        // DoencasGraves (required, boolean) - check if "Doenças Graves" is in risks array
+        $doencasGraves = 'false';
+        if (isset($formData['risks']) && is_array($formData['risks'])) {
+            $doencasGraves = in_array('Doenças Graves', $formData['risks']) ? 'true' : 'false';
+        }
+
         // DebitoConta (required, boolean) - true if parcel is 68 (Direct Debit)
         $debitoConta = (isset($formData['parcel']) && (int)$formData['parcel'] == 68) ? 'true' : 'false';
 
@@ -695,6 +701,7 @@ class SimulateController extends Controller
                 <Fraccionamento>' . htmlspecialchars($fraccionamento, ENT_XML1, 'UTF-8') . '</Fraccionamento>
                 <ActualizacaoCapitais>' . htmlspecialchars($actualizacaoCapitais, ENT_XML1, 'UTF-8') . '</ActualizacaoCapitais>
                 <ITP60>' . htmlspecialchars($itp60, ENT_XML1, 'UTF-8') . '</ITP60>
+                <DoencasGraves>' . htmlspecialchars($doencasGraves, ENT_XML1, 'UTF-8') . '</DoencasGraves>
                 <Euribor>' . htmlspecialchars($euribor, ENT_XML1, 'UTF-8') . '</Euribor>
             </pDadosSimulacao>
         </ObterResultadosSimulacaoRVHObjJson>

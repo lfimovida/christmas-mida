@@ -43,7 +43,8 @@ return [
         ["name" => "Morte Por Acidente (Oferta)", "mandatory" => false],
         ['name' => "Filhos Menores a Cargo (Oferta)", "mandatory" => false],
         ['name' => "Invalidez Absoluta e Definitiva", "mandatory" => false],
-        ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false]
+        ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false],
+        ['name' => "Doenças Graves", "mandatory" => false]
     ],
     'personal_accidents_coverages' => [
         // All coverages are optional - can be adjusted if business requirements change
