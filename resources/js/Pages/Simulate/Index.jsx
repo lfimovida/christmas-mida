@@ -36,11 +36,9 @@ export default function Simulate({ title, type, ...props }) {
                         {/* Header */}
                         <section
                             style={{
-                                backgroundImage: "url(img/background.png)",
-                                backgroundSize: "cover",
                                 backgroundPosition: "bottom"
                             }}
-                            className="min-h-[300px] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
+                            className="bg-hero min-h-[300px] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
                         >
                             <div className="flex justify-between px-4 sm:px-6 md:px-8 lg:px-[50px] items-center mb-8 sm:mb-12">
                                 <Link href={route("welcome")}>

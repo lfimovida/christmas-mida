@@ -13,13 +13,10 @@ export default function GuestLayout({ title, children }) {
         <div className="outline w-full min-h-screen bg-secondary">
             <header
                 style={{
-                    backgroundImage: "url(img/background.png)",
-                    backgroundSize: "cover",
                     backgroundPosition: "bottom",
-                    backgroundRepeat: "no-repeat",
                     minHeight: "300px"
                 }}
-                className="w-full pb-10 pt-4 px-4 lg:pt-12 lg:px-12 bg-neutral-900"
+                className="bg-hero w-full pb-10 pt-4 px-4 lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col gap-4">
                     <div className="flex justify-between items-center">

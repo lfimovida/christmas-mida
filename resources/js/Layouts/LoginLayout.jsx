@@ -5,11 +5,9 @@ export default function LoginLayout({ children }) {
     return (
         <div
             style={{
-                backgroundImage: "url(img/background.png)",
-                backgroundSize: "cover",
-                backgroundPosition: "center",
+                backgroundPosition: "center"
             }}
-            className="min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900"
+            className="bg-hero min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900"
         >
             <div>
                 <Link href={route("home")}>

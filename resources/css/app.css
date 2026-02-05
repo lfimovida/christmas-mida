@@ -200,6 +200,54 @@ textarea::placeholder {
     }
 }
 
+/* Responsive Background Image */
+.bg-hero {
+    background-image: url('/img/background/background-sm.webp');
+    background-size: cover;
+    background-repeat: no-repeat;
+}
+
+@media (min-width: 640px) {
+    .bg-hero {
+        background-image: url('/img/background/background-md.webp');
+    }
+}
+
+@media (min-width: 1024px) {
+    .bg-hero {
+        background-image: url('/img/background/background-lg.webp');
+    }
+}
+
+@media (min-width: 1536px) {
+    .bg-hero {
+        background-image: url('/img/background/background-xl.webp');
+    }
+}
+
+/* JPG fallback for browsers without WebP support */
+.no-webp .bg-hero {
+    background-image: url('/img/background/background-sm.jpg');
+}
+
+@media (min-width: 640px) {
+    .no-webp .bg-hero {
+        background-image: url('/img/background/background-md.jpg');
+    }
+}
+
+@media (min-width: 1024px) {
+    .no-webp .bg-hero {
+        background-image: url('/img/background/background-lg.jpg');
+    }
+}
+
+@media (min-width: 1536px) {
+    .no-webp .bg-hero {
+        background-image: url('/img/background/background-xl.jpg');
+    }
+}
+
 /* Leaflet Map Styles - Ensure map container displays correctly */
 .leaflet-container {
     height: 100%;

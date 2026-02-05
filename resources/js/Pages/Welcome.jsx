@@ -60,11 +60,9 @@ export default function WelcomePage() {
             <div className="relative min-h-screen flex flex-col overflow-x-hidden">
                 <section
                     style={{
-                        backgroundImage: "url(img/background.png)",
-                        backgroundSize: "cover",
                         backgroundPosition: "bottom"
                     }}
-                    className="min-h-[100dvh] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
+                    className="bg-hero min-h-[100dvh] flex flex-col pt-6 sm:pt-8 md:pt-10 lg:pt-[50px] pb-6 sm:pb-8 md:pb-10 bg-neutral-900"
                 >
                     <div className="flex justify-end px-4 sm:px-6 md:px-8 lg:px-[50px] items-center">
                         { /* <ApplicationLogo
@@ -359,12 +357,9 @@ export default function WelcomePage() {
                         <section
                             ref={vidaHabitacaoRef}
                             style={{
-                                backgroundImage: "url(img/background.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat"
+                                backgroundPosition: "center"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                            className="bg-hero relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -433,12 +428,9 @@ export default function WelcomePage() {
                         <section
                             ref={vidaPlenoRef}
                             style={{
-                                backgroundImage: "url(img/background.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat"
+                                backgroundPosition: "center"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                            className="bg-hero relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -519,12 +511,9 @@ export default function WelcomePage() {
                         <section
                             ref={seguroSaudeRef}
                             style={{
-                                backgroundImage: "url(img/background.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat"
+                                backgroundPosition: "center"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                            className="bg-hero relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
@@ -599,12 +588,9 @@ export default function WelcomePage() {
                         <section
                             ref={acidentesPessoaisRef}
                             style={{
-                                backgroundImage: "url(img/background.png)",
-                                backgroundSize: "cover",
-                                backgroundPosition: "center",
-                                backgroundRepeat: "no-repeat"
+                                backgroundPosition: "center"
                             }}
-                            className="relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
+                            className="bg-hero relative grid grid-cols-1 md:grid-cols-2 py-10 sm:py-16 md:py-20 px-4 sm:px-6 md:px-0 transition ease-out duration-500 gap-6 md:gap-0 bg-neutral-900"
                         >
                             <div className="flex justify-center">
                                 <div className="flex flex-col w-full md:w-3/4 space-y-10 sm:space-y-16 md:space-y-20 px-4 md:px-0">
