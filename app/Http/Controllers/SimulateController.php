@@ -849,17 +849,6 @@ class SimulateController extends Controller
     {
         Log::info("VP Simulation Request:", $request->all());
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
-
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -885,17 +874,6 @@ class SimulateController extends Controller
     {
         Log::info("Health Simulation Request:", $request->all());
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
-
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -919,17 +897,6 @@ class SimulateController extends Controller
     public function simulateVH(Request $request)
     {
         Log::info("VH Simulation Request:", $request->all());
-
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -1293,17 +1260,6 @@ class SimulateController extends Controller
     {
         Log::info("VP Public Simulation Request:", $request->all());
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
-
         try {
             $token = $this->getRVToken('vp');
             $result = $this->getSimulationResultForVP($request->all(), $token);
@@ -1336,17 +1292,6 @@ class SimulateController extends Controller
     public function simulateVHPublic(Request $request)
     {
         Log::info("VH Public Simulation Request:", $request->all());
-
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
 
         try {
             $result = $this->getSimulationResultForVH($request->all());
@@ -1394,17 +1339,6 @@ class SimulateController extends Controller
     {
         Log::info("Health Public Simulation Request:", $request->all());
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
-
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1438,17 +1372,6 @@ class SimulateController extends Controller
     {
         Log::info("Health RVS Simulation Request:", $request->all());
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
-
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1472,17 +1395,6 @@ class SimulateController extends Controller
     public function simulateHealthPublicRVS(Request $request)
     {
         Log::info("Health Public RVS Simulation Request:", $request->all());
-
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if ($request->filled('policyHolderNIF')) {
-            $nif = trim($request->input('policyHolderNIF'));
-            if (strlen($nif) !== 9) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'O NIF deve ter exatamente 9 caracteres.',
-                ], 422);
-            }
-        }
 
         try {
             $token = $this->getRVToken('health');

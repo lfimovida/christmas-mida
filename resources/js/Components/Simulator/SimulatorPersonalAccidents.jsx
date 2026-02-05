@@ -4,6 +4,8 @@ import GuestLayout from "@/Layouts/GuestLayout";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
+import NifInput from "../NifInput";
+import { validateNIF } from "@/utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
@@ -27,6 +29,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [questionAnswers, setQuestionAnswers] = useState({});
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
+        policyHolderNIFIsForeign: false,
         email: "",
         phone: "",
         birthday: "",
@@ -257,12 +260,13 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             }
         }
 
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+        // Validate NIF format if provided - optional field
+        const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
+        if (nifError) {
             handleToast({
                 type: 'warning',
                 message: 'NIF inválido',
-                description: 'O NIF deve ter exatamente 9 caracteres.'
+                description: nifError
             });
             return;
         }
@@ -425,13 +429,14 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
                                     <div className="flex-1">
-                                        <NumberInput
+                                        <NifInput
                                             name="policyHolderNIF"
                                             title="NIF do Tomador"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
-                                            maxLength={9}
+                                            isForeign={formData.policyHolderNIFIsForeign}
+                                            onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                             optional
                                             noUppercase={true}
                                         />

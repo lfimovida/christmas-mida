@@ -7,6 +7,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
+import NifInput from "@/Components/NifInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
@@ -26,6 +27,7 @@ const Person = forwardRef(function Person({
     const { data, setData, post, processing, errors, reset } = useForm({
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
+        taxpayer_number_is_foreign: stepData?.taxpayer_number_is_foreign || false,
         identity_document_type: stepData?.identity_document_type || "cc",
         citizen_card: stepData?.citizen_card || "",
         citizen_card_expiration: stepData?.citizen_card_expiration || "",
@@ -179,14 +181,15 @@ const Person = forwardRef(function Person({
                     errorMessage={errors.name && "Insira o nome completo"}
                 />
 
-                <NumberInput
+                <NifInput
                     id="taxpayer_number"
                     name="taxpayer_number"
                     title="NIF"
                     value={data.taxpayer_number}
-                    placeholder="9 dígitos"
                     className="mt-1 block w-full"
                     onChange={(e) => setData("taxpayer_number", e.target.value)}
+                    isForeign={data.taxpayer_number_is_foreign}
+                    onForeignChange={(v) => setData("taxpayer_number_is_foreign", v)}
                     errorMessage={errors.taxpayer_number && "Insira o NIF"}
                 />
 

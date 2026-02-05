@@ -17,7 +17,8 @@
       "Bash(git push:*)",
       "Bash(git pull:*)",
       "Bash(git stash:*)",
-      "Bash(tail:*)"
+      "Bash(tail:*)",
+      "Bash(npm run build:*)"
     ]
   }
 }

@@ -9,6 +9,8 @@ import InsuredPeople from "./InsuredPeople";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import CheckboxInput from "../CheckboxInput";
+import NifInput from "../NifInput";
+import { validateNIF } from "@/utils/nifValidation";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";
@@ -26,6 +28,7 @@ export default function SimulatorVP({
     const [resultData, setResultData] = useState(null);
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
+        policyHolderNIFIsForeign: false,
         numberOfInsurances: 1,
         name1: "",
         birthDay1Insurance: "",
@@ -131,12 +134,13 @@ export default function SimulatorVP({
             }
         }
         
-        // Validate NIF format if provided (must be exactly 9 characters) - optional field
-        if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+        // Validate NIF format if provided - optional field
+        const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
+        if (nifError) {
             handleToast({
                 type: 'warning',
                 message: 'NIF inválido',
-                description: 'O NIF deve ter exatamente 9 caracteres.'
+                description: nifError
             });
             return;
         }
@@ -617,13 +621,14 @@ export default function SimulatorVP({
                             <section className="mb-8 space-y-4">
                                 <div className="flex flex-col md:flex-row gap-4">
                                     <div className="flex-1">
-                                        <NumberInput
+                                        <NifInput
                                             name="policyHolderNIF"
                                             title="NIF do Tomador"
                                             className={`bg-white text-primary p-4`}
                                             value={formData.policyHolderNIF}
                                             onChange={handleInputChange}
-                                            maxLength={9}
+                                            isForeign={formData.policyHolderNIFIsForeign}
+                                            onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                             optional
                                             noUppercase={true}
                                         />
@@ -657,16 +662,17 @@ export default function SimulatorVP({
                         )}
                         {!isPublic && (
                             <section className="inline-flex mb-8">
-                                <NumberInput
+                                <NifInput
                                     name="policyHolderNIF"
                                     title="NIF do Tomador"
                                     className={`bg-white text-primary p-4`}
                                     value={formData.policyHolderNIF}
                                     onChange={handleInputChange}
-                                    maxLength={9}
+                                    isForeign={formData.policyHolderNIFIsForeign}
+                                    onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                     optional
                                     noUppercase={true}
-                                ></NumberInput>
+                                />
                             </section>
                         )}
                         <section className="mb-8">

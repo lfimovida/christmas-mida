@@ -4,6 +4,8 @@ import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import DateInput from "@/Components/DateInput";
 import CheckboxInput from "@/Components/CheckboxInput";
+import NifInput from "@/Components/NifInput";
+import { validateNIF } from "@/utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
@@ -24,6 +26,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     const [paymentSplitting, setPaymentSplitting] = useState("");
     const [formData, setFormData] = useState({
         policyHolderNIF: "",
+        policyHolderNIFIsForeign: false,
         numPessoas: 1,
         capitalEmDivida: "",
         prazo: "",
@@ -160,13 +163,14 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                         <section className="mb-8 space-y-4">
                             <div className="flex flex-col md:flex-row gap-4">
                                 <div className="flex-1">
-                                    <NumberInput
+                                    <NifInput
                                         name="policyHolderNIF"
                                         title="NIF do Tomador"
                                         className={`bg-white text-primary p-4`}
                                         value={formData.policyHolderNIF}
                                         onChange={handleInputChange}
-                                        maxLength={9}
+                                        isForeign={formData.policyHolderNIFIsForeign}
+                                        onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                         optional
                                         noUppercase={true}
                                     />
@@ -200,16 +204,17 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     )}
                     {!isPublic && (
                         <section className="inline-flex mb-8">
-                            <TextInput
+                            <NifInput
                                 name="policyHolderNIF"
                                 title="NIF do Tomador"
                                 className={`bg-white text-primary p-4`}
                                 value={formData.policyHolderNIF}
                                 onChange={handleInputChange}
-                                maxLength={9}
+                                isForeign={formData.policyHolderNIFIsForeign}
+                                onForeignChange={(v) => setFormData(prev => ({ ...prev, policyHolderNIFIsForeign: v }))}
                                 optional
                                 noUppercase={true}
-                            ></TextInput>
+                            />
                         </section>
                     )}
                     <section className="mb-6 md:mb-8">
@@ -560,12 +565,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     }
                                 }
 
-                                // Validate NIF format if provided (must be exactly 9 characters) - optional field
-                                if (formData.policyHolderNIF && formData.policyHolderNIF.length !== 9) {
+                                // Validate NIF format if provided - optional field
+                                const nifError = validateNIF(formData.policyHolderNIF, formData.policyHolderNIFIsForeign, true);
+                                if (nifError) {
                                     handleToast({
                                         type: 'warning',
                                         message: 'NIF inválido',
-                                        description: 'O NIF deve ter exatamente 9 caracteres.'
+                                        description: nifError
                                     });
                                     return;
                                 }
