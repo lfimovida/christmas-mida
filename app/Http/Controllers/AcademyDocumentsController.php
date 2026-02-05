@@ -242,13 +242,12 @@ class AcademyDocumentsController extends Controller
             ]);
         }
 
-        // Assign to specific users if provided
+        // Assign to specific users if provided, otherwise clear assignments
+        // When assigned_role is set, visibility is determined by role — no need to sync individual users
         if (!empty($validated['assigned_user_ids'])) {
             $document->assignedUsers()->sync($validated['assigned_user_ids']);
-        } elseif ($validated['assigned_role']) {
-            // Otherwise assign to all users with the role
-            $users = User::role($validated['assigned_role'])->get();
-            $document->assignedUsers()->sync($users->pluck('id'));
+        } else {
+            $document->assignedUsers()->sync([]);
         }
 
         // Check if request came from trainer route
@@ -343,15 +342,11 @@ class AcademyDocumentsController extends Controller
             ]);
         }
 
-        // Update assigned users
+        // Update assigned users — only sync specific users, not role-based ones
+        // When assigned_role is set, visibility is determined by role — no need to sync individual users
         if (!empty($validated['assigned_user_ids'])) {
             $document->assignedUsers()->sync($validated['assigned_user_ids']);
-        } elseif ($validated['assigned_role']) {
-            // Otherwise assign to all users with the role
-            $users = User::role($validated['assigned_role'])->get();
-            $document->assignedUsers()->sync($users->pluck('id'));
         } else {
-            // If no role and no specific users, clear all assignments
             $document->assignedUsers()->sync([]);
         }
 

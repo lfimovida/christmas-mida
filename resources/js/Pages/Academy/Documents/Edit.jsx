@@ -9,8 +9,11 @@ import InputError from '@/Components/InputError';
 export default function Edit({ auth, document, categories, academyUsers, isTrainer = false }) {
     const isExternalLink = !document.path && document.url && (document.url.startsWith('http://') || document.url.startsWith('https://'));
 
+    const academyUserIds = new Set(academyUsers?.map(u => u.id) || []);
     const [selectedUsers, setSelectedUsers] = useState(
-        document.assigned_users ? document.assigned_users.map(u => u.id) : []
+        document.assigned_users
+            ? document.assigned_users.map(u => u.id).filter(id => academyUserIds.has(id))
+            : []
     );
     const [filePreview, setFilePreview] = useState(null);
     const [isPdf, setIsPdf] = useState(false);
@@ -27,9 +30,9 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
     });
 
     useEffect(() => {
-        // Set initial selected users
+        // Set initial selected users, filtering out users no longer in the academy
         if (document.assigned_users) {
-            setSelectedUsers(document.assigned_users.map(u => u.id));
+            setSelectedUsers(document.assigned_users.map(u => u.id).filter(id => academyUserIds.has(id)));
         }
     }, [document]);
 

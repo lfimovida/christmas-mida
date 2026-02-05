@@ -94,13 +94,18 @@ export default function Index({ auth, documents, categories, filters, academyUse
     };
 
     const getAssignedUsersText = (doc) => {
+        if (doc.assigned_role) {
+            if (doc.assigned_role === 'Trainer') return 'Todos os Formadores';
+            if (doc.assigned_role === 'Trainee') return 'Todos os Formandos';
+            if (doc.assigned_role === 'AcademyDirector') return 'Todos os Diretores da Academia';
+        }
         if (doc.assigned_users && doc.assigned_users.length > 0) {
             if (doc.assigned_users.length <= 2) {
                 return doc.assigned_users.map(u => u.name).join(', ');
             }
             return `${doc.assigned_users[0].name} +${doc.assigned_users.length - 1}`;
         }
-        return '-';
+        return 'Todos da Academia';
     };
 
     const handleDelete = () => {
@@ -261,11 +266,9 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                                     </>
                                                 )}
                                             </div>
-                                            {doc.assigned_users && doc.assigned_users.length > 0 && (
-                                                <p className="text-xs text-gray-500 mt-1">
-                                                    Atribuído a: {getAssignedUsersText(doc)}
-                                                </p>
-                                            )}
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Atribuído a: {getAssignedUsersText(doc)}
+                                            </p>
                                         </div>
                                     ))}
                                 </div>
