@@ -954,6 +954,40 @@ class ProcessManagementController extends Controller
 
         $sideMenuData = $this->getSideMenuData();
 
+        // Check if user can reassign processes
+        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+
+        // Get list of assignable users (only if user can reassign)
+        $assignableUsers = [];
+        if ($canReassign) {
+            if (in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+                // Top roles can assign to all eligible roles
+                $assignableUsers = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
+                    ->where('id', '!=', $user->id)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'email'])
+                    ->toArray();
+            } elseif ($user_role === 'JuniorDistrictDirector') {
+                // JuniorDistrictDirector can assign to their subordinates
+                $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
+                if (!empty($subordinateIds)) {
+                    $assignableUsers = User::whereIn('id', $subordinateIds)
+                        ->orderBy('name')
+                        ->get(['id', 'name', 'email'])
+                        ->toArray();
+                }
+            } elseif ($user_role === 'TeamDirector') {
+                // TeamDirector can assign to their direct subordinates (Consultants)
+                $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+                if (!empty($subordinateIds)) {
+                    $assignableUsers = User::whereIn('id', $subordinateIds)
+                        ->orderBy('name')
+                        ->get(['id', 'name', 'email'])
+                        ->toArray();
+                }
+            }
+        }
+
         // Calculate permissions
         $permissions = [
             'canEditStage' => $this->canEditProposal($proposal, 'stage'),
@@ -964,6 +998,7 @@ class ProcessManagementController extends Controller
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
+            'canReassign' => $canReassign,
         ];
 
         return Inertia::render('ProcessManagement/Detail', [
@@ -977,6 +1012,7 @@ class ProcessManagementController extends Controller
             'permissions' => $permissions,
             'ccDocuments' => $ccDocuments,
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
+            'assignableUsers' => $assignableUsers,
         ]);
     }
 
@@ -1999,6 +2035,124 @@ class ProcessManagementController extends Controller
         return redirect()->route('process.stage', ['stage' => urlencode('Novo')])
             ->with('success', 'Processo (Modo de Treino) criado com sucesso!')
             ->with('is_mock', true);
+    }
+
+    /**
+     * Update process assignment (reassign to another user)
+     * Only coordinators/directors can reassign processes
+     */
+    public function updateAssignment(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+
+        // Roles that can reassign processes
+        $canReassign = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+
+        if (!$canReassign) {
+            abort(403, 'You do not have permission to reassign processes');
+        }
+
+        $validated = $request->validate([
+            'creator_id' => 'required|exists:users,id',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Check if user can edit this proposal
+        if (!$this->canEditProposal($proposal)) {
+            abort(403, 'You do not have permission to edit this process');
+        }
+
+        // Get list of valid assignees based on user role (same logic as create method)
+        $validUserIds = [];
+        if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+            // Top roles can assign to all eligible roles
+            $validUserIds = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
+                ->where('id', '!=', $user->id)
+                ->pluck('id')
+                ->toArray();
+        } elseif ($userRole === 'JuniorDistrictDirector') {
+            // JuniorDistrictDirector can assign to their subordinates
+            $validUserIds = $user->getAllSubordinates()->pluck('id')->toArray();
+        } elseif ($userRole === 'TeamDirector') {
+            // TeamDirector can assign to their direct subordinates (Consultants)
+            $validUserIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+        }
+
+        // Also allow assigning to self
+        $validUserIds[] = $user->id;
+
+        // Validate that the new creator_id is a valid assignee
+        if (!in_array($validated['creator_id'], $validUserIds)) {
+            abort(403, 'You cannot assign to this user');
+        }
+
+        // Update the creator_id
+        $proposal->creator_id = $validated['creator_id'];
+        $proposal->save();
+
+        // If this is an Inertia request, redirect back to reload the page
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Processo reatribuído com sucesso');
+        }
+
+        // Otherwise return JSON (for API calls)
+        return response()->json([
+            'success' => true,
+            'message' => 'Process reassigned successfully',
+        ]);
+    }
+
+    /**
+     * Get list of users that can be assigned to a process
+     * Used by the frontend to populate the assignment dropdown
+     */
+    public function getAssignableUsers()
+    {
+        $this->checkAccess();
+
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+
+        // Roles that can reassign processes
+        $canReassign = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+
+        if (!$canReassign) {
+            return response()->json(['users' => []]);
+        }
+
+        $users = [];
+        if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+            // Top roles can assign to all eligible roles
+            $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
+                ->where('id', '!=', $user->id)
+                ->orderBy('name')
+                ->get(['id', 'name', 'email'])
+                ->toArray();
+        } elseif ($userRole === 'JuniorDistrictDirector') {
+            // JuniorDistrictDirector can assign to their subordinates
+            $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
+            if (!empty($subordinateIds)) {
+                $users = User::whereIn('id', $subordinateIds)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'email'])
+                    ->toArray();
+            }
+        } elseif ($userRole === 'TeamDirector') {
+            // TeamDirector can assign to their direct subordinates (Consultants)
+            $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+            if (!empty($subordinateIds)) {
+                $users = User::whereIn('id', $subordinateIds)
+                    ->orderBy('name')
+                    ->get(['id', 'name', 'email'])
+                    ->toArray();
+            }
+        }
+
+        return response()->json(['users' => $users]);
     }
 
     /**

@@ -1070,7 +1070,85 @@ function DetailsCard({ details, onEdit, proposalId }) {
 
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], isCoordinator = false }) {
+// Assignment Card Component - for reassigning process to another user
+function AssignmentCard({ proposalId, currentCreatorId, assignableUsers = [], onAssignmentChange }) {
+    const [selectedUserId, setSelectedUserId] = useState(currentCreatorId ? String(currentCreatorId) : "");
+    const [isSaving, setIsSaving] = useState(false);
+
+    const handleAssign = async () => {
+        if (!proposalId || !selectedUserId || String(selectedUserId) === String(currentCreatorId)) return;
+
+        setIsSaving(true);
+        try {
+            await router.patch(route('process.update-assignment', { id: proposalId }), {
+                creator_id: selectedUserId
+            }, {
+                preserveScroll: true,
+                preserveState: false,
+                onSuccess: () => {
+                    handleToast({ message: 'Processo reatribuído com sucesso!', type: 'success' });
+                    if (onAssignmentChange) {
+                        onAssignmentChange(selectedUserId);
+                    }
+                },
+                onError: (errors) => {
+                    console.error('Error reassigning process:', errors);
+                    handleToast({ message: 'Erro ao reatribuir processo', type: 'error' });
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
+        } catch (error) {
+            console.error('Error reassigning process:', error);
+            handleToast({ message: 'Erro ao reatribuir processo', type: 'error' });
+            setIsSaving(false);
+        }
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
+                Reatribuir Processo
+            </h3>
+            <div className="space-y-4">
+                <div>
+                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                        Novo Responsável
+                    </label>
+                    <select
+                        value={selectedUserId}
+                        onChange={(e) => setSelectedUserId(e.target.value)}
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
+                    >
+                        <option value="">Selecione um utilizador...</option>
+                        {assignableUsers.map((user) => (
+                            <option key={user.id} value={user.id}>
+                                {user.name} ({user.email})
+                            </option>
+                        ))}
+                    </select>
+                </div>
+                <button
+                    onClick={handleAssign}
+                    disabled={!selectedUserId || String(selectedUserId) === String(currentCreatorId) || isSaving}
+                    className="w-full sm:w-auto bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                    {isSaving ? (
+                        <>
+                            <FaSpinner className="animate-spin" />
+                            A reatribuir...
+                        </>
+                    ) : (
+                        "Reatribuir"
+                    )}
+                </button>
+            </div>
+        </div>
+    );
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], isCoordinator = false, assignableUsers = [] }) {
     // Use real data from backend
     const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
@@ -1104,6 +1182,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canDeleteDocuments: false,
         canEditFundingDetails: false,
         canEditAccountHolder: false,
+        canReassign: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
 
@@ -1436,6 +1515,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 proposalId={proposal?.id}
                             />
                         </section>
+
+                        {/* Assignment Section - Only show for users with reassign permission */}
+                        {effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <AssignmentCard
+                                    proposalId={proposal?.id}
+                                    currentCreatorId={proposal?.creator?.id}
+                                    assignableUsers={assignableUsers}
+                                />
+                            </section>
+                        )}
 
                         {/* Holders Section - Hide for Coordinator */}
                         {!isCoordinator && (
