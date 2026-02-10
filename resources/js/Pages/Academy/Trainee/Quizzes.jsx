@@ -161,7 +161,9 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                                 </Link>
                                             ) : attemptStatus?.label === 'Em progresso' ? (
                                                 <Link
-                                                    href={route('academy.trainee.quiz-attempts.show', attempts[quiz.id].id)}
+                                                    href={route('academy.trainee.quizzes.start', quiz.id)}
+                                                    method="post"
+                                                    as="button"
                                                     className="inline-flex items-center justify-center w-full px-4 py-2 bg-yellow-500 hover:bg-yellow-600 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
                                                 >
                                                     Continuar Teste de Avaliação

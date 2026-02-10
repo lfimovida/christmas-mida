@@ -52,14 +52,21 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Não tem nenhuma turma ativa. Contacte o administrador.');
         }
 
-        // Create attempt
-        $attempt = AcademyQuizAttempt::create([
-            'quiz_id' => $quiz->id,
-            'trainee_id' => $trainee->id,
-            'enrollment_id' => $enrollment->id,
-            'started_at' => now(),
-            'status' => 'in_progress',
-        ]);
+        // Resume existing in-progress attempt or create a new one
+        $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
+            ->where('trainee_id', $trainee->id)
+            ->where('status', 'in_progress')
+            ->first();
+
+        if (!$attempt) {
+            $attempt = AcademyQuizAttempt::create([
+                'quiz_id' => $quiz->id,
+                'trainee_id' => $trainee->id,
+                'enrollment_id' => $enrollment->id,
+                'started_at' => now(),
+                'status' => 'in_progress',
+            ]);
+        }
 
         return Inertia::render('Academy/Trainee/QuizAttempt', [
             'quiz' => $quiz,
@@ -76,7 +83,7 @@ class AcademyQuizAttemptsController extends Controller
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
 
-        if ($attempt->trainee_id !== $trainee->id) {
+        if ((int) $attempt->trainee_id !== (int) $trainee->id) {
             abort(403);
         }
 
