@@ -1,0 +1,1 @@
+import{j as t}from"./app-BHDi-toa.js";import{w as n}from"./AuthenticatedLayout-BwwDSns6.js";import{R as r}from"./ResponsibilityCard-BH04ONxt.js";function i({...o}){return t.jsx(r,{title:"Gerir Documentos",Icon:n,onClick:route("documents.manage"),...o})}export{i as D};
