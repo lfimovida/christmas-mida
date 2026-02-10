@@ -214,7 +214,7 @@ class AcademyQuizzesController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections', 'questions.options', 'questions.section'])
+        $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections.questions.options', 'questions.options'])
             ->findOrFail($id);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);

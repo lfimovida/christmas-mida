@@ -102,8 +102,7 @@ export default function Show({ auth, quiz }) {
                                     quiz.sections
                                         .sort((a, b) => a.ordem - b.ordem)
                                         .map((section) => {
-                                            const sectionQuestions = (quiz.questions || [])
-                                                .filter(q => q.section_id === section.id)
+                                            const sectionQuestions = (section.questions || [])
                                                 .sort((a, b) => a.ordem - b.ordem);
 
                                             return (
