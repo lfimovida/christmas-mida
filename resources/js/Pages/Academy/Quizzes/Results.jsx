@@ -290,8 +290,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
     const sections = quiz.sections && quiz.sections.length > 0
         ? quiz.sections.map(section => ({
             ...section,
-            questions: quiz.questions
-                .filter(q => q.section_id === section.id)
+            questions: (section.questions || [])
                 .sort((a, b) => a.ordem - b.ordem)
         }))
         : [{

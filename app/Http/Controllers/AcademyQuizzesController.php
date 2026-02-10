@@ -232,7 +232,7 @@ class AcademyQuizzesController extends Controller
     public function edit($id)
     {
         $user = Auth::user();
-        $quiz = AcademyQuiz::with(['module', 'questions.options', 'sections'])->findOrFail($id);
+        $quiz = AcademyQuiz::with(['module', 'sections.questions.options', 'questions.options'])->findOrFail($id);
         
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
         
@@ -628,12 +628,8 @@ class AcademyQuizzesController extends Controller
             ->with([
                 'quiz.module',
                 'quiz.trainer.user',
-                'quiz.sections' => function($query) {
-                    $query->orderBy('ordem');
-                },
-                'quiz.questions.section' => function($query) {
-                    $query->orderBy('ordem');
-                }
+                'quiz.sections.questions',
+                'quiz.questions',
             ])
             ->get();
 
@@ -668,12 +664,8 @@ class AcademyQuizzesController extends Controller
             'trainer.user',
             'assignments.academyClass',
             'assignments.trainee.user',
-            'sections' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'questions.section' => function($query) {
-                $query->orderBy('ordem');
-            }
+            'sections.questions.options',
+            'questions.options',
         ])
             ->findOrFail($id);
 

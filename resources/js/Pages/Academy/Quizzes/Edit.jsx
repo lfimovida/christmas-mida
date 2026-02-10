@@ -434,7 +434,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
             tipo: q.tipo,
             pontuacao: parseFloat(q.pontuacao),
             ordem: q.ordem,
-            section_id: q.section_id,
+            section_id: Number(q.section_id),
             options: q.options ? q.options.map(opt => ({
                 id: opt.id,
                 opcao: opt.opcao,

@@ -19,13 +19,8 @@ class AcademyQuizAttemptsController extends Controller
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
         $quiz = AcademyQuiz::with([
-            'sections' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'questions.section' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'questions.options'
+            'sections.questions.options',
+            'questions.options',
         ])->findOrFail($quizId);
 
         // Check if quiz is assigned to this trainee
@@ -75,13 +70,8 @@ class AcademyQuizAttemptsController extends Controller
     public function submit(Request $request, $attemptId)
     {
         $attempt = AcademyQuizAttempt::with([
-            'quiz.sections' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'quiz.questions.section' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'quiz.questions.options'
+            'quiz.sections.questions.options',
+            'quiz.questions.options',
         ])->findOrFail($attemptId);
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
@@ -156,12 +146,7 @@ class AcademyQuizAttemptsController extends Controller
         // Only Trainers can grade (see grade() method)
         $attempt = AcademyQuizAttempt::with([
             'quiz.module',
-            'quiz.sections' => function($query) {
-                $query->orderBy('ordem');
-            },
-            'quiz.questions.section' => function($query) {
-                $query->orderBy('ordem');
-            },
+            'quiz.sections.questions.options',
             'quiz.questions.options',
             'answers.question',
             'answers.selectedOption',

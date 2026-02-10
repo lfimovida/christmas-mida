@@ -124,7 +124,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                 </div>
                                 <div className="space-y-3">
                                     {quiz.sections.map((section, index) => {
-                                        const sectionQuestions = quiz.questions?.filter(q => q.section_id === section.id) || [];
+                                        const sectionQuestions = section.questions || [];
                                         return (
                                             <div key={section.id} className="border border-blue-200 rounded-lg p-4 bg-blue-50">
                                                 <div className="flex items-start justify-between">

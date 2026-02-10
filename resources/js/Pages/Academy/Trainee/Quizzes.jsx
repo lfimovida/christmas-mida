@@ -82,7 +82,7 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                                     <p className="text-xs font-semibold text-blue-800 mb-1">Estrutura:</p>
                                                     <div className="space-y-1">
                                                         {quiz.sections.slice(0, 3).map((section, idx) => {
-                                                            const sectionQuestions = quiz.questions?.filter(q => q.section_id === section.id) || [];
+                                                            const sectionQuestions = section.questions || [];
                                                             return (
                                                                 <p key={section.id} className="text-xs text-blue-700">
                                                                     • {section.titulo || `Secção ${idx + 1}`} ({sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'})
