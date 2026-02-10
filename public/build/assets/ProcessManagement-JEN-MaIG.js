@@ -1,1 +1,0 @@
-import{j as r}from"./app-BHDi-toa.js";import{x as s}from"./AuthenticatedLayout-BwwDSns6.js";import{R as t}from"./ResponsibilityCard-BH04ONxt.js";function a({...o}){return r.jsx(t,{Icon:s,title:"Processos de Crédito",onClick:route("processes"),...o})}export{a as P};
