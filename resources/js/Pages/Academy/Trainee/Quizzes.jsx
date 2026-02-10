@@ -1,9 +1,10 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 
 export default function Quizzes({ auth, quizzes, attempts }) {
+    const { flash } = usePage().props;
     // Helper function to get score badge color based on percentage
     const getScoreBadgeColor = (percentage) => {
         if (percentage >= 80) {
@@ -51,6 +52,18 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Meus Testes de Avaliação</h2>
                         <p className="text-gray-600 mt-1">Testes de avaliação disponíveis para realizar</p>
                     </div>
+
+                    {/* Flash Messages */}
+                    {flash?.error && (
+                        <div className="mb-4 p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+                            {flash.error}
+                        </div>
+                    )}
+                    {flash?.success && (
+                        <div className="mb-4 p-4 bg-green-50 border border-green-200 rounded-lg text-green-700">
+                            {flash.success}
+                        </div>
+                    )}
 
                     {/* Quizzes Grid */}
                     {quizzes && quizzes.length > 0 ? (

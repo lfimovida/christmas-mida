@@ -41,16 +41,10 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
 
-        // Get any active enrollment (since classes no longer have module_id)
+        // Get any active enrollment (optional — trainee may have direct assignment without class)
         $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
             ->first();
-
-        // If no enrollment, return error
-        if (!$enrollment) {
-            return redirect()->route('academy.trainee.quizzes')
-                ->with('error', 'Não tem nenhuma turma ativa. Contacte o administrador.');
-        }
 
         // Resume existing in-progress attempt or create a new one
         $attempt = AcademyQuizAttempt::where('quiz_id', $quiz->id)
@@ -62,7 +56,7 @@ class AcademyQuizAttemptsController extends Controller
             $attempt = AcademyQuizAttempt::create([
                 'quiz_id' => $quiz->id,
                 'trainee_id' => $trainee->id,
-                'enrollment_id' => $enrollment->id,
+                'enrollment_id' => $enrollment?->id,
                 'started_at' => now(),
                 'status' => 'in_progress',
             ]);
@@ -233,20 +227,22 @@ class AcademyQuizAttemptsController extends Controller
             'evaluated_at' => now(),
         ]);
 
-        // Create module evaluation if not exists
-        $evaluation = AcademyModuleEvaluation::firstOrCreate(
-            [
-                'enrollment_id' => $attempt->enrollment_id,
-                'module_id' => $attempt->quiz->module_id,
-            ],
-            [
-                'evaluation_type' => 'quiz',
-                'quiz_attempt_id' => $attempt->id,
-                'grade' => $validated['final_score'],
-                'evaluated_by' => $user->id,
-                'evaluation_date' => now(),
-            ]
-        );
+        // Create module evaluation if not exists (only if trainee has an enrollment)
+        if ($attempt->enrollment_id) {
+            AcademyModuleEvaluation::firstOrCreate(
+                [
+                    'enrollment_id' => $attempt->enrollment_id,
+                    'module_id' => $attempt->quiz->module_id,
+                ],
+                [
+                    'evaluation_type' => 'quiz',
+                    'quiz_attempt_id' => $attempt->id,
+                    'grade' => $validated['final_score'],
+                    'evaluated_by' => $user->id,
+                    'evaluation_date' => now(),
+                ]
+            );
+        }
 
         return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
     }
