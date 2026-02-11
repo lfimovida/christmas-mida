@@ -13,6 +13,7 @@ import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 
 export default function FinancialDirectorResponsibilities() {
@@ -72,6 +73,7 @@ export default function FinancialDirectorResponsibilities() {
                 invertColors 
                 specificRoute="payments.internal" 
             />
+            <ReviewProposalsCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />
             {<StaffEvaluationCard invertColors />}
