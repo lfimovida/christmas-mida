@@ -9,21 +9,13 @@ class VerifyCsrfToken extends Middleware
     /**
      * The URIs that should be excluded from CSRF verification.
      *
+     * Note: In Laravel 11+, CSRF exceptions are configured in bootstrap/app.php
+     * using $middleware->validateCsrfTokens(except: [...])
+     * This property is kept for backwards compatibility but is not actively used.
+     *
      * @var array<int, string>
      */
     protected $except = [
-        'publico/simular/vida-pleno',
-        'publico/simular/vida-habitacao',
-        'publico/simular/saude',
-        'publico/simular/saude-rvs',
-        'publico/simular/acidentes-pessoais',
-        'publico/simulacoes',
-        'publico/simulacoes/*',
-        // Authenticated simulate routes (for API/curl testing)
-        'simular/vida-pleno',
-        'simular/vida-habitacao',
-        'simular/saude',
-        'simular/saude-rvs',
-        'simular/acidentes-pessoais',
+        // CSRF exceptions are now configured in bootstrap/app.php
     ];
 }
