@@ -180,10 +180,14 @@ class ImportCarteira extends Command
 
     private function processSheet($sheet, int $agentCode, bool $isDryRun, bool $force): void
     {
-        // Match agent to user
-        $user = User::where('agent_code', (string) $agentCode)
-            ->orWhere('agent_code', str_pad($agentCode, 3, '0', STR_PAD_LEFT))
-            ->first();
+        // Match agent to user — try multiple formats:
+        // Excel "001" extracts as 1 → DB might store as "1", "001", or "1001" (1000+N)
+        $codesToTry = [
+            (string) $agentCode,
+            str_pad($agentCode, 3, '0', STR_PAD_LEFT),
+            (string) (1000 + $agentCode),
+        ];
+        $user = User::whereIn('agent_code', $codesToTry)->first();
 
         if (!$user) {
             $this->stats['agents_not_found'][] = $agentCode;
