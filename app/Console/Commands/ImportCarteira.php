@@ -7,13 +7,17 @@ use App\Models\PaymentSplitting;
 use App\Models\Policy;
 use App\Models\PolicyPriceHistory;
 use App\Models\PolicyStatus;
+use App\Models\RoleHistory;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
+use Symfony\Component\Console\Helper\Table;
+use Symfony\Component\Console\Output\BufferedOutput;
 
 class ImportCarteira extends Command
 {
@@ -30,12 +34,14 @@ class ImportCarteira extends Command
         'sheets_skipped' => 0,
         'agents_matched' => 0,
         'agents_not_found' => [],
+        'users_created' => [],
         'policies_created' => 0,
         'policies_skipped' => 0,
         'policies_updated' => 0,
         'policies_errors' => 0,
         'users_dates_updated' => 0,
         'debts_found' => [],
+        'duplicates' => [],
         'agent_summaries' => [],
         'warnings' => [],
     ];
@@ -72,6 +78,8 @@ class ImportCarteira extends Command
     private array $paymentSplittingCache = [];
     private ?int $activeStatusId = null;
     private ?int $cancelledStatusId = null;
+    private array $policyAgentMap = [];
+    private array $logLines = [];
 
     public function handle()
     {
@@ -85,8 +93,8 @@ class ImportCarteira extends Command
             return 1;
         }
 
-        $this->info($isDryRun ? '=== DRY RUN MODE ===' : '=== IMPORTING CARTEIRA ===');
-        $this->info("File: {$path}");
+        $this->logAlways($isDryRun ? '=== DRY RUN MODE ===' : '=== IMPORTING CARTEIRA ===');
+        $this->logAlways("File: {$path}");
 
         // Pre-load lookup caches
         $this->loadCaches();
@@ -95,7 +103,7 @@ class ImportCarteira extends Command
         $reader = IOFactory::createReaderForFile($path);
         $sheetNames = $reader->listWorksheetNames($path);
 
-        $this->info("Found " . count($sheetNames) . " sheets");
+        $this->logAlways("Found " . count($sheetNames) . " sheets");
 
         // Determine which sheets to process
         $sheetsToProcess = [];
@@ -120,7 +128,7 @@ class ImportCarteira extends Command
             $sheetsToProcess[] = ['name' => $sheetName, 'agent_code' => $agentCode];
         }
 
-        $this->info("Sheets to process: " . count($sheetsToProcess));
+        $this->logAlways("Sheets to process: " . count($sheetsToProcess));
 
         $progressBar = $this->output->createProgressBar(count($sheetsToProcess));
         $progressBar->start();
@@ -146,6 +154,7 @@ class ImportCarteira extends Command
         $this->newLine(2);
 
         $this->printSummary();
+        $this->writeLogFile();
 
         return 0;
     }
@@ -183,9 +192,18 @@ class ImportCarteira extends Command
 
     private function processSheet($sheet, int $agentCode, bool $isDryRun, bool $force): void
     {
-        // Read metadata first — needed even if user not found (for name in reports)
+        // Read metadata first — needed even if user not found (for name/debt in reports)
         $metadata = $this->readMetadata($sheet, $agentCode);
         $excelName = trim((string) ($sheet->getCell('C3')->getValue() ?? ''));
+
+        // Track debts immediately (before user matching — captures debts even if user creation fails)
+        if ($metadata['debt']) {
+            $this->stats['debts_found'][] = [
+                'agent_code' => $agentCode,
+                'name' => $excelName,
+                'debt' => $metadata['debt'],
+            ];
+        }
 
         // Match agent to user — try multiple formats:
         // Excel "001" extracts as 1 → DB might store as "1", "001", or "1001" (1000+N)
@@ -196,35 +214,44 @@ class ImportCarteira extends Command
         ];
         $user = User::whereIn('agent_code', $codesToTry)->first();
 
+        $isNewUser = false;
         if (!$user) {
-            $this->stats['agents_not_found'][] = [
-                'code' => $agentCode,
-                'excel_name' => $excelName,
-            ];
-            $this->addWarning("Agent {$agentCode} ({$excelName}): No matching user in database");
-            return;
+            if ($isDryRun) {
+                // In dry-run, create a temporary unsaved User for logging
+                $user = new User([
+                    'name' => $excelName ?: "Agent {$agentCode}",
+                    'agent_code' => (string) (1000 + $agentCode),
+                ]);
+                $user->id = 0;
+                $this->stats['users_created'][] = [
+                    'code' => $agentCode,
+                    'name' => $excelName,
+                    'entry_date' => $metadata['entry_date']?->format('Y-m-d') ?? 'unknown',
+                ];
+                $this->logVerbose("  [DRY] Would auto-create user: {$excelName} (agent_code=" . (1000 + $agentCode) . ")");
+            } else {
+                $user = $this->createUserFromExcel($agentCode, $excelName, $metadata);
+                $this->stats['users_created'][] = [
+                    'code' => $agentCode,
+                    'name' => $user->name,
+                    'entry_date' => $metadata['entry_date']?->format('Y-m-d') ?? 'unknown',
+                ];
+            }
+            $isNewUser = true;
         }
 
         $this->stats['agents_matched']++;
         $displayName = $user->name ?: $excelName;
 
-        $this->logVerbose("Agent {$agentCode} ({$displayName}): Entry date={$metadata['entry_date']}, Portfolio={$metadata['portfolio_total']}");
+        $this->logVerbose("Agent {$agentCode} ({$displayName}): Entry date={$metadata['entry_date']}, Portfolio={$metadata['portfolio_total']}" . ($isNewUser ? ' [NEW USER]' : ''));
 
         // Warn if entry date could not be parsed
         if (!$metadata['entry_date']) {
             $this->addWarning("Agent {$agentCode} ({$displayName}): Could not parse entry date from Excel");
         }
 
-        if ($metadata['debt']) {
-            $this->stats['debts_found'][] = [
-                'agent_code' => $agentCode,
-                'name' => $displayName,
-                'debt' => $metadata['debt'],
-            ];
-        }
-
-        // Update user dates from Excel
-        if (!$isDryRun && $metadata['entry_date']) {
+        // Update user dates from Excel (only for existing users — new users already have dates set)
+        if (!$isDryRun && !$isNewUser && $metadata['entry_date']) {
             $this->updateUserDates($user, $metadata['entry_date']);
         }
 
@@ -263,6 +290,7 @@ class ImportCarteira extends Command
         $this->stats['agent_summaries'][] = [
             'code' => $agentCode,
             'name' => $displayName,
+            'new_user' => $isNewUser,
             'entry_date' => $metadata['entry_date'] ? $metadata['entry_date']->format('Y-m-d') : 'PARSE ERROR',
             'excel_total' => round($metadata['portfolio_total'], 2),
             'imported_total' => round($agentTotal, 2),
@@ -279,6 +307,38 @@ class ImportCarteira extends Command
             ", {$agentSkipped} skipped" .
             ($agentErrors ? ", {$agentErrors} errors" : '')
         );
+    }
+
+    private function createUserFromExcel(int $agentCode, string $excelName, array $metadata): User
+    {
+        $agentCodeStr = (string) (1000 + $agentCode);
+        $email = "agent.{$agentCodeStr}@lf-placeholder.com";
+        $entryDate = $metadata['entry_date'] ?? now();
+
+        $user = User::create([
+            'name' => $excelName ?: "Agent {$agentCode}",
+            'email' => $email,
+            'password' => Str::random(32),
+            'api_token' => Str::random(60),
+            'agent_code' => $agentCodeStr,
+            'register_date' => $entryDate,
+            'unlock_start_date' => $entryDate,
+            'is_interno' => false,
+        ]);
+
+        $user->assignRole('Consultant');
+
+        RoleHistory::create([
+            'user_id' => $user->id,
+            'role_name' => 'Consultant',
+            'start_date' => $entryDate,
+            'end_date' => null,
+            'changed_by_user_id' => null,
+            'notes' => 'Auto-created during carteira import',
+        ]);
+
+        $this->logVerbose("  Auto-created user: {$user->name} (agent_code={$agentCodeStr}, email={$email})");
+        return $user;
     }
 
     private function readMetadata($sheet, int $agentCode): array
@@ -312,12 +372,25 @@ class ImportCarteira extends Command
             }
         }
 
-        // Find portfolio total (look in rows 5-7 for "Carteira do Agente")
+        // Find portfolio total (look in rows 5-8 for "Carteira do Agente")
         for ($row = 5; $row <= 8; $row++) {
             $label = (string) ($sheet->getCell("A{$row}")->getValue() ?? '');
             if (str_contains(strtolower($label), 'carteira')) {
-                $totalRaw = $sheet->getCell("B{$row}")->getValue() ?? $sheet->getCell("C{$row}")->getValue();
-                if ($totalRaw) {
+                // Try column C first (most common), then B
+                $totalCell = $sheet->getCell("C{$row}");
+                $totalRaw = $totalCell->getValue();
+                if ($totalRaw === null) {
+                    $totalCell = $sheet->getCell("B{$row}");
+                    $totalRaw = $totalCell->getValue();
+                }
+                // Handle formulas (e.g. =SUM(...))
+                if (is_string($totalRaw) && str_starts_with($totalRaw, '=')) {
+                    try {
+                        $portfolioTotal = (float) $totalCell->getCalculatedValue();
+                    } catch (\Exception $e) {
+                        $portfolioTotal = 0;
+                    }
+                } elseif ($totalRaw) {
                     $portfolioTotal = $this->parseNumber($totalRaw);
                 }
                 break;
@@ -517,18 +590,33 @@ class ImportCarteira extends Command
 
     private function createOrUpdatePolicy(array $data, User $user, bool $isDryRun, bool $force): string
     {
-        $existing = Policy::where('number', $data['policy_number'])->first();
+        // Detect duplicate policies across agents
+        $policyNum = $data['policy_number'];
+        if (isset($this->policyAgentMap[$policyNum])) {
+            $prev = $this->policyAgentMap[$policyNum];
+            if ($prev['agent_code'] !== $user->agent_code) {
+                $this->stats['duplicates'][] = [
+                    'policy' => $policyNum,
+                    'first_agent' => $prev,
+                    'second_agent' => ['agent_code' => $user->agent_code, 'name' => $user->name],
+                ];
+                $this->addWarning("Duplicate policy {$policyNum}: Agent {$prev['agent_code']} ({$prev['name']}) → Agent {$user->agent_code} ({$user->name})");
+            }
+        }
+        $this->policyAgentMap[$policyNum] = ['agent_code' => $user->agent_code, 'name' => $user->name];
+
+        $existing = Policy::where('number', $policyNum)->first();
 
         if ($existing && !$force) {
             $this->stats['policies_skipped']++;
-            $this->logVerbose("  Skip existing: {$data['policy_number']}");
+            $this->logVerbose("  Skip existing: {$policyNum}");
             return 'skipped';
         }
 
         // Resolve InsuranceType
         $insuranceType = $this->insuranceTypeCache[$data['insurance_slug']] ?? null;
         if (!$insuranceType) {
-            $this->addWarning("No InsuranceType for slug '{$data['insurance_slug']}' - policy {$data['policy_number']}");
+            $this->addWarning("No InsuranceType for slug '{$data['insurance_slug']}' - policy {$policyNum}");
             $this->stats['policies_errors']++;
             return 'error';
         }
@@ -543,7 +631,7 @@ class ImportCarteira extends Command
         $policyStatusId = $data['is_active'] ? $this->activeStatusId : $this->cancelledStatusId;
 
         $policyData = [
-            'number' => $data['policy_number'],
+            'number' => $policyNum,
             'start_date' => $data['start_date'] ? $data['start_date']->format('Y-m-d') : null,
             'cancel_date' => $data['cancel_date'] ? $data['cancel_date']->format('Y-m-d') : null,
             'base_api' => round($data['base_api'], 4),
@@ -569,14 +657,14 @@ class ImportCarteira extends Command
             $typeCodes = implode('+', $data['type_codes']);
             $activeLabel = $data['is_active'] ? '1' : '0';
             $cancelInfo = $data['cancel_date'] ? ' cancel=' . $data['cancel_date']->format('Y-m-d') : '';
-            $this->logVerbose("  [DRY] Would create: {$data['policy_number']} ({$typeCodes}) base={$data['base_api']}, comp={$data['complementary_api']}, active={$activeLabel}{$cancelInfo}");
+            $this->logVerbose("  [DRY] Would create: {$policyNum} ({$typeCodes}) base={$data['base_api']}, comp={$data['complementary_api']}, active={$activeLabel}{$cancelInfo}");
             $this->stats['policies_created']++;
             return 'created';
         }
 
         if ($existing && $force) {
             $existing->update($policyData);
-            $this->logVerbose("  Updated: {$data['policy_number']}");
+            $this->logVerbose("  Updated: {$policyNum}");
             return 'updated';
         }
 
@@ -592,12 +680,12 @@ class ImportCarteira extends Command
                 'source' => 'carteira_import',
             ]);
 
-            $this->logVerbose("  Created: {$data['policy_number']} base={$data['base_api']}, comp={$data['complementary_api']}");
+            $this->logVerbose("  Created: {$policyNum} base={$data['base_api']}, comp={$data['complementary_api']}");
             return 'created';
         } catch (\Exception $e) {
             $this->stats['policies_errors']++;
-            $this->error("  Error creating {$data['policy_number']}: {$e->getMessage()}");
-            Log::error("ImportCarteira error for policy {$data['policy_number']}: {$e->getMessage()}");
+            $this->error("  Error creating {$policyNum}: {$e->getMessage()}");
+            Log::error("ImportCarteira error for policy {$policyNum}: {$e->getMessage()}");
             return 'error';
         }
     }
@@ -680,11 +768,13 @@ class ImportCarteira extends Command
         return !in_array($normalized, ['cancelado', 'cancelada', 'não activo', 'nao activo', 'c', 'inactivo', 'inativo']);
     }
 
+    // --- Logging ---
+
     private function addWarning(string $message): void
     {
         $this->stats['warnings'][] = $message;
         $this->warn($message);
-        Log::warning("[ImportCarteira] {$message}");
+        $this->logLines[] = "[WARNING] {$message}";
     }
 
     private function logVerbose(string $message): void
@@ -692,44 +782,81 @@ class ImportCarteira extends Command
         if ($this->getOutput()->isVerbose()) {
             $this->line($message);
         }
-        Log::info("[ImportCarteira] {$message}");
+        $this->logLines[] = $message;
     }
+
+    private function logAlways(string $message): void
+    {
+        $this->info($message);
+        $this->logLines[] = $message;
+    }
+
+    private function renderTableToString(array $headers, array $rows): string
+    {
+        $buffer = new BufferedOutput();
+        $table = new Table($buffer);
+        $table->setHeaders($headers)->setRows($rows)->render();
+        return $buffer->fetch();
+    }
+
+    private function writeLogFile(): void
+    {
+        $timestamp = now()->format('Y-m-d_His');
+        $isDryRun = $this->option('dry-run');
+        $prefix = $isDryRun ? 'carteira-dry-run' : 'carteira-import';
+        $filename = "{$prefix}-{$timestamp}.log";
+        $path = storage_path("logs/{$filename}");
+
+        $header = ($isDryRun ? '=== DRY RUN ===' : '=== IMPORT ===') . "\n";
+        $header .= "Date: " . now()->toISOString() . "\n";
+        $header .= "File: " . $this->argument('path') . "\n\n";
+
+        file_put_contents($path, $header . implode("\n", $this->logLines));
+        $this->info("Full log written to: {$path}");
+    }
+
+    // --- Summary ---
 
     private function printSummary(): void
     {
         $this->newLine();
-        $this->info('=== IMPORT SUMMARY ===');
-        $this->table(
-            ['Metric', 'Value'],
-            [
-                ['Sheets processed', $this->stats['sheets_processed']],
-                ['Sheets skipped', $this->stats['sheets_skipped']],
-                ['Agents matched', $this->stats['agents_matched']],
-                ['Agents not found', count($this->stats['agents_not_found'])],
-                ['Policies created', $this->stats['policies_created']],
-                ['Policies skipped (existing)', $this->stats['policies_skipped']],
-                ['Policies updated (--force)', $this->stats['policies_updated']],
-                ['Policies with errors', $this->stats['policies_errors']],
-                ['User dates updated', $this->stats['users_dates_updated']],
-            ]
-        );
+
+        // Main summary table
+        $summaryHeaders = ['Metric', 'Value'];
+        $summaryRows = [
+            ['Sheets processed', $this->stats['sheets_processed']],
+            ['Sheets skipped', $this->stats['sheets_skipped']],
+            ['Agents matched', $this->stats['agents_matched']],
+            ['Users auto-created', count($this->stats['users_created'])],
+            ['Policies created', $this->stats['policies_created']],
+            ['Policies skipped (existing)', $this->stats['policies_skipped']],
+            ['Policies updated (--force)', $this->stats['policies_updated']],
+            ['Policies with errors', $this->stats['policies_errors']],
+            ['Duplicate policies', count($this->stats['duplicates'])],
+            ['User dates updated', $this->stats['users_dates_updated']],
+        ];
+
+        $this->logAlways('=== IMPORT SUMMARY ===');
+        $this->table($summaryHeaders, $summaryRows);
+        $this->logLines[] = $this->renderTableToString($summaryHeaders, $summaryRows);
 
         // Per-agent breakdown table
         if (!empty($this->stats['agent_summaries'])) {
             $this->newLine();
-            $this->info('=== PER-AGENT BREAKDOWN ===');
-            $rows = [];
+            $agentHeaders = ['Agent', 'Name', 'Entry Date', 'New?', 'Created', 'Cancelled', 'Skipped', 'Imported €', 'Excel €', 'Status'];
+            $agentRows = [];
             foreach ($this->stats['agent_summaries'] as $s) {
                 $status = [];
                 if ($s['errors'] > 0) $status[] = "{$s['errors']} ERR";
                 if ($s['entry_date'] === 'PARSE ERROR') $status[] = 'DATE ERR';
-                if ($s['debt']) $status[] = "debt €{$s['debt']}";
+                if ($s['debt']) $status[] = "debt";
                 $statusStr = implode(', ', $status) ?: 'OK';
 
-                $rows[] = [
+                $agentRows[] = [
                     $s['code'],
-                    mb_substr($s['name'], 0, 25),
+                    mb_substr($s['name'], 0, 30),
                     $s['entry_date'],
+                    $s['new_user'] ? 'YES' : '',
                     $s['created'],
                     $s['cancelled'],
                     $s['skipped'],
@@ -738,36 +865,64 @@ class ImportCarteira extends Command
                     $statusStr,
                 ];
             }
-            $this->table(
-                ['Agent', 'Name', 'Entry Date', 'Created', 'Cancelled', 'Skipped', 'Imported €', 'Excel €', 'Status'],
-                $rows
-            );
+            $this->logAlways('=== PER-AGENT BREAKDOWN ===');
+            $this->table($agentHeaders, $agentRows);
+            $this->logLines[] = $this->renderTableToString($agentHeaders, $agentRows);
         }
 
-        // Agents not found
-        if (!empty($this->stats['agents_not_found'])) {
+        // Auto-created users
+        if (!empty($this->stats['users_created'])) {
             $this->newLine();
-            $this->warn('=== AGENTS NOT FOUND IN DATABASE ===');
-            foreach ($this->stats['agents_not_found'] as $agent) {
-                $this->warn("  Agent {$agent['code']}: {$agent['excel_name']}");
+            $this->logAlways('=== AUTO-CREATED USERS (' . count($this->stats['users_created']) . ') ===');
+            $userRows = [];
+            foreach ($this->stats['users_created'] as $u) {
+                $agentCodeStr = (string) (1000 + $u['code']);
+                $userRows[] = [$u['code'], $u['name'], $agentCodeStr, "agent.{$agentCodeStr}@lf-placeholder.com", $u['entry_date']];
             }
+            $userHeaders = ['Excel Code', 'Name', 'Agent Code', 'Email', 'Entry Date'];
+            $this->table($userHeaders, $userRows);
+            $this->logLines[] = $this->renderTableToString($userHeaders, $userRows);
+        }
+
+        // Duplicate policies
+        if (!empty($this->stats['duplicates'])) {
+            $this->newLine();
+            $this->logAlways('=== DUPLICATE POLICIES (' . count($this->stats['duplicates']) . ') ===');
+            $dupRows = [];
+            foreach ($this->stats['duplicates'] as $d) {
+                $dupRows[] = [
+                    $d['policy'],
+                    "Agent {$d['first_agent']['agent_code']} ({$d['first_agent']['name']})",
+                    "Agent {$d['second_agent']['agent_code']} ({$d['second_agent']['name']})",
+                ];
+            }
+            $dupHeaders = ['Policy', 'First Agent (keeps it)', 'Second Agent (duplicate)'];
+            $this->table($dupHeaders, $dupRows);
+            $this->logLines[] = $this->renderTableToString($dupHeaders, $dupRows);
         }
 
         // Debts
         if (!empty($this->stats['debts_found'])) {
             $this->newLine();
-            $this->warn('=== DEBTS (Dívida a L&F Lda) ===');
+            $this->logAlways('=== DEBTS (Dívida a L&F Lda) ===');
+            $debtRows = [];
             foreach ($this->stats['debts_found'] as $debt) {
-                $this->warn("  Agent {$debt['agent_code']} ({$debt['name']}): €{$debt['debt']}");
+                $debtRows[] = [$debt['agent_code'], $debt['name'], "€{$debt['debt']}"];
             }
+            $debtHeaders = ['Agent', 'Name', 'Debt'];
+            $this->table($debtHeaders, $debtRows);
+            $this->logLines[] = $this->renderTableToString($debtHeaders, $debtRows);
         }
 
         // All warnings recap
         if (!empty($this->stats['warnings'])) {
             $this->newLine();
-            $this->error('=== WARNINGS (' . count($this->stats['warnings']) . ') ===');
+            $warningBlock = '=== WARNINGS (' . count($this->stats['warnings']) . ') ===';
+            $this->error($warningBlock);
+            $this->logLines[] = $warningBlock;
             foreach ($this->stats['warnings'] as $w) {
                 $this->warn("  - {$w}");
+                $this->logLines[] = "  - {$w}";
             }
         }
     }
