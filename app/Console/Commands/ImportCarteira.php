@@ -348,9 +348,14 @@ class ImportCarteira extends Command
         $debt = null;
 
         // Find entry date (look for "Data" label in rows 3-6)
+        // Handles variations: "Data de Entrada", "Data de Entarda" (typo), "Entrada" (no prefix)
         for ($row = 3; $row <= 6; $row++) {
             $label = strtolower((string) ($sheet->getCell("A{$row}")->getValue() ?? ''));
-            if (str_contains($label, 'data') && (str_contains($label, 'entrada') || str_contains($label, 'registo'))) {
+            $hasEntrada = str_contains($label, 'entrada') || str_contains($label, 'entarda');
+            $isDateRow = ($hasEntrada && str_contains($label, 'data'))
+                || ($label === 'entrada')
+                || (str_contains($label, 'data') && str_contains($label, 'registo'));
+            if ($isDateRow) {
                 // Skip "Ultimo Registot" — we want "Data Entrada" / "Data de Entrada"
                 if (str_contains($label, 'ultimo') || str_contains($label, 'último')) {
                     continue;
@@ -379,7 +384,7 @@ class ImportCarteira extends Command
                 // Try column C first (most common), then B
                 $totalCell = $sheet->getCell("C{$row}");
                 $totalRaw = $totalCell->getValue();
-                if ($totalRaw === null) {
+                if ($totalRaw === null || (is_string($totalRaw) && trim($totalRaw) === '')) {
                     $totalCell = $sheet->getCell("B{$row}");
                     $totalRaw = $totalCell->getValue();
                 }
@@ -390,8 +395,29 @@ class ImportCarteira extends Command
                     } catch (\Exception $e) {
                         $portfolioTotal = 0;
                     }
-                } elseif ($totalRaw) {
+                } elseif ($totalRaw && !(is_string($totalRaw) && trim($totalRaw) === '')) {
                     $portfolioTotal = $this->parseNumber($totalRaw);
+                }
+
+                // Fallback: if portfolio total is still 0, scan column G for a SUM formula
+                // (some sheets have a space in C6 instead of a formula)
+                if ($portfolioTotal == 0) {
+                    $highestRow = $sheet->getHighestRow();
+                    for ($gRow = $highestRow; $gRow >= max($highestRow - 5, 1); $gRow--) {
+                        $gCell = $sheet->getCell("G{$gRow}");
+                        $gVal = $gCell->getValue();
+                        if (is_string($gVal) && stripos($gVal, '=SUM') === 0) {
+                            try {
+                                $portfolioTotal = (float) $gCell->getCalculatedValue();
+                                if ($portfolioTotal > 0) {
+                                    $this->addWarning("Agent {$agentCode}: Portfolio total cell was empty, used column G SUM fallback (€" . round($portfolioTotal, 2) . ")");
+                                }
+                            } catch (\Exception $e) {
+                                // ignore
+                            }
+                            break;
+                        }
+                    }
                 }
                 break;
             }
@@ -724,6 +750,13 @@ class ImportCarteira extends Command
         }
 
         $value = trim((string) $value);
+
+        // Fix common typo: 5-digit year like "01/9/20219" → "01/9/2021"
+        if (preg_match('#^(\d{1,2})[/\-](\d{1,2})[/\-](\d{5})$#', $value, $m)) {
+            $corrected = $m[1] . '/' . $m[2] . '/' . substr($m[3], 0, 4);
+            $this->addWarning("Auto-corrected date typo: '{$value}' → '{$corrected}'");
+            $value = $corrected;
+        }
 
         // Try common date formats
         $formats = ['d/m/Y', 'Y-m-d', 'd-m-Y', 'd/m/y'];
