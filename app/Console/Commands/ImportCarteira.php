@@ -86,25 +86,22 @@ class ImportCarteira extends Command
         // Pre-load lookup caches
         $this->loadCaches();
 
-        $spreadsheet = IOFactory::load($path);
-        $sheetNames = $spreadsheet->getSheetNames();
+        // First pass: read sheet names only (low memory)
+        $reader = IOFactory::createReaderForFile($path);
+        $reader->setReadDataOnly(true);
+        $sheetNames = $reader->listWorksheetNames($path);
 
         $this->info("Found " . count($sheetNames) . " sheets");
 
-        $progressBar = $this->output->createProgressBar(count($sheetNames));
-        $progressBar->start();
-
+        // Determine which sheets to process
+        $sheetsToProcess = [];
         foreach ($sheetNames as $sheetName) {
-            $progressBar->advance();
-
-            // Skip summary sheet
-            if (str_contains($sheetName, 'Total L&F') || str_contains($sheetName, 'Total L&F')) {
+            if (str_contains($sheetName, 'Total L&F')) {
                 $this->logVerbose("Skipping summary sheet: {$sheetName}");
                 $this->stats['sheets_skipped']++;
                 continue;
             }
 
-            // Extract agent code from sheet name
             $agentCode = $this->extractAgentCode($sheetName);
             if ($agentCode === null) {
                 $this->logVerbose("Could not extract agent code from: {$sheetName}");
@@ -112,14 +109,34 @@ class ImportCarteira extends Command
                 continue;
             }
 
-            // Apply agent filter
             if ($agentFilter !== null && (string) $agentCode !== (string) $agentFilter) {
                 continue;
             }
 
-            $sheet = $spreadsheet->getSheetByName($sheetName);
-            $this->processSheet($sheet, $agentCode, $isDryRun, $force);
+            $sheetsToProcess[] = ['name' => $sheetName, 'agent_code' => $agentCode];
+        }
+
+        $this->info("Sheets to process: " . count($sheetsToProcess));
+
+        $progressBar = $this->output->createProgressBar(count($sheetsToProcess));
+        $progressBar->start();
+
+        // Process one sheet at a time to minimize memory usage
+        foreach ($sheetsToProcess as $sheetInfo) {
+            $progressBar->advance();
+
+            $sheetReader = IOFactory::createReaderForFile($path);
+            $sheetReader->setReadDataOnly(true);
+            $sheetReader->setLoadSheetsOnly([$sheetInfo['name']]);
+            $spreadsheet = $sheetReader->load($path);
+
+            $sheet = $spreadsheet->getActiveSheet();
+            $this->processSheet($sheet, $sheetInfo['agent_code'], $isDryRun, $force);
             $this->stats['sheets_processed']++;
+
+            // Free memory after each sheet
+            $spreadsheet->disconnectWorksheets();
+            unset($spreadsheet, $sheetReader);
         }
 
         $progressBar->finish();
