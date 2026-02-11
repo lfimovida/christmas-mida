@@ -51,9 +51,12 @@ class ImportCarteira extends Command
         'VP'   => ['slug' => 'full-life', 'field' => 'base_api'],
         'SH'   => ['slug' => 'health-hospitalization', 'field' => 'base_api'],
         'IA'   => ['slug' => 'personal-accidents', 'field' => 'base_api'],
+        'AI'   => ['slug' => 'personal-accidents', 'field' => 'base_api'],
         'ID'   => ['slug' => 'personal-accidents', 'field' => 'base_api'],
         'HA'   => ['slug' => 'personal-accidents', 'field' => 'base_api'],
         'HD'   => ['slug' => 'personal-accidents', 'field' => 'base_api'],
+        'VPH'  => ['slug' => 'full-life', 'field' => 'base_api'],
+        'VBC'  => ['slug' => 'home-life', 'field' => 'complementary_api'],
     ];
 
     private const PAYMENT_SPLITTING_MAP = [
@@ -88,7 +91,6 @@ class ImportCarteira extends Command
 
         // First pass: read sheet names only (low memory)
         $reader = IOFactory::createReaderForFile($path);
-        $reader->setReadDataOnly(true);
         $sheetNames = $reader->listWorksheetNames($path);
 
         $this->info("Found " . count($sheetNames) . " sheets");
@@ -126,7 +128,6 @@ class ImportCarteira extends Command
             $progressBar->advance();
 
             $sheetReader = IOFactory::createReaderForFile($path);
-            $sheetReader->setReadDataOnly(true);
             $sheetReader->setLoadSheetsOnly([$sheetInfo['name']]);
             $spreadsheet = $sheetReader->load($path);
 
@@ -313,14 +314,29 @@ class ImportCarteira extends Command
         $highestRow = $sheet->getHighestRow();
         $rawRows = [];
 
-        // Find header row (look for "Apólice" in column A)
-        $dataStartRow = 8; // Default
-        for ($row = 6; $row <= 10; $row++) {
-            $headerVal = (string) ($sheet->getCell("A{$row}")->getValue() ?? '');
-            if (str_contains(strtolower($headerVal), 'lice') || str_contains(strtolower($headerVal), 'pol')) {
+        // Find header row (look for "Apólice" or "Nº" in column A — varies per sheet)
+        $dataStartRow = null;
+        for ($row = 4; $row <= 15; $row++) {
+            $headerVal = strtolower((string) ($sheet->getCell("A{$row}")->getValue() ?? ''));
+            if (str_contains($headerVal, 'lice') || str_contains($headerVal, 'pol') || str_contains($headerVal, 'n.') || $headerVal === 'nº') {
                 $dataStartRow = $row + 1;
                 break;
             }
+        }
+
+        if ($dataStartRow === null) {
+            // Fallback: find first row with a policy number pattern (NN/NNNNNN)
+            for ($row = 6; $row <= 15; $row++) {
+                $cellVal = trim((string) ($sheet->getCell("A{$row}")->getValue() ?? ''));
+                if (preg_match('/^\d+\/\d+$/', $cellVal)) {
+                    $dataStartRow = $row;
+                    break;
+                }
+            }
+        }
+
+        if ($dataStartRow === null) {
+            return [];
         }
 
         for ($row = $dataStartRow; $row <= $highestRow; $row++) {
@@ -336,7 +352,20 @@ class ImportCarteira extends Command
             $nif = trim((string) ($sheet->getCell("D{$row}")->getValue() ?? ''));
             $splitting = trim((string) ($sheet->getCell("E{$row}")->getValue() ?? ''));
             $chargedAmount = $this->parseNumber($sheet->getCell("F{$row}")->getValue());
-            $annualizedAmount = $this->parseNumber($sheet->getCell("G{$row}")->getValue());
+
+            // Column G often has formulas (e.g. "=F10*2") — use getCalculatedValue()
+            $gCell = $sheet->getCell("G{$row}");
+            $gValue = $gCell->getValue();
+            if (is_string($gValue) && str_starts_with($gValue, '=')) {
+                try {
+                    $annualizedAmount = (float) $gCell->getCalculatedValue();
+                } catch (\Exception $e) {
+                    // Fallback: derive from charged amount and splitting
+                    $annualizedAmount = $this->deriveAnnualizedAmount($chargedAmount, $splitting);
+                }
+            } else {
+                $annualizedAmount = $this->parseNumber($gValue);
+            }
             $statusRaw = trim((string) ($sheet->getCell("H{$row}")->getValue() ?? ''));
             $cancelDateRaw = $sheet->getCell("I{$row}")->getValue();
 
@@ -526,6 +555,18 @@ class ImportCarteira extends Command
             Log::error("ImportCarteira error for policy {$data['policy_number']}: {$e->getMessage()}");
             return 'error';
         }
+    }
+
+    private function deriveAnnualizedAmount(float $chargedAmount, string $splitting): float
+    {
+        $multiplier = match (strtolower(trim($splitting))) {
+            'mensal' => 12,
+            'trimestral' => 4,
+            'semestral' => 2,
+            'anual' => 1,
+            default => 1,
+        };
+        return $chargedAmount * $multiplier;
     }
 
     private function normalizeTypeCode(string $raw): string
