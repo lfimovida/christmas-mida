@@ -160,7 +160,7 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
             <DateInput
                 id="register_date"
                 name="register_date"
-                title="Data de Registo"
+                title="Data de Registo na Plataforma"
                 value={data.register_date}
                 className="mt-1 block w-full"
                 onChange={(e) => setData("register_date", e.target.value)}
@@ -188,7 +188,72 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons }) {
+const RoleHistorySection = ({ roleHistory = [] }) => {
+    if (roleHistory.length === 0) {
+        return null;
+    }
+
+    const roleDisplayNames = {
+        'Consultant': 'Consultor(a)',
+        'TeamDirector': 'Diretor(a) de Equipa',
+        'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
+        'Coordinator': 'Coordenador(a)',
+        'NationalCoordinator': 'Coordenador(a) Nacional',
+        'FinancialDirector': 'Diretor(a) Financeiro',
+        'OperationsDirector': 'Diretor(a) de Operações',
+        'AdministrativeCoordinator': 'Coordenador(a) Administrativo(a)',
+        'MarketingDirector': 'Diretor(a) de Marketing',
+        'CEO': 'CEO',
+        'AcademyDirector': 'Director(a) da Academia',
+        'Trainer': 'Formador(a)',
+        'Trainee': 'Formando(a)',
+        'CreditManager': 'Gestor(a) de Crédito',
+        'Inactive': 'Inativo(a)',
+        'NorthCoordinator': 'Coordenador(a) Norte',
+        'SouthCoordinator': 'Coordenador(a) Sul',
+        'RealEstateManager': 'Gestor(a) de Imobiliário',
+        'RealEstateAgent': 'Agente Imobiliário',
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <div className="flex flex-col">
+                <span className="text-primary text-lg font-black">Histórico de Cargos</span>
+            </div>
+
+            <div className="overflow-x-auto">
+                <table className="w-full text-sm text-left">
+                    <thead className="text-xs text-gray-700 uppercase bg-gray-50">
+                        <tr>
+                            <th className="px-4 py-3">Cargo</th>
+                            <th className="px-4 py-3">Data Início</th>
+                            <th className="px-4 py-3">Data Fim</th>
+                            <th className="px-4 py-3">Alterado por</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {roleHistory.map((entry) => (
+                            <tr key={entry.id} className="border-b">
+                                <td className="px-4 py-3 font-medium">
+                                    {roleDisplayNames[entry.role_name] || entry.role_name}
+                                </td>
+                                <td className="px-4 py-3">{entry.start_date || '-'}</td>
+                                <td className="px-4 py-3">
+                                    {entry.end_date || (
+                                        <span className="text-green-600 font-medium">Atual</span>
+                                    )}
+                                </td>
+                                <td className="px-4 py-3">{entry.changed_by || '-'}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    );
+};
+
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [] }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -287,6 +352,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     setData={setData}
                     errors={errors}
                 />
+
+                <RoleHistorySection roleHistory={roleHistory} />
 
                 <div className="flex justify-between items-center">
                     {isCEO && (

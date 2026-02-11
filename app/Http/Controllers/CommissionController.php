@@ -168,7 +168,18 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
-        dd($this->commission_generator->generateCommission($user, $request->month, $request->year));
+        try {
+            $this->commission_generator->generateCommission($user, $request->month, $request->year);
+            return response()->json([
+                'success' => true,
+                'message' => "Comissão gerada com sucesso para {$user->name}",
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+            ], 500);
+        }
     }
 
     public function verifyWalletUnlock(Request $request) {

@@ -189,6 +189,20 @@ class User extends Authenticatable
         return $this->hasMany(Supervision::class, 'user_id');
     }
 
+    public function roleHistory()
+    {
+        return $this->hasMany(RoleHistory::class, 'user_id');
+    }
+
+    /**
+     * Get the "entry date" — first date with a non-Trainee role.
+     * Used for wallet calculations instead of register_date.
+     */
+    public function getEntryDate(): ?Carbon
+    {
+        return RoleHistory::firstNonTraineeDate($this);
+    }
+
     public function subordinates()
     {
         return $this->hasMany(User::class, 'supervisor_id');

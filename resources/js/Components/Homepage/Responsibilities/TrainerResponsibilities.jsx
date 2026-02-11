@@ -7,12 +7,11 @@ import {
     DocumentsIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function TrainerResponsibilities() {
     return (
         <div className="flex flex-wrap justify-center gap-4 sm:gap-6 md:gap-8 px-4">
-            {isGodMode() && <ResponsibilityCard
+            {<ResponsibilityCard
                 title="Dashboard"
                 Icon={DashboardIcon}
                 onClick={route("academy.trainer.dashboard")}

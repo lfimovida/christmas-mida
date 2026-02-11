@@ -7,19 +7,18 @@ import EvaluateTraineesCard from "../../ResponsibilityCards/EvaluateTrainees";
 import DocumentsCard from "../../ResponsibilityCards/Documents";
 import CalendarCard from "../../ResponsibilityCards/Calendar";
 import ModulesCard from "../../ResponsibilityCards/Modules";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function AcademicResponsibilities({ isOpen }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {isGodMode() && <DashboardCard specificRoute="academy.dashboard" />}
+            {<DashboardCard specificRoute="academy.dashboard" />}
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} />
             <ClassesCard onClick={route("academy.classes.index")} />
             <AcademyFollowUpCard onClick={route("academy.trainees.index")} />
             <EvaluateTraineesCard onClick={route("academy.quizzes.index")} />
             <DocumentsCard onClick={route("academy.documents.index")} title="Documentos" />
             <CalendarCard onClick={route("academy.schedule.index")} />
-            {isGodMode() && <ModulesCard onClick={route("academy.modules.index")} />}
+            {<ModulesCard onClick={route("academy.modules.index")} />}
         </ResponsibilityContainer>
     );
 }

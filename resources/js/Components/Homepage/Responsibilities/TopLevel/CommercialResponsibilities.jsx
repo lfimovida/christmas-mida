@@ -9,7 +9,6 @@ import StaffRegistrationsCard from "../../ResponsibilityCards/StaffRegistrations
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function CommercialResponsibilities({ isOpen, user, userRole }) {
     const getCommercialDashboardTitle = () => (
@@ -33,15 +32,15 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {isGodMode() && <DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" />}
+            {<DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" />}
             <SimulateCard />
             <SimulationsCard />
-            {isGodMode() && <OrganizationalChartCard />}
+            {<OrganizationalChartCard />}
             <EmitProposalsCard />
-            {isGodMode() && <RecruitmentCard />}
+            {<RecruitmentCard />}
             <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard />}
-            {isGodMode() && <NationalRankingCard />}
+            {<NationalRankingCard />}
         </ResponsibilityContainer>
     );
 }

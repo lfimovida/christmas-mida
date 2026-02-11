@@ -7,7 +7,6 @@ import DelayedPaymentsCard from "../../ResponsibilityCards/DelayedPayments";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
@@ -30,14 +29,14 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {isGodMode() && <DashboardCard
+            {<DashboardCard
                 title={getAdministrationDashboardTile()}
                 specificRoute="dashboard.analyse"
             />}
-            {isGodMode() && <CustomerSupportCard />}
+            {<CustomerSupportCard />}
             <ReviewProposalsCard />
-            {isGodMode() && <ContractsCard />}
-            {isGodMode() && <DelayedPaymentsCard />}
+            {<ContractsCard />}
+            {<DelayedPaymentsCard />}
             {isCEO && <EmailSettingsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}

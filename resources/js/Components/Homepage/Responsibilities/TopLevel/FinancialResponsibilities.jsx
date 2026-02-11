@@ -3,7 +3,6 @@ import StaffEvaluationCard from "../../ResponsibilityCards/StaffEvaluation";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import InternalPaymentsCard from "../../ResponsibilityCards/InternalPayments";
 import CEODebugCommissionsCard from "../../ResponsibilityCards/CEODebugCommissions";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
     const getDashboardTitle = () => (
@@ -20,8 +19,8 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {isGodMode() && <DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
-            {isGodMode() && <StaffEvaluationCard />}
+            {<DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
+            {<StaffEvaluationCard />}
             {shouldShowInternalPayments && <InternalPaymentsCard />}
             {shouldShowCEODebug && (
                 <CEODebugCommissionsCard
