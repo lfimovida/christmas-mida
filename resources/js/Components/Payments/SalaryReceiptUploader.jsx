@@ -125,10 +125,10 @@ export default function SalaryReceiptUploader({
                 return;
             }
 
-            // Validate file size (5MB max)
-            if (file.size > 5 * 1024 * 1024) {
+            // Validate file size (8MB max)
+            if (file.size > 8 * 1024 * 1024) {
                 handleToast({
-                    message: 'Ficheiro muito grande. Tamanho máximo: 5MB',
+                    message: 'Ficheiro muito grande. Tamanho máximo: 8MB',
                     type: 'error',
                 });
                 return;
@@ -149,7 +149,7 @@ export default function SalaryReceiptUploader({
             'image/jpeg': ['.jpg', '.jpeg'],
             'image/png': ['.png'],
         },
-        maxSize: 5 * 1024 * 1024, // 5MB
+        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
     });
 
@@ -272,7 +272,7 @@ export default function SalaryReceiptUploader({
                                 : 'Clique ou arraste o recibo aqui'}
                         </p>
                         <p className="text-xs text-gray-500">
-                            PDF, JPG ou PNG (máx. 5MB)
+                            PDF, JPG ou PNG (máx. 8MB)
                         </p>
                     </div>
                 </div>

@@ -23,7 +23,9 @@
       "Bash(php artisan migrate:*)",
       "Bash(# Check dimensions of the heaviest images in Dia2 for f in image16.jpeg image17.jpeg image14.jpeg image2.png image32.png image13.jpeg image31.png image26.png image30.png image15.jpeg; do sips -g pixelWidth -g pixelHeight \"\"/tmp/pptx_dia2/ppt/media/$f\"\")",
       "Bash(done)",
-      "Bash(# Check dimensions of the heaviest images in Dia3 for f in image2.png image7.png image3.png; do sips -g pixelWidth -g pixelHeight \"\"/tmp/pptx_dia3/ppt/media/$f\"\")"
+      "Bash(# Check dimensions of the heaviest images in Dia3 for f in image2.png image7.png image3.png; do sips -g pixelWidth -g pixelHeight \"\"/tmp/pptx_dia3/ppt/media/$f\"\")",
+      "Bash(php:*)",
+      "Bash(find:*)"
     ]
   }
 }

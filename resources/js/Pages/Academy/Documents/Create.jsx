@@ -34,12 +34,12 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
             return; // Error will be shown by backend validation
         }
 
-        // Validate file size before submit (5MB max)
+        // Validate file size before submit (8MB max)
         if (uploadFile && data.file) {
-            const maxSizeInBytes = 5 * 1024 * 1024; // 5MB
+            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
             if (data.file.size > maxSizeInBytes) {
                 const fileSizeMB = (data.file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 5MB.`);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`);
                 return;
             }
         }
@@ -67,11 +67,11 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
     const handleFileChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (5MB max)
-            const maxSizeInBytes = 5 * 1024 * 1024; // 5MB
+            // Validate file size (8MB max)
+            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
             if (file.size > maxSizeInBytes) {
                 const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 5MB.`);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`);
                 e.target.value = ''; // Reset input
                 setData('file', null);
                 setFilePreview(null);
@@ -220,7 +220,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                                 <p className="text-sm text-gray-600">
                                                     Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                 </p>
-                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 5MB</p>
+                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 8MB</p>
                                             </>
                                         )}
                                         <input
@@ -242,7 +242,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     <InputError message={errors.file} />
                                     {!errors.file && (
                                         <p className="mt-1 text-xs text-gray-500">
-                                            Tamanho máximo: 5MB
+                                            Tamanho máximo: 8MB
                                         </p>
                                     )}
                                 </div>

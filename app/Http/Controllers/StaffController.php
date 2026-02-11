@@ -282,7 +282,7 @@ class StaffController extends Controller
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
-            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
         ]);
 
 
@@ -437,7 +437,7 @@ class StaffController extends Controller
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
-            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:5120',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
         ]);
 
         Log::info('Validation passed successfully!');

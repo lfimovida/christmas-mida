@@ -42,7 +42,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
       'image/jpeg': ['.jpeg', '.jpg'],
       'image/png': ['.png']
     },
-    maxSize: 5 * 1024 * 1024, // 5MB
+    maxSize: 8 * 1024 * 1024, // 8MB
     multiple: false,
     onDrop: (acceptedFiles) => {
       if (acceptedFiles.length > 0) {
@@ -57,7 +57,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
           handleToast({
             message: 'Arquivo muito grande',
             type: 'error',
-            description: 'O tamanho máximo permitido é 5MB.'
+            description: 'O tamanho máximo permitido é 8MB.'
           });
         } else if (errors[0]?.code === 'file-invalid-type') {
           handleToast({
@@ -336,7 +336,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                     </div>
                     <p className="text-base font-medium text-primary mb-1">Clique para selecionar</p>
                     <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
-                    <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 5MB)</p>
+                    <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 8MB)</p>
                   </div>
                 )}
               </div>

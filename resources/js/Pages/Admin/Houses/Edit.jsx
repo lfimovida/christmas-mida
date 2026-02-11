@@ -212,8 +212,8 @@ export default function HousesEdit({ auth, house, agents }) {
         let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
 
-        // Validate file sizes (5MB = 5 * 1024 * 1024 bytes)
-        const maxSize = 5 * 1024 * 1024; // 5MB in bytes
+        // Validate file sizes (8MB = 8 * 1024 * 1024 bytes)
+        const maxSize = 8 * 1024 * 1024; // 8MB in bytes
         const invalidFiles = newFiles.filter(file => file.size > maxSize);
 
         if (invalidFiles.length > 0) {
@@ -221,7 +221,7 @@ export default function HousesEdit({ auth, house, agents }) {
             handleToast({
                 message: 'Ficheiros demasiado grandes',
                 type: 'error',
-                description: `Os seguintes ficheiros excedem 5MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+                description: `Os seguintes ficheiros excedem 8MB: ${fileNames}. Por favor, selecione ficheiros menores.`
             });
             // Only process valid files
             const validFiles = newFiles.filter(file => file.size <= maxSize);
@@ -258,8 +258,8 @@ export default function HousesEdit({ auth, house, agents }) {
         let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
 
-        // Validate file sizes (5MB = 5 * 1024 * 1024 bytes)
-        const maxSize = 5 * 1024 * 1024; // 5MB in bytes
+        // Validate file sizes (8MB = 8 * 1024 * 1024 bytes)
+        const maxSize = 8 * 1024 * 1024; // 8MB in bytes
         const invalidFiles = newFiles.filter(file => file.size > maxSize);
 
         if (invalidFiles.length > 0) {
@@ -267,7 +267,7 @@ export default function HousesEdit({ auth, house, agents }) {
             handleToast({
                 message: 'Ficheiros demasiado grandes',
                 type: 'error',
-                description: `Os seguintes ficheiros excedem 5MB: ${fileNames}. Por favor, selecione ficheiros menores.`
+                description: `Os seguintes ficheiros excedem 8MB: ${fileNames}. Por favor, selecione ficheiros menores.`
             });
             // Only process valid files
             const validFiles = newFiles.filter(file => file.size <= maxSize);
@@ -982,7 +982,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 5MB.
+                                        Tamanho máximo: 8MB.
                                     </p>
                                     {errors.agent_photo && (
                                         <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
@@ -1095,7 +1095,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 5MB por imagem.
+                                        Tamanho máximo: 8MB por imagem.
                                     </p>
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
@@ -1198,7 +1198,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 5MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
+                                        Tamanho máximo: 8MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
                                     </p>
                                     {errors.documents && (
                                         <span className="text-red-500 text-xs mt-1">{errors.documents}</span>
