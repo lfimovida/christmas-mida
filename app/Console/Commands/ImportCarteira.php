@@ -21,8 +21,7 @@ class ImportCarteira extends Command
         {path=docs/carteira.xlsx : Path to the carteira Excel file}
         {--dry-run : Parse and validate without inserting}
         {--agent= : Import only a specific agent code}
-        {--force : Overwrite existing policies instead of skipping}
-        {--verbose : Detailed logging per policy}';
+        {--force : Overwrite existing policies instead of skipping}';
 
     protected $description = 'Import historical wallet data from the carteira Excel file';
 
@@ -576,7 +575,7 @@ class ImportCarteira extends Command
 
     private function logVerbose(string $message): void
     {
-        if ($this->option('verbose') || $this->getOutput()->isVerbose()) {
+        if ($this->getOutput()->isVerbose()) {
             $this->line($message);
         }
         Log::info("[ImportCarteira] {$message}");
