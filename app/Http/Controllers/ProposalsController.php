@@ -1822,6 +1822,42 @@ class ProposalsController extends Controller
 
         return $proposalDetails;
     }
+
+    /**
+     * Read-only detail page for imported policies (no proposal).
+     */
+    public function reviewPolicy($id): Response
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+            abort(404);
+        }
+
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting'])->findOrFail($id);
+
+        // Consultant can only view their own policies
+        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
+            abort(403, 'You can only view your own policies');
+        }
+
+        // DE and DDJ can view their own and team's policies
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+
+            if (!in_array($policy->user_id, $teamMemberIds)) {
+                abort(403, 'You can only view policies from your team');
+            }
+        }
+
+        return Inertia::render('Proposal/ReviewPolicy', [
+            'policy' => $policy,
+            'userRole' => $user_role,
+        ]);
+    }
 }
 
 

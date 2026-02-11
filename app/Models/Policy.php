@@ -106,9 +106,14 @@ class Policy extends Model
             return 0;
         }
 
-        return $this->payments()
-            ->where('payment_status', 'paid')
-            ->sum('premium_commercial');
+        if ($this->payments()->exists()) {
+            return $this->payments()
+                ->where('payment_status', 'paid')
+                ->sum('premium_commercial');
+        }
+
+        // Fallback for imported policies without payment records
+        return $this->totalApi();
     }
 
     /**

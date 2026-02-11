@@ -384,7 +384,7 @@ export default function ReviewProposals({
                                                         ? route("proposal.review-insurance-specific", {
                                                               id: policy.proposal_id,
                                                           })
-                                                        : route("proposal.review")
+                                                        : route("proposal.review-policy", { id: policy.id })
                                                 }
                                             >
                                                 <EntityDisplay
