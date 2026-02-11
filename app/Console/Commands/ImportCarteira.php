@@ -36,6 +36,8 @@ class ImportCarteira extends Command
         'policies_errors' => 0,
         'users_dates_updated' => 0,
         'debts_found' => [],
+        'agent_summaries' => [],
+        'warnings' => [],
     ];
 
     /**
@@ -181,6 +183,10 @@ class ImportCarteira extends Command
 
     private function processSheet($sheet, int $agentCode, bool $isDryRun, bool $force): void
     {
+        // Read metadata first — needed even if user not found (for name in reports)
+        $metadata = $this->readMetadata($sheet, $agentCode);
+        $excelName = trim((string) ($sheet->getCell('C3')->getValue() ?? ''));
+
         // Match agent to user — try multiple formats:
         // Excel "001" extracts as 1 → DB might store as "1", "001", or "1001" (1000+N)
         $codesToTry = [
@@ -191,21 +197,28 @@ class ImportCarteira extends Command
         $user = User::whereIn('agent_code', $codesToTry)->first();
 
         if (!$user) {
-            $this->stats['agents_not_found'][] = $agentCode;
-            $this->logVerbose("Agent {$agentCode}: No matching user found");
+            $this->stats['agents_not_found'][] = [
+                'code' => $agentCode,
+                'excel_name' => $excelName,
+            ];
+            $this->addWarning("Agent {$agentCode} ({$excelName}): No matching user in database");
             return;
         }
 
         $this->stats['agents_matched']++;
+        $displayName = $user->name ?: $excelName;
 
-        // Read metadata
-        $metadata = $this->readMetadata($sheet, $agentCode);
-        $this->logVerbose("Agent {$agentCode} ({$user->name}): Entry date={$metadata['entry_date']}, Portfolio={$metadata['portfolio_total']}");
+        $this->logVerbose("Agent {$agentCode} ({$displayName}): Entry date={$metadata['entry_date']}, Portfolio={$metadata['portfolio_total']}");
+
+        // Warn if entry date could not be parsed
+        if (!$metadata['entry_date']) {
+            $this->addWarning("Agent {$agentCode} ({$displayName}): Could not parse entry date from Excel");
+        }
 
         if ($metadata['debt']) {
             $this->stats['debts_found'][] = [
                 'agent_code' => $agentCode,
-                'name' => $user->name,
+                'name' => $displayName,
                 'debt' => $metadata['debt'],
             ];
         }
@@ -218,32 +231,53 @@ class ImportCarteira extends Command
         // Read and pair policy rows
         $policyGroups = $this->readAndPairPolicies($sheet);
 
+        if (empty($policyGroups)) {
+            $this->addWarning("Agent {$agentCode} ({$displayName}): No policies found in sheet");
+        }
+
         // Create policy records
         $agentCreated = 0;
         $agentSkipped = 0;
+        $agentErrors = 0;
+        $agentCancelled = 0;
+        $agentTotal = 0;
 
         foreach ($policyGroups as $policyNumber => $policyData) {
             $result = $this->createOrUpdatePolicy($policyData, $user, $isDryRun, $force);
             if ($result === 'created') {
                 $agentCreated++;
+                $agentTotal += $policyData['base_api'] + $policyData['complementary_api'];
+                if (!$policyData['is_active']) {
+                    $agentCancelled++;
+                }
             } elseif ($result === 'skipped') {
                 $agentSkipped++;
             } elseif ($result === 'updated') {
                 $this->stats['policies_updated']++;
+            } elseif ($result === 'error') {
+                $agentErrors++;
             }
         }
 
-        // Validate totals
-        $importedTotal = 0;
-        if (!$isDryRun) {
-            $importedTotal = Policy::where('user_id', $user->id)
-                ->selectRaw('SUM(base_api + complementary_api) as total')
-                ->value('total') ?? 0;
-        }
+        // Store per-agent summary for final report
+        $this->stats['agent_summaries'][] = [
+            'code' => $agentCode,
+            'name' => $displayName,
+            'entry_date' => $metadata['entry_date'] ? $metadata['entry_date']->format('Y-m-d') : 'PARSE ERROR',
+            'excel_total' => round($metadata['portfolio_total'], 2),
+            'imported_total' => round($agentTotal, 2),
+            'created' => $agentCreated,
+            'cancelled' => $agentCancelled,
+            'skipped' => $agentSkipped,
+            'errors' => $agentErrors,
+            'debt' => $metadata['debt'],
+        ];
 
         $this->logVerbose(
-            "Agent {$agentCode}: {$agentCreated} created, {$agentSkipped} skipped" .
-            ($isDryRun ? '' : ", DB total={$importedTotal}, Excel total={$metadata['portfolio_total']}")
+            "Agent {$agentCode}: {$agentCreated} created" .
+            ($agentCancelled ? " ({$agentCancelled} cancelled)" : '') .
+            ", {$agentSkipped} skipped" .
+            ($agentErrors ? ", {$agentErrors} errors" : '')
         );
     }
 
@@ -253,16 +287,25 @@ class ImportCarteira extends Command
         $portfolioTotal = 0;
         $debt = null;
 
-        // Row 4: Data Entrada (column B or C)
-        $entryDateRaw = $sheet->getCell('B4')->getValue() ?? $sheet->getCell('C4')->getValue();
-        if ($entryDateRaw) {
-            $entryDate = $this->parseDate($entryDateRaw);
+        // Find entry date (look for "Data" label in rows 3-6)
+        for ($row = 3; $row <= 6; $row++) {
+            $label = strtolower((string) ($sheet->getCell("A{$row}")->getValue() ?? ''));
+            if (str_contains($label, 'data') && (str_contains($label, 'entrada') || str_contains($label, 'registo'))) {
+                // Skip "Ultimo Registot" — we want "Data Entrada" / "Data de Entrada"
+                if (str_contains($label, 'ultimo') || str_contains($label, 'último')) {
+                    continue;
+                }
+                $entryDateRaw = $sheet->getCell("B{$row}")->getValue() ?? $sheet->getCell("C{$row}")->getValue();
+                if ($entryDateRaw) {
+                    $entryDate = $this->parseDate($entryDateRaw);
+                }
+                break;
+            }
         }
 
-        // Row 5: Check for debt (Dívida a L&F Lda)
-        $row5Label = $sheet->getCell('A5')->getValue();
-        if ($row5Label && str_contains((string) $row5Label, 'vida')) {
-            // Row 5 has debt info, portfolio info shifted to row 6-7
+        // Row 5: Check for debt (Dívida a L&F Lda) — present on some sheets, shifts rows down by 1
+        $row5Label = strtolower((string) ($sheet->getCell('A5')->getValue() ?? ''));
+        if (str_contains($row5Label, 'vida') || str_contains($row5Label, 'divida') || str_contains($row5Label, 'dívida')) {
             $debtValue = $sheet->getCell('B5')->getValue() ?? $sheet->getCell('C5')->getValue();
             if ($debtValue) {
                 $debt = $this->parseNumber($debtValue);
@@ -445,7 +488,7 @@ class ImportCarteira extends Command
                 }
 
                 if (!$resolved) {
-                    $this->warn("Unknown type code: {$row['type_code']} for policy {$policyNumber}");
+                    $this->addWarning("Unknown type code: {$row['type_code']} for policy {$policyNumber}");
                     $group['base_api'] += $row['annualized_amount'];
                 }
             }
@@ -485,7 +528,7 @@ class ImportCarteira extends Command
         // Resolve InsuranceType
         $insuranceType = $this->insuranceTypeCache[$data['insurance_slug']] ?? null;
         if (!$insuranceType) {
-            $this->warn("No InsuranceType for slug '{$data['insurance_slug']}' - policy {$data['policy_number']}");
+            $this->addWarning("No InsuranceType for slug '{$data['insurance_slug']}' - policy {$data['policy_number']}");
             $this->stats['policies_errors']++;
             return 'error';
         }
@@ -524,7 +567,9 @@ class ImportCarteira extends Command
 
         if ($isDryRun) {
             $typeCodes = implode('+', $data['type_codes']);
-            $this->logVerbose("  [DRY] Would create: {$data['policy_number']} ({$typeCodes}) base={$data['base_api']}, comp={$data['complementary_api']}, active={$data['is_active']}");
+            $activeLabel = $data['is_active'] ? '1' : '0';
+            $cancelInfo = $data['cancel_date'] ? ' cancel=' . $data['cancel_date']->format('Y-m-d') : '';
+            $this->logVerbose("  [DRY] Would create: {$data['policy_number']} ({$typeCodes}) base={$data['base_api']}, comp={$data['complementary_api']}, active={$activeLabel}{$cancelInfo}");
             $this->stats['policies_created']++;
             return 'created';
         }
@@ -635,6 +680,13 @@ class ImportCarteira extends Command
         return !in_array($normalized, ['cancelado', 'cancelada', 'não activo', 'nao activo', 'c', 'inactivo', 'inativo']);
     }
 
+    private function addWarning(string $message): void
+    {
+        $this->stats['warnings'][] = $message;
+        $this->warn($message);
+        Log::warning("[ImportCarteira] {$message}");
+    }
+
     private function logVerbose(string $message): void
     {
         if ($this->getOutput()->isVerbose()) {
@@ -645,6 +697,7 @@ class ImportCarteira extends Command
 
     private function printSummary(): void
     {
+        $this->newLine();
         $this->info('=== IMPORT SUMMARY ===');
         $this->table(
             ['Metric', 'Value'],
@@ -661,14 +714,60 @@ class ImportCarteira extends Command
             ]
         );
 
-        if (!empty($this->stats['agents_not_found'])) {
-            $this->warn('Agents not found in database: ' . implode(', ', $this->stats['agents_not_found']));
+        // Per-agent breakdown table
+        if (!empty($this->stats['agent_summaries'])) {
+            $this->newLine();
+            $this->info('=== PER-AGENT BREAKDOWN ===');
+            $rows = [];
+            foreach ($this->stats['agent_summaries'] as $s) {
+                $status = [];
+                if ($s['errors'] > 0) $status[] = "{$s['errors']} ERR";
+                if ($s['entry_date'] === 'PARSE ERROR') $status[] = 'DATE ERR';
+                if ($s['debt']) $status[] = "debt €{$s['debt']}";
+                $statusStr = implode(', ', $status) ?: 'OK';
+
+                $rows[] = [
+                    $s['code'],
+                    mb_substr($s['name'], 0, 25),
+                    $s['entry_date'],
+                    $s['created'],
+                    $s['cancelled'],
+                    $s['skipped'],
+                    number_format($s['imported_total'], 2),
+                    number_format($s['excel_total'], 2),
+                    $statusStr,
+                ];
+            }
+            $this->table(
+                ['Agent', 'Name', 'Entry Date', 'Created', 'Cancelled', 'Skipped', 'Imported €', 'Excel €', 'Status'],
+                $rows
+            );
         }
 
+        // Agents not found
+        if (!empty($this->stats['agents_not_found'])) {
+            $this->newLine();
+            $this->warn('=== AGENTS NOT FOUND IN DATABASE ===');
+            foreach ($this->stats['agents_not_found'] as $agent) {
+                $this->warn("  Agent {$agent['code']}: {$agent['excel_name']}");
+            }
+        }
+
+        // Debts
         if (!empty($this->stats['debts_found'])) {
-            $this->warn('Agents with debts (Dívida a L&F Lda):');
+            $this->newLine();
+            $this->warn('=== DEBTS (Dívida a L&F Lda) ===');
             foreach ($this->stats['debts_found'] as $debt) {
                 $this->warn("  Agent {$debt['agent_code']} ({$debt['name']}): €{$debt['debt']}");
+            }
+        }
+
+        // All warnings recap
+        if (!empty($this->stats['warnings'])) {
+            $this->newLine();
+            $this->error('=== WARNINGS (' . count($this->stats['warnings']) . ') ===');
+            foreach ($this->stats['warnings'] as $w) {
+                $this->warn("  - {$w}");
             }
         }
     }
