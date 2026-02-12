@@ -9,7 +9,7 @@ import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
 import { handleToast } from '@/Components/toast';
 
-export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false }) {
+export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false, isAcademyDirector = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [markingComplete, setMarkingComplete] = useState(false);
     const [savingAttendance, setSavingAttendance] = useState(false);
@@ -185,13 +185,13 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                             {isEditing ? 'Editar Agendamento' : 'Detalhes do Agendamento'}
                         </h2>
                         <div className="flex gap-2">
-                            {!isEditing && (
+                            {!isEditing && (isAcademyDirector || isTrainer) && (
                                 <>
                                     <SecondaryButton onClick={() => setIsEditing(true)}>Editar</SecondaryButton>
                                     <DangerButton onClick={handleDelete}>Eliminar</DangerButton>
                                 </>
                             )}
-                            <Link href={route('academy.schedule.index')}>
+                            <Link href={route(isTrainer ? 'academy.trainer.schedule.index' : 'academy.schedule.index')}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>
                         </div>
@@ -401,7 +401,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                 </div>
 
                                 {/* Mark as Complete Section (for class sessions) */}
-                                {schedule.schedule_type === 'aula' && schedule.status !== 'completed' && schedule.status !== 'cancelled' && (
+                                {(isAcademyDirector || isTrainer) && schedule.schedule_type === 'aula' && schedule.status !== 'completed' && schedule.status !== 'cancelled' && (
                                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                                             <div>
@@ -422,7 +422,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                 )}
 
                                 {/* Status Controls */}
-                                {schedule.status !== 'completed' && (
+                                {(isAcademyDirector || isTrainer) && schedule.status !== 'completed' && (
                                     <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
                                         <p className="text-sm font-medium text-gray-700 mb-3">Alterar estado para:</p>
                                         <div className="flex flex-wrap gap-2">
@@ -519,7 +519,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                 </div>
 
                                 {/* Attendance Section */}
-                                {schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length > 0 && schedule.status !== 'cancelled' && (
+                                {(isAcademyDirector || isTrainer) && schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length > 0 && schedule.status !== 'cancelled' && (
                                     <div className="border-t pt-6">
                                         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
                                             <div>
@@ -681,7 +681,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                 )}
 
                                 {/* No enrollments message */}
-                                {schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length === 0 && schedule.status !== 'cancelled' && (
+                                {(isAcademyDirector || isTrainer) && schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length === 0 && schedule.status !== 'cancelled' && (
                                     <div className="border-t pt-6">
                                         <p className="text-sm text-gray-500">
                                             Nenhum formando inscrito nesta turma. Inscreva formandos para poder registar presenças.

@@ -89,27 +89,27 @@ export default function Quizzes({ auth, quizzes, attempts }) {
                                                 <p className="text-gray-600 text-sm mb-3 line-clamp-2">{quiz.descricao}</p>
                                             )}
 
-                                            {/* Sections Preview */}
-                                            {quiz.sections && quiz.sections.length > 0 && (
-                                                <div className="mb-3 p-2 bg-blue-50 rounded border border-blue-100">
-                                                    <p className="text-xs font-semibold text-blue-800 mb-1">Estrutura:</p>
-                                                    <div className="space-y-1">
-                                                        {quiz.sections.slice(0, 3).map((section, idx) => {
-                                                            const sectionQuestions = section.questions || [];
-                                                            return (
-                                                                <p key={section.id} className="text-xs text-blue-700">
-                                                                    • {section.titulo || `Secção ${idx + 1}`} ({sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'})
-                                                                </p>
-                                                            );
-                                                        })}
-                                                        {quiz.sections.length > 3 && (
-                                                            <p className="text-xs text-blue-600 italic">
-                                                                + {quiz.sections.length - 3} {quiz.sections.length - 3 === 1 ? 'secção' : 'secções'} mais
-                                                            </p>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            )}
+                    {/* Sections Preview */}
+                    {quiz.sections && quiz.sections.length > 0 && (
+                        <div className="mb-3 p-2 bg-blue-50 rounded border border-blue-100">
+                            <p className="text-xs font-semibold text-blue-800 mb-1">Estrutura:</p>
+                            <div className="space-y-1">
+                                {quiz.sections.slice(0, 3).map((section, idx) => {
+                                    const sectionQuestions = section.questions || [];
+                                    return (
+                                        <p key={section.id} className="text-xs text-blue-700">
+                                            • {section.titulo || `Secção ${idx + 1}`} ({sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'})
+                                        </p>
+                                    );
+                                })}
+                                {quiz.sections.length > 3 && (
+                                    <p className="text-xs text-blue-600 italic">
+                                        + {quiz.sections.length - 3} {quiz.sections.length - 3 === 1 ? 'secção' : 'secções'} mais
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                                             <div className="space-y-2 text-sm">
                                                 {quiz.tempo_limite && (
@@ -221,4 +221,3 @@ export default function Quizzes({ auth, quizzes, attempts }) {
         </AuthenticatedLayout>
     );
 }
-

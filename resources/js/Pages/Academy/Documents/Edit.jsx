@@ -224,7 +224,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                                     <p className="text-sm text-gray-600">
                                                         Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                     </p>
-                                                    <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 5MB</p>
+                                                    <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 8MB</p>
                                                 </>
                                             )}
                                             <input

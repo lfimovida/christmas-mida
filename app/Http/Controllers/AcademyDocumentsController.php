@@ -111,7 +111,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->with('assignedUsers')->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 
@@ -186,7 +186,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'required|file|max:5120',
+                'file' => 'required|file|max:8192',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -196,7 +196,7 @@ class AcademyDocumentsController extends Controller
             ], [
                 'file.required' => 'Por favor, selecione um ficheiro.',
                 'file.file' => 'O ficheiro não foi carregado corretamente.',
-                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 5MB.',
+                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
                 'category.required' => 'Por favor, selecione uma categoria.',
             ]);
 
@@ -263,7 +263,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 
@@ -277,7 +277,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'nullable|file|max:5120',
+                'file' => 'nullable|file|max:8192',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -450,7 +450,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 

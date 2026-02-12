@@ -247,7 +247,7 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 5 * 1024 * 1024, // 5MB
+        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropFront,
         onDropRejected: (fileRejections) => {
@@ -256,7 +256,7 @@ export default function CCUploader({
                 handleToast({
                     message: 'Ficheiro muito grande',
                     type: 'error',
-                    description: 'O tamanho máximo permitido é 5MB.',
+                    description: 'O tamanho máximo permitido é 8MB.',
                 });
             } else if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
@@ -274,7 +274,7 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 5 * 1024 * 1024, // 5MB
+        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropBack,
         onDropRejected: (fileRejections) => {
@@ -283,7 +283,7 @@ export default function CCUploader({
                 handleToast({
                     message: 'Ficheiro muito grande',
                     type: 'error',
-                    description: 'O tamanho máximo permitido é 5MB.',
+                    description: 'O tamanho máximo permitido é 8MB.',
                 });
             } else if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
@@ -301,7 +301,7 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 5 * 1024 * 1024, // 5MB
+        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropSingle,
         onDropRejected: (fileRejections) => {
@@ -310,7 +310,7 @@ export default function CCUploader({
                 handleToast({
                     message: 'Ficheiro muito grande',
                     type: 'error',
-                    description: 'O tamanho máximo permitido é 5MB.',
+                    description: 'O tamanho máximo permitido é 8MB.',
                 });
             } else if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
@@ -544,7 +544,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 5MB)
+                                        JPG, PNG ou PDF (máx. 8MB)
                                     </p>
                                 </div>
                             </div>
@@ -674,7 +674,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 5MB)
+                                        JPG, PNG ou PDF (máx. 8MB)
                                     </p>
                                 </div>
                             </div>
@@ -754,7 +754,7 @@ export default function CCUploader({
                                         : 'Clique ou arraste para carregar'}
                                 </p>
                                 <p className="text-xs text-gray-400">
-                                    JPG, PNG ou PDF (máx. 5MB)
+                                    JPG, PNG ou PDF (máx. 8MB)
                                 </p>
                             </div>
                         </div>

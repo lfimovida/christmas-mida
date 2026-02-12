@@ -4,7 +4,7 @@ import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Show({ auth, quiz }) {
+export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer = false }) {
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
     const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
@@ -37,14 +37,20 @@ export default function Show({ auth, quiz }) {
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                        <div>
+                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                        </div>
                         <div className="flex gap-2">
-                            <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
-                                <PrimaryButton>Atribuir a Formandos</PrimaryButton>
-                            </Link>
-                            <Link href={route(`${routePrefix}.edit`, quiz.id)}>
-                                <SecondaryButton>Editar</SecondaryButton>
-                            </Link>
+                            {(isAcademyDirector || isTrainer) && (
+                                <>
+                                    <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
+                                        <PrimaryButton>Atribuir a Formandos</PrimaryButton>
+                                    </Link>
+                                    <Link href={route(`${routePrefix}.edit`, quiz.id)}>
+                                        <SecondaryButton>Editar</SecondaryButton>
+                                    </Link>
+                                </>
+                            )}
                             <Link href={route(`${routePrefix}.index`)}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>
@@ -141,12 +147,30 @@ export default function Show({ auth, quiz }) {
                                                                             {question.options.map((option) => (
                                                                                 <div
                                                                                     key={option.id}
-                                                                                    className={`flex items-center gap-2 p-2 rounded ${option.is_correct ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}
+                                                                                    className={`flex items-center gap-2 p-2 rounded ${
+                                                                                        option.is_other_option
+                                                                                            ? 'bg-amber-50 border border-amber-300'
+                                                                                            : option.is_correct
+                                                                                                ? 'bg-green-50 border border-green-200'
+                                                                                                : 'bg-gray-50'
+                                                                                    }`}
                                                                                 >
-                                                                                    <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
-                                                                                    <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
-                                                                                    {option.is_correct && (
-                                                                                        <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                                    {option.is_other_option ? (
+                                                                                        <>
+                                                                                            <svg className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                                                            </svg>
+                                                                                            <span className="text-amber-800 font-medium">{option.opcao}</span>
+                                                                                            <span className="text-xs text-amber-700 ml-auto">Avaliação manual</span>
+                                                                                        </>
+                                                                                    ) : (
+                                                                                        <>
+                                                                                            <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                                            <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
+                                                                                            {option.is_correct && (
+                                                                                                <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                                            )}
+                                                                                        </>
                                                                                     )}
                                                                                 </div>
                                                                             ))}
@@ -184,12 +208,30 @@ export default function Show({ auth, quiz }) {
                                                         {question.options.map((option) => (
                                                             <div
                                                                 key={option.id}
-                                                                className={`flex items-center gap-2 p-2 rounded ${option.is_correct ? 'bg-green-50 border border-green-200' : 'bg-gray-50'}`}
+                                                                className={`flex items-center gap-2 p-2 rounded ${
+                                                                    option.is_other_option
+                                                                        ? 'bg-amber-50 border border-amber-300'
+                                                                        : option.is_correct
+                                                                            ? 'bg-green-50 border border-green-200'
+                                                                            : 'bg-gray-50'
+                                                                }`}
                                                             >
-                                                                <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
-                                                                <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
-                                                                {option.is_correct && (
-                                                                    <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                {option.is_other_option ? (
+                                                                    <>
+                                                                        <svg className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                                        </svg>
+                                                                        <span className="text-amber-800 font-medium">{option.opcao}</span>
+                                                                        <span className="text-xs text-amber-700 ml-auto">Avaliação manual</span>
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        <span className={`w-2 h-2 rounded-full ${option.is_correct ? 'bg-green-500' : 'bg-gray-300'}`}></span>
+                                                                        <span className={option.is_correct ? 'text-green-800 font-medium' : ''}>{option.opcao}</span>
+                                                                        {option.is_correct && (
+                                                                            <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                        )}
+                                                                    </>
                                                                 )}
                                                             </div>
                                                         ))}
