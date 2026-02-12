@@ -198,6 +198,11 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                     const isSelected = answer?.selected_option_id === option.id;
                                                                     const isCorrectOption = option.is_correct;
 
+                                                                // Skip rendering "Other" option in the list - will show below with text
+                                                                if (option.is_other_option && isSelected) {
+                                                                    return null;
+                                                                }
+
                                                                 return (
                                                                     <div
                                                                         key={option.id}
@@ -229,13 +234,37 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 );
                                                                 });
                                                             })()}
-                                                            {attempt.status === 'graded' && (
-                                                                <p className={`text-sm font-medium mt-2 ${
-                                                                    isCorrect ? 'text-green-600' : 'text-red-600'
-                                                                }`}>
-                                                                    {isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta'} - {pointsObtained} / {question.pontuacao} pontos
-                                                                </p>
-                                                            )}
+                                                            {/* Show text answer if "Other" option was selected */}
+                                                            {(() => {
+                                                                const selectedOption = question.options?.find(opt => opt.id === answer?.selected_option_id);
+                                                                return selectedOption?.is_other_option && (
+                                                                    <div className="p-3 rounded-lg border-2 bg-blue-50 border-blue-300 mb-2">
+                                                                        <div className="flex items-start gap-2">
+                                                                            <span className="font-medium">{selectedOption.opcao} -</span>
+                                                                            <span className="text-gray-800">{answer?.text_answer || 'Sem resposta'}</span>
+                                                                        </div>
+                                                                    </div>
+                                                                );
+                                                            })()}
+                                                            {attempt.status === 'graded' && (() => {
+                                                                const selectedOption = question.options?.find(opt => opt.id === answer?.selected_option_id);
+                                                                const isOtherOption = selectedOption?.is_other_option;
+
+                                                                // For "Other" options, show points like text questions (no correct/incorrect label)
+                                                                if (isOtherOption) {
+                                                                    return (
+                                                                        <p className="text-sm text-gray-600 mt-2">
+                                                                            Pontuação obtida: {pointsObtained} / {question.pontuacao} pontos
+                                                                        </p>
+                                                                    );
+                                                                }
+
+                                                                return (
+                                                                    <p className={`text-sm font-medium mt-2 ${isCorrect ? 'text-green-600' : 'text-red-600'}`}>
+                                                                        {(isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta') + ` - ${pointsObtained} / ${question.pontuacao} pontos`}
+                                                                    </p>
+                                                                );
+                                                            })()}
                                                         </div>
                                                     )}
                                                 </div>

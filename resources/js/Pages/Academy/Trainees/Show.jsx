@@ -275,7 +275,7 @@ export default function Show({ auth, trainee }) {
                                                     </Link>
                                                 </div>
                                             )}
-                                            {attempt.status === 'completed' && hasRole('Trainer') && (
+                                            {attempt.status === 'completed' && (hasRole('Trainer') || isAcademyDirector()) && (
                                                 <div className="mt-3">
                                                     <Link href={getQuizAttemptRoute(attempt.id)}>
                                                         <PrimaryButton className="text-sm py-1 px-3">
@@ -284,7 +284,7 @@ export default function Show({ auth, trainee }) {
                                                     </Link>
                                                 </div>
                                             )}
-                                            {attempt.status === 'completed' && !hasRole('Trainer') && (
+                                            {attempt.status === 'completed' && !hasRole('Trainer') && !isAcademyDirector() && (
                                                 <div className="mt-3">
                                                     <p className="text-sm text-gray-500 italic">
                                                         Aguardando avaliação do formador

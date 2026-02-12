@@ -47,7 +47,11 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
         answers.forEach(answer => {
             // Find the question from quiz.questions to check type
             const question = quiz.questions?.find(q => q.id === answer.question_id);
-            if (question?.tipo === 'text') {
+            // Check if this is a text question OR an "Other" option that needs manual grading
+            const isTextQuestion = question?.tipo === 'text';
+            const isOtherOption = answer.selected_option?.is_other_option === true;
+
+            if (isTextQuestion || isOtherOption) {
                 // If attempt status is 'completed', start fresh with 0 (needs to be graded)
                 // If status is 'graded', show the existing scores
                 if (attempt.status === 'completed') {
@@ -123,28 +127,30 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
     // Calculate total score from inputValues
     const calculateTotalScore = () => {
-        const textQuestions = quiz.questions?.filter(q => q.tipo === 'text') || [];
-        const optionQuestions = quiz.questions?.filter(q => q.tipo !== 'text') || [];
+        let totalScore = 0;
 
-        // Auto-calculated score from option questions
-        const optionScore = optionQuestions.reduce((sum, q) => {
-            const answer = getAnswerForQuestion(q.id);
-            const score = parseFloat(answer?.pontuacao_obtida) || 0;
-            return sum + (isNaN(score) ? 0 : score);
-        }, 0);
+        quiz.questions?.forEach(question => {
+            const answer = getAnswerForQuestion(question.id);
+            if (!answer) return;
 
-        // Manual score from text questions (use inputValues)
-        const textScore = textQuestions.reduce((sum, q) => {
-            const answer = getAnswerForQuestion(q.id);
-            if (answer && inputValues.hasOwnProperty(answer.id)) {
-                const score = parseFloat(inputValues[answer.id]) || 0;
-                return sum + (isNaN(score) ? 0 : score);
+            // Check if this needs manual grading (text questions or "Other" options)
+            const isTextQuestion = question.tipo === 'text';
+            const isOtherOption = answer.selected_option?.is_other_option === true;
+
+            if (isTextQuestion || isOtherOption) {
+                // Use inputValues for manually graded questions
+                if (inputValues.hasOwnProperty(answer.id)) {
+                    const score = parseFloat(inputValues[answer.id]) || 0;
+                    totalScore += isNaN(score) ? 0 : score;
+                }
+            } else {
+                // Use auto-calculated score for regular option questions
+                const score = parseFloat(answer.pontuacao_obtida) || 0;
+                totalScore += isNaN(score) ? 0 : score;
             }
-            return sum;
-        }, 0);
+        });
 
-        const total = optionScore + textScore;
-        return isNaN(total) ? 0 : Number(total);
+        return isNaN(totalScore) ? 0 : Number(totalScore);
     };
 
     const handleScoreChange = (answerId, score, maxScore) => {
@@ -189,11 +195,16 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
     const validateForm = () => {
         const errors = {};
-        const textQuestions = quiz.questions?.filter(q => q.tipo === 'text') || [];
 
-        textQuestions.forEach(question => {
+        // Validate all questions that need manual grading (text questions and "Other" options)
+        quiz.questions?.forEach(question => {
             const answer = getAnswerForQuestion(question.id);
-            if (answer) {
+            if (!answer) return;
+
+            const isTextQuestion = question.tipo === 'text';
+            const isOtherOption = answer.selected_option?.is_other_option === true;
+
+            if (isTextQuestion || isOtherOption) {
                 const value = inputValues[answer.id];
                 const maxScore = parseFloat(question.pontuacao) || 0;
 
@@ -235,11 +246,13 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
         console.log('Current inputValues:', currentInputValues);
         console.log('Current inputValuesRef:', inputValuesRef.current);
 
-        const textAnswers = answers
+        const manuallyGradedAnswers = answers
             .filter(answer => {
                 // Find the question from quiz.questions to check type
                 const question = quiz.questions?.find(q => q.id === answer.question_id);
-                return question?.tipo === 'text';
+                const isTextQuestion = question?.tipo === 'text';
+                const isOtherOption = answer.selected_option?.is_other_option === true;
+                return isTextQuestion || isOtherOption;
             })
             .map(answer => {
                 // Get the current value from inputValues ref (always latest)
@@ -262,7 +275,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                 };
             });
 
-        console.log('Text answers to submit:', textAnswers);
+        console.log('Manually graded answers to submit:', manuallyGradedAnswers);
 
         // Calculate final score before submission
         const totalScore = calculateTotalScore();
@@ -273,7 +286,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
         // Use router.post with explicit data to ensure we send the correct values
         router.post(route(gradeRouteName, attempt.id), {
-            answers: textAnswers,
+            answers: manuallyGradedAnswers,
             final_score: totalScore,
         }, {
             onSuccess: () => {
@@ -300,8 +313,16 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
             questions: quiz.questions?.sort((a, b) => a.ordem - b.ordem) || []
         }];
 
-    const textQuestions = quiz.questions?.filter(q => q.tipo === 'text') || [];
-    const canGrade = isFormador && attempt.status === 'completed' && textQuestions.length > 0;
+    // Check if there are questions requiring manual grading (text questions or "Other" options)
+    const questionsNeedingManualGrading = answers.filter(answer => {
+        const question = quiz.questions?.find(q => q.id === answer.question_id);
+        const isTextQuestion = question?.tipo === 'text';
+        const isOtherOption = answer.selected_option?.is_other_option === true;
+        return isTextQuestion || isOtherOption;
+    });
+
+    // Allow both trainers and academy directors to grade
+    const canGrade = (isFormador || isAcademyDirector()) && attempt.status === 'completed' && questionsNeedingManualGrading.length > 0;
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -349,7 +370,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                         {attempt.status === 'completed' && canGrade && (
                             <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
                                 <p className="text-amber-800 font-medium">
-                                    Este quiz contém perguntas de texto que precisam ser avaliadas manualmente.
+                                    Este quiz contém perguntas que precisam ser avaliadas manualmente.
                                 </p>
                             </div>
                         )}
@@ -396,10 +417,8 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
                                                     return (
                                                         <div key={question.id} className="border-2 border-blue-300 rounded-lg p-4 bg-blue-50">
-                                                            <div className="flex items-start justify-between mb-3">
-                                                                <h4 className="font-semibold text-gray-800">
-                                                                    {qIndex + 1}. {question.pergunta}
-                                                                </h4>
+                                                            <div className="flex justify-between items-start mb-2">
+                                                                <span className="text-sm text-gray-700 font-medium">Pergunta {qIndex + 1}</span>
                                                                 <div className="flex gap-2">
                                                                     <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
                                                                         {getQuestionTypeLabel(question.tipo)}
@@ -409,6 +428,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                     </span>
                                                                 </div>
                                                             </div>
+                                                            <p className="font-medium mb-3">{question.pergunta}</p>
 
                                                             <div className="mt-3">
                                                                 <p className="text-sm font-medium text-gray-700 mb-1">Resposta do Formando:</p>
@@ -451,13 +471,121 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     );
                                                 }
 
+                                                // "Other" option questions - show with editable score input (similar to text questions)
+                                                if (answer?.selected_option?.is_other_option) {
+                                                    const currentValue = inputValues[answer.id] ?? 0;
+                                                    const displayValue = currentValue === 0 ? '0.0' : String(currentValue);
+
+                                                    return (
+                                                        <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                            <div className="flex justify-between items-start mb-2">
+                                                                <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                                <div className="flex gap-2">
+                                                                    <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                        {getQuestionTypeLabel(question.tipo)}
+                                                                    </span>
+                                                                    <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                        {question.pontuacao} pts máx.
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                            <p className="font-medium mb-3">{question.pergunta}</p>
+
+                                                            <div className="mt-3">
+                                                                <p className="text-sm font-medium text-gray-700 mb-2">Opções da Pergunta:</p>
+                                                                <div className="space-y-2 mb-3">
+                                                                    {question.options?.sort((a, b) => a.ordem - b.ordem).map((option) => {
+                                                                        const isSelected = answer?.selected_option_id === option.id;
+                                                                        const isOtherOption = option.is_other_option;
+                                                                        const isCorrectOption = option.is_correct;
+
+                                                                        return (
+                                                                            <div
+                                                                                key={option.id}
+                                                                                className={`p-3 rounded-lg border-2 ${
+                                                                                    isSelected && isOtherOption
+                                                                                        ? 'bg-amber-50 border-amber-400'
+                                                                                        : isSelected && isCorrectOption
+                                                                                        ? 'bg-green-50 border-green-400'
+                                                                                        : isSelected
+                                                                                        ? 'bg-blue-50 border-blue-400'
+                                                                                        : isCorrectOption
+                                                                                        ? 'bg-green-50 border-green-300'
+                                                                                        : 'bg-gray-50 border-gray-200'
+                                                                                }`}
+                                                                            >
+                                                                                <div className="flex items-center justify-between">
+                                                                                    <span className={isSelected ? 'font-medium' : ''}>
+                                                                                        {option.opcao}
+                                                                                    </span>
+                                                                                    <div className="flex items-center gap-2">
+                                                                                        {isSelected && (
+                                                                                            <span className={`text-xs font-semibold ${isOtherOption ? 'text-amber-700' : ''}`}>
+                                                                                                ✓ Selecionada
+                                                                                            </span>
+                                                                                        )}
+                                                                                        {isCorrectOption && !isOtherOption && (
+                                                                                            <span className="text-xs font-semibold text-green-600">✓ Correta</span>
+                                                                                        )}
+                                                                                        {isOtherOption && (
+                                                                                            <span className="text-xs text-amber-600">Avaliação manual</span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                </div>
+                                                                            </div>
+                                                                        );
+                                                                    })}
+                                                                </div>
+
+                                                                {answer?.text_answer && (
+                                                                    <>
+                                                                        <p className="text-sm font-medium text-gray-700 mb-1">Resposta Especificada pelo Formando:</p>
+                                                                        <div className="bg-white border border-gray-200 rounded p-3 mb-3">
+                                                                            <p className="text-gray-800">{answer.text_answer}</p>
+                                                                        </div>
+                                                                    </>
+                                                                )}
+
+                                                                <div className="flex flex-col gap-2">
+                                                                    <div className="flex items-center gap-2">
+                                                                        <label className="text-sm font-medium text-gray-700">
+                                                                            Pontuação:
+                                                                        </label>
+                                                                        <TextInput
+                                                                            type="number"
+                                                                            value={displayValue}
+                                                                            onChange={(e) => {
+                                                                                if (validationErrors[answer.id]) {
+                                                                                    setValidationErrors(prev => {
+                                                                                        const newErrors = { ...prev };
+                                                                                        delete newErrors[answer.id];
+                                                                                        return newErrors;
+                                                                                    });
+                                                                                }
+                                                                                handleScoreChange(answer.id, e.target.value, question.pontuacao);
+                                                                            }}
+                                                                            min="0"
+                                                                            max={question.pontuacao}
+                                                                            step="0.5"
+                                                                            className={`w-24 ${validationErrors[answer.id] ? 'border-red-500' : ''}`}
+                                                                            errorMessage={validationErrors[answer.id]}
+                                                                        />
+                                                                        <span className="text-sm text-gray-500">/ {question.pontuacao} pontos</span>
+                                                                    </div>
+                                                                    {validationErrors[answer.id] && (
+                                                                        <p className="text-sm text-red-600 mt-1">{validationErrors[answer.id]}</p>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                }
+
                                                 // Other question types - show read-only for review
                                                 return (
                                                     <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                                                        <div className="flex items-start justify-between mb-3">
-                                                            <h4 className="font-semibold text-gray-800">
-                                                                {qIndex + 1}. {question.pergunta}
-                                                            </h4>
+                                                        <div className="flex justify-between items-start mb-2">
+                                                            <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
                                                             <div className="flex gap-2">
                                                                 <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
                                                                     {getQuestionTypeLabel(question.tipo)}
@@ -478,6 +606,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 )}
                                                             </div>
                                                         </div>
+                                                        <p className="font-medium mb-3">{question.pergunta}</p>
 
                                                         {/* User's Answer */}
                                                         <div className="mt-3">
@@ -513,6 +642,15 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                     </div>
                                                                 );
                                                             })}
+                                                            {/* Show text answer if "Other" option was selected */}
+                                                            {answer?.selected_option?.is_other_option && answer?.text_answer && (
+                                                                <div className="mt-3">
+                                                                    <p className="text-sm font-medium text-gray-700 mb-1">Texto especificado pelo formando:</p>
+                                                                    <div className="bg-amber-50 border border-amber-300 rounded p-3">
+                                                                        <p className="text-gray-800">{answer.text_answer}</p>
+                                                                    </div>
+                                                                </div>
+                                                            )}
                                                             {attempt.status === 'completed' && (
                                                                 <p className={`text-sm font-medium mt-2 ${
                                                                     isCorrect ? 'text-green-600' : 'text-red-600'
@@ -579,10 +717,8 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
                                         return (
                                             <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                                                <div className="flex items-start justify-between mb-3">
-                                                    <h4 className="font-semibold text-gray-800">
-                                                        {qIndex + 1}. {question.pergunta}
-                                                    </h4>
+                                                <div className="flex justify-between items-start mb-2">
+                                                    <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
                                                     <div className="flex gap-2">
                                                         <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
                                                             {getQuestionTypeLabel(question.tipo)}
@@ -603,6 +739,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                         )}
                                                     </div>
                                                 </div>
+                                                <p className="font-medium mb-3">{question.pergunta}</p>
 
                                                 {/* User's Answer */}
                                                 <div className="mt-3">
@@ -652,11 +789,25 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                     </div>
                                                                 );
                                                             })}
+                                                            {/* Show text answer if "Other" option was selected */}
+                                                            {answer?.selected_option?.is_other_option && answer?.text_answer && (
+                                                                <div className="mt-3">
+                                                                    <p className="text-sm font-medium text-gray-700 mb-1">Texto especificado pelo formando:</p>
+                                                                    <div className="bg-amber-50 border border-amber-300 rounded p-3">
+                                                                        <p className="text-gray-800">{answer.text_answer}</p>
+                                                                    </div>
+                                                                </div>
+                                                            )}
                                                             {attempt.status === 'graded' && (
                                                                 <p className={`text-sm font-medium mt-2 ${
-                                                                    isCorrect ? 'text-green-600' : 'text-red-600'
+                                                                    answer?.selected_option?.is_other_option
+                                                                        ? 'text-amber-600'
+                                                                        : (isCorrect ? 'text-green-600' : 'text-red-600')
                                                                 }`}>
-                                                                    {isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta'} - {pointsObtained} / {question.pontuacao} pontos
+                                                                    {answer?.selected_option?.is_other_option
+                                                                        ? `⚠ Avaliação Manual - ${pointsObtained} / ${question.pontuacao} pontos`
+                                                                        : (isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta') + ` - ${pointsObtained} / ${question.pontuacao} pontos`
+                                                                    }
                                                                 </p>
                                                             )}
                                                         </div>

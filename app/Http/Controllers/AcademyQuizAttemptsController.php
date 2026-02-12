@@ -108,9 +108,16 @@ class AcademyQuizAttemptsController extends Controller
             // Auto-validate option-based questions
             if (in_array($question->tipo, ['multiple_choice', 'true_false']) && $answerData['selected_option_id']) {
                 $selectedOption = $question->options->find($answerData['selected_option_id']);
-                $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
-                $pointsObtained = $isCorrect ? $question->pontuacao : 0;
-                $totalScore += $pointsObtained;
+
+                // If "Other" option is selected, mark for manual grading
+                if ($selectedOption && $selectedOption->is_other_option) {
+                    $isCorrect = null; // Requires manual grading
+                    $pointsObtained = 0; // No points until trainer grades
+                } else {
+                    $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
+                    $pointsObtained = $isCorrect ? $question->pontuacao : 0;
+                    $totalScore += $pointsObtained;
+                }
             }
 
             // Create answer record
@@ -176,16 +183,16 @@ class AcademyQuizAttemptsController extends Controller
 
     public function grade(Request $request, $attemptId)
     {
-        $attempt = AcademyQuizAttempt::with(['quiz.questions', 'answers.question', 'enrollment'])->findOrFail($attemptId);
+        $attempt = AcademyQuizAttempt::with(['quiz.questions', 'answers.question', 'answers.selectedOption', 'enrollment'])->findOrFail($attemptId);
         $user = Auth::user();
 
-        // Only trainers (formadores) can evaluate quizzes
-        // AcademyDirector and other roles can view but not grade
+        // Only trainers (formadores) and Academy Directors can evaluate quizzes
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
 
-        if (!$trainer) {
+        if (!$trainer && !$isAcademyDirector) {
             return redirect()->back()->withErrors([
-                'error' => 'Apenas formadores podem avaliar testes de avaliação. Como diretor da academia, pode visualizar os resultados mas não pode avaliar.'
+                'error' => 'Apenas formadores e diretores da academia podem avaliar testes de avaliação.'
             ]);
         }
 
@@ -209,13 +216,20 @@ class AcademyQuizAttemptsController extends Controller
             }
         }
 
-        // Update text question answers
+        // Update text question answers and "Other" option answers
         foreach ($validated['answers'] as $answerData) {
             $answer = $attempt->answers->find($answerData['answer_id']);
-            if ($answer && $answer->question && $answer->question->tipo === 'text') {
-                $answer->update([
-                    'pontuacao_obtida' => $answerData['pontuacao_obtida'],
-                ]);
+            if ($answer && $answer->question) {
+                // Check if this is a text question or an "Other" option
+                $isTextQuestion = $answer->question->tipo === 'text';
+                $isOtherOption = $answer->selectedOption && $answer->selectedOption->is_other_option;
+
+                if ($isTextQuestion || $isOtherOption) {
+                    $answer->update([
+                        'pontuacao_obtida' => $answerData['pontuacao_obtida'],
+                        'is_correct' => $answerData['pontuacao_obtida'] > 0,
+                    ]);
+                }
             }
         }
 

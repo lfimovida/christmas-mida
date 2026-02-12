@@ -52,7 +52,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     // Quiz Attempts
     Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.quizzes.start');
     Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.quiz-attempts.submit');
-    // AcademyDirector can view quiz attempts (but not grade - grading is restricted to Trainers)
+    // AcademyDirector can view and grade quiz attempts
     Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
     Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.quiz-attempts.grade');
     
@@ -83,9 +83,6 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     
     // Documents
     Route::get('/documentos/criar', [AcademyDocumentsController::class, 'create'])->name('academy.documents.create');
-    
-    // Quiz Attempts - AcademyDirector can view quiz attempts (but not grade)
-    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
 });
 
 // Candidates routes (accessible to all authenticated users)

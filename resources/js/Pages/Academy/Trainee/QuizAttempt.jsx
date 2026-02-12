@@ -50,9 +50,17 @@ export default function Attempt({ auth, quiz, attempt }) {
         }
     }, [quiz.tempo_limite, attempt.started_at]);
 
-    const handleAnswerChange = (questionId, field, value) => {
+    const handleAnswerChange = (questionId, field, value, question = null) => {
         const updatedAnswers = data.answers.map(answer => {
             if (answer.question_id === questionId) {
+                // If changing selected_option_id, check if new option is "Other" option
+                if (field === 'selected_option_id' && question) {
+                    const selectedOption = question.options.find(opt => opt.id === value);
+                    // If switching to a non-"Other" option, clear text_answer
+                    if (selectedOption && !selectedOption.is_other_option) {
+                        return { ...answer, [field]: value, text_answer: '' };
+                    }
+                }
                 return { ...answer, [field]: value };
             }
             return answer;
@@ -218,22 +226,40 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                     </div>
                                                 ) : (
                                                     <div className="space-y-2">
-                                                        {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => (
-                                                            <label
-                                                                key={option.id}
-                                                                className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
-                                                            >
-                                                                <input
-                                                                    type="radio"
-                                                                    name={`question_${question.id}`}
-                                                                    value={option.id}
-                                                                    checked={answer.selected_option_id === option.id}
-                                                                    onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value))}
-                                                                    className="mr-3 text-blue-600 focus:ring-blue-500"
-                                                                />
-                                                                <span className="flex-1">{option.opcao}</span>
-                                                            </label>
-                                                        ))}
+                                                        {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
+                                                            const isOtherOptionSelected = answer.selected_option_id === option.id && option.is_other_option;
+
+                                                            return (
+                                                                <div key={option.id} className="space-y-2">
+                                                                    <label
+                                                                        className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+                                                                    >
+                                                                        <input
+                                                                            type="radio"
+                                                                            name={`question_${question.id}`}
+                                                                            value={option.id}
+                                                                            checked={answer.selected_option_id === option.id}
+                                                                            onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
+                                                                            className="mr-3 text-blue-600 focus:ring-blue-500"
+                                                                        />
+                                                                        <span className="flex-1">{option.opcao}</span>
+                                                                    </label>
+
+                                                                    {/* Show textarea if "Other" option is selected */}
+                                                                    {isOtherOptionSelected && (
+                                                                        <div className="ml-9">
+                                                                            <textarea
+                                                                                value={answer.text_answer || ''}
+                                                                                onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
+                                                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                                rows={3}
+                                                                                placeholder="Por favor, especifique..."
+                                                                            />
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+                                                            );
+                                                        })}
                                                     </div>
                                                 )}
                                             </div>

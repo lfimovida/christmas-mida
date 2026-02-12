@@ -80,11 +80,8 @@ class AcademyClassesController extends Controller
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
 
-        // Get classes where this trainer is assigned AND global classes (formador_id is null)
-        $query = AcademyClass::where(function ($query) use ($trainer) {
-            $query->where('formador_id', $trainer->id)
-                  ->orWhereNull('formador_id'); // Academy Director global classes
-        });
+        // Get classes where this trainer is assigned
+        $query = AcademyClass::where('formador_id', $trainer->id);
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
@@ -234,6 +231,7 @@ class AcademyClassesController extends Controller
             'class' => $class,
             'availableTrainees' => $availableTrainees,
             'isTrainer' => $isTrainer,
+            'isAcademyDirector' => $isAcademyDirector,
         ]);
     }
 

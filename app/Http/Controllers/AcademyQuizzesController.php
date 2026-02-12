@@ -25,11 +25,8 @@ class AcademyQuizzesController extends Controller
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
 
         if ($trainer) {
-            // Trainers see their own quizzes AND quizzes created by Academy Director (formador_id is null)
-            $quizzes = AcademyQuiz::where(function ($query) use ($trainer) {
-                $query->where('formador_id', $trainer->id)
-                      ->orWhereNull('formador_id'); // Academy Director quizzes
-            })
+            // Trainers see only their own quizzes
+            $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
                 ->with(['module', 'trainer.user', 'questions'])
                 ->withCount('questions')
                 ->orderBy('is_draft', 'desc') // Drafts first
@@ -60,6 +57,7 @@ class AcademyQuizzesController extends Controller
 
         return Inertia::render('Academy/Quizzes/Index', [
             'quizzes' => $quizzes,
+            'isTrainer' => $trainer ? true : false,
         ]);
     }
 
@@ -115,6 +113,7 @@ class AcademyQuizzesController extends Controller
             'questions.*.options' => 'required_if:questions.*.tipo,multiple_choice,true_false|array',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
+            'questions.*.options.*.is_other_option' => 'nullable|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
         ];
 
@@ -126,6 +125,23 @@ class AcademyQuizzesController extends Controller
         }
 
         $validated = $request->validate($validationRules);
+
+        // Validate that each question has at most one "Other" option
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
+            foreach ($validated['questions'] as $index => $questionData) {
+                if (isset($questionData['options']) && is_array($questionData['options'])) {
+                    $otherOptionCount = collect($questionData['options'])
+                        ->filter(fn($opt) => isset($opt['is_other_option']) && $opt['is_other_option'] === true)
+                        ->count();
+
+                    if ($otherOptionCount > 1) {
+                        return redirect()->back()
+                            ->withErrors(['questions' => "A pergunta " . ($index + 1) . " tem múltiplas opções 'Outro'. Apenas uma opção 'Outro' é permitida por pergunta."])
+                            ->withInput();
+                    }
+                }
+            }
+        }
 
         // Validate that sum of question points equals maximum points (only for non-drafts with questions)
         if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
@@ -193,6 +209,7 @@ class AcademyQuizzesController extends Controller
                         $question->options()->create([
                             'opcao' => $optionData['opcao'],
                             'is_correct' => $optionData['is_correct'],
+                            'is_other_option' => $optionData['is_other_option'] ?? false,
                             'ordem' => $optionData['ordem'],
                         ]);
                     }
@@ -310,6 +327,7 @@ class AcademyQuizzesController extends Controller
             'questions.*.options.*.id' => 'nullable|integer',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
+            'questions.*.options.*.is_other_option' => 'nullable|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
         ];
 
@@ -321,6 +339,23 @@ class AcademyQuizzesController extends Controller
         }
 
         $validated = $request->validate($validationRules);
+
+        // Validate that each question has at most one "Other" option
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
+            foreach ($validated['questions'] as $index => $questionData) {
+                if (isset($questionData['options']) && is_array($questionData['options'])) {
+                    $otherOptionCount = collect($questionData['options'])
+                        ->filter(fn($opt) => isset($opt['is_other_option']) && $opt['is_other_option'] === true)
+                        ->count();
+
+                    if ($otherOptionCount > 1) {
+                        return redirect()->back()
+                            ->withErrors(['questions' => "A pergunta " . ($index + 1) . " tem múltiplas opções 'Outro'. Apenas uma opção 'Outro' é permitida por pergunta."])
+                            ->withInput();
+                    }
+                }
+            }
+        }
 
         // Validate that sum of question points equals maximum points (only for non-drafts with questions)
         if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
@@ -440,6 +475,7 @@ class AcademyQuizzesController extends Controller
                                 $option->update([
                                     'opcao' => $optionData['opcao'],
                                     'is_correct' => $optionData['is_correct'],
+                                    'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
                                 ]);
                                 $updatedOptionIds[] = $option->id;
@@ -447,6 +483,7 @@ class AcademyQuizzesController extends Controller
                                 $newOption = $question->options()->create([
                                     'opcao' => $optionData['opcao'],
                                     'is_correct' => $optionData['is_correct'],
+                                    'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
                                 ]);
                                 $updatedOptionIds[] = $newOption->id;
@@ -471,6 +508,7 @@ class AcademyQuizzesController extends Controller
                             $question->options()->create([
                                 'opcao' => $optionData['opcao'],
                                 'is_correct' => $optionData['is_correct'],
+                                'is_other_option' => $optionData['is_other_option'] ?? false,
                                 'ordem' => $optionData['ordem'],
                             ]);
                         }
@@ -670,14 +708,30 @@ class AcademyQuizzesController extends Controller
             ->findOrFail($id);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
-        
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
         // Add flag to indicate if quiz was created by Academy Director
         $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
         // Check if current user created this quiz (Academy Director with null formador_id)
         $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
 
-        $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
-        $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        // Filter classes and trainees based on user role
+        if ($trainer && !$isAcademyDirector) {
+            // Trainers only see their own classes
+            $classes = AcademyClass::where('formador_id', $trainer->id)
+                ->where('status', '!=', 'cancelled')
+                ->get();
+
+            // Trainers only see trainees enrolled in their classes
+            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+            $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
+                $q->whereIn('class_id', $trainerClassIds);
+            })->with(['user', 'candidate'])->get();
+        } else {
+            // Academy Directors see all classes and trainees
+            $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
+            $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        }
 
         return Inertia::render('Academy/Quizzes/Assign', [
             'quiz' => $quiz,

@@ -4,7 +4,30 @@ import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Index({ auth, quizzes }) {
+export default function Index({ auth, quizzes, isTrainer }) {
+    // Helper function to check if user has a specific role
+    const hasRole = (roleName) => {
+        const user = auth.user;
+        if (!user || !user.roles) return false;
+        return user.roles.some((role) => {
+            const name = typeof role === 'string' ? role : role?.name;
+            return name === roleName;
+        });
+    };
+
+    // Helper function to check if user is AcademyDirector or other allowed roles
+    const isAcademyDirector = () => {
+        const user = auth.user;
+        if (!user || !user.roles) return false;
+        return user.roles.some((role) => {
+            const roleName = typeof role === 'string' ? role : role?.name;
+            return ['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator'].includes(roleName);
+        });
+    };
+
+    // Determine route prefix based on user role
+    const routePrefix = hasRole('Trainer') ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Testes de Avaliação" />
@@ -14,7 +37,7 @@ export default function Index({ auth, quizzes }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Testes de Avaliação</h2>
-                        <Link href={route('academy.trainer.quizzes.create')}>
+                        <Link href={route(`${routePrefix}.create`)}>
                             <PrimaryButton>+ Criar Teste de Avaliação</PrimaryButton>
                         </Link>
                     </div>
@@ -29,8 +52,12 @@ export default function Index({ auth, quizzes }) {
                                     </svg>
                                 </div>
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum teste de avaliação criado</h3>
-                                <p className="text-gray-500 mb-6">Crie o primeiro teste de avaliação para avaliar os formandos.</p>
-                                <Link href={route('academy.trainer.quizzes.create')}>
+                                <p className="text-gray-500 mb-6">
+                                    {isTrainer
+                                        ? "Ainda não criou nenhum teste de avaliação."
+                                        : "Crie o primeiro teste de avaliação para avaliar os formandos."}
+                                </p>
+                                <Link href={route(`${routePrefix}.create`)}>
                                     <PrimaryButton>Criar Primeiro Teste de Avaliação</PrimaryButton>
                                 </Link>
                             </div>
@@ -77,11 +104,11 @@ export default function Index({ auth, quizzes }) {
                                         </div>
                                         <div className="flex gap-2">
                                             {quiz.is_draft ? (
-                                                <Link href={route('academy.trainer.quizzes.edit', quiz.id)} className="flex-1">
+                                                <Link href={route(`${routePrefix}.edit`, quiz.id)} className="flex-1">
                                                     <PrimaryButton className="w-full text-sm">Continuar Edição</PrimaryButton>
                                                 </Link>
                                             ) : (
-                                                <Link href={route('academy.trainer.quizzes.show', quiz.id)} className="flex-1">
+                                                <Link href={route(`${routePrefix}.show`, quiz.id)} className="flex-1">
                                                     <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                                 </Link>
                                             )}
@@ -137,11 +164,11 @@ export default function Index({ auth, quizzes }) {
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {quiz.is_draft ? (
-                                                            <Link href={route('academy.trainer.quizzes.edit', quiz.id)}>
+                                                            <Link href={route(`${routePrefix}.edit`, quiz.id)}>
                                                                 <PrimaryButton className="text-sm">Continuar</PrimaryButton>
                                                             </Link>
                                                         ) : (
-                                                            <Link href={route('academy.trainer.quizzes.show', quiz.id)}>
+                                                            <Link href={route(`${routePrefix}.show`, quiz.id)}>
                                                                 <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
                                                             </Link>
                                                         )}

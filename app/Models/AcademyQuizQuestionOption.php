@@ -13,11 +13,13 @@ class AcademyQuizQuestionOption extends Model
         'question_id',
         'opcao',
         'is_correct',
+        'is_other_option',
         'ordem',
     ];
 
     protected $casts = [
         'is_correct' => 'boolean',
+        'is_other_option' => 'boolean',
     ];
 
     public function question()
