@@ -87,7 +87,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
-                            {!isTrainer && (
+                            {isAcademyDirector && (
                                 <Link href={route('academy.classes.edit', classItem.id)}>
                                     <SecondaryButton>Editar</SecondaryButton>
                                 </Link>
@@ -137,9 +137,11 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-lg font-semibold">Formandos Inscritos</h3>
-                            <PrimaryButton onClick={() => setShowEnrollForm(!showEnrollForm)}>
-                                {showEnrollForm ? 'Cancelar' : '+ Adicionar Formandos'}
-                            </PrimaryButton>
+                            {(isAcademyDirector || isTrainer) && (
+                                <PrimaryButton onClick={() => setShowEnrollForm(!showEnrollForm)}>
+                                    {showEnrollForm ? 'Cancelar' : '+ Adicionar Formandos'}
+                                </PrimaryButton>
+                            )}
                         </div>
 
                         {/* Enroll Form */}

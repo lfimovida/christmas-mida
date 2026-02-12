@@ -175,96 +175,95 @@ export default function Attempt({ auth, quiz, attempt }) {
                     {currentSection && (
                         <form onSubmit={handleSubmit}>
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
-                                {/* Section Header */}
-                                {currentSection.titulo && (
-                                    <div className="mb-6 pb-4 border-b border-gray-200">
-                                        <h3 className="text-xl font-semibold text-blue-900 mb-2">
-                                            {currentSection.titulo}
-                                        </h3>
+                                <div className="border-2 border-blue-300 rounded-lg p-5 bg-blue-50">
+                                    {/* Section Header */}
+                                    <div className="mb-4">
+                                        <h4 className="text-lg font-semibold text-blue-900 mb-1">
+                                            {currentSection.titulo || `Secção ${currentSectionIndex + 1}`}
+                                        </h4>
                                         {currentSection.descricao && (
-                                            <p className="text-gray-600">{currentSection.descricao}</p>
+                                            <p className="text-sm text-blue-700 mb-2">{currentSection.descricao}</p>
                                         )}
-                                        <p className="text-sm text-gray-500 mt-2">
+                                        <span className="text-xs text-blue-600">
                                             {currentSection.questions.length} {currentSection.questions.length === 1 ? 'pergunta' : 'perguntas'}
-                                        </p>
+                                        </span>
                                     </div>
-                                )}
 
-                                {/* Questions */}
-                                <div className="space-y-6">
-                                    {currentSection.questions.map((question, qIndex) => {
-                                        const answer = getAnswerForQuestion(question.id);
-                                        
-                                        return (
-                                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                                                <div className="mb-3">
-                                                    <div className="flex items-start justify-between mb-2">
-                                                        <h4 className="font-semibold text-gray-800">
-                                                            {qIndex + 1}. {question.pergunta}
-                                                        </h4>
-                                                        <div className="flex gap-2">
-                                                            <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
-                                                                {getQuestionTypeLabel(question.tipo)}
-                                                            </span>
-                                                            <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
-                                                                {question.pontuacao} pts
-                                                            </span>
+                                    {/* Questions */}
+                                    <div className="space-y-4 mt-4">
+                                        {currentSection.questions.map((question, qIndex) => {
+                                            const answer = getAnswerForQuestion(question.id);
+
+                                            return (
+                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                    <div className="mb-3">
+                                                        <div className="flex items-start justify-between mb-2">
+                                                            <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                                            <div className="flex gap-2">
+                                                                <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
+                                                                    {getQuestionTypeLabel(question.tipo)}
+                                                                </span>
+                                                                <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
+                                                                    {question.pontuacao} pts
+                                                                </span>
+                                                            </div>
                                                         </div>
+                                                        <p className="font-medium mb-3">{question.pergunta}</p>
                                                     </div>
-                                                </div>
 
-                                                {/* Answer Input */}
-                                                {question.tipo === 'text' ? (
-                                                    <div>
-                                                        <textarea
-                                                            value={answer.text_answer || ''}
-                                                            onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                                            rows={4}
-                                                            placeholder="Escreva a sua resposta aqui..."
-                                                        />
-                                                    </div>
-                                                ) : (
-                                                    <div className="space-y-2">
-                                                        {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                            const isOtherOptionSelected = answer.selected_option_id === option.id && option.is_other_option;
+                                                    {/* Answer Input */}
+                                                    {question.tipo === 'text' ? (
+                                                        <div>
+                                                            <textarea
+                                                                value={answer.text_answer || ''}
+                                                                onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
+                                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                rows={4}
+                                                                placeholder="Escreva a sua resposta aqui..."
+                                                            />
+                                                        </div>
+                                                    ) : (
+                                                        <div className="space-y-2 ml-4">
+                                                            {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
+                                                                const isOtherOptionSelected = answer.selected_option_id === option.id && option.is_other_option;
 
-                                                            return (
-                                                                <div key={option.id} className="space-y-2">
-                                                                    <label
-                                                                        className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
-                                                                    >
-                                                                        <input
-                                                                            type="radio"
-                                                                            name={`question_${question.id}`}
-                                                                            value={option.id}
-                                                                            checked={answer.selected_option_id === option.id}
-                                                                            onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
-                                                                            className="mr-3 text-blue-600 focus:ring-blue-500"
-                                                                        />
-                                                                        <span className="flex-1">{option.opcao}</span>
-                                                                    </label>
-
-                                                                    {/* Show textarea if "Other" option is selected */}
-                                                                    {isOtherOptionSelected && (
-                                                                        <div className="ml-9">
-                                                                            <textarea
-                                                                                value={answer.text_answer || ''}
-                                                                                onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
-                                                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                                                                rows={3}
-                                                                                placeholder="Por favor, especifique..."
+                                                                return (
+                                                                    <div key={option.id} className="space-y-2">
+                                                                        <label
+                                                                            className="flex items-center p-3 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer"
+                                                                        >
+                                                                            <input
+                                                                                type="radio"
+                                                                                name={`question_${question.id}`}
+                                                                                value={option.id}
+                                                                                checked={answer.selected_option_id === option.id}
+                                                                                onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
+                                                                                className="mr-3 text-blue-600 focus:ring-blue-500"
                                                                             />
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
+                                                                            <span className="flex-1">{option.opcao}</span>
+                                                                        </label>
+
+                                                                        {/* Show textarea if "Other" option is selected */}
+                                                                        {isOtherOptionSelected && (
+                                                                            <div className="ml-9">
+                                                                                <textarea
+                                                                                    value={answer.text_answer || ''}
+                                                                                    onChange={(e) => handleAnswerChange(question.id, 'text_answer', e.target.value)}
+                                                                                    className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                                                                    rows={3}
+                                                                                    placeholder="Por favor, especifique..."
+                                                                                />
+                                                                            </div>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
 

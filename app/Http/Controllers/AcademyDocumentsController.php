@@ -111,7 +111,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->with('assignedUsers')->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 
@@ -263,7 +263,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 
@@ -450,7 +450,7 @@ class AcademyDocumentsController extends Controller
         $document = Document::where('academy_specific', true)->findOrFail($id);
 
         // Check permissions: AcademyDirector/top management OR Trainer who created the document
-        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
         $isTrainer = $user->hasRole('Trainer');
         $isCreator = $document->created_by === $user->id;
 

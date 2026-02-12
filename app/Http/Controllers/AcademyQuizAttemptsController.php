@@ -188,7 +188,7 @@ class AcademyQuizAttemptsController extends Controller
 
         // Only trainers (formadores) and Academy Directors can evaluate quizzes
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         if (!$trainer && !$isAcademyDirector) {
             return redirect()->back()->withErrors([

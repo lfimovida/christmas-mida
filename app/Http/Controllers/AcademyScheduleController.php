@@ -21,6 +21,9 @@ class AcademyScheduleController extends Controller
 {
     public function index()
     {
+        $user = Auth::user();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+
         $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate'])
             ->orderBy('start_time')
             ->get();
@@ -36,6 +39,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'isAcademyDirector' => $isAcademyDirector,
         ]);
     }
 
@@ -89,6 +93,9 @@ class AcademyScheduleController extends Controller
 
     public function show($id)
     {
+        $user = Auth::user();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+
         $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'attendances'])
             ->findOrFail($id);
 
@@ -106,6 +113,8 @@ class AcademyScheduleController extends Controller
                 ->get();
         }
 
+        $isTrainer = $user->hasRole('Trainer');
+
         return Inertia::render('Academy/Schedule/Show', [
             'schedule' => $schedule,
             'classes' => $classes,
@@ -113,6 +122,8 @@ class AcademyScheduleController extends Controller
             'trainers' => $trainers,
             'trainees' => $trainees,
             'enrollments' => $enrollments,
+            'isAcademyDirector' => $isAcademyDirector,
+            'isTrainer' => $isTrainer,
         ]);
     }
 

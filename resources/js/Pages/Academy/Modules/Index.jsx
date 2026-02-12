@@ -4,7 +4,7 @@ import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Index({ auth, modules, filters }) {
+export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
 
     const handleFilter = (e) => {
@@ -23,9 +23,11 @@ export default function Index({ auth, modules, filters }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Módulos</h2>
-                        <Link href={route('academy.modules.create')}>
-                            <PrimaryButton>+ Criar Módulo</PrimaryButton>
-                        </Link>
+                        {isAcademyDirector && (
+                            <Link href={route('academy.modules.create')}>
+                                <PrimaryButton>+ Criar Módulo</PrimaryButton>
+                            </Link>
+                        )}
                     </div>
 
                     {/* Filters */}
@@ -56,9 +58,11 @@ export default function Index({ auth, modules, filters }) {
                                 </div>
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum módulo criado</h3>
                                 <p className="text-gray-500 mb-6">Comece por criar o primeiro módulo de formação.</p>
-                                <Link href={route('academy.modules.create')}>
-                                    <PrimaryButton>Criar Primeiro Módulo</PrimaryButton>
-                                </Link>
+                                {isAcademyDirector && (
+                                    <Link href={route('academy.modules.create')}>
+                                        <PrimaryButton>Criar Primeiro Módulo</PrimaryButton>
+                                    </Link>
+                                )}
                             </div>
                         </div>
                     ) : (
@@ -88,9 +92,11 @@ export default function Index({ auth, modules, filters }) {
                                             <p><span className="font-medium">Descrição:</span> {module.descricao || '-'}</p>
                                             <p><span className="font-medium">Ordem:</span> {module.ordem}</p>
                                         </div>
-                                        <Link href={route('academy.modules.edit', module.id)}>
-                                            <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
-                                        </Link>
+                                        {isAcademyDirector && (
+                                            <Link href={route('academy.modules.edit', module.id)}>
+                                                <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
+                                            </Link>
+                                        )}
                                     </div>
                                 ))}
                             </div>
@@ -106,7 +112,9 @@ export default function Index({ auth, modules, filters }) {
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Descrição</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ordem</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
-                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                {isAcademyDirector && (
+                                                    <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                )}
                                             </tr>
                                         </thead>
                                         <tbody className="bg-white divide-y divide-gray-200">
@@ -131,11 +139,13 @@ export default function Index({ auth, modules, filters }) {
                                                             </span>
                                                         )}
                                                     </td>
-                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                        <Link href={route('academy.modules.edit', module.id)}>
-                                                            <SecondaryButton className="text-sm">Editar</SecondaryButton>
-                                                        </Link>
-                                                    </td>
+                                                    {isAcademyDirector && (
+                                                        <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
+                                                            <Link href={route('academy.modules.edit', module.id)}>
+                                                                <SecondaryButton className="text-sm">Editar</SecondaryButton>
+                                                            </Link>
+                                                        </td>
+                                                    )}
                                                 </tr>
                                             ))}
                                         </tbody>

@@ -482,10 +482,17 @@ function SectionItem({
     );
 }
 
-export default function Edit({ auth, modules, trainer, quiz }) {
+export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) {
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
-    const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+    // Determine route prefix based on context and whether it's a draft
+    let routePrefix;
+    if (isDraft) {
+        routePrefix = isTrainerContext ? 'academy.trainer.drafts' : 'academy.drafts';
+    } else {
+        routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+    }
 
     // Transform quiz data for form
     const transformQuestions = (questions) => {
@@ -522,7 +529,6 @@ export default function Edit({ auth, modules, trainer, quiz }) {
         pontuacao_maxima: quiz.pontuacao_maxima || 100,
         questions: transformQuestions(quiz.questions || []),
         sections: transformSections(quiz.sections || []),
-        is_draft: quiz.is_draft || false,
     });
 
     const [currentQuestion, setCurrentQuestion] = useState({
@@ -932,37 +938,39 @@ export default function Edit({ auth, modules, trainer, quiz }) {
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        if (data.questions.length === 0) {
-            setShowNoQuestionsWarning(true);
-            document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
-            return;
-        }
-        if (hasUnsubmittedQuestion) {
-            if (!confirm('Tem uma pergunta por adicionar. Deseja continuar sem ela?')) {
+
+        if (isDraft) {
+            // For drafts: minimal validation - only title required
+            if (!data.titulo.trim()) {
+                alert('Por favor, insira pelo menos um título para guardar o rascunho.');
                 return;
             }
+            if (hasUnsubmittedQuestion) {
+                if (!confirm('Tem uma pergunta por adicionar. Deseja continuar sem ela?')) {
+                    return;
+                }
+            }
+            // No validation for points matching when saving draft - allow incomplete drafts
+            router.patch(route(`${routePrefix}.update`, quiz.id), data);
+        } else {
+            // For final quizzes: full validation
+            if (data.questions.length === 0) {
+                setShowNoQuestionsWarning(true);
+                document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
+                return;
+            }
+            if (hasUnsubmittedQuestion) {
+                if (!confirm('Tem uma pergunta por adicionar. Deseja continuar sem ela?')) {
+                    return;
+                }
+            }
+            const currentTotal = calculateTotalPoints();
+            if (currentTotal !== maxPoints) {
+                alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
+                return;
+            }
+            router.patch(route(`${routePrefix}.update`, quiz.id), data);
         }
-        // Validate points match
-        const currentTotal = calculateTotalPoints();
-        if (currentTotal !== maxPoints) {
-            alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
-            return;
-        }
-        // Update quiz (not as draft)
-        setData('is_draft', false);
-        patch(route(`${routePrefix}.update`, quiz.id));
-    };
-
-    const handleSaveDraft = (e) => {
-        e.preventDefault();
-        // Save as draft - no validation required for module or questions
-        if (!data.titulo.trim()) {
-            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
-            return;
-        }
-        // Update quiz as draft
-        setData('is_draft', true);
-        patch(route(`${routePrefix}.update`, quiz.id));
     };
 
     const handleCompleteDraft = (e) => {
@@ -991,18 +999,29 @@ export default function Edit({ auth, modules, trainer, quiz }) {
             alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
             return;
         }
-        // Complete draft (convert to final quiz)
-        // Update form data and patch with explicit is_draft: false
-        const updatedData = {
-            ...data,
-            is_draft: false,
-        };
-        router.patch(route(`${routePrefix}.update`, quiz.id), updatedData, {
-            onSuccess: () => {
-                // Redirect to show page after successfully completing draft
-                router.visit(route(`${routePrefix}.show`, quiz.id));
-            }
-        });
+        // console.log('Dados para completar:', data);
+        // console.log('Route prefix:', routePrefix);
+        // console.log('Quiz ID:', quiz.id);
+
+        // Complete draft by calling the complete route
+        // Backend will handle the redirect to the final quiz show page
+        try {
+            const completeRoute = route(`${routePrefix}.complete`, quiz.id);
+            // console.log('Complete route:', completeRoute);
+
+            router.post(completeRoute, data, {
+                onError: (errors) => {
+                    console.error('Erro ao finalizar:', errors);
+                    alert('Erro ao finalizar o rascunho. Verifique a consola para mais detalhes.');
+                },
+                onSuccess: () => {
+                    console.log('Rascunho finalizado com sucesso!');
+                }
+            });
+        } catch (error) {
+            console.error('Erro ao gerar rota:', error);
+            alert('Erro ao gerar a rota de finalização: ' + error.message);
+        }
     };
 
     const getQuestionTypeLabel = (tipo) => {
@@ -1018,7 +1037,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={quiz.is_draft ? `Editar Rascunho: ${quiz.titulo}` : `Editar Teste de Avaliação: ${quiz.titulo}`} />
+            <Head title={isDraft ? `Editar Rascunho: ${quiz.titulo}` : `Editar Teste de Avaliação: ${quiz.titulo}`} />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -1026,9 +1045,9 @@ export default function Edit({ auth, modules, trainer, quiz }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
                             <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
-                                {quiz.is_draft ? 'Editar Rascunho' : 'Editar Teste de Avaliação'}
+                                {isDraft ? 'Editar Rascunho' : 'Editar Teste de Avaliação'}
                             </h2>
-                            {quiz.is_draft && (
+                            {isDraft && (
                                 <div className="mt-2 flex items-center gap-2">
                                     <span className="px-3 py-1 rounded-full text-sm font-semibold bg-amber-100 text-amber-800">
                                         Rascunho
@@ -1059,7 +1078,7 @@ export default function Edit({ auth, modules, trainer, quiz }) {
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">
                                         Módulo *
-                                        <span className="text-xs text-gray-500 font-normal ml-1">(opcional para rascunho)</span>
+                                        {isDraft && <span className="text-xs text-gray-500 font-normal ml-1">(opcional, pode definir mais tarde)</span>}
                                     </label>
                                     <select
                                         value={data.module_id}
@@ -1445,45 +1464,36 @@ export default function Edit({ auth, modules, trainer, quiz }) {
                                 </div>
                             )}
                             <div className="flex flex-col sm:flex-row justify-between gap-4">
-                                <div className="flex gap-2">
-                                    {quiz.is_draft && (
-                                        <>
-                                    <SecondaryButton
-                                        type="button"
-                                        onClick={handleSaveDraft}
-                                        disabled={processing || !data.titulo.trim()}
-                                        className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
-                                    >
-                                                {processing ? (
-                                                    'A guardar...'
-                                                ) : (
-                                                    'Guardar Rascunho'
-                                                )}
-                                    </SecondaryButton>
-                                        </>
-                                    )}
-                                </div>
                                 <div className="flex gap-4">
                                     <Link href={route(`${routePrefix}.index`)}>
                                         <SecondaryButton>Cancelar</SecondaryButton>
                                     </Link>
-                                    {quiz.is_draft ? (
-                                        <PrimaryButton
-                                            type="button"
-                                            onClick={handleCompleteDraft}
-                                            disabled={processing || !data.module_id || data.questions.length === 0}
-                                            className={(!data.module_id || data.questions.length === 0) ? 'opacity-50 cursor-not-allowed' : ''}
-                                        >
-                                            {processing ? 'A finalizar...' : 'Finalizar Teste de Avaliação'}
-                                        </PrimaryButton>
+                                    {isDraft ? (
+                                        <>
+                                            <PrimaryButton
+                                                type="submit"
+                                                disabled={processing || !data.titulo.trim()}
+                                                className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
+                                            >
+                                                {processing ? 'A guardar...' : 'Guardar Rascunho'}
+                                            </PrimaryButton>
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={handleCompleteDraft}
+                                                disabled={processing || !data.module_id || data.questions.length === 0}
+                                                className={(!data.module_id || data.questions.length === 0) ? 'opacity-50 cursor-not-allowed' : 'bg-green-600 hover:bg-green-700'}
+                                            >
+                                                {processing ? 'A finalizar...' : 'Finalizar Teste de Avaliação'}
+                                            </PrimaryButton>
+                                        </>
                                     ) : (
-                                    <PrimaryButton
-                                        type="submit"
-                                        disabled={processing || data.questions.length === 0}
-                                        className={data.questions.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}
-                                    >
-                                            {processing ? 'A guardar...' : `Guardar Alterações`}
-                                    </PrimaryButton>
+                                        <PrimaryButton
+                                            type="submit"
+                                            disabled={processing || data.questions.length === 0}
+                                            className={data.questions.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}
+                                        >
+                                            {processing ? 'A guardar...' : 'Guardar Alterações'}
+                                        </PrimaryButton>
                                     )}
                                 </div>
                             </div>

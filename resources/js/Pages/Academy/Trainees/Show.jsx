@@ -34,7 +34,7 @@ export default function Show({ auth, trainee }) {
         if (!user || !user.roles) return false;
         return user.roles.some((role) => {
             const roleName = typeof role === 'string' ? role : role?.name;
-            return ['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator'].includes(roleName);
+            return ['AcademyDirector', 'CEO', 'SuperAdmin'].includes(roleName);
         });
     };
 
@@ -105,7 +105,7 @@ export default function Show({ auth, trainee }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Formando</h2>
                         <div className="flex gap-2">
-                            {trainee.candidate?.id && !isTrainer && canViewCandidate() && (
+                            {trainee.candidate?.id && isAcademyDirector() && (
                                 <Link href={route('academy.candidates.show', trainee.candidate.id)}>
                                     <PrimaryButton>Ver Candidatura</PrimaryButton>
                                 </Link>
@@ -266,7 +266,7 @@ export default function Show({ auth, trainee }) {
                                                 </p>
                                             )}
 
-                                            {attempt.status === 'graded' && (
+                                            {attempt.status === 'graded' && isAcademyDirector() && (
                                                 <div className="mt-3">
                                                     <Link href={getQuizAttemptRoute(attempt.id)}>
                                                         <PrimaryButton className="text-sm py-1 px-3">

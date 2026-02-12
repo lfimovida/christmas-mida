@@ -16,7 +16,7 @@ class AcademyClassesController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
         $query = AcademyClass::with(['trainer.user']);
 
@@ -50,6 +50,7 @@ class AcademyClassesController extends Controller
 
         return Inertia::render('Academy/Classes/Index', [
             'classes' => $classes,
+            'isAcademyDirector' => $isAcademyDirector,
             'filters' => [
                 'tipo' => $request->tipo ?? '',
                 'status' => $statusFilter ?? '',
@@ -78,7 +79,7 @@ class AcademyClassesController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         // Get classes where this trainer is assigned
         $query = AcademyClass::where('formador_id', $trainer->id);
@@ -212,7 +213,7 @@ class AcademyClassesController extends Controller
             'enrollments.trainee.candidate',
         ])->findOrFail($id);
 
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
         // Add flag to indicate if class was created by Academy Director
         $class->is_academy_director_class = is_null($class->formador_id);

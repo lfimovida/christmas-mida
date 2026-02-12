@@ -26,7 +26,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
         if (!user || !user.roles) return false;
         return user.roles.some((role) => {
             const roleName = typeof role === 'string' ? role : role?.name;
-            return ['AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator'].includes(roleName);
+            return ['AcademyDirector', 'CEO', 'SuperAdmin'].includes(roleName);
         });
     };
 
@@ -388,20 +388,22 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                             <div className="space-y-6">
                                 {sections.map((section, sectionIndex) => (
                                     <div key={section.id || sectionIndex} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
-                                        {/* Section Header */}
-                                        {section.titulo && (
-                                            <div className="mb-6 pb-4 border-b border-gray-200">
-                                                <h3 className="text-xl font-semibold text-blue-900 mb-2">
-                                                    {section.titulo}
-                                                </h3>
+                                        <div className="border-2 border-blue-300 rounded-lg p-5 bg-blue-50">
+                                            {/* Section Header */}
+                                            <div className="mb-4">
+                                                <h4 className="text-lg font-semibold text-blue-900 mb-1">
+                                                    {section.titulo || `Secção ${sectionIndex + 1}`}
+                                                </h4>
                                                 {section.descricao && (
-                                                    <p className="text-gray-600">{section.descricao}</p>
+                                                    <p className="text-sm text-blue-700 mb-2">{section.descricao}</p>
                                                 )}
+                                                <span className="text-xs text-blue-600">
+                                                    {section.questions.length} {section.questions.length === 1 ? 'pergunta' : 'perguntas'}
+                                                </span>
                                             </div>
-                                        )}
 
-                                        {/* Questions */}
-                                        <div className="space-y-6">
+                                            {/* Questions */}
+                                            <div className="space-y-4 mt-4">
                                             {section.questions.map((question, qIndex) => {
                                                 const answer = getAnswerForQuestion(question.id);
                                                 const isCorrect = answer?.is_correct;
@@ -416,9 +418,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     const displayValue = currentValue === 0 ? '0.0' : String(currentValue);
 
                                                     return (
-                                                        <div key={question.id} className="border-2 border-blue-300 rounded-lg p-4 bg-blue-50">
+                                                        <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
                                                             <div className="flex justify-between items-start mb-2">
-                                                                <span className="text-sm text-gray-700 font-medium">Pergunta {qIndex + 1}</span>
+                                                                <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
                                                                 <div className="flex gap-2">
                                                                     <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
                                                                         {getQuestionTypeLabel(question.tipo)}
@@ -493,7 +495,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
 
                                                             <div className="mt-3">
                                                                 <p className="text-sm font-medium text-gray-700 mb-2">Opções da Pergunta:</p>
-                                                                <div className="space-y-2 mb-3">
+                                                                <div className="space-y-2 ml-4 mb-3">
                                                                     {question.options?.sort((a, b) => a.ordem - b.ordem).map((option) => {
                                                                         const isSelected = answer?.selected_option_id === option.id;
                                                                         const isOtherOption = option.is_other_option;
@@ -502,36 +504,42 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                         return (
                                                                             <div
                                                                                 key={option.id}
-                                                                                className={`p-3 rounded-lg border-2 ${
+                                                                                className={`flex items-center gap-2 p-2 rounded ${
                                                                                     isSelected && isOtherOption
-                                                                                        ? 'bg-amber-50 border-amber-400'
+                                                                                        ? 'bg-amber-50 border border-amber-300'
                                                                                         : isSelected && isCorrectOption
-                                                                                        ? 'bg-green-50 border-green-400'
+                                                                                        ? 'bg-green-50 border border-green-200'
                                                                                         : isSelected
-                                                                                        ? 'bg-blue-50 border-blue-400'
+                                                                                        ? 'bg-blue-50 border border-blue-200'
                                                                                         : isCorrectOption
-                                                                                        ? 'bg-green-50 border-green-300'
-                                                                                        : 'bg-gray-50 border-gray-200'
+                                                                                        ? 'bg-green-50 border border-green-200'
+                                                                                        : 'bg-gray-50'
                                                                                 }`}
                                                                             >
-                                                                                <div className="flex items-center justify-between">
-                                                                                    <span className={isSelected ? 'font-medium' : ''}>
-                                                                                        {option.opcao}
-                                                                                    </span>
-                                                                                    <div className="flex items-center gap-2">
+                                                                                {isOtherOption && isSelected ? (
+                                                                                    <>
+                                                                                        <svg className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                                                        </svg>
+                                                                                        <span className="text-amber-800 font-medium">{option.opcao}</span>
+                                                                                        <span className="text-xs text-amber-700 ml-auto">Avaliação manual</span>
+                                                                                    </>
+                                                                                ) : (
+                                                                                    <>
+                                                                                        <span className={`w-2 h-2 rounded-full ${
+                                                                                            isCorrectOption ? 'bg-green-500' : isSelected ? 'bg-blue-500' : 'bg-gray-300'
+                                                                                        }`}></span>
+                                                                                        <span className={isSelected || isCorrectOption ? 'font-medium' : ''}>
+                                                                                            {option.opcao}
+                                                                                        </span>
                                                                                         {isSelected && (
-                                                                                            <span className={`text-xs font-semibold ${isOtherOption ? 'text-amber-700' : ''}`}>
-                                                                                                ✓ Selecionada
-                                                                                            </span>
+                                                                                            <span className="text-xs ml-auto">✓ Selecionada</span>
                                                                                         )}
                                                                                         {isCorrectOption && !isOtherOption && (
-                                                                                            <span className="text-xs font-semibold text-green-600">✓ Correta</span>
+                                                                                            <span className="text-xs text-green-600 ml-auto">Correta</span>
                                                                                         )}
-                                                                                        {isOtherOption && (
-                                                                                            <span className="text-xs text-amber-600">Avaliação manual</span>
-                                                                                        )}
-                                                                                    </div>
-                                                                                </div>
+                                                                                    </>
+                                                                                )}
                                                                             </div>
                                                                         );
                                                                     })}
@@ -611,48 +619,53 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                         {/* User's Answer */}
                                                         <div className="mt-3">
                                                             <p className="text-sm font-medium text-gray-700 mb-2">Resposta do Formando:</p>
-                                                            {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isSelected = answer?.selected_option_id === option.id;
-                                                                const isCorrectOption = option.is_correct;
+                                                            <div className="space-y-2 ml-4">
+                                                                {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
+                                                                    const isSelected = answer?.selected_option_id === option.id;
+                                                                    const isCorrectOption = option.is_correct;
 
-                                                                return (
-                                                                    <div
-                                                                        key={option.id}
-                                                                        className={`p-3 rounded-lg border-2 mb-2 ${
-                                                                            isSelected && isCorrectOption
-                                                                                ? 'bg-green-50 border-green-400'
-                                                                                : isSelected && !isCorrectOption
-                                                                                ? 'bg-red-50 border-red-400'
-                                                                                : isCorrectOption && attempt.status === 'completed'
-                                                                                ? 'bg-blue-50 border-blue-300'
-                                                                                : 'bg-gray-50 border-gray-200'
-                                                                        }`}
-                                                                    >
-                                                                        <div className="flex items-center justify-between">
-                                                                            <span className={isSelected ? 'font-medium' : ''}>
+                                                                    return (
+                                                                        <div
+                                                                            key={option.id}
+                                                                            className={`flex items-center gap-2 p-2 rounded ${
+                                                                                isSelected && isCorrectOption
+                                                                                    ? 'bg-green-50 border border-green-200'
+                                                                                    : isSelected && !isCorrectOption
+                                                                                    ? 'bg-red-50 border border-red-200'
+                                                                                    : isCorrectOption && attempt.status === 'completed'
+                                                                                    ? 'bg-green-50 border border-green-200'
+                                                                                    : isSelected
+                                                                                    ? 'bg-blue-50 border border-blue-200'
+                                                                                    : 'bg-gray-50'
+                                                                            }`}
+                                                                        >
+                                                                            <span className={`w-2 h-2 rounded-full ${
+                                                                                isCorrectOption ? 'bg-green-500' : isSelected ? 'bg-blue-500' : 'bg-gray-300'
+                                                                            }`}></span>
+                                                                            <span className={isSelected || isCorrectOption ? 'font-medium' : ''}>
                                                                                 {option.opcao}
                                                                             </span>
                                                                             {isSelected && (
-                                                                                <span className="text-xs font-semibold">✓ Selecionada</span>
+                                                                                <span className="text-xs ml-auto">✓ Selecionada</span>
                                                                             )}
                                                                             {isCorrectOption && attempt.status === 'completed' && (
-                                                                                <span className="text-xs font-semibold text-green-600">✓ Correta</span>
+                                                                                <span className="text-xs text-green-600 ml-auto">Correta</span>
                                                                             )}
                                                                         </div>
-                                                                    </div>
-                                                                );
-                                                            })}
+                                                                    );
+                                                                })}
+                                                            </div>
                                                             {/* Show text answer if "Other" option was selected */}
                                                             {answer?.selected_option?.is_other_option && answer?.text_answer && (
-                                                                <div className="mt-3">
+                                                                <div className="mt-3 ml-4">
                                                                     <p className="text-sm font-medium text-gray-700 mb-1">Texto especificado pelo formando:</p>
-                                                                    <div className="bg-amber-50 border border-amber-300 rounded p-3">
+                                                                    <div className="bg-gray-50 border border-gray-200 rounded p-3">
                                                                         <p className="text-gray-800">{answer.text_answer}</p>
                                                                     </div>
                                                                 </div>
                                                             )}
                                                             {attempt.status === 'completed' && (
-                                                                <p className={`text-sm font-medium mt-2 ${
+                                                                <p className={`text-sm font-medium mt-2 ml-4 ${
                                                                     isCorrect ? 'text-green-600' : 'text-red-600'
                                                                 }`}>
                                                                     {isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta'} - {pointsObtained} / {question.pontuacao} pontos
@@ -662,6 +675,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     </div>
                                                 );
                                             })}
+                                            </div>
                                         </div>
                                     </div>
                                 ))}
@@ -696,29 +710,31 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                         <div className="space-y-6">
                             {sections.map((section, sectionIndex) => (
                             <div key={section.id || sectionIndex} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
-                                {/* Section Header */}
-                                {section.titulo && (
-                                    <div className="mb-6 pb-4 border-b border-gray-200">
-                                        <h3 className="text-xl font-semibold text-blue-900 mb-2">
-                                            {section.titulo}
-                                        </h3>
+                                <div className="border-2 border-blue-300 rounded-lg p-5 bg-blue-50">
+                                    {/* Section Header */}
+                                    <div className="mb-4">
+                                        <h4 className="text-lg font-semibold text-blue-900 mb-1">
+                                            {section.titulo || `Secção ${sectionIndex + 1}`}
+                                        </h4>
                                         {section.descricao && (
-                                            <p className="text-gray-600">{section.descricao}</p>
+                                            <p className="text-sm text-blue-700 mb-2">{section.descricao}</p>
                                         )}
+                                        <span className="text-xs text-blue-600">
+                                            {section.questions.length} {section.questions.length === 1 ? 'pergunta' : 'perguntas'}
+                                        </span>
                                     </div>
-                                )}
 
-                                {/* Questions */}
-                                <div className="space-y-6">
-                                    {section.questions.map((question, qIndex) => {
-                                        const answer = getAnswerForQuestion(question.id);
-                                        const isCorrect = answer?.is_correct;
-                                        const pointsObtained = answer?.pontuacao_obtida || 0;
+                                    {/* Questions */}
+                                    <div className="space-y-4 mt-4">
+                                        {section.questions.map((question, qIndex) => {
+                                            const answer = getAnswerForQuestion(question.id);
+                                            const isCorrect = answer?.is_correct;
+                                            const pointsObtained = answer?.pontuacao_obtida || 0;
 
-                                        return (
-                                            <div key={question.id} className="border border-gray-200 rounded-lg p-4">
-                                                <div className="flex justify-between items-start mb-2">
-                                                    <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
+                                            return (
+                                                <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
+                                                    <div className="flex justify-between items-start mb-2">
+                                                        <span className="text-sm text-gray-500">Pergunta {qIndex + 1}</span>
                                                     <div className="flex gap-2">
                                                         <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">
                                                             {getQuestionTypeLabel(question.tipo)}
@@ -739,12 +755,63 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                         )}
                                                     </div>
                                                 </div>
-                                                <p className="font-medium mb-3">{question.pergunta}</p>
+                                                    <p className="font-medium mb-3">{question.pergunta}</p>
 
-                                                {/* User's Answer */}
-                                                <div className="mt-3">
-                                                    {question.tipo === 'text' ? (
-                                                        <div>
+                                                    {/* User's Answer */}
+                                                    {question.options && question.options.length > 0 && (
+                                                        <div className="space-y-2 ml-4">
+                                                            {question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
+                                                                const isSelected = answer?.selected_option_id === option.id;
+                                                                const isCorrectOption = option.is_correct;
+
+                                                                return (
+                                                                    <div
+                                                                        key={option.id}
+                                                                        className={`flex items-center gap-2 p-2 rounded ${
+                                                                            option.is_other_option && isSelected
+                                                                                ? 'bg-amber-50 border border-amber-300'
+                                                                                : isSelected && isCorrectOption && attempt.status === 'graded'
+                                                                                    ? 'bg-green-50 border border-green-200'
+                                                                                    : isSelected && !isCorrectOption && attempt.status === 'graded'
+                                                                                    ? 'bg-red-50 border border-red-200'
+                                                                                    : isSelected
+                                                                                    ? 'bg-blue-50 border border-blue-200'
+                                                                                    : isCorrectOption && attempt.status === 'graded'
+                                                                                    ? 'bg-green-50 border border-green-200'
+                                                                                    : 'bg-gray-50'
+                                                                        }`}
+                                                                    >
+                                                                        {option.is_other_option && isSelected ? (
+                                                                            <>
+                                                                                <svg className="w-4 h-4 text-amber-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                                                </svg>
+                                                                                <span className="text-amber-800 font-medium">{option.opcao}</span>
+                                                                                <span className="text-xs text-amber-700 ml-auto">Avaliação manual</span>
+                                                                            </>
+                                                                        ) : (
+                                                                            <>
+                                                                                <span className={`w-2 h-2 rounded-full ${
+                                                                                    isCorrectOption && attempt.status === 'graded' ? 'bg-green-500' : isSelected ? 'bg-blue-500' : 'bg-gray-300'
+                                                                                }`}></span>
+                                                                                <span className={isSelected || (isCorrectOption && attempt.status === 'graded') ? 'font-medium' : ''}>{option.opcao}</span>
+                                                                                {isSelected && (
+                                                                                    <span className="text-xs ml-auto">✓ Selecionada</span>
+                                                                                )}
+                                                                                {isCorrectOption && attempt.status === 'graded' && (
+                                                                                    <span className="text-xs text-green-600 ml-auto">Correta</span>
+                                                                                )}
+                                                                            </>
+                                                                        )}
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+
+                                                    {/* Show text answer if "Other" option was selected or if text question */}
+                                                    {question.tipo === 'text' && (
+                                                        <div className="ml-4 mt-3">
                                                             <p className="text-sm font-medium text-gray-700 mb-1">Resposta do Formando:</p>
                                                             <div className="bg-gray-50 border border-gray-200 rounded p-3">
                                                                 <p className="text-gray-800">{answer?.text_answer || 'Sem resposta'}</p>
@@ -755,67 +822,33 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 </p>
                                                             )}
                                                         </div>
-                                                    ) : (
-                                                        <div>
-                                                            <p className="text-sm font-medium text-gray-700 mb-2">Resposta do Formando:</p>
-                                                            {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isSelected = answer?.selected_option_id === option.id;
-                                                                const isCorrectOption = option.is_correct;
+                                                    )}
 
-                                                                return (
-                                                                    <div
-                                                                        key={option.id}
-                                                                        className={`p-3 rounded-lg border-2 mb-2 ${
-                                                                            isSelected && isCorrectOption
-                                                                                ? 'bg-green-50 border-green-400'
-                                                                                : isSelected && !isCorrectOption
-                                                                                ? 'bg-red-50 border-red-400'
-                                                                                : isCorrectOption && attempt.status === 'graded'
-                                                                                ? 'bg-blue-50 border-blue-300'
-                                                                                : 'bg-gray-50 border-gray-200'
-                                                                        }`}
-                                                                    >
-                                                                        <div className="flex items-center justify-between">
-                                                                            <span className={isSelected ? 'font-medium' : ''}>
-                                                                                {option.opcao}
-                                                                            </span>
-                                                                            {isSelected && (
-                                                                                <span className="text-xs font-semibold">✓ Selecionada</span>
-                                                                            )}
-                                                                            {isCorrectOption && attempt.status === 'graded' && (
-                                                                                <span className="text-xs font-semibold text-green-600">✓ Correta</span>
-                                                                            )}
-                                                                        </div>
-                                                                    </div>
-                                                                );
-                                                            })}
-                                                            {/* Show text answer if "Other" option was selected */}
-                                                            {answer?.selected_option?.is_other_option && answer?.text_answer && (
-                                                                <div className="mt-3">
-                                                                    <p className="text-sm font-medium text-gray-700 mb-1">Texto especificado pelo formando:</p>
-                                                                    <div className="bg-amber-50 border border-amber-300 rounded p-3">
-                                                                        <p className="text-gray-800">{answer.text_answer}</p>
-                                                                    </div>
-                                                                </div>
-                                                            )}
+                                                    {answer?.selected_option?.is_other_option && answer?.text_answer && (
+                                                        <div className="ml-4 mt-3">
+                                                            <p className="text-sm font-medium text-gray-700 mb-1">Texto especificado pelo formando:</p>
+                                                            <div className="bg-gray-50 border border-gray-200 rounded p-3">
+                                                                <p className="text-gray-800">{answer.text_answer}</p>
+                                                            </div>
                                                             {attempt.status === 'graded' && (
-                                                                <p className={`text-sm font-medium mt-2 ${
-                                                                    answer?.selected_option?.is_other_option
-                                                                        ? 'text-amber-600'
-                                                                        : (isCorrect ? 'text-green-600' : 'text-red-600')
-                                                                }`}>
-                                                                    {answer?.selected_option?.is_other_option
-                                                                        ? `⚠ Avaliação Manual - ${pointsObtained} / ${question.pontuacao} pontos`
-                                                                        : (isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta') + ` - ${pointsObtained} / ${question.pontuacao} pontos`
-                                                                    }
+                                                                <p className="text-sm text-amber-600 mt-2">
+                                                                    ⚠ Avaliação Manual - {pointsObtained} / {question.pontuacao} pontos
                                                                 </p>
                                                             )}
                                                         </div>
                                                     )}
+
+                                                    {attempt.status === 'graded' && question.tipo !== 'text' && !answer?.selected_option?.is_other_option && (
+                                                        <p className={`text-sm font-medium mt-2 ml-4 ${
+                                                            isCorrect ? 'text-green-600' : 'text-red-600'
+                                                        }`}>
+                                                            {(isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta') + ` - ${pointsObtained} / ${question.pontuacao} pontos`}
+                                                        </p>
+                                                    )}
                                                 </div>
-                                            </div>
-                                        );
-                                    })}
+                                            );
+                                        })}
+                                    </div>
                                 </div>
                             </div>
                         ))}

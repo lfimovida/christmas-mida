@@ -23,10 +23,7 @@ class AcademyCandidatesController extends Controller
         return $user->hasAnyRole([
             'CEO',
             'SuperAdmin',
-            'OperationsDirector',
-            'NationalCoordinator',
-            'Coordinator',
-            'AdministrativeCoordinator'
+            'AcademyDirector'
         ]);
     }
 

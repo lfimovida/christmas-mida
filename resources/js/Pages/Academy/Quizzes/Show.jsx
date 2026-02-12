@@ -4,7 +4,7 @@ import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Show({ auth, quiz }) {
+export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer = false }) {
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
     const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
@@ -37,14 +37,20 @@ export default function Show({ auth, quiz }) {
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                        <div>
+                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                        </div>
                         <div className="flex gap-2">
-                            <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
-                                <PrimaryButton>Atribuir a Formandos</PrimaryButton>
-                            </Link>
-                            <Link href={route(`${routePrefix}.edit`, quiz.id)}>
-                                <SecondaryButton>Editar</SecondaryButton>
-                            </Link>
+                            {(isAcademyDirector || isTrainer) && (
+                                <>
+                                    <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
+                                        <PrimaryButton>Atribuir a Formandos</PrimaryButton>
+                                    </Link>
+                                    <Link href={route(`${routePrefix}.edit`, quiz.id)}>
+                                        <SecondaryButton>Editar</SecondaryButton>
+                                    </Link>
+                                </>
+                            )}
                             <Link href={route(`${routePrefix}.index`)}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>

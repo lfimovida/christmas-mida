@@ -481,7 +481,7 @@ function SectionItem({
     );
 }
 
-export default function Create({ auth, modules, trainer }) {
+export default function Create({ auth, modules, trainer, isDraftOnly = false }) {
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
     const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
@@ -897,8 +897,40 @@ export default function Create({ auth, modules, trainer }) {
     const maxPoints = parseFloat(data.pontuacao_maxima) || 0;
     const pointsMatch = totalPoints === maxPoints;
 
-    const handleSubmit = (e) => {
+    const handleSaveDraft = (e) => {
         e.preventDefault();
+        // Save as draft - only title required
+        if (!data.titulo.trim()) {
+            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
+            return;
+        }
+        // Post to draft routes immediately
+        const draftRoute = routePrefix.replace('.quizzes', '.drafts');
+        post(route(`${draftRoute}.store`), {
+            onError: (errors) => {
+                console.error('Draft save errors:', errors);
+                if (errors.error) {
+                    alert(errors.error);
+                }
+            }
+        });
+    };
+
+    const handleCreateTest = (e) => {
+        e.preventDefault();
+        // Full validation for creating final test
+        if (!data.titulo.trim()) {
+            alert('Por favor, insira um título para o teste de avaliação.');
+            return;
+        }
+        if (!data.module_id) {
+            alert('Por favor, selecione um módulo para o teste de avaliação.');
+            return;
+        }
+        if (data.sections.length === 0) {
+            alert('Por favor, crie pelo menos uma secção/página para o teste de avaliação.');
+            return;
+        }
         if (data.questions.length === 0) {
             setShowNoQuestionsWarning(true);
             document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -915,20 +947,18 @@ export default function Create({ auth, modules, trainer }) {
             alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
             return;
         }
-        post(route(`${routePrefix}.store`));
-    };
-
-    const handleSaveDraft = (e) => {
-        e.preventDefault();
-        // Save as draft - no validation required for module or questions
-        if (!data.titulo.trim()) {
-            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
-            return;
-        }
-        // Use router.post directly to send draft data
-        router.post(route(`${routePrefix}.store`), {
+        // Post to draft routes with completion flag
+        const draftRoute = routePrefix.replace('.quizzes', '.drafts');
+        router.post(route(`${draftRoute}.store`), {
             ...data,
-            is_draft: true,
+            complete_immediately: true,
+        }, {
+            onError: (errors) => {
+                console.error('Test creation errors:', errors);
+                if (errors.error) {
+                    alert(errors.error);
+                }
+            }
         });
     };
 
@@ -957,7 +987,7 @@ export default function Create({ auth, modules, trainer }) {
                         </Link>
                     </div>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={(e) => e.preventDefault()}>
                         {/* Quiz Info */}
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                             <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
@@ -974,8 +1004,8 @@ export default function Create({ auth, modules, trainer }) {
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Módulo *
-                                        <span className="text-xs text-gray-500 font-normal ml-1">(opcional para rascunho)</span>
+                                        Módulo
+                                        <span className="text-xs text-gray-500 font-normal ml-1">(opcional, pode definir mais tarde)</span>
                                     </label>
                                     <select
                                         value={data.module_id}
@@ -1358,30 +1388,47 @@ export default function Create({ auth, modules, trainer }) {
                                 </div>
                             )}
                             <div className="flex flex-col sm:flex-row justify-between gap-4">
-                                <SecondaryButton
-                                    type="button"
-                                    onClick={handleSaveDraft}
-                                    disabled={processing || !data.titulo.trim()}
-                                    className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
-                                >
-                                    {processing ? (
-                                        'A guardar...'
-                                    ) : (
-                                        'Guardar Rascunho'
-                                    )}
-                                </SecondaryButton>
-                                <div className="flex gap-4">
-                                <Link href={route(`${routePrefix}.index`)}>
-                                    <SecondaryButton>Cancelar</SecondaryButton>
-                                </Link>
-                                <PrimaryButton
-                                    type="submit"
-                                    disabled={processing || data.questions.length === 0}
-                                    className={data.questions.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}
-                                >
-                                        {processing ? 'A criar...' : `Criar Teste de Avaliação`}
-                                </PrimaryButton>
-                                </div>
+                                {isDraftOnly ? (
+                                    <>
+                                        <div className="flex gap-4">
+                                            <Link href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>
+                                                <SecondaryButton>Cancelar</SecondaryButton>
+                                            </Link>
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={handleSaveDraft}
+                                                disabled={processing || !data.titulo.trim()}
+                                                className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
+                                            >
+                                                {processing ? 'A guardar...' : 'Guardar Rascunho'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <SecondaryButton
+                                            type="button"
+                                            onClick={handleSaveDraft}
+                                            disabled={processing || !data.titulo.trim()}
+                                            className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
+                                        >
+                                            {processing ? 'A guardar...' : 'Guardar Rascunho'}
+                                        </SecondaryButton>
+                                        <div className="flex gap-4">
+                                            <Link href={route(`${routePrefix}.index`)}>
+                                                <SecondaryButton>Cancelar</SecondaryButton>
+                                            </Link>
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={handleCreateTest}
+                                                disabled={processing || !data.module_id || data.questions.length === 0}
+                                                className={(!data.module_id || data.questions.length === 0) ? 'opacity-50 cursor-not-allowed' : ''}
+                                            >
+                                                {processing ? 'A criar...' : 'Criar Teste de Avaliação'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </form>
