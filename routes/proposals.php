@@ -8,6 +8,8 @@ Route::middleware(['auth'])->group(function () {
     Route::group(['prefix' => 'proposta'], function () {
         Route::get('/revisao', [ProposalsController::class, 'reviewProposals'])->name('proposal.review');
 
+        Route::get('/revisao/apolice/{id}', [ProposalsController::class, 'reviewPolicy'])->name('proposal.review-policy');
+
         Route::get('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposal'])->name('proposal.review-insurance-specific');
 
         Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->name('proposal.review-insurance-specific-post');

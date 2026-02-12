@@ -1,0 +1,239 @@
+<?php
+
+namespace App\Models;
+
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Model;
+
+class CommissionSetting extends Model
+{
+    protected $fillable = [
+        'category',
+        'role',
+        'insurance_type_slug',
+        'setting_key',
+        'setting_value',
+        'value_type',
+        'updated_by',
+    ];
+
+    public function updatedByUser()
+    {
+        return $this->belongsTo(User::class, 'updated_by');
+    }
+
+    public function audits()
+    {
+        return $this->hasMany(CommissionSettingAudit::class);
+    }
+
+    // -------------------------------------------------------
+    // Core query — returns raw setting_value or null
+    // When $date is provided, reconstructs historical value from audit trail
+    // -------------------------------------------------------
+    public static function getRate(?string $category, ?string $role, ?string $slug, string $key, ?Carbon $date = null): ?string
+    {
+        $query = self::where('setting_key', $key);
+
+        if ($category !== null) {
+            $query->where('category', $category);
+        }
+        if ($role !== null) {
+            $query->where('role', $role);
+        } else {
+            $query->whereNull('role');
+        }
+        if ($slug !== null) {
+            $query->where('insurance_type_slug', $slug);
+        } else {
+            $query->whereNull('insurance_type_slug');
+        }
+
+        $setting = $query->first();
+        if (!$setting) {
+            return null;
+        }
+
+        if ($date === null) {
+            return $setting->setting_value;
+        }
+
+        // Reconstruct historical value: find earliest audit entry after the target date
+        $audit = CommissionSettingAudit::where('commission_setting_id', $setting->id)
+            ->where('created_at', '>', $date->copy()->endOfDay())
+            ->orderBy('created_at', 'asc')
+            ->first();
+
+        return ($audit && $audit->old_value !== null) ? $audit->old_value : $setting->setting_value;
+    }
+
+    // -------------------------------------------------------
+    // Insurance commission rates (first_year, wallet, global)
+    // -------------------------------------------------------
+    public static function getInsuranceRates(string $category, string $role, string $insuranceTypeSlug, ?Carbon $date = null): array
+    {
+        $base = self::getRate($category, $role, $insuranceTypeSlug, 'base_commission', $date);
+        $comp = self::getRate($category, $role, $insuranceTypeSlug, 'complementary_commission', $date);
+
+        if ($base !== null && $comp !== null) {
+            return [
+                'base_commission' => (float) $base,
+                'complementary_commission' => (float) $comp,
+            ];
+        }
+
+        // Fallback to config
+        $configMap = [
+            'first_year' => 'insurances.first_year_commissions',
+            'wallet' => 'insurances.unlocked_wallet_commissions',
+            'global' => 'insurances.global_commissions',
+        ];
+
+        $configPath = $configMap[$category] ?? null;
+        if (!$configPath) {
+            return ['base_commission' => 0, 'complementary_commission' => 0];
+        }
+
+        $configRates = config("commissions.{$configPath}.{$role}", []);
+        $match = collect($configRates)
+            ->first(fn($r) => in_array($insuranceTypeSlug, $r['insurance_types_slugs'] ?? []));
+
+        return [
+            'base_commission' => $match['base_commission'] ?? 0,
+            'complementary_commission' => $match['complementary_commission'] ?? 0,
+        ];
+    }
+
+    // -------------------------------------------------------
+    // Wallet extra rates (TeamDirector only)
+    // -------------------------------------------------------
+    public static function getWalletExtraRates(string $role, string $insuranceTypeSlug, ?Carbon $date = null): array
+    {
+        $extraBase = self::getRate('wallet_extra', $role, $insuranceTypeSlug, 'extra_base_commission', $date);
+        $extraComp = self::getRate('wallet_extra', $role, $insuranceTypeSlug, 'extra_complementary_commission', $date);
+
+        if ($extraBase !== null && $extraComp !== null) {
+            return [
+                'extra_base_commission' => (float) $extraBase,
+                'extra_complementary_commission' => (float) $extraComp,
+            ];
+        }
+
+        // Fallback
+        $configRates = config("commissions.insurances.unlocked_wallet_commissions.{$role}", []);
+        $match = collect($configRates)
+            ->first(fn($r) => in_array($insuranceTypeSlug, $r['insurance_types_slugs'] ?? []));
+
+        return [
+            'extra_base_commission' => $match['extra_base_commission'] ?? 0,
+            'extra_complementary_commission' => $match['extra_complementary_commission'] ?? 0,
+        ];
+    }
+
+    // -------------------------------------------------------
+    // Rappel tiers: {threshold => bonus, ...}
+    // -------------------------------------------------------
+    public static function getRappelTiers(string $role, ?Carbon $date = null): array
+    {
+        $value = self::getRate('rappel', $role, null, 'tiers', $date);
+        if ($value !== null) {
+            $decoded = json_decode($value, true);
+            if (is_array($decoded)) {
+                // Ensure keys are integers
+                $result = [];
+                foreach ($decoded as $k => $v) {
+                    $result[(int) $k] = (float) $v;
+                }
+                return $result;
+            }
+        }
+
+        return config("commissions.insurances.rappel.{$role}.values", []);
+    }
+
+    // -------------------------------------------------------
+    // Rappel insurance type slugs
+    // -------------------------------------------------------
+    public static function getRappelInsuranceSlugs(string $role, ?Carbon $date = null): array
+    {
+        $value = self::getRate('rappel', $role, null, 'insurance_types_slugs', $date);
+        if ($value !== null) {
+            $decoded = json_decode($value, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        return config("commissions.insurances.rappel.{$role}.insurance_types_slugs", []);
+    }
+
+    // -------------------------------------------------------
+    // Royal (funding) config
+    // -------------------------------------------------------
+    public static function getRoyalConfig(string $role, ?Carbon $date = null): array
+    {
+        $threshold = self::getRate('royal', $role, null, 'threshold', $date);
+
+        if ($threshold !== null) {
+            $tiers = json_decode(self::getRate('royal', $role, null, 'tiers', $date) ?? '{}', true);
+            // Ensure keys are integers
+            $tiersFormatted = [];
+            foreach ($tiers as $k => $v) {
+                $tiersFormatted[(int) $k] = (float) $v;
+            }
+
+            return [
+                'threshold' => (int) $threshold,
+                'percentage_below' => (float) self::getRate('royal', $role, null, 'percentage_below', $date),
+                'percentage_qualified' => (float) self::getRate('royal', $role, null, 'percentage_qualified', $date),
+                'values' => $tiersFormatted,
+            ];
+        }
+
+        return config("commissions.fundings.royal.{$role}", [
+            'threshold' => 0,
+            'percentage_below' => 0,
+            'percentage_qualified' => 0,
+            'values' => [],
+        ]);
+    }
+
+    // -------------------------------------------------------
+    // Wallet unlock API threshold
+    // -------------------------------------------------------
+    public static function getWalletUnlockThreshold(string $role, ?Carbon $date = null): int
+    {
+        $value = self::getRate('wallet_unlock', $role, null, 'api_threshold', $date);
+        if ($value !== null) {
+            return (int) $value;
+        }
+
+        return (int) config("commissions.insurances.api_for_wallet_unlock.{$role}", 20000);
+    }
+
+    // -------------------------------------------------------
+    // Retention fund percentage
+    // -------------------------------------------------------
+    public static function getRetentionPercentage(?Carbon $date = null): float
+    {
+        $value = self::getRate('retention', null, null, 'percentage', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config('commissions.retention_fund_percentage', 0.05);
+    }
+
+    // -------------------------------------------------------
+    // Funding global commission rate
+    // -------------------------------------------------------
+    public static function getFundingGlobalRate(string $role, ?Carbon $date = null): float
+    {
+        $value = self::getRate('funding_global', $role, null, 'commission_rate', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config("commissions.fundings.global_commissions.{$role}", 0);
+    }
+}

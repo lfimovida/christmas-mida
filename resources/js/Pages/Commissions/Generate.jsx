@@ -29,7 +29,8 @@ const StyledDatePicker = styled(DatePicker)`
 `;
 
 export default function GenerateCommissions({ auth }) {
-    const currentDate = new Date();
+    const previousMonth = new Date();
+    previousMonth.setMonth(previousMonth.getMonth() - 1);
     const [isProcessing, setIsProcessing] = useState(false);
     const [showStatsModal, setShowStatsModal] = useState(false);
     const [importStats, setImportStats] = useState(null);
@@ -41,8 +42,8 @@ export default function GenerateCommissions({ auth }) {
         in_collection_file: null,
         cancellation_process_file: null,
         cancelled_receipts_file: null,
-        month: currentDate, // Default to current month
-        year: currentDate, // Default to current year
+        month: previousMonth, // Default to previous month (commissions are always for previous month)
+        year: previousMonth, // Handles year rollover (Jan → Dec of previous year)
     }, {
         onSuccess: (page) => {
             handleToast({

@@ -8,34 +8,8 @@ import UserAvatar from "../UserAvatar";
 export default function WalletsDashboard({ resultados }) {
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
-    const requiresGodMode = resultados?.requires_god_mode || false;
-    const godModeEnabled = resultados?.god_mode_enabled || false;
     const isAnonymized = resultados?.is_anonymized || false;
-    
-    // Check if god mode is required but not enabled
-    if (requiresGodMode && !godModeEnabled) {
-        return (
-            <section className="space-y-6 sm:space-y-8">
-                <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
-                    <div className="text-center py-8">
-                        <h2 className="text-2xl sm:text-3xl font-black text-primary mb-4">
-                            Modo God Necessário
-                        </h2>
-                        <p className="text-gray-600 mb-4">
-                            O acesso à carteira requer modo god. Adicione <code className="bg-gray-100 px-2 py-1 rounded">?mode=god</code> à URL.
-                        </p>
-                        <a
-                            href={window.location.pathname + '?mode=god'}
-                            className="inline-block bg-primary text-white px-6 py-3 rounded-lg font-bold hover:bg-accent transition-colors"
-                        >
-                            Ativar Modo God
-                        </a>
-                    </div>
-                </div>
-            </section>
-        );
-    }
-    
+
     // Find user from URL parameter if provided
     const initialSelectedUser = selectedUserIdFromUrl 
         ? walletByUser.find(u => u.id === selectedUserIdFromUrl) 
@@ -108,7 +82,7 @@ export default function WalletsDashboard({ resultados }) {
                                 {selectedUser.wallet_value.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <Link
-                                href={route('dashboard.production', { user_id: selectedUser.id, mode: 'god' })}
+                                href={route('dashboard.production', { user_id: selectedUser.id })}
                                 className="text-sm text-primary hover:text-accent font-semibold mt-2 cursor-pointer hover:underline inline-block"
                             >
                                 {selectedUser.policy_count} {selectedUser.policy_count === 1 ? 'apólice' : 'apólices'}

@@ -1,0 +1,529 @@
+import { Head, router, usePage } from "@inertiajs/react";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { useEffect, useState, useCallback } from "react";
+import { IoChevronDown, IoChevronUp } from "react-icons/io5";
+
+// -------------------------------------------------------
+// Helpers
+// -------------------------------------------------------
+const pct = (v) => (parseFloat(v) * 100).toFixed(2);
+const fromPct = (v) => (parseFloat(v) / 100).toString();
+
+const ROLE_LABELS = {
+    Consultant: "Consultor(a)",
+    TeamDirector: "Diretor(a) de Equipa",
+    JuniorDistrictDirector: "Diretor(a) de Distrito Júnior",
+    NationalCoordinator: "Coordenador(a) Nacional",
+    OperationsDirector: "Diretor(a) de Operações",
+};
+
+const SLUG_LABELS = {
+    "home-life": "Vida Habitação",
+    "full-life": "Vida Pleno",
+    "health-hospitalization": "Saúde / Hospitalização",
+    "personal-accidents": "Acidentes Pessoais",
+};
+
+// -------------------------------------------------------
+// Collapsible Section
+// -------------------------------------------------------
+const Section = ({ title, children, defaultOpen = false }) => {
+    const [open, setOpen] = useState(defaultOpen);
+    return (
+        <div className="bg-white rounded-2xl overflow-hidden">
+            <button
+                type="button"
+                onClick={() => setOpen(!open)}
+                className="w-full flex items-center justify-between p-6 text-left hover:bg-gray-50 transition-colors"
+            >
+                <span className="text-primary text-lg font-black">{title}</span>
+                {open ? <IoChevronUp className="text-primary" /> : <IoChevronDown className="text-primary" />}
+            </button>
+            {open && <div className="px-6 pb-6 pt-0">{children}</div>}
+        </div>
+    );
+};
+
+// -------------------------------------------------------
+// Rate Input (percentage or number)
+// -------------------------------------------------------
+const RateInput = ({ label, value, onChange, suffix = "%", step = "0.01", min = "0" }) => (
+    <div className="flex flex-col gap-1">
+        <label className="text-xs text-gray-500 font-medium">{label}</label>
+        <div className="flex items-center gap-1">
+            <input
+                type="number"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                step={step}
+                min={min}
+                className="w-24 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
+            />
+            {suffix && <span className="text-xs text-gray-500">{suffix}</span>}
+        </div>
+    </div>
+);
+
+// -------------------------------------------------------
+// Insurance Rate Table
+// -------------------------------------------------------
+const InsuranceRateTable = ({ category, roles, slugs, settings, changes, onChangeRate, showExtra = false }) => {
+    const findSetting = (role, slug, key) =>
+        settings.find((s) => s.role === role && s.insurance_type_slug === slug && s.setting_key === key);
+
+    const getValue = (role, slug, key) => {
+        const setting = findSetting(role, slug, key);
+        if (!setting) return "0";
+        const changed = changes[setting.id];
+        return changed !== undefined ? changed : setting.setting_value;
+    };
+
+    const handleChange = (role, slug, key, displayValue) => {
+        const setting = findSetting(role, slug, key);
+        if (!setting) return;
+        onChangeRate(setting.id, fromPct(displayValue));
+    };
+
+    return (
+        <div className="space-y-6">
+            {roles.map((role) => (
+                <div key={role} className="border border-gray-200 rounded-xl p-4">
+                    <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead className="text-xs text-gray-500 uppercase bg-gray-50">
+                                <tr>
+                                    <th className="px-3 py-2 text-left">Tipo de Seguro</th>
+                                    <th className="px-3 py-2 text-center">Base (%)</th>
+                                    <th className="px-3 py-2 text-center">Complementar (%)</th>
+                                    {showExtra && <th className="px-3 py-2 text-center">Extra Base (%)</th>}
+                                    {showExtra && <th className="px-3 py-2 text-center">Extra Comp. (%)</th>}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {slugs.map((slug) => (
+                                    <tr key={slug} className="border-t">
+                                        <td className="px-3 py-2 font-medium">{SLUG_LABELS[slug] || slug}</td>
+                                        <td className="px-3 py-2 text-center">
+                                            <RateInput
+                                                label=""
+                                                value={pct(getValue(role, slug, "base_commission"))}
+                                                onChange={(v) => handleChange(role, slug, "base_commission", v)}
+                                            />
+                                        </td>
+                                        <td className="px-3 py-2 text-center">
+                                            <RateInput
+                                                label=""
+                                                value={pct(getValue(role, slug, "complementary_commission"))}
+                                                onChange={(v) => handleChange(role, slug, "complementary_commission", v)}
+                                            />
+                                        </td>
+                                        {showExtra && (
+                                            <td className="px-3 py-2 text-center">
+                                                <RateInput
+                                                    label=""
+                                                    value={pct(getValue(role, slug, "extra_base_commission"))}
+                                                    onChange={(v) => handleChange(role, slug, "extra_base_commission", v)}
+                                                />
+                                            </td>
+                                        )}
+                                        {showExtra && (
+                                            <td className="px-3 py-2 text-center">
+                                                <RateInput
+                                                    label=""
+                                                    value={pct(getValue(role, slug, "extra_complementary_commission"))}
+                                                    onChange={(v) => handleChange(role, slug, "extra_complementary_commission", v)}
+                                                />
+                                            </td>
+                                        )}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            ))}
+        </div>
+    );
+};
+
+// -------------------------------------------------------
+// Tier Editor (rappel / royal)
+// -------------------------------------------------------
+const TierEditor = ({ tiers, onChange }) => {
+    const parsed = typeof tiers === "string" ? JSON.parse(tiers || "{}") : tiers;
+    const entries = Object.entries(parsed).map(([k, v]) => [k, v]);
+
+    const handleTierChange = (index, field, value) => {
+        const updated = [...entries];
+        updated[index] = field === "threshold" ? [value, updated[index][1]] : [updated[index][0], value];
+        const obj = {};
+        updated.forEach(([k, v]) => {
+            if (k !== "" && v !== "") obj[k] = parseFloat(v);
+        });
+        onChange(JSON.stringify(obj));
+    };
+
+    const addTier = () => {
+        const obj = { ...parsed, "": 0 };
+        onChange(JSON.stringify(obj));
+    };
+
+    const removeTier = (index) => {
+        const updated = [...entries];
+        updated.splice(index, 1);
+        const obj = {};
+        updated.forEach(([k, v]) => {
+            obj[k] = parseFloat(v);
+        });
+        onChange(JSON.stringify(obj));
+    };
+
+    return (
+        <div className="space-y-2">
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2 text-xs text-gray-500 font-medium">
+                <span>Limiar (API)</span>
+                <span>Valor (€)</span>
+                <span></span>
+            </div>
+            {entries.map(([threshold, reward], idx) => (
+                <div key={idx} className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center">
+                    <input
+                        type="number"
+                        value={threshold}
+                        onChange={(e) => handleTierChange(idx, "threshold", e.target.value)}
+                        className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm"
+                        placeholder="Ex: 1000"
+                    />
+                    <input
+                        type="number"
+                        value={reward}
+                        onChange={(e) => handleTierChange(idx, "reward", e.target.value)}
+                        className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm"
+                        placeholder="Ex: 100"
+                    />
+                    <button
+                        type="button"
+                        onClick={() => removeTier(idx)}
+                        className="text-red-500 hover:text-red-700 text-sm font-bold px-2"
+                    >
+                        x
+                    </button>
+                </div>
+            ))}
+            <button
+                type="button"
+                onClick={addTier}
+                className="text-primary text-sm font-medium hover:underline"
+            >
+                + Adicionar patamar
+            </button>
+        </div>
+    );
+};
+
+// -------------------------------------------------------
+// Main Page
+// -------------------------------------------------------
+export default function CommissionSettings({ auth, settings, insuranceTypes, commissionRoles }) {
+    const { flash } = usePage().props;
+    const [changes, setChanges] = useState({});
+    const [changeReason, setChangeReason] = useState("");
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({ message: flash.success, type: "success" });
+            setChanges({});
+            setChangeReason("");
+        }
+        if (flash?.error) {
+            handleToast({ message: flash.error, type: "error" });
+        }
+    }, [flash]);
+
+    const hasChanges = Object.keys(changes).length > 0;
+
+    const allSettings = Object.values(settings || {}).flat();
+
+    const onChangeRate = useCallback((id, value) => {
+        setChanges((prev) => {
+            const setting = allSettings.find((s) => s.id === id);
+            if (setting && setting.setting_value === value) {
+                const next = { ...prev };
+                delete next[id];
+                return next;
+            }
+            return { ...prev, [id]: value };
+        });
+    }, [allSettings]);
+
+    const onChangeJson = useCallback((id, value) => {
+        setChanges((prev) => ({ ...prev, [id]: value }));
+    }, []);
+
+    const getSettingValue = (category, role, slug, key) => {
+        const setting = allSettings.find(
+            (s) => s.category === category && s.role === role && s.insurance_type_slug === slug && s.setting_key === key
+        );
+        if (!setting) return null;
+        return { id: setting.id, value: changes[setting.id] !== undefined ? changes[setting.id] : setting.setting_value };
+    };
+
+    const handleSave = () => {
+        setSaving(true);
+        const changesArray = Object.entries(changes).map(([id, value]) => ({
+            id: parseInt(id),
+            setting_value: value,
+        }));
+
+        router.post(route("admin.commission-settings.update"), {
+            changes: changesArray,
+            change_reason: changeReason || null,
+        }, {
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const handleCancel = () => {
+        setChanges({});
+        setChangeReason("");
+    };
+
+    const slugs = insuranceTypes?.map((t) => t.slug) || ["home-life", "full-life", "health-hospitalization", "personal-accidents"];
+
+    // Category-specific settings
+    const firstYearSettings = allSettings.filter((s) => s.category === "first_year");
+    const walletSettings = allSettings.filter((s) => s.category === "wallet");
+    const walletExtraSettings = allSettings.filter((s) => s.category === "wallet_extra");
+    const globalSettings = allSettings.filter((s) => s.category === "global");
+
+    const firstYearRoles = [...new Set(firstYearSettings.map((s) => s.role))].filter(Boolean);
+    const walletRoles = [...new Set(walletSettings.map((s) => s.role))].filter(Boolean);
+    const walletExtraRoles = [...new Set(walletExtraSettings.map((s) => s.role))].filter(Boolean);
+    const globalRoles = [...new Set(globalSettings.map((s) => s.role))].filter(Boolean);
+
+    return (
+        <>
+            <Head title="Configurações de Comissões" />
+            <AuthenticatedLayout user={auth.user} news={true}>
+                <div className="py-8">
+                    <div className="max-w-5xl mx-auto sm:px-6 lg:px-8 space-y-4">
+                        <div className="bg-white rounded-2xl p-6">
+                            <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
+                            <p className="text-sm text-gray-500 mt-1">
+                                Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
+                            </p>
+                        </div>
+
+                        {/* 1. First Year Commissions */}
+                        <Section title="Comissões 1º Ano" defaultOpen={true}>
+                            <InsuranceRateTable
+                                category="first_year"
+                                roles={firstYearRoles}
+                                slugs={slugs}
+                                settings={firstYearSettings}
+                                changes={changes}
+                                onChangeRate={onChangeRate}
+                            />
+                        </Section>
+
+                        {/* 2. Wallet Commissions */}
+                        <Section title="Comissões de Carteira">
+                            <InsuranceRateTable
+                                category="wallet"
+                                roles={walletRoles}
+                                slugs={slugs}
+                                settings={[...walletSettings, ...walletExtraSettings]}
+                                changes={changes}
+                                onChangeRate={onChangeRate}
+                                showExtra={walletExtraRoles.length > 0}
+                            />
+                        </Section>
+
+                        {/* 3. Global Commissions */}
+                        <Section title="Comissões Globais (Hierarquia)">
+                            <InsuranceRateTable
+                                category="global"
+                                roles={globalRoles}
+                                slugs={slugs}
+                                settings={globalSettings}
+                                changes={changes}
+                                onChangeRate={onChangeRate}
+                            />
+                        </Section>
+
+                        {/* 4. Rappel */}
+                        <Section title="Rappel (Bónus por Patamares)">
+                            {commissionRoles
+                                .filter((role) => allSettings.some((s) => s.category === "rappel" && s.role === role))
+                                .map((role) => {
+                                    const tiersSetting = getSettingValue("rappel", role, null, "tiers");
+                                    const slugsSetting = getSettingValue("rappel", role, null, "insurance_types_slugs");
+                                    return (
+                                        <div key={role} className="border border-gray-200 rounded-xl p-4 mb-4">
+                                            <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
+                                            {slugsSetting && (
+                                                <p className="text-xs text-gray-500 mb-3">
+                                                    Tipos de seguro elegíveis:{" "}
+                                                    {JSON.parse(slugsSetting.value || "[]")
+                                                        .map((s) => SLUG_LABELS[s] || s)
+                                                        .join(", ")}
+                                                </p>
+                                            )}
+                                            {tiersSetting && (
+                                                <TierEditor
+                                                    tiers={tiersSetting.value}
+                                                    onChange={(v) => onChangeJson(tiersSetting.id, v)}
+                                                />
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                        </Section>
+
+                        {/* 5. Royal (Funding) */}
+                        <Section title="Royal (Financiamentos)">
+                            {commissionRoles
+                                .filter((role) => allSettings.some((s) => s.category === "royal" && s.role === role))
+                                .map((role) => {
+                                    const threshold = getSettingValue("royal", role, null, "threshold");
+                                    const pctBelow = getSettingValue("royal", role, null, "percentage_below");
+                                    const pctQualified = getSettingValue("royal", role, null, "percentage_qualified");
+                                    const tiersSetting = getSettingValue("royal", role, null, "tiers");
+                                    return (
+                                        <div key={role} className="border border-gray-200 rounded-xl p-4 mb-4">
+                                            <h4 className="font-bold text-primary mb-3">{ROLE_LABELS[role] || role}</h4>
+                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+                                                {threshold && (
+                                                    <RateInput
+                                                        label="Limiar de qualificação"
+                                                        value={threshold.value}
+                                                        onChange={(v) => onChangeRate(threshold.id, v)}
+                                                        suffix="€"
+                                                        step="1"
+                                                    />
+                                                )}
+                                                {pctBelow && (
+                                                    <RateInput
+                                                        label="% abaixo do limiar"
+                                                        value={pct(pctBelow.value)}
+                                                        onChange={(v) => onChangeRate(pctBelow.id, fromPct(v))}
+                                                    />
+                                                )}
+                                                {pctQualified && (
+                                                    <RateInput
+                                                        label="% acima do limiar"
+                                                        value={pct(pctQualified.value)}
+                                                        onChange={(v) => onChangeRate(pctQualified.id, fromPct(v))}
+                                                    />
+                                                )}
+                                            </div>
+                                            <p className="text-xs text-gray-500 font-medium mb-2">Patamares de Royal</p>
+                                            {tiersSetting && (
+                                                <TierEditor
+                                                    tiers={tiersSetting.value}
+                                                    onChange={(v) => onChangeJson(tiersSetting.id, v)}
+                                                />
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                        </Section>
+
+                        {/* 6. Wallet Unlock */}
+                        <Section title="Desbloqueio de Carteira">
+                            <div className="space-y-4">
+                                {commissionRoles
+                                    .filter((role) => allSettings.some((s) => s.category === "wallet_unlock" && s.role === role))
+                                    .map((role) => {
+                                        const setting = getSettingValue("wallet_unlock", role, null, "api_threshold");
+                                        return setting ? (
+                                            <div key={role} className="flex items-center gap-4">
+                                                <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
+                                                <RateInput
+                                                    label="API necessário"
+                                                    value={setting.value}
+                                                    onChange={(v) => onChangeRate(setting.id, v)}
+                                                    suffix="€ API"
+                                                    step="1000"
+                                                />
+                                            </div>
+                                        ) : null;
+                                    })}
+                            </div>
+                        </Section>
+
+                        {/* 7. Funding Global */}
+                        <Section title="Comissões Globais de Financiamento">
+                            <div className="space-y-4">
+                                {commissionRoles
+                                    .filter((role) => allSettings.some((s) => s.category === "funding_global" && s.role === role))
+                                    .map((role) => {
+                                        const setting = getSettingValue("funding_global", role, null, "commission_rate");
+                                        return setting ? (
+                                            <div key={role} className="flex items-center gap-4">
+                                                <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
+                                                <RateInput
+                                                    label="Taxa de comissão"
+                                                    value={pct(setting.value)}
+                                                    onChange={(v) => onChangeRate(setting.id, fromPct(v))}
+                                                />
+                                            </div>
+                                        ) : null;
+                                    })}
+                            </div>
+                        </Section>
+
+                        {/* 8. Retention Fund */}
+                        <Section title="Fundo de Retenção">
+                            {(() => {
+                                const setting = getSettingValue("retention", null, null, "percentage");
+                                return setting ? (
+                                    <RateInput
+                                        label="Percentagem do fundo de retenção"
+                                        value={pct(setting.value)}
+                                        onChange={(v) => onChangeRate(setting.id, fromPct(v))}
+                                    />
+                                ) : (
+                                    <p className="text-sm text-gray-500">Sem configuração encontrada. Execute o seeder primeiro.</p>
+                                );
+                            })()}
+                        </Section>
+                    </div>
+                </div>
+
+                {/* Sticky Save Bar */}
+                {hasChanges && (
+                    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50 px-6 py-4">
+                        <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
+                            <div className="flex items-center gap-3 flex-1">
+                                <span className="text-sm font-medium text-primary">
+                                    {Object.keys(changes).length} alteração(ões) pendente(s)
+                                </span>
+                                <input
+                                    type="text"
+                                    value={changeReason}
+                                    onChange={(e) => setChangeReason(e.target.value)}
+                                    placeholder="Razão da alteração (opcional)"
+                                    className="flex-1 max-w-md border border-gray-300 rounded-lg px-3 py-1.5 text-sm"
+                                />
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <SecondaryButton onClick={handleCancel} disabled={saving}>
+                                    Cancelar
+                                </SecondaryButton>
+                                <PrimaryButton onClick={handleSave} disabled={saving}>
+                                    {saving ? "A guardar..." : "Guardar Alterações"}
+                                </PrimaryButton>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </AuthenticatedLayout>
+        </>
+    );
+}

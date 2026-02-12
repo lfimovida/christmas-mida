@@ -16,6 +16,13 @@ git pull origin main
 echo "🗄️  Running migrations..."
 php artisan migrate --force
 
+# Seed commission settings and role history (idempotent)
+echo "🌱 Seeding commission settings..."
+php artisan commission:seed-settings
+
+echo "🌱 Seeding role history..."
+php artisan commission:seed-role-history
+
 # Clear caches
 echo "🧹 Clearing caches..."
 php artisan config:clear

@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\CommissionSetting;
 use App\Models\Policy;
 use App\Models\User;
 use Carbon\Carbon;
@@ -28,15 +29,11 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     protected function getCommissionRatesForPolicy(Policy $policy)
     {
-        $configFile = config("commissions.insurances.global_commissions." . $this->getCommissionRole());
-        $commissionRates = $configFile ?? [];
-
-        $commissionData = collect($commissionRates)
-            ->first(fn($rate) => in_array($policy->insuranceType->slug, $rate['insurance_types_slugs']));
+        $rates = CommissionSetting::getInsuranceRates('global', $this->getCommissionRole(), $policy->insuranceType->slug);
 
         return [
-            'base' => $commissionData['base_commission'] ?? 0,
-            'complementary' => $commissionData['complementary_commission'] ?? 0,
+            'base' => $rates['base_commission'],
+            'complementary' => $rates['complementary_commission'],
         ];
     }
 
@@ -91,7 +88,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     public function computeFundingAmount($userCommissionSummary) {
 
-        $percentageToReceive = config("commissions.fundings.global_commissions." . $this->getCommissionRole());
+        $percentageToReceive = CommissionSetting::getFundingGlobalRate($this->getCommissionRole());
 
         $teamFunding = $this->commissionsSummary->getTeamFunding();
         $totalUserDeedAmount = 0.;
@@ -180,7 +177,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         Log::info("Comissão bruta: {$grossCommission}");
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * config("commissions.retention_fund_percentage");
+            $retentionFundCommission = $grossCommission * CommissionSetting::getRetentionPercentage();
             $finalCommission = $grossCommission - $retentionFundCommission;
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");

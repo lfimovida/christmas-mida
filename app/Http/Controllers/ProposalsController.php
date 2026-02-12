@@ -47,8 +47,8 @@ class ProposalsController extends Controller
         // Determine business sector and access level
         // Note: Fundings are now handled in Process Management / Gestao de Credito
         // This page only handles insurances
-        if (in_array($user_role, ['CEO', 'Coordinator'])) {
-            // CEO and Coordinator can see everyone - get all users who have created insurance proposals
+        if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+            // CEO, Coordinator and FinancialDirector can see everyone
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             // Get all distinct users who have created insurance proposals
@@ -103,8 +103,8 @@ class ProposalsController extends Controller
                 ->byBusinessSectorSlug($businessSector->slug);
 
             // Apply user filter
-            if (in_array($user_role, ['CEO', 'Coordinator'])) {
-                // CEO and Coordinator can filter by everyone
+            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+                // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
                 }
@@ -161,8 +161,8 @@ class ProposalsController extends Controller
                 });
 
             // Apply user filter for policies
-            if (in_array($user_role, ['CEO', 'Coordinator'])) {
-                // CEO and Coordinator can filter by everyone
+            if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
+                // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
                 }
@@ -400,8 +400,8 @@ class ProposalsController extends Controller
             ]);
         }
 
-        // Allow CEO, Coordinator, AdministrativeCoordinator, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        // Allow CEO, Coordinator, AdministrativeCoordinator, FinancialDirector, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(404);
         }
 
@@ -1821,6 +1821,42 @@ class ProposalsController extends Controller
         }
 
         return $proposalDetails;
+    }
+
+    /**
+     * Read-only detail page for imported policies (no proposal).
+     */
+    public function reviewPolicy($id): Response
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+            abort(404);
+        }
+
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting'])->findOrFail($id);
+
+        // Consultant can only view their own policies
+        if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
+            abort(403, 'You can only view your own policies');
+        }
+
+        // DE and DDJ can view their own and team's policies
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            $teamMembers = $user->getTeamMembers();
+            $teamMemberIds = $teamMembers->pluck('id')->toArray();
+            $teamMemberIds[] = $user->id;
+
+            if (!in_array($policy->user_id, $teamMemberIds)) {
+                abort(403, 'You can only view policies from your team');
+            }
+        }
+
+        return Inertia::render('Proposal/ReviewPolicy', [
+            'policy' => $policy,
+            'userRole' => $user_role,
+        ]);
     }
 }
 

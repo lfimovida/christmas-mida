@@ -12,6 +12,10 @@ class Policy extends Model
 
     protected $guarded = [];
 
+    protected $casts = [
+        'import_metadata' => 'array',
+    ];
+
     public function insuranceType()
     {
         return $this->belongsTo(InsuranceType::class);
@@ -40,6 +44,11 @@ class Policy extends Model
     public function payments()
     {
         return $this->hasMany(PolicyPayment::class);
+    }
+
+    public function priceHistory()
+    {
+        return $this->hasMany(PolicyPriceHistory::class);
     }
 
     public function isActive()
@@ -97,9 +106,14 @@ class Policy extends Model
             return 0;
         }
 
-        return $this->payments()
-            ->where('payment_status', 'paid')
-            ->sum('premium_commercial');
+        if ($this->payments()->exists()) {
+            return $this->payments()
+                ->where('payment_status', 'paid')
+                ->sum('premium_commercial');
+        }
+
+        // Fallback for imported policies without payment records
+        return $this->totalApi();
     }
 
     /**

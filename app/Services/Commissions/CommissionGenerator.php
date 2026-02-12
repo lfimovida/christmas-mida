@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\RoleHistory;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -13,7 +14,9 @@ class CommissionGenerator
     {
         $currentDate = Carbon::now();
 
-        $role = $user->getRoleNames()->first();
+        // Use historical role at the target date, falling back to current role
+        $targetDate = Carbon::createFromDate($year, $month, 1)->endOfMonth();
+        $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
         $commissionClasses = GenericCommissionMethods::getCommissionClasses();
 
         if (!isset($commissionClasses[$role])) {

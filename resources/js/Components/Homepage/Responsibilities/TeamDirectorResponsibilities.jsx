@@ -14,23 +14,22 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function TeamDirectorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            {isGodMode() && <DashboardCard invertColors />}
+            {<DashboardCard invertColors />}
             <SimulateCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            {isGodMode() && <CalendarCard invertColors />}
-            {isGodMode() && <ProductionCard invertColors />}
-            {isGodMode() && <RecruitmentCard invertColors />}
-            {isGodMode() && <OrganizationalChartCard invertColors />}
+            {<CalendarCard invertColors />}
+            {<ProductionCard invertColors />}
+            {<RecruitmentCard invertColors />}
+            {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
-            {isGodMode() && <NationalRankingCard invertColors />}
+            {<NationalRankingCard invertColors />}
             <CreditCard invertColors />
             <MyPostTrainingFollowupCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />

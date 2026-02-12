@@ -425,6 +425,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // Commission settings routes (CEO and FinancialDirector - access checked in controller)
+    Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');
+        Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
+    });
+
     // Homepage content routes (CEO and MarketingDirector)
     Route::group(['prefix' => 'admin/conteudo-homepage'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'index'])->name('admin.homepage-content.index');

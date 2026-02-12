@@ -13,21 +13,20 @@ import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFol
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
-import { isGodMode } from "@/Utils/featureFlags";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function JuniorDistrictDirectorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            {isGodMode() && <DashboardCard invertColors />}
-            {isGodMode() && <NationalRankingCard invertColors />}
+            {<DashboardCard invertColors />}
+            {<NationalRankingCard invertColors />}
             <SimulateCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            {isGodMode() && <CalendarCard invertColors />}
-            {isGodMode() && <RecruitmentCard invertColors />}
-            {isGodMode() && <OrganizationalChartCard invertColors />}
+            {<CalendarCard invertColors />}
+            {<RecruitmentCard invertColors />}
+            {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}

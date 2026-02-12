@@ -3,7 +3,7 @@ import ResponsibilityCard from "../ResponsibilityCard";
 
 export default function WalletsCard({ ...props }) {
     const baseRoute = props.specificRoute || "dashboard.wallets";
-    const walletsUrl = route(baseRoute, { mode: 'god' });
+    const walletsUrl = route(baseRoute);
     
     return (
         <ResponsibilityCard

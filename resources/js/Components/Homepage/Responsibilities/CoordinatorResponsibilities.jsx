@@ -12,19 +12,18 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function CoordinatorResponsibilities({ user }) {
     return (
         <ResponsibilityContainer isOpen>
-            {isGodMode() && <DashboardCard invertColors />}
-            {isGodMode() && <NationalRankingCard invertColors />}
+            {<DashboardCard invertColors />}
+            {<NationalRankingCard invertColors />}
             <SimulateCard invertColors />
             <ProcessManagementCard invertColors />
             <DocumentsCard invertColors />
-            {isGodMode() && <CalendarCard invertColors />}
-            {isGodMode() && <RecruitmentCard invertColors />}
-            {isGodMode() && <OrganizationalChartCard invertColors />}
+            {<CalendarCard invertColors />}
+            {<RecruitmentCard invertColors />}
+            {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />

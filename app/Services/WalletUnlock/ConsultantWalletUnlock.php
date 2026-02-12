@@ -2,6 +2,7 @@
 
 namespace App\Services\WalletUnlock;
 
+use App\Models\CommissionSetting;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -45,7 +46,7 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = config("commissions.insurances.api_for_wallet_unlock.Consultant");
+        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('Consultant');
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->consultant->unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->consultant->unlock_start_date);

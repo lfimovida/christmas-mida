@@ -12,8 +12,9 @@ import VouchersManagementCard from "../ResponsibilityCards/VouchersManagement";
 import StaffEvaluationCard from "../ResponsibilityCards/StaffEvaluation";
 import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
+import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
+import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -42,12 +43,12 @@ export default function FinancialDirectorResponsibilities() {
 
     return (
         <ResponsibilityContainer isOpen>
-            {isGodMode() && <ExpensesDashboardCard
+            {<ExpensesDashboardCard
                 title={getExpensesDashboardTitle()}
                 invertColors
                 specificRoute="dashboard.expenses"
             />}
-            {isGodMode() && <PaymentsDashboardCard
+            {<PaymentsDashboardCard
                 title={getPaymentsDashboardTitle()}
                 invertColors
                 specificRoute="dashboard.payments"
@@ -57,7 +58,7 @@ export default function FinancialDirectorResponsibilities() {
                 invertColors
                 specificRoute="commissions.financial"
             />
-            {isGodMode() && <DashboardCard
+            {<DashboardCard
                 title="Financiamentos Escriturados"
                 invertColors
                 specificRoute="financial.escriturados"
@@ -72,19 +73,21 @@ export default function FinancialDirectorResponsibilities() {
                 invertColors 
                 specificRoute="payments.internal" 
             />
+            <ReviewProposalsCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />
-            {isGodMode() && <StaffEvaluationCard invertColors />}
-            {isGodMode() && <VouchersAndAwardsCard 
+            {<StaffEvaluationCard invertColors />}
+            {<VouchersAndAwardsCard 
                 invertColors 
                 onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers e Prémios")}`}
             />}
-            {isGodMode() && <CalendarCard invertColors />}
-            {isGodMode() && <WalletsCard 
+            {<CalendarCard invertColors />}
+            {<WalletsCard 
                 invertColors 
                 specificRoute="dashboard.wallets"
             />}
             <GenerateCommissionsCard invertColors />
+            <CommissionSettingsCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );

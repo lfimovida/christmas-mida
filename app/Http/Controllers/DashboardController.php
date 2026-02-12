@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CommissionSetting;
 use App\Models\Policy;
 use App\Models\Proposal;
 use App\Models\CommissionPolicy;
@@ -49,7 +50,7 @@ class DashboardController extends Controller
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
 
-        $maxValueAPI = config("commissions.insurances.api_for_wallet_unlock.{$user_role}", 20000);
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
 
         // Get Funding values
         $currentValueFunding = $user->fundings()->sum('deed_amount');
@@ -2091,9 +2092,6 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
 
-        // No access lock - just allow access (god mode is handled on homepage)
-        $godModeEnabled = request()->get('mode') === 'god';
-
         // Get user_id from request (for linking from policies page)
         $selectedUserId = request()->get('user_id');
 
@@ -2129,7 +2127,7 @@ class DashboardController extends Controller
 
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
-                $requiredAPI = config("commissions.insurances.api_for_wallet_unlock.{$userRole}", 20000);
+                $requiredAPI = CommissionSetting::getWalletUnlockThreshold($userRole);
 
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
@@ -2274,8 +2272,6 @@ class DashboardController extends Controller
             ],
             'selected_user_id' => $selectedUserId ? (int)$selectedUserId : null,
             'selected_user' => $selectedUserData,
-            'requires_god_mode' => true, // All roles require god mode
-            'god_mode_enabled' => $godModeEnabled,
             'is_anonymized' => $isCoordinator
         ];
 

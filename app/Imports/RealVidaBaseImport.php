@@ -4,6 +4,7 @@ namespace App\Imports;
 
 use App\Models\Policy;
 use App\Models\PolicyPayment;
+use App\Models\PolicyPriceHistory;
 use App\Models\User;
 use App\Models\InsuranceType;
 use App\Models\PaymentSplitting;
@@ -91,11 +92,30 @@ abstract class RealVidaBaseImport implements ToCollection
         $policy = Policy::where('number', $policyNumber)->first();
 
         if ($policy) {
+            $changed = false;
+
+            // Track price changes
+            $newBaseApi = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
+            if ($newBaseApi !== null && (float) $policy->base_api !== (float) $newBaseApi) {
+                $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
+                PolicyPriceHistory::recordIfChanged(
+                    $policy, $newBaseApi, (float) $policy->complementary_api, 'rvs_import',
+                    $emissionDate ? Carbon::parse($emissionDate) : now()
+                );
+                $policy->base_api = $newBaseApi;
+                $changed = true;
+            }
+
             // Update agent code if missing
             if (empty($policy->real_vida_agent_code) && !empty($agentCode)) {
                 $policy->real_vida_agent_code = $agentCode;
+                $changed = true;
+            }
+
+            if ($changed) {
                 $policy->save();
             }
+
             return $policy;
         }
 

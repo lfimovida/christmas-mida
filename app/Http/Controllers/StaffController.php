@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use App\Models\AcademyTrainee;
 use App\Services\UserPasswordService;
+use App\Models\RoleHistory;
 
 class StaffController extends Controller
 {
@@ -332,6 +333,15 @@ class StaffController extends Controller
 
         $user->assignRole($role_name);
 
+        // Create initial role history entry
+        RoleHistory::create([
+            'user_id' => $user->id,
+            'role_name' => $role_name,
+            'start_date' => $request->register_date,
+            'end_date' => null,
+            'changed_by_user_id' => Auth::id(),
+        ]);
+
         event(new Registered($user));
 
         // Send new user registered notification
@@ -383,11 +393,25 @@ class StaffController extends Controller
             })
             ->values();
 
+        // Load role history for this user
+        $roleHistory = RoleHistory::where('user_id', $user->id)
+            ->with('changedBy:id,name')
+            ->orderBy('start_date', 'desc')
+            ->get()
+            ->map(fn($rh) => [
+                'id' => $rh->id,
+                'role_name' => $rh->role_name,
+                'start_date' => $rh->start_date?->format('Y-m-d'),
+                'end_date' => $rh->end_date?->format('Y-m-d'),
+                'changed_by' => $rh->changedBy?->name,
+            ]);
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
             'possibleSupervisors' => $possibleSupervisors,
-            'possibleResponsiblePersons' => $possibleResponsiblePersons
+            'possibleResponsiblePersons' => $possibleResponsiblePersons,
+            'roleHistory' => $roleHistory,
         ]);
     }
 
@@ -501,6 +525,23 @@ class StaffController extends Controller
         if ($oldRole !== $role_name) {
             $user->syncRoles([$role_name]);
 
+            // Close current role history entry and create new one
+            $currentRoleHistory = RoleHistory::where('user_id', $user->id)
+                ->whereNull('end_date')
+                ->first();
+
+            if ($currentRoleHistory) {
+                $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
+            }
+
+            RoleHistory::create([
+                'user_id' => $user->id,
+                'role_name' => $role_name,
+                'start_date' => Carbon::now()->format('Y-m-d'),
+                'end_date' => null,
+                'changed_by_user_id' => Auth::id(),
+            ]);
+
             // Send user role changed notification
             try {
                 \App\Services\EmailNotificationService::send('user_role_changed', [
@@ -538,6 +579,23 @@ class StaffController extends Controller
         if (!$inactiveRole) {
             return redirect()->back()->withErrors(['error' => 'O papel "Inactive" não foi encontrado.']);
         }
+
+        // Close current role history and create Inactive entry
+        $currentRoleHistory = RoleHistory::where('user_id', $userToArchive->id)
+            ->whereNull('end_date')
+            ->first();
+
+        if ($currentRoleHistory) {
+            $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
+        }
+
+        RoleHistory::create([
+            'user_id' => $userToArchive->id,
+            'role_name' => 'Inactive',
+            'start_date' => Carbon::now()->format('Y-m-d'),
+            'end_date' => null,
+            'changed_by_user_id' => Auth::id(),
+        ]);
 
         // Change user role to Inactive
         $userToArchive->syncRoles(['Inactive']);

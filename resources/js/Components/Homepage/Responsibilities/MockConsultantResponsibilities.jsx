@@ -11,7 +11,6 @@ import CalendarCard from "../ResponsibilityCards/Calendar";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function MockConsultantResponsibilities() {
     const handleCardClick = (routeName) => {
@@ -35,7 +34,7 @@ export default function MockConsultantResponsibilities() {
             </div>
 
             <ResponsibilityContainer isOpen>
-                {isGodMode() && (
+                {(
                     <div onClick={() => handleCardClick('dashboard')}>
                         <DashboardCard invertColors />
                     </div>
@@ -56,7 +55,7 @@ export default function MockConsultantResponsibilities() {
                 <div onClick={() => handleCardClick('performance.analysis')}>
                     <PerformanceEvaluationCard invertColors />
                 </div>
-                {isGodMode() && (
+                {(
                     <div onClick={() => handleCardClick('calendar.index')}>
                         <CalendarCard invertColors />
                     </div>

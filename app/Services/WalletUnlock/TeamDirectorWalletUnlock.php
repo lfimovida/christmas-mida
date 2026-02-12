@@ -2,6 +2,7 @@
 
 namespace App\Services\WalletUnlock;
 
+use App\Models\CommissionSetting;
 use App\Models\Policy;
 use App\Models\User;
 use Carbon\Carbon;
@@ -53,7 +54,7 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = config("commissions.insurances.api_for_wallet_unlock.TeamDirector");
+        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('TeamDirector');
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->teamDirector->team_unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->teamDirector->team_unlock_start_date);
