@@ -1,13 +1,46 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import DangerButton from '@/Components/DangerButton';
 
 export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer = false }) {
+    const [showActionsMenu, setShowActionsMenu] = useState(false);
+    const menuRef = useRef(null);
+
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
     const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+    // Check if current user can edit this quiz
+    const canEdit = quiz.is_created_by_current_user || (isTrainer && quiz.formador_id);
+
+    // Close menu when clicking outside
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (menuRef.current && !menuRef.current.contains(event.target)) {
+                setShowActionsMenu(false);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    const handleToggleArchive = () => {
+        setShowActionsMenu(false);
+        const action = quiz.is_active ? 'arquivar' : 'ativar';
+        if (confirm(`Tem certeza que deseja ${action} este teste de avaliação?`)) {
+            router.patch(route(`${routePrefix}.toggle-archive`, quiz.id));
+        }
+    };
+
+    const handleDelete = () => {
+        setShowActionsMenu(false);
+        if (confirm('Tem certeza que deseja eliminar permanentemente este teste de avaliação? Esta ação não pode ser revertida.')) {
+            router.delete(route(`${routePrefix}.destroy`, quiz.id));
+        }
+    };
     
     // Determine creator display text
     const getCreatorDisplay = () => {
@@ -38,17 +71,74 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
-                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{quiz.titulo}</h2>
+                            <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
+                                {quiz.titulo}
+                                {!quiz.is_active && (
+                                    <span className="ml-3 px-3 py-1 rounded-full text-sm bg-amber-100 text-amber-800">
+                                        Arquivado
+                                    </span>
+                                )}
+                            </h2>
                         </div>
-                        <div className="flex gap-2">
-                            {(isAcademyDirector || isTrainer) && (
+                        <div className="flex flex-wrap gap-2">
+                            {(isAcademyDirector || (isTrainer && canEdit)) && (
                                 <>
-                                    <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
-                                        <PrimaryButton>Atribuir a Formandos</PrimaryButton>
-                                    </Link>
+                                    {quiz.is_active && (
+                                        <Link href={route(`${routePrefix}.assign-form`, quiz.id)}>
+                                            <PrimaryButton>Atribuir</PrimaryButton>
+                                        </Link>
+                                    )}
                                     <Link href={route(`${routePrefix}.edit`, quiz.id)}>
                                         <SecondaryButton>Editar</SecondaryButton>
                                     </Link>
+                                    {/* Actions Dropdown */}
+                                    <div className="relative" ref={menuRef}>
+                                        <SecondaryButton
+                                            onClick={() => setShowActionsMenu(!showActionsMenu)}
+                                            className="flex items-center gap-1"
+                                        >
+                                            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
+                                            </svg>
+                                        </SecondaryButton>
+
+                                        {showActionsMenu && (
+                                            <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg z-10 border border-gray-200">
+                                                <div className="py-1">
+                                                    <button
+                                                        onClick={handleToggleArchive}
+                                                        className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 flex items-center gap-2"
+                                                    >
+                                                        {quiz.is_active ? (
+                                                            <>
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                                                                </svg>
+                                                                Arquivar
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                                                                </svg>
+                                                                Ativar
+                                                            </>
+                                                        )}
+                                                    </button>
+                                                    <hr className="my-1" />
+                                                    <button
+                                                        onClick={handleDelete}
+                                                        className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
+                                                    >
+                                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                        </svg>
+                                                        Eliminar
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
                                 </>
                             )}
                             <Link href={route(`${routePrefix}.index`)}>

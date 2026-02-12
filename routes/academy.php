@@ -24,15 +24,15 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
 
     // Classes (Turmas) - view only
     Route::get('/turmas', [AcademyClassesController::class, 'index'])->name('academy.classes.index');
-    Route::get('/turmas/{id}', [AcademyClassesController::class, 'show'])->name('academy.classes.show');
+    Route::get('/turmas/{id}', [AcademyClassesController::class, 'show'])->where('id', '[0-9]+')->name('academy.classes.show');
 
     // Trainees (Formandos) - view only
     Route::get('/formandos', [AcademyTraineesController::class, 'index'])->name('academy.trainees.index');
-    Route::get('/formandos/{id}', [AcademyTraineesController::class, 'show'])->name('academy.trainees.show');
+    Route::get('/formandos/{id}', [AcademyTraineesController::class, 'show'])->where('id', '[0-9]+')->name('academy.trainees.show');
 
     // Quizzes - view only
     Route::get('/quizzes', [AcademyQuizzesController::class, 'index'])->name('academy.quizzes.index');
-    Route::get('/quizzes/{id}', [AcademyQuizzesController::class, 'show'])->name('academy.quizzes.show');
+    Route::get('/quizzes/{id}', [AcademyQuizzesController::class, 'show'])->where('id', '[0-9]+')->name('academy.quizzes.show');
 
     // Quiz Attempts - view only
     Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.quiz-attempts.show');
@@ -44,7 +44,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
 
     // Schedule - view only
     Route::get('/calendario', [AcademyScheduleController::class, 'index'])->name('academy.schedule.index');
-    Route::get('/calendario/{id}', [AcademyScheduleController::class, 'show'])->name('academy.schedule.show');
+    Route::get('/calendario/{id}', [AcademyScheduleController::class, 'show'])->where('id', '[0-9]+')->name('academy.schedule.show');
 });
 
 // Academy routes - Management access (AcademyDirector, CEO, SuperAdmin only)
@@ -69,6 +69,8 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::post('/quizzes', [AcademyQuizzesController::class, 'store'])->name('academy.quizzes.store');
     Route::get('/quizzes/{id}/editar', [AcademyQuizzesController::class, 'edit'])->name('academy.quizzes.edit');
     Route::patch('/quizzes/{id}', [AcademyQuizzesController::class, 'update'])->name('academy.quizzes.update');
+    Route::patch('/quizzes/{id}/arquivar', [AcademyQuizzesController::class, 'toggleArchive'])->name('academy.quizzes.toggle-archive');
+    Route::delete('/quizzes/{id}', [AcademyQuizzesController::class, 'destroy'])->name('academy.quizzes.destroy');
     Route::get('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'showAssignForm'])->name('academy.quizzes.assign-form');
     Route::post('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'assign'])->name('academy.quizzes.assign');
     // Note: The show route is now in the read-only group above to allow all academy roles to view quizzes
@@ -157,6 +159,8 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::post('/quizzes', [AcademyQuizzesController::class, 'store'])->name('academy.trainer.quizzes.store');
     Route::get('/quizzes/{id}/editar', [AcademyQuizzesController::class, 'edit'])->name('academy.trainer.quizzes.edit');
     Route::patch('/quizzes/{id}', [AcademyQuizzesController::class, 'update'])->name('academy.trainer.quizzes.update');
+    Route::patch('/quizzes/{id}/arquivar', [AcademyQuizzesController::class, 'toggleArchive'])->name('academy.trainer.quizzes.toggle-archive');
+    Route::delete('/quizzes/{id}', [AcademyQuizzesController::class, 'destroy'])->name('academy.trainer.quizzes.destroy');
     Route::get('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'showAssignForm'])->name('academy.trainer.quizzes.assign-form');
     Route::post('/quizzes/{id}/atribuir', [AcademyQuizzesController::class, 'assign'])->name('academy.trainer.quizzes.assign');
     // Generic {id} route must come after all specific routes

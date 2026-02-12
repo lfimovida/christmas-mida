@@ -689,4 +689,75 @@ class AcademyQuizzesController extends Controller
             'trainees' => $trainees,
         ]);
     }
+
+    /**
+     * Toggle quiz archive status (activate/deactivate)
+     */
+    public function toggleArchive(Request $request, $id)
+    {
+        $quiz = AcademyQuiz::findOrFail($id);
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        // Only allow archive if user is AcademyDirector or the trainer who created the quiz
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        if (!$isAcademyDirector && (!$trainer || $quiz->formador_id !== $trainer->id)) {
+            return redirect()->back()->withErrors(['error' => 'Não tem permissão para arquivar/ativar este teste de avaliação.']);
+        }
+
+        // Toggle the is_active status
+        $quiz->update([
+            'is_active' => !$quiz->is_active,
+        ]);
+
+        $message = $quiz->is_active
+            ? 'Teste de avaliação ativado com sucesso.'
+            : 'Teste de avaliação arquivado com sucesso.';
+
+        // Detect if we're in the trainer context
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', $message);
+    }
+
+    /**
+     * Delete a quiz permanently
+     */
+    public function destroy(Request $request, $id)
+    {
+        $quiz = AcademyQuiz::with(['attempts', 'assignments'])->findOrFail($id);
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        // Only allow delete if user is AcademyDirector or the trainer who created the quiz
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        if (!$isAcademyDirector && (!$trainer || $quiz->formador_id !== $trainer->id)) {
+            return redirect()->back()->withErrors(['error' => 'Não tem permissão para eliminar este teste de avaliação.']);
+        }
+
+        // Check if quiz has attempts
+        if ($quiz->attempts()->count() > 0) {
+            return redirect()->back()->withErrors([
+                'error' => 'Não é possível eliminar este teste de avaliação porque já existem tentativas associadas. Considere arquivar em vez de eliminar.'
+            ]);
+        }
+
+        // Delete related records
+        $quiz->sections()->delete();
+        $quiz->questions()->each(function ($question) {
+            $question->options()->delete();
+            $question->delete();
+        });
+        $quiz->assignments()->delete();
+
+        // Delete the quiz
+        $quiz->delete();
+
+        // Detect if we're in the trainer context
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+        return redirect()->route($routePrefix . '.index')->with('success', 'Teste de avaliação eliminado com sucesso.');
+    }
 }

@@ -83,8 +83,8 @@ export default function Index({ auth, quizzes, isTrainer, isAcademyDirector = fa
                                                     )}
                                                 </div>
                                             </div>
-                                            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${quiz.is_active ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
-                                                {quiz.is_active ? 'Ativo' : 'Inativo'}
+                                            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${quiz.is_active ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>
+                                                {quiz.is_active ? 'Ativo' : 'Arquivado'}
                                             </span>
                                         </div>
                                         <div className="text-sm text-gray-600 space-y-1 mb-3">
