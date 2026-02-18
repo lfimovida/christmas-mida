@@ -54,7 +54,7 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('TeamDirector');
+        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('TeamDirector', $this->date, $this->teamDirector);
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->teamDirector->team_unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->teamDirector->team_unlock_start_date);

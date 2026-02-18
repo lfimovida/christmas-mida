@@ -201,8 +201,12 @@ class CommissionSetting extends Model
     // -------------------------------------------------------
     // Wallet unlock API threshold
     // -------------------------------------------------------
-    public static function getWalletUnlockThreshold(string $role, ?Carbon $date = null): int
+    public static function getWalletUnlockThreshold(string $role, ?Carbon $date = null, ?\App\Models\User $user = null): int
     {
+        if ($user && $user->wallet_personal_unlock_threshold !== null) {
+            return (int) $user->wallet_personal_unlock_threshold;
+        }
+
         $value = self::getRate('wallet_unlock', $role, null, 'api_threshold', $date);
         if ($value !== null) {
             return (int) $value;

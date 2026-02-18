@@ -13,8 +13,10 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
+import { useState } from 'react';
+import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <PhotoUpload
@@ -32,6 +34,8 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 eloquent
                 errorMessage={errors.role && "Escolha um dos cargos"}
             />
+
+            <RoleHistorySection roleHistory={roleHistory} userId={userId} />
         </div>
     );
 };
@@ -150,7 +154,172 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors }) => {
+const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId }) => {
+    const [isOpen, setIsOpen] = useState(false);
+    const [editingId, setEditingId] = useState(null);
+    const [editData, setEditData] = useState({});
+
+    if (thresholdHistory.length === 0) {
+        return null; // Don't show the icon if there's no history
+    }
+
+    const handleEdit = (entry) => {
+        setEditingId(entry.id);
+        setEditData({
+            old_value: entry.old_value || '',
+            new_value: entry.new_value || ''
+        });
+    };
+
+    const handleSave = (entryId) => {
+        router.put(route('staff.threshold-history.update', { id: userId, historyId: entryId }), editData, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setEditingId(null);
+                setEditData({});
+            }
+        });
+    };
+
+    const handleDelete = (entryId) => {
+        if (confirm('Tem certeza que deseja remover esta entrada do histórico?')) {
+            router.delete(route('staff.threshold-history.destroy', { id: userId, historyId: entryId }), {
+                preserveScroll: true
+            });
+        }
+    };
+
+    const handleCancel = () => {
+        setEditingId(null);
+        setEditData({});
+    };
+
+    return (
+        <div className="relative inline-block ml-2">
+            <button
+                type="button"
+                onClick={() => setIsOpen(!isOpen)}
+                className="text-gray-500 hover:text-gray-700 transition-colors"
+                title="Ver histórico de alterações"
+            >
+                <History size={18} />
+            </button>
+
+            {isOpen && (
+                <>
+                    <div 
+                        className="fixed inset-0 z-10" 
+                        onClick={() => setIsOpen(false)}
+                    />
+                    <div className="absolute right-0 mt-2 w-[450px] bg-white rounded-lg shadow-lg border border-gray-200 z-20 p-4">
+                        <div className="flex justify-between items-center mb-3 pb-2 border-b">
+                            <h3 className="font-semibold text-gray-900">Histórico de Alterações</h3>
+                            <button
+                                type="button"
+                                onClick={() => setIsOpen(false)}
+                                className="text-gray-400 hover:text-gray-600"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+                        
+                        <div className="max-h-80 overflow-y-auto">
+                            {thresholdHistory.length === 0 ? (
+                                <p className="text-gray-500 text-sm">Sem histórico de alterações</p>
+                            ) : (
+                                <div className="space-y-3">
+                                    {thresholdHistory.map((entry, index) => (
+                                        <div key={entry.id || index} className={`text-sm border-b border-gray-100 pb-2 last:border-0 ${editingId === entry.id ? 'bg-yellow-50 p-2 rounded' : ''}`}>
+                                            {editingId === entry.id ? (
+                                                <>
+                                                    <div className="flex items-center gap-2 mb-2">
+                                                        <input
+                                                            type="number"
+                                                            value={editData.old_value}
+                                                            onChange={(e) => setEditData({ ...editData, old_value: e.target.value })}
+                                                            placeholder="Valor antigo"
+                                                            className="w-full border rounded px-2 py-1 text-sm"
+                                                        />
+                                                        <span className="text-gray-400">→</span>
+                                                        <input
+                                                            type="number"
+                                                            value={editData.new_value}
+                                                            onChange={(e) => setEditData({ ...editData, new_value: e.target.value })}
+                                                            placeholder="Valor novo"
+                                                            className="w-full border rounded px-2 py-1 text-sm"
+                                                        />
+                                                    </div>
+                                                    <div className="flex gap-2 justify-end">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleSave(entry.id)}
+                                                            className="text-green-600 hover:text-green-800"
+                                                            title="Guardar"
+                                                        >
+                                                            <Check size={16} />
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleCancel}
+                                                            className="text-red-600 hover:text-red-800"
+                                                            title="Cancelar"
+                                                        >
+                                                            <X size={16} />
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <div className="flex items-center justify-between">
+                                                        <div className="flex items-center gap-2 mb-1">
+                                                            <span className="font-medium text-gray-700">
+                                                                {entry.old_value ? `€${parseFloat(entry.old_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
+                                                            </span>
+                                                            <span className="text-gray-400">→</span>
+                                                            <span className="font-medium text-gray-700">
+                                                                {entry.new_value ? `€${parseFloat(entry.new_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
+                                                            </span>
+                                                        </div>
+                                                        <div className="flex gap-2">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleEdit(entry)}
+                                                                className="text-blue-600 hover:text-blue-800"
+                                                                title="Editar"
+                                                            >
+                                                                <Pencil size={14} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDelete(entry.id)}
+                                                                className="text-red-600 hover:text-red-800"
+                                                                title="Remover"
+                                                            >
+                                                                <Trash2 size={14} />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                    <div className="text-xs text-gray-500">
+                                                        Alterado por <span className="font-medium">{entry.changed_by}</span>
+                                                    </div>
+                                                    <div className="text-xs text-gray-400">
+                                                        {format(new Date(entry.created_at), "dd/MM/yyyy 'às' HH:mm")}
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </>
+            )}
+        </div>
+    );
+};
+
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -166,6 +335,30 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
                 onChange={(e) => setData("register_date", e.target.value)}
                 errorMessage={errors.register_date && 'Insira a data de registo'}
             />
+
+            {(data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+                <div className="relative">
+                    <NumberInput
+                        id="wallet_personal_unlock_threshold"
+                        name="wallet_personal_unlock_threshold"
+                        title="Limite Personalizado de API para Desbloqueio"
+                        value={data.wallet_personal_unlock_threshold}
+                        className="mt-1 block w-full pr-12"
+                        onChange={(e) => setData("wallet_personal_unlock_threshold", e.target.value)}
+                        errorMessage={errors.wallet_personal_unlock_threshold}
+                        optional={true}
+                    />
+                    <div className="absolute right-2 top-9">
+                        <WalletThresholdHistoryPopover thresholdHistory={thresholdHistory} userId={userId} />
+                    </div>
+                </div>
+            )}
+
+            {(data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && data.wallet_personal_unlock_threshold && (
+                <p className="text-xs text-gray-500 -mt-3">
+                    Padrão: €{data.role === String(roles.find(r => r.name === 'Consultant')?.id) ? '20.000' : '55.000'}
+                </p>
+            )}
 
             <TextInput
                 id="iban"
@@ -188,10 +381,10 @@ const ProfessionalInformationForm = ({ data, setData, errors }) => {
     );
 };
 
-const RoleHistorySection = ({ roleHistory = [] }) => {
-    if (roleHistory.length === 0) {
-        return null;
-    }
+const RoleHistorySection = ({ roleHistory = [], userId }) => {
+    const [editingId, setEditingId] = useState(null);
+    const [addingNew, setAddingNew] = useState(false);
+    const [editData, setEditData] = useState({});
 
     const roleDisplayNames = {
         'Consultant': 'Consultor(a)',
@@ -215,10 +408,70 @@ const RoleHistorySection = ({ roleHistory = [] }) => {
         'RealEstateAgent': 'Agente Imobiliário',
     };
 
+    const roleOptions = Object.keys(roleDisplayNames).map(key => ({
+        value: key,
+        label: roleDisplayNames[key]
+    }));
+
+    const handleEdit = (entry) => {
+        setEditingId(entry.id);
+        setEditData({
+            role_name: entry.role_name,
+            start_date: entry.start_date,
+            end_date: entry.end_date || '',
+            notes: entry.notes || ''
+        });
+    };
+
+    const handleSave = (entryId) => {
+        router.put(route('staff.role-history.update', { id: userId, historyId: entryId }), editData, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setEditingId(null);
+                setEditData({});
+            }
+        });
+    };
+
+    const handleDelete = (entryId) => {
+        if (confirm('Tem certeza que deseja remover esta entrada do histórico?')) {
+            router.delete(route('staff.role-history.destroy', { id: userId, historyId: entryId }), {
+                preserveScroll: true
+            });
+        }
+    };
+
+    const handleAdd = () => {
+        router.post(route('staff.role-history.store', { id: userId }), editData, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setAddingNew(false);
+                setEditData({});
+            }
+        });
+    };
+
+    const handleCancel = () => {
+        setEditingId(null);
+        setAddingNew(false);
+        setEditData({});
+    };
+
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
-            <div className="flex flex-col">
+        <div className="flex flex-col gap-y-5 border-t pt-5 mt-5">
+            <div className="flex justify-between items-center">
                 <span className="text-primary text-lg font-black">Histórico de Cargos</span>
+                <button
+                    type="button"
+                    onClick={() => {
+                        setAddingNew(true);
+                        setEditData({ role_name: '', start_date: '', end_date: '', notes: '' });
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
+                >
+                    <Plus size={16} />
+                    Adicionar
+                </button>
             </div>
 
             <div className="overflow-x-auto">
@@ -229,21 +482,151 @@ const RoleHistorySection = ({ roleHistory = [] }) => {
                             <th className="px-4 py-3">Data Início</th>
                             <th className="px-4 py-3">Data Fim</th>
                             <th className="px-4 py-3">Alterado por</th>
+                            <th className="px-4 py-3">Ações</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {roleHistory.map((entry) => (
-                            <tr key={entry.id} className="border-b">
-                                <td className="px-4 py-3 font-medium">
-                                    {roleDisplayNames[entry.role_name] || entry.role_name}
-                                </td>
-                                <td className="px-4 py-3">{entry.start_date || '-'}</td>
+                        {addingNew && (
+                            <tr className="border-b bg-blue-50">
                                 <td className="px-4 py-3">
-                                    {entry.end_date || (
-                                        <span className="text-green-600 font-medium">Atual</span>
-                                    )}
+                                    <select
+                                        value={editData.role_name || ''}
+                                        onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
+                                        className="w-full border rounded px-2 py-1"
+                                    >
+                                        <option value="">Selecione...</option>
+                                        {roleOptions.map(opt => (
+                                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                        ))}
+                                    </select>
                                 </td>
-                                <td className="px-4 py-3">{entry.changed_by || '-'}</td>
+                                <td className="px-4 py-3">
+                                    <input
+                                        type="date"
+                                        value={editData.start_date || ''}
+                                        onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
+                                        className="w-full border rounded px-2 py-1"
+                                    />
+                                </td>
+                                <td className="px-4 py-3">
+                                    <input
+                                        type="date"
+                                        value={editData.end_date || ''}
+                                        onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
+                                        className="w-full border rounded px-2 py-1"
+                                        placeholder="Deixe vazio se atual"
+                                    />
+                                </td>
+                                <td className="px-4 py-3">-</td>
+                                <td className="px-4 py-3">
+                                    <div className="flex gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={handleAdd}
+                                            className="text-green-600 hover:text-green-800"
+                                            title="Guardar"
+                                        >
+                                            <Check size={18} />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleCancel}
+                                            className="text-red-600 hover:text-red-800"
+                                            title="Cancelar"
+                                        >
+                                            <X size={18} />
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        )}
+                        {roleHistory.map((entry) => (
+                            <tr key={entry.id} className={`border-b ${editingId === entry.id ? 'bg-yellow-50' : ''}`}>
+                                {editingId === entry.id ? (
+                                    <>
+                                        <td className="px-4 py-3">
+                                            <select
+                                                value={editData.role_name || ''}
+                                                onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
+                                                className="w-full border rounded px-2 py-1"
+                                            >
+                                                {roleOptions.map(opt => (
+                                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                                ))}
+                                            </select>
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <input
+                                                type="date"
+                                                value={editData.start_date || ''}
+                                                onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
+                                                className="w-full border rounded px-2 py-1"
+                                            />
+                                        </td>
+                                        <td className="px-4 py-3">
+                                            <input
+                                                type="date"
+                                                value={editData.end_date || ''}
+                                                onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
+                                                className="w-full border rounded px-2 py-1"
+                                            />
+                                        </td>
+                                        <td className="px-4 py-3">{entry.changed_by || '-'}</td>
+                                        <td className="px-4 py-3">
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleSave(entry.id)}
+                                                    className="text-green-600 hover:text-green-800"
+                                                    title="Guardar"
+                                                >
+                                                    <Check size={18} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={handleCancel}
+                                                    className="text-red-600 hover:text-red-800"
+                                                    title="Cancelar"
+                                                >
+                                                    <X size={18} />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </>
+                                ) : (
+                                    <>
+                                        <td className="px-4 py-3 font-medium">
+                                            {roleDisplayNames[entry.role_name] || entry.role_name}
+                                        </td>
+                                        <td className="px-4 py-3">{entry.start_date || '-'}</td>
+                                        <td className="px-4 py-3">
+                                            {entry.end_date || (
+                                                <span className="text-green-600 font-medium">Atual</span>
+                                            )}
+                                        </td>
+                                        <td className="px-4 py-3">{entry.changed_by || '-'}</td>
+                                        <td className="px-4 py-3">
+                                            <div className="flex gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleEdit(entry)}
+                                                    className="text-blue-600 hover:text-blue-800"
+                                                    title="Editar"
+                                                >
+                                                    <Pencil size={16} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDelete(entry.id)}
+                                                    className="text-red-600 hover:text-red-800"
+                                                    title="Remover"
+                                                >
+                                                    <Trash2 size={16} />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </>
+                                )}
                             </tr>
                         ))}
                     </tbody>
@@ -253,7 +636,7 @@ const RoleHistorySection = ({ roleHistory = [] }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [] }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [] }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -268,7 +651,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         iban: user.iban || "",
         is_interno: user.is_interno || false,
         morada: user.morada || "",
-        photo: null
+        photo: null,
+        wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || ""
     });
 
     const selectedRoleIsConsultant = () => {
@@ -337,6 +721,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     errors={errors}
                     onPhotoChange={handlePhotoChange}
                     currentPhoto={user.photo ? `/storage/${user.photo}` : null}
+                    roleHistory={roleHistory}
+                    userId={user.id}
                 />
 
                 <PersonalInformationForm
@@ -351,9 +737,10 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     data={data}
                     setData={setData}
                     errors={errors}
+                    roles={roles}
+                    thresholdHistory={thresholdHistory}
+                    userId={user.id}
                 />
-
-                <RoleHistorySection roleHistory={roleHistory} />
 
                 <div className="flex justify-between items-center">
                     {isCEO && (

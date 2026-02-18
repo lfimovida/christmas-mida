@@ -13,6 +13,15 @@ Route::middleware(['auth', 'staff.access'])->group(function () {
         Route::patch('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::post('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::post('/{id}/arquivar', [StaffController::class, 'archive'])->name('staff.archive');
+        
+        // Role history management
+        Route::post('/{id}/historico-cargos', [StaffController::class, 'storeRoleHistory'])->name('staff.role-history.store');
+        Route::put('/{id}/historico-cargos/{historyId}', [StaffController::class, 'updateRoleHistory'])->name('staff.role-history.update');
+        Route::delete('/{id}/historico-cargos/{historyId}', [StaffController::class, 'destroyRoleHistory'])->name('staff.role-history.destroy');
+        
+        // Threshold history management
+        Route::put('/{id}/historico-limites/{historyId}', [StaffController::class, 'updateThresholdHistory'])->name('staff.threshold-history.update');
+        Route::delete('/{id}/historico-limites/{historyId}', [StaffController::class, 'destroyThresholdHistory'])->name('staff.threshold-history.destroy');
     });
 
 });

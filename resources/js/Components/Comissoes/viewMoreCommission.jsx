@@ -214,6 +214,18 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 </div>
 
+                <div className="px-4 flex items-center gap-2 mt-4">
+                  <div className="p-3 bg-green-100 rounded-lg">
+                    <Wallet className="text-green-600" />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="font-medium text-primary">Valor em Carteira</span>
+                    <span className="text-sm font-bold text-green-600">
+                      {formatarCurrency(commissionSummary?.user?.wallet_value || 0)}
+                    </span>
+                  </div>
+                </div>
+
                 {commissionSummary?.insurance_totals?.P && (
                   <div className="px-4 mt-4">
                     <Card className="bg-green-50 border-green-200">
@@ -323,6 +335,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     total_value: commissionSummary.net_amount,
                     publication_date: commissionSummary.created_at,
                     insurance_totals: commissionSummary.insurance_totals,
+                    user: commissionSummary.user,
                   }}
                   commissions={commissionSummary.policies || []}
                 />

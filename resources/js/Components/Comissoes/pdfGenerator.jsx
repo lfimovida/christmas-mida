@@ -342,6 +342,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={styles.financialTitle}>Carteira Gerada do Consultor:</Text>
                 <Text style={styles.financialValue}>{formatarCurrency(totalApi).replace(' €', '€')}</Text>
               </View>
+
+              <View style={styles.infoSection}>
+                <Text style={styles.financialTitle}>Valor em Carteira:</Text>
+                <Text style={[styles.financialValue, { color: '#22C55E' }]}>
+                  {formatarCurrency(groupData?.user?.wallet_value || 0).replace(' €', '€')}
+                </Text>
+              </View>
             </View>
           </View>
         </View>
