@@ -14,7 +14,6 @@ import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
-import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -88,7 +87,6 @@ export default function FinancialDirectorResponsibilities() {
             />}
             <GenerateCommissionsCard invertColors />
             <CommissionSettingsCard invertColors />
-            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
         </ResponsibilityContainer>
     );
 }

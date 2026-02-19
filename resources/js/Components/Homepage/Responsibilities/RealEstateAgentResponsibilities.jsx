@@ -1,7 +1,6 @@
 import { router } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import HousesCard from "../ResponsibilityCards/Houses";
-import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 
 export default function RealEstateAgentResponsibilities({ isOpen = true, user }) {
     return (
@@ -25,7 +24,6 @@ export default function RealEstateAgentResponsibilities({ isOpen = true, user })
                     <p className="text-sm text-gray-600">Gerir potenciais compradores</p>
                 </div>
             </div>
-            <AcademyCandidatesCard onClick={route("academy.candidates.index")} />
         </ResponsibilityContainer>
     );
 }
