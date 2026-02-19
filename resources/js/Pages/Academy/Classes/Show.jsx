@@ -5,7 +5,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 
-export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false }) {
+export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
     const { data, setData, post, processing, reset } = useForm({
         trainee_ids: [],
@@ -87,7 +87,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
-                            {!isTrainer && (
+                            {isAcademyDirector && (
                                 <Link href={route('academy.classes.edit', classItem.id)}>
                                     <SecondaryButton>Editar</SecondaryButton>
                                 </Link>
@@ -137,9 +137,11 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <div className="flex justify-between items-center mb-4">
                             <h3 className="text-lg font-semibold">Formandos Inscritos</h3>
-                            <PrimaryButton onClick={() => setShowEnrollForm(!showEnrollForm)}>
-                                {showEnrollForm ? 'Cancelar' : '+ Adicionar Formandos'}
-                            </PrimaryButton>
+                            {(isAcademyDirector || isTrainer) && (
+                                <PrimaryButton onClick={() => setShowEnrollForm(!showEnrollForm)}>
+                                    {showEnrollForm ? 'Cancelar' : '+ Adicionar Formandos'}
+                                </PrimaryButton>
+                            )}
                         </div>
 
                         {/* Enroll Form */}
@@ -196,14 +198,16 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                             <p className="text-sm text-gray-600">
                                                 Presenças: {enrollment.attendance_count} | Faltas: {enrollment.absences_count}
                                             </p>
-                                            <div className="mt-3">
-                                                <DangerButton
-                                                    className="text-sm w-full"
-                                                    onClick={() => handleUnenroll(enrollment.id)}
-                                                >
-                                                    Remover
-                                                </DangerButton>
-                                            </div>
+                                            {isAcademyDirector && (
+                                                <div className="mt-3">
+                                                    <DangerButton
+                                                        className="text-sm w-full"
+                                                        onClick={() => handleUnenroll(enrollment.id)}
+                                                    >
+                                                        Remover
+                                                    </DangerButton>
+                                                </div>
+                                            )}
                                         </div>
                                     ))}
                                 </div>
@@ -218,7 +222,9 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Presenças</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Faltas</th>
                                                 <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
-                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                {isAcademyDirector && (
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                                )}
                                             </tr>
                                         </thead>
                                         <tbody className="bg-white divide-y divide-gray-200">
@@ -233,14 +239,16 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.attendance_count}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{enrollment.absences_count}</td>
                                                     <td className="px-4 py-4 whitespace-nowrap">{getStatusBadge(enrollment.status)}</td>
-                                                    <td className="px-4 py-4 whitespace-nowrap">
-                                                        <DangerButton
-                                                            className="text-sm"
-                                                            onClick={() => handleUnenroll(enrollment.id)}
-                                                        >
-                                                            Remover
-                                                        </DangerButton>
-                                                    </td>
+                                                    {isAcademyDirector && (
+                                                        <td className="px-4 py-4 whitespace-nowrap">
+                                                            <DangerButton
+                                                                className="text-sm"
+                                                                onClick={() => handleUnenroll(enrollment.id)}
+                                                            >
+                                                                Remover
+                                                            </DangerButton>
+                                                        </td>
+                                                    )}
                                                 </tr>
                                             ))}
                                         </tbody>

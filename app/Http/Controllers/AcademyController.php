@@ -59,7 +59,7 @@ class AcademyController extends Controller
 
         // Get active/scheduled formations
         $user = \Illuminate\Support\Facades\Auth::user();
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
         $activeFormations = AcademyClass::whereIn('status', ['scheduled', 'in_progress'])
             ->with(['trainer.user'])
@@ -120,7 +120,7 @@ class AcademyController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         // Get classes where this trainer is assigned OR global classes (formador_id is null)
         $trainerClassIds = AcademyClass::where(function ($query) use ($trainer) {

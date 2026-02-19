@@ -5,7 +5,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie, FaUser } from 'react-icons/fa';
 
-export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer }) {
+export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer, isAcademyDirector = false }) {
     const [viewMode, setViewMode] = useState('list'); // 'list' or 'calendar'
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
     const [filterYear, setFilterYear] = useState(new Date().getFullYear());
@@ -122,9 +122,11 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                     Calendário
                                 </button>
                             </div>
-                            <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                <PrimaryButton>+ Criar Agendamento</PrimaryButton>
-                            </Link>
+                            {(isAcademyDirector || isTrainer) && (
+                                <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
+                                    <PrimaryButton>+ Criar Agendamento</PrimaryButton>
+                                </Link>
+                            )}
                         </div>
                     </div>
 
@@ -178,9 +180,11 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                             ) : (
                                 <div className="p-8 text-center">
                                     <p className="text-gray-500 mb-4">Nenhum agendamento disponível</p>
-                                    <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
-                                        <PrimaryButton>Criar Primeiro Agendamento</PrimaryButton>
-                                    </Link>
+                                    {(isAcademyDirector || isTrainer) && (
+                                        <Link href={route(isTrainer ? 'academy.trainer.schedule.create' : 'academy.schedule.create')}>
+                                            <PrimaryButton>Criar Primeiro Agendamento</PrimaryButton>
+                                        </Link>
+                                    )}
                                 </div>
                             )}
                         </div>

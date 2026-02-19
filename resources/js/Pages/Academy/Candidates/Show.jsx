@@ -253,11 +253,11 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         const file = e.target.files[0];
         if (!file) return;
 
-        // Validate file size (max 5MB)
-        const maxSizeInBytes = 5 * 1024 * 1024;
+        // Validate file size (max 8MB)
+        const maxSizeInBytes = 8 * 1024 * 1024;
         if (file.size > maxSizeInBytes) {
             handleToast({
-                message: 'O ficheiro excede 5MB.',
+                message: 'O ficheiro excede 8MB.',
                 type: 'error',
             });
             e.target.value = ''; // Reset input

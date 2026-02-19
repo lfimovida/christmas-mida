@@ -4,23 +4,28 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademyModule;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 class AcademyModulesController extends Controller
 {
     public function index(Request $request)
     {
+        $user = Auth::user();
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+
         $query = AcademyModule::query();
-        
+
         // Filter by tipo if provided
         if ($request->has('tipo') && $request->tipo !== '') {
             $query->where('tipo', $request->tipo);
         }
-        
+
         $modules = $query->orderBy('ordem')->get();
 
         return Inertia::render('Academy/Modules/Index', [
             'modules' => $modules,
+            'isAcademyDirector' => $isAcademyDirector,
             'filters' => $request->only(['tipo']),
         ]);
     }

@@ -16,12 +16,10 @@ class AcademyQuiz extends Model
         'descricao',
         'pontuacao_maxima',
         'is_active',
-        'is_draft',
     ];
 
     protected $casts = [
         'is_active' => 'boolean',
-        'is_draft' => 'boolean',
         'pontuacao_maxima' => 'decimal:2',
     ];
 

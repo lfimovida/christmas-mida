@@ -95,6 +95,42 @@ function QuestionItem({
                         />
                     </div>
 
+                    {/* "Other" Option Toggle - Only for multiple choice */}
+                    {localQuestion.tipo === 'multiple_choice' && (
+                        <div className="border border-amber-200 bg-amber-50 rounded-lg p-3">
+                            <label className="flex items-start gap-2 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={localQuestion.options?.some(opt => opt.is_other_option) || false}
+                                    onChange={(e) => {
+                                        const hasOther = localQuestion.options?.some(opt => opt.is_other_option);
+                                        if (e.target.checked && !hasOther) {
+                                            // Add "Other" option
+                                            const newOptions = [...(localQuestion.options || []), {
+                                                opcao: 'Outro (especifique)',
+                                                is_correct: false,
+                                                is_other_option: true,
+                                                ordem: localQuestion.options?.length || 0
+                                            }];
+                                            setLocalQuestion({ ...localQuestion, options: newOptions });
+                                        } else if (!e.target.checked && hasOther) {
+                                            // Remove "Other" option
+                                            const newOptions = localQuestion.options.filter(opt => !opt.is_other_option);
+                                            setLocalQuestion({ ...localQuestion, options: newOptions });
+                                        }
+                                    }}
+                                    className="rounded border-gray-300 mt-0.5"
+                                />
+                                <div>
+                                    <span className="text-sm font-medium text-gray-700">Incluir opção "Outro" (resposta aberta)</span>
+                                    <p className="text-xs text-amber-700 mt-1">
+                                        Permite que os formandos escrevam uma resposta personalizada. Sempre requer avaliação manual.
+                                    </p>
+                                </div>
+                            </label>
+                        </div>
+                    )}
+
                     {/* Section Selector */}
                     <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">Secção/Página *</label>
@@ -119,33 +155,57 @@ function QuestionItem({
                             <label className="block text-sm font-medium text-gray-700 mb-2">Opções *</label>
                             <div className="space-y-2">
                                 {localQuestion.options && localQuestion.options.map((opt, i) => (
-                                    <div key={i} className="flex items-center gap-2">
-                                        <input
-                                            type="text"
-                                            value={opt.opcao || ''}
-                                            onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
-                                            className="flex-1 rounded-md border-gray-300 shadow-sm"
-                                            placeholder={`Opção ${i + 1}`}
-                                        />
-                                        <label className="flex items-center gap-1 cursor-pointer">
-                                            <input
-                                                type="checkbox"
-                                                checked={opt.is_correct || false}
-                                                onChange={(e) => updateOption(i, 'is_correct', e.target.checked, localQuestion, setLocalQuestion)}
-                                                className="rounded border-gray-300"
-                                            />
-                                            <span className="text-sm text-gray-700">Correta</span>
-                                        </label>
-                                        {localQuestion.options.length > 2 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => removeOption(i, localQuestion, setLocalQuestion)}
-                                                className="text-red-600 hover:text-red-800"
-                                            >
-                                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                                </svg>
-                                            </button>
+                                    <div key={i} className={opt.is_other_option ? 'bg-amber-50 border border-amber-200 rounded p-3' : 'flex items-center gap-2'}>
+                                        {opt.is_other_option ? (
+                                            // Special layout for "Other" option
+                                            <div className="space-y-2">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="text-xs text-amber-700 font-medium whitespace-nowrap">Opção "Outro":</span>
+                                                    <input
+                                                        type="text"
+                                                        value={opt.opcao || ''}
+                                                        className="flex-1 rounded-md border-gray-300 shadow-sm bg-white"
+                                                        disabled
+                                                    />
+                                                </div>
+                                                <div className="flex items-center gap-1 text-xs text-amber-700">
+                                                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                    </svg>
+                                                    <span className="font-medium">Sempre requer avaliação manual do formador</span>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            // Regular option layout
+                                            <>
+                                                <input
+                                                    type="text"
+                                                    value={opt.opcao || ''}
+                                                    onChange={(e) => updateOption(i, 'opcao', e.target.value, localQuestion, setLocalQuestion)}
+                                                    className="flex-1 rounded-md border-gray-300 shadow-sm"
+                                                    placeholder={`Opção ${i + 1}`}
+                                                />
+                                                <label className="flex items-center gap-1 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={opt.is_correct || false}
+                                                        onChange={(e) => updateOption(i, 'is_correct', e.target.checked, localQuestion, setLocalQuestion)}
+                                                        className="rounded border-gray-300"
+                                                    />
+                                                    <span className="text-sm text-gray-700">Correta</span>
+                                                </label>
+                                                {localQuestion.options.length > 2 && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeOption(i, localQuestion, setLocalQuestion)}
+                                                        className="text-red-600 hover:text-red-800"
+                                                    >
+                                                        <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                        </svg>
+                                                    </button>
+                                                )}
+                                            </>
                                         )}
                                     </div>
                                 ))}
@@ -233,7 +293,7 @@ function QuestionItem({
             {question.options && question.options.length > 0 && (
                 <ul className="mt-2 ml-4 text-sm text-gray-600">
                     {question.options.map((opt, i) => (
-                        <li key={i} className={opt.is_correct ? 'text-green-600 font-medium' : ''}>
+                        <li key={i} className={opt.is_other_option ? 'text-amber-600 font-medium' : opt.is_correct ? 'text-green-600 font-medium' : ''}>
                             • {opt.opcao} {opt.is_correct && '✓'}
                         </li>
                     ))}
@@ -421,7 +481,7 @@ function SectionItem({
     );
 }
 
-export default function Create({ auth, modules, trainer }) {
+export default function Create({ auth, modules, trainer, isDraftOnly = false }) {
     // Detect if we're in the trainer context based on URL
     const isTrainerContext = typeof window !== 'undefined' && window.location.pathname.includes('/academia/formador/');
     const routePrefix = isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
@@ -441,8 +501,8 @@ export default function Create({ auth, modules, trainer }) {
         pontuacao: 10,
         section_id: '', // Must be set to a section
         options: [
-            { opcao: '', is_correct: false, ordem: 0 },
-            { opcao: '', is_correct: false, ordem: 1 },
+            { opcao: '', is_correct: false, is_other_option: false, ordem: 0 },
+            { opcao: '', is_correct: false, is_other_option: false, ordem: 1 },
         ],
     });
 
@@ -626,13 +686,36 @@ export default function Create({ auth, modules, trainer }) {
     const addOption = () => {
         setCurrentQuestion({
             ...currentQuestion,
-            options: [...currentQuestion.options, { opcao: '', is_correct: false, ordem: currentQuestion.options.length }],
+            options: [...currentQuestion.options, { opcao: '', is_correct: false, is_other_option: false, ordem: currentQuestion.options.length }],
         });
     };
 
     const updateOption = (index, field, value) => {
         const newOptions = [...currentQuestion.options];
-        newOptions[index] = { ...newOptions[index], [field]: value };
+
+        // Handle "Other" option mutual exclusion
+        if (field === 'is_other_option' && value === true) {
+            // Uncheck all other "Other" options and set their text back if it was auto-filled
+            newOptions.forEach((opt, i) => {
+                if (i !== index && opt.is_other_option) {
+                    opt.is_other_option = false;
+                    if (opt.opcao === 'Outro (especifique)') {
+                        opt.opcao = '';
+                    }
+                }
+            });
+            // Auto-fill the option text
+            newOptions[index] = { ...newOptions[index], [field]: value, opcao: 'Outro (especifique)' };
+        } else if (field === 'is_other_option' && value === false) {
+            // When unchecking "Other", clear the text if it's the default
+            newOptions[index] = { ...newOptions[index], [field]: value };
+            if (newOptions[index].opcao === 'Outro (especifique)') {
+                newOptions[index].opcao = '';
+            }
+        } else {
+            newOptions[index] = { ...newOptions[index], [field]: value };
+        }
+
         setCurrentQuestion({ ...currentQuestion, options: newOptions });
     };
 
@@ -651,8 +734,8 @@ export default function Create({ auth, modules, trainer }) {
                 ...targetQuestion,
                 tipo,
                 options: [
-                    { opcao: 'Verdadeiro', is_correct: false, ordem: 0 },
-                    { opcao: 'Falso', is_correct: false, ordem: 1 },
+                    { opcao: 'Verdadeiro', is_correct: false, is_other_option: false, ordem: 0 },
+                    { opcao: 'Falso', is_correct: false, is_other_option: false, ordem: 1 },
                 ],
             });
         } else if (tipo === 'text') {
@@ -666,8 +749,8 @@ export default function Create({ auth, modules, trainer }) {
                 ...targetQuestion,
                 tipo,
                 options: targetQuestion.options && targetQuestion.options.length > 0 ? targetQuestion.options : [
-                    { opcao: '', is_correct: false, ordem: 0 },
-                    { opcao: '', is_correct: false, ordem: 1 },
+                    { opcao: '', is_correct: false, is_other_option: false, ordem: 0 },
+                    { opcao: '', is_correct: false, is_other_option: false, ordem: 1 },
                 ],
             });
         }
@@ -763,14 +846,37 @@ export default function Create({ auth, modules, trainer }) {
     // Helper functions for question options
     const updateQuestionOption = (index, field, value, question, setQuestion) => {
         const newOptions = [...question.options];
-        newOptions[index] = { ...newOptions[index], [field]: value };
+
+        // Handle "Other" option mutual exclusion
+        if (field === 'is_other_option' && value === true) {
+            // Uncheck all other "Other" options and set their text back if it was auto-filled
+            newOptions.forEach((opt, i) => {
+                if (i !== index && opt.is_other_option) {
+                    opt.is_other_option = false;
+                    if (opt.opcao === 'Outro (especifique)') {
+                        opt.opcao = '';
+                    }
+                }
+            });
+            // Auto-fill the option text
+            newOptions[index] = { ...newOptions[index], [field]: value, opcao: 'Outro (especifique)' };
+        } else if (field === 'is_other_option' && value === false) {
+            // When unchecking "Other", clear the text if it's the default
+            newOptions[index] = { ...newOptions[index], [field]: value };
+            if (newOptions[index].opcao === 'Outro (especifique)') {
+                newOptions[index].opcao = '';
+            }
+        } else {
+            newOptions[index] = { ...newOptions[index], [field]: value };
+        }
+
         setQuestion({ ...question, options: newOptions });
     };
 
     const addQuestionOption = (question, setQuestion) => {
         setQuestion({
             ...question,
-            options: [...question.options, { opcao: '', is_correct: false, ordem: question.options.length }],
+            options: [...question.options, { opcao: '', is_correct: false, is_other_option: false, ordem: question.options.length }],
         });
     };
 
@@ -791,8 +897,40 @@ export default function Create({ auth, modules, trainer }) {
     const maxPoints = parseFloat(data.pontuacao_maxima) || 0;
     const pointsMatch = totalPoints === maxPoints;
 
-    const handleSubmit = (e) => {
+    const handleSaveDraft = (e) => {
         e.preventDefault();
+        // Save as draft - only title required
+        if (!data.titulo.trim()) {
+            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
+            return;
+        }
+        // Post to draft routes immediately
+        const draftRoute = routePrefix.replace('.quizzes', '.drafts');
+        post(route(`${draftRoute}.store`), {
+            onError: (errors) => {
+                console.error('Draft save errors:', errors);
+                if (errors.error) {
+                    alert(errors.error);
+                }
+            }
+        });
+    };
+
+    const handleCreateTest = (e) => {
+        e.preventDefault();
+        // Full validation for creating final test
+        if (!data.titulo.trim()) {
+            alert('Por favor, insira um título para o teste de avaliação.');
+            return;
+        }
+        if (!data.module_id) {
+            alert('Por favor, selecione um módulo para o teste de avaliação.');
+            return;
+        }
+        if (data.sections.length === 0) {
+            alert('Por favor, crie pelo menos uma secção/página para o teste de avaliação.');
+            return;
+        }
         if (data.questions.length === 0) {
             setShowNoQuestionsWarning(true);
             document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -809,20 +947,18 @@ export default function Create({ auth, modules, trainer }) {
             alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
             return;
         }
-        post(route(`${routePrefix}.store`));
-    };
-
-    const handleSaveDraft = (e) => {
-        e.preventDefault();
-        // Save as draft - no validation required for module or questions
-        if (!data.titulo.trim()) {
-            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
-            return;
-        }
-        // Use router.post directly to send draft data
-        router.post(route(`${routePrefix}.store`), {
+        // Post to draft routes with completion flag
+        const draftRoute = routePrefix.replace('.quizzes', '.drafts');
+        router.post(route(`${draftRoute}.store`), {
             ...data,
-            is_draft: true,
+            complete_immediately: true,
+        }, {
+            onError: (errors) => {
+                console.error('Test creation errors:', errors);
+                if (errors.error) {
+                    alert(errors.error);
+                }
+            }
         });
     };
 
@@ -851,7 +987,7 @@ export default function Create({ auth, modules, trainer }) {
                         </Link>
                     </div>
 
-                    <form onSubmit={handleSubmit}>
+                    <form onSubmit={(e) => e.preventDefault()}>
                         {/* Quiz Info */}
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6">
                             <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
@@ -868,8 +1004,8 @@ export default function Create({ auth, modules, trainer }) {
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Módulo *
-                                        <span className="text-xs text-gray-500 font-normal ml-1">(opcional para rascunho)</span>
+                                        Módulo
+                                        <span className="text-xs text-gray-500 font-normal ml-1">(opcional, pode definir mais tarde)</span>
                                     </label>
                                     <select
                                         value={data.module_id}
@@ -1092,35 +1228,95 @@ export default function Create({ auth, modules, trainer }) {
                                     </div>
                                 </div>
 
+                                {/* "Other" Option Toggle - Only for multiple choice */}
+                                {currentQuestion.tipo === 'multiple_choice' && (
+                                    <div className="border border-amber-200 bg-amber-50 rounded-lg p-3">
+                                        <label className="flex items-start gap-2 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={currentQuestion.options?.some(opt => opt.is_other_option) || false}
+                                                onChange={(e) => {
+                                                    const hasOther = currentQuestion.options?.some(opt => opt.is_other_option);
+                                                    if (e.target.checked && !hasOther) {
+                                                        // Add "Other" option
+                                                        const newOptions = [...(currentQuestion.options || []), {
+                                                            opcao: 'Outro (especifique)',
+                                                            is_correct: false,
+                                                            is_other_option: true,
+                                                            ordem: currentQuestion.options?.length || 0
+                                                        }];
+                                                        setCurrentQuestion({ ...currentQuestion, options: newOptions });
+                                                    } else if (!e.target.checked && hasOther) {
+                                                        // Remove "Other" option
+                                                        const newOptions = currentQuestion.options.filter(opt => !opt.is_other_option);
+                                                        setCurrentQuestion({ ...currentQuestion, options: newOptions });
+                                                    }
+                                                }}
+                                                className="rounded border-gray-300 mt-0.5"
+                                            />
+                                            <div>
+                                                <span className="text-sm font-medium text-gray-700">Incluir opção "Outro" (resposta aberta)</span>
+                                                <p className="text-xs text-amber-700 mt-1">
+                                                    Permite que os formandos escrevam uma resposta personalizada. Sempre requer avaliação manual.
+                                                </p>
+                                            </div>
+                                        </label>
+                                    </div>
+                                )}
+
                                 {/* Options (for multiple choice and true/false) */}
                                 {currentQuestion.tipo !== 'text' && (
                                     <div>
                                         <label className="block text-sm font-medium text-gray-700 mb-2">Opções</label>
                                         <div className="space-y-2">
                                             {currentQuestion.options.map((option, index) => (
-                                                <div key={index} className="flex items-center gap-2">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={option.is_correct}
-                                                        onChange={(e) => updateOption(index, 'is_correct', e.target.checked)}
-                                                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                                                        title="Marcar como correta"
-                                                    />
-                                                    <TextInput
-                                                        value={option.opcao}
-                                                        onChange={(e) => updateOption(index, 'opcao', e.target.value)}
-                                                        placeholder={`Opção ${index + 1}`}
-                                                        className="flex-1"
-                                                        disabled={currentQuestion.tipo === 'true_false'}
-                                                    />
-                                                    {currentQuestion.tipo !== 'true_false' && currentQuestion.options.length > 2 && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => removeOption(index)}
-                                                            className="text-red-500 hover:text-red-700 px-2"
-                                                        >
-                                                            ×
-                                                        </button>
+                                                <div key={index} className={option.is_other_option ? 'bg-amber-50 border border-amber-200 rounded p-3' : 'flex items-center gap-2'}>
+                                                    {option.is_other_option ? (
+                                                        // Special layout for "Other" option
+                                                        <div className="space-y-2">
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="text-xs text-amber-700 font-medium whitespace-nowrap">Opção "Outro":</span>
+                                                                <TextInput
+                                                                    value={option.opcao}
+                                                                    onChange={(e) => updateOption(index, 'opcao', e.target.value)}
+                                                                    className="flex-1 bg-white"
+                                                                    placeholder="Outro (especifique)"
+                                                                />
+                                                            </div>
+                                                            <div className="flex items-center gap-1 text-xs text-amber-700">
+                                                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                                                </svg>
+                                                                <span className="font-medium">Sempre requer avaliação manual do formador</span>
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        // Regular option layout
+                                                        <>
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={option.is_correct}
+                                                                onChange={(e) => updateOption(index, 'is_correct', e.target.checked)}
+                                                                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                                title="Marcar como correta"
+                                                            />
+                                                            <TextInput
+                                                                value={option.opcao}
+                                                                onChange={(e) => updateOption(index, 'opcao', e.target.value)}
+                                                                placeholder={`Opção ${index + 1}`}
+                                                                className="flex-1"
+                                                                disabled={currentQuestion.tipo === 'true_false'}
+                                                            />
+                                                            {currentQuestion.tipo !== 'true_false' && currentQuestion.options.length > 2 && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removeOption(index)}
+                                                                    className="text-red-500 hover:text-red-700 px-2"
+                                                                >
+                                                                    ×
+                                                                </button>
+                                                            )}
+                                                        </>
                                                     )}
                                                 </div>
                                             ))}
@@ -1192,30 +1388,47 @@ export default function Create({ auth, modules, trainer }) {
                                 </div>
                             )}
                             <div className="flex flex-col sm:flex-row justify-between gap-4">
-                                <SecondaryButton
-                                    type="button"
-                                    onClick={handleSaveDraft}
-                                    disabled={processing || !data.titulo.trim()}
-                                    className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
-                                >
-                                    {processing ? (
-                                        'A guardar...'
-                                    ) : (
-                                        'Guardar Rascunho'
-                                    )}
-                                </SecondaryButton>
-                                <div className="flex gap-4">
-                                <Link href={route(`${routePrefix}.index`)}>
-                                    <SecondaryButton>Cancelar</SecondaryButton>
-                                </Link>
-                                <PrimaryButton
-                                    type="submit"
-                                    disabled={processing || data.questions.length === 0}
-                                    className={data.questions.length === 0 ? 'opacity-50 cursor-not-allowed' : ''}
-                                >
-                                        {processing ? 'A criar...' : `Criar Teste de Avaliação`}
-                                </PrimaryButton>
-                                </div>
+                                {isDraftOnly ? (
+                                    <>
+                                        <div className="flex gap-4">
+                                            <Link href={route(routePrefix.replace('.quizzes', '.drafts') + '.index')}>
+                                                <SecondaryButton>Cancelar</SecondaryButton>
+                                            </Link>
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={handleSaveDraft}
+                                                disabled={processing || !data.titulo.trim()}
+                                                className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
+                                            >
+                                                {processing ? 'A guardar...' : 'Guardar Rascunho'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </>
+                                ) : (
+                                    <>
+                                        <SecondaryButton
+                                            type="button"
+                                            onClick={handleSaveDraft}
+                                            disabled={processing || !data.titulo.trim()}
+                                            className={!data.titulo.trim() ? 'opacity-50 cursor-not-allowed' : ''}
+                                        >
+                                            {processing ? 'A guardar...' : 'Guardar Rascunho'}
+                                        </SecondaryButton>
+                                        <div className="flex gap-4">
+                                            <Link href={route(`${routePrefix}.index`)}>
+                                                <SecondaryButton>Cancelar</SecondaryButton>
+                                            </Link>
+                                            <PrimaryButton
+                                                type="button"
+                                                onClick={handleCreateTest}
+                                                disabled={processing || !data.module_id || data.questions.length === 0}
+                                                className={(!data.module_id || data.questions.length === 0) ? 'opacity-50 cursor-not-allowed' : ''}
+                                            >
+                                                {processing ? 'A criar...' : 'Criar Teste de Avaliação'}
+                                            </PrimaryButton>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                         </div>
                     </form>

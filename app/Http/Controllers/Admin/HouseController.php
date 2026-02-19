@@ -112,16 +112,16 @@ class HouseController extends Controller
             'is_highlighted' => 'boolean',
             'highlight_message' => 'nullable|string|max:255',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:5120',
+            'agent_photo' => 'nullable|image|max:8192',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:5120', // 5MB max
+            'images.*' => 'image|max:8192', // 8MB max
             'documents' => 'nullable|array',
-            'documents.*' => 'file|max:5120', // 5MB max
+            'documents.*' => 'file|max:8192', // 8MB max
             'document_names' => 'nullable|array',
             'document_names.*' => 'nullable|string|max:255',
             'document_public' => 'nullable|array',
@@ -294,21 +294,21 @@ class HouseController extends Controller
             'highlight_message' => 'nullable|string|max:255',
             'is_active' => 'boolean',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:5120',
+            'agent_photo' => 'nullable|image|max:8192',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:5120', // 5MB max
+            'images.*' => 'image|max:8192', // 8MB max
             'deleted_images' => 'nullable|array',
             'deleted_images.*' => 'integer|exists:house_images,id',
             'image_orders' => 'nullable|array',
             'image_orders.*.id' => 'required|integer|exists:house_images,id',
             'image_orders.*.order' => 'required|integer|min:0',
             'documents' => 'nullable|array',
-            'documents.*' => 'file|max:5120', // 5MB max
+            'documents.*' => 'file|max:8192', // 8MB max
             'document_names' => 'nullable|array',
             'document_names.*' => 'nullable|string|max:255',
             'document_public' => 'nullable|array',
@@ -575,13 +575,13 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
 
         $validated = $request->validate([
-            'file' => 'required|file|max:5120', // 5MB max
+            'file' => 'required|file|max:8192', // 8MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 2MB.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
         ]);
 
         $file = $request->file('file');

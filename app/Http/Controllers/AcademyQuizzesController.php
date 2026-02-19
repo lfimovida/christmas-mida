@@ -22,44 +22,43 @@ class AcademyQuizzesController extends Controller
     {
         $user = Auth::user();
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
         if ($trainer) {
-            // Trainers see their own quizzes AND quizzes created by Academy Director (formador_id is null)
-            $quizzes = AcademyQuiz::where(function ($query) use ($trainer) {
-                $query->where('formador_id', $trainer->id)
-                      ->orWhereNull('formador_id'); // Academy Director quizzes
-            })
+            // Trainers see only their own quizzes
+            $quizzes = AcademyQuiz::where('formador_id', $trainer->id)
                 ->with(['module', 'trainer.user', 'questions'])
                 ->withCount('questions')
-                ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
                 ->get()
-                ->map(function ($quiz) use ($user, $isAcademyDirector) {
+                ->map(function ($quiz) use ($user, $isAcademyDirector, $trainer) {
                     // Add flag to indicate if quiz was created by Academy Director
                     $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
-                    // Check if current user created this quiz (Academy Director with null formador_id)
-                    $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+                    // Check if current user created this quiz
+                    $quiz->is_created_by_current_user = ($isAcademyDirector && is_null($quiz->formador_id))
+                        || ($trainer && $quiz->formador_id == $trainer->id);
                     return $quiz;
                 });
         } else {
             // AcademyDirector sees all
             $quizzes = AcademyQuiz::with(['module', 'trainer.user', 'questions'])
                 ->withCount('questions')
-                ->orderBy('is_draft', 'desc') // Drafts first
                 ->orderBy('created_at', 'desc')
                 ->get()
-                ->map(function ($quiz) use ($user, $isAcademyDirector) {
+                ->map(function ($quiz) use ($user, $isAcademyDirector, $trainer) {
                     // Add flag to indicate if quiz was created by Academy Director
                     $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
-                    // Check if current user created this quiz (Academy Director with null formador_id)
-                    $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+                    // Check if current user created this quiz
+                    $quiz->is_created_by_current_user = ($isAcademyDirector && is_null($quiz->formador_id))
+                        || ($trainer && $quiz->formador_id == $trainer->id);
                     return $quiz;
                 });
         }
 
         return Inertia::render('Academy/Quizzes/Index', [
             'quizzes' => $quizzes,
+            'isTrainer' => $trainer ? true : false,
+            'isAcademyDirector' => $isAcademyDirector,
         ]);
     }
 
@@ -93,20 +92,19 @@ class AcademyQuizzesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar testes de avaliação.']);
         }
 
-        $isDraft = $request->boolean('is_draft', false);
-
-        // Different validation rules for drafts vs final quizzes
-        $validationRules = [
+        // Validation for final quizzes only
+        $validated = $request->validate([
             'formador_id' => 'nullable|exists:academy_trainers,id',
+            'module_id' => 'required|exists:academy_modules,id',
             'titulo' => 'required|string|max:255',
             'descricao' => 'nullable|string',
             'pontuacao_maxima' => 'required|numeric|min:1',
             'sections' => 'nullable|array',
-            'sections.*.id' => 'nullable|integer', // allow temporary section ids from frontend
+            'sections.*.id' => 'nullable|integer',
             'sections.*.titulo' => 'nullable|string|max:255',
             'sections.*.descricao' => 'nullable|string',
             'sections.*.ordem' => 'required|integer|min:0',
-            'questions' => $isDraft ? 'nullable|array' : 'required|array|min:1',
+            'questions' => 'required|array|min:1',
             'questions.*.pergunta' => 'required|string',
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
             'questions.*.pontuacao' => 'required|numeric|min:0',
@@ -115,20 +113,29 @@ class AcademyQuizzesController extends Controller
             'questions.*.options' => 'required_if:questions.*.tipo,multiple_choice,true_false|array',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
+            'questions.*.options.*.is_other_option' => 'nullable|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
-        ];
+        ]);
 
-        // Module is required only for final quizzes, optional for drafts
-        if (!$isDraft) {
-            $validationRules['module_id'] = 'required|exists:academy_modules,id';
-        } else {
-            $validationRules['module_id'] = 'nullable|exists:academy_modules,id';
+        // Validate that each question has at most one "Other" option
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
+            foreach ($validated['questions'] as $index => $questionData) {
+                if (isset($questionData['options']) && is_array($questionData['options'])) {
+                    $otherOptionCount = collect($questionData['options'])
+                        ->filter(fn($opt) => isset($opt['is_other_option']) && $opt['is_other_option'] === true)
+                        ->count();
+
+                    if ($otherOptionCount > 1) {
+                        return redirect()->back()
+                            ->withErrors(['questions' => "A pergunta " . ($index + 1) . " tem múltiplas opções 'Outro'. Apenas uma opção 'Outro' é permitida por pergunta."])
+                            ->withInput();
+                    }
+                }
+            }
         }
 
-        $validated = $request->validate($validationRules);
-
-        // Validate that sum of question points equals maximum points (only for non-drafts with questions)
-        if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
+        // Validate that sum of question points equals maximum points
+        if (isset($validated['questions']) && count($validated['questions']) > 0) {
             $totalPoints = array_sum(array_column($validated['questions'], 'pontuacao'));
             if ($totalPoints != $validated['pontuacao_maxima']) {
                 return redirect()->back()
@@ -138,13 +145,12 @@ class AcademyQuizzesController extends Controller
         }
 
         $quiz = AcademyQuiz::create([
-            'module_id' => $validated['module_id'] ?? null,
+            'module_id' => $validated['module_id'],
             'formador_id' => $formadorId,
             'titulo' => $validated['titulo'],
             'descricao' => $validated['descricao'] ?? null,
             'pontuacao_maxima' => $validated['pontuacao_maxima'],
-            'is_active' => !$isDraft, // Drafts are inactive by default
-            'is_draft' => $isDraft,
+            'is_active' => true,
         ]);
 
         // Create sections first
@@ -193,6 +199,7 @@ class AcademyQuizzesController extends Controller
                         $question->options()->create([
                             'opcao' => $optionData['opcao'],
                             'is_correct' => $optionData['is_correct'],
+                            'is_other_option' => $optionData['is_other_option'] ?? false,
                             'ordem' => $optionData['ordem'],
                         ]);
                     }
@@ -217,15 +224,21 @@ class AcademyQuizzesController extends Controller
         $quiz = AcademyQuiz::with(['module', 'trainer.user', 'sections.questions.options', 'questions.options'])
             ->findOrFail($id);
 
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
-        
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
         // Add flag to indicate if quiz was created by Academy Director
         $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
-        // Check if current user created this quiz (Academy Director with null formador_id)
-        $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
+        // Check if current user created this quiz
+        $quiz->is_created_by_current_user = ($isAcademyDirector && is_null($quiz->formador_id))
+            || ($trainer && $quiz->formador_id == $trainer->id);
+
+        $isTrainer = $user->hasRole('Trainer');
 
         return Inertia::render('Academy/Quizzes/Show', [
             'quiz' => $quiz,
+            'isAcademyDirector' => $isAcademyDirector,
+            'isTrainer' => $isTrainer,
         ]);
     }
 
@@ -234,7 +247,7 @@ class AcademyQuizzesController extends Controller
         $user = Auth::user();
         $quiz = AcademyQuiz::with(['module', 'sections.questions.options', 'questions.options'])->findOrFail($id);
         
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
         
         // Add flag to indicate if quiz was created by Academy Director
         $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
@@ -264,33 +277,9 @@ class AcademyQuizzesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para editar este quiz.']);
         }
 
-        // Get is_draft value from request
-        $isDraftRequest = null;
-        if ($request->has('is_draft')) {
-            $isDraftValue = $request->input('is_draft');
-            // Handle different formats: boolean, string "true"/"false", "0"/"1", etc.
-            if (is_bool($isDraftValue)) {
-                $isDraftRequest = $isDraftValue;
-            } elseif (is_string($isDraftValue)) {
-                $isDraftRequest = filter_var($isDraftValue, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-            } elseif (is_numeric($isDraftValue)) {
-                $isDraftRequest = (bool) $isDraftValue;
-            }
-        }
-
-        // If not provided or invalid, use current quiz value
-        if ($isDraftRequest === null) {
-            $isDraftRequest = $quiz->is_draft;
-        }
-
-        // Check if we're completing a draft (quiz was draft and now is_draft is false)
-        $completingDraft = $quiz->is_draft === true && $isDraftRequest === false;
-
-        // If completing draft, force is_draft to false and activate
-        $isDraft = $completingDraft ? false : $isDraftRequest;
-
-        // Different validation rules for drafts vs final quizzes
+        // Validation rules for final quizzes
         $validationRules = [
+            'module_id' => 'required|exists:academy_modules,id',
             'titulo' => 'required|string|max:255',
             'descricao' => 'nullable|string',
             'pontuacao_maxima' => 'required|numeric|min:1',
@@ -299,7 +288,7 @@ class AcademyQuizzesController extends Controller
             'sections.*.titulo' => 'nullable|string|max:255',
             'sections.*.descricao' => 'nullable|string',
             'sections.*.ordem' => 'required|integer|min:0',
-            'questions' => $isDraft ? 'nullable|array' : 'required|array|min:1',
+            'questions' => 'required|array|min:1',
             'questions.*.id' => 'nullable|integer',
             'questions.*.pergunta' => 'required|string',
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
@@ -310,20 +299,31 @@ class AcademyQuizzesController extends Controller
             'questions.*.options.*.id' => 'nullable|integer',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
+            'questions.*.options.*.is_other_option' => 'nullable|boolean',
             'questions.*.options.*.ordem' => 'required|integer',
         ];
 
-        // Module is required only for final quizzes, optional for drafts
-        if (!$isDraft) {
-            $validationRules['module_id'] = 'required|exists:academy_modules,id';
-        } else {
-            $validationRules['module_id'] = 'nullable|exists:academy_modules,id';
-        }
-
         $validated = $request->validate($validationRules);
 
-        // Validate that sum of question points equals maximum points (only for non-drafts with questions)
-        if (!$isDraft && isset($validated['questions']) && count($validated['questions']) > 0) {
+        // Validate that each question has at most one "Other" option
+        if (isset($validated['questions']) && is_array($validated['questions'])) {
+            foreach ($validated['questions'] as $index => $questionData) {
+                if (isset($questionData['options']) && is_array($questionData['options'])) {
+                    $otherOptionCount = collect($questionData['options'])
+                        ->filter(fn($opt) => isset($opt['is_other_option']) && $opt['is_other_option'] === true)
+                        ->count();
+
+                    if ($otherOptionCount > 1) {
+                        return redirect()->back()
+                            ->withErrors(['questions' => "A pergunta " . ($index + 1) . " tem múltiplas opções 'Outro'. Apenas uma opção 'Outro' é permitida por pergunta."])
+                            ->withInput();
+                    }
+                }
+            }
+        }
+
+        // Validate that sum of question points equals maximum points
+        if (isset($validated['questions']) && count($validated['questions']) > 0) {
             $totalPoints = array_sum(array_column($validated['questions'], 'pontuacao'));
             if ($totalPoints != $validated['pontuacao_maxima']) {
                 return redirect()->back()
@@ -333,18 +333,11 @@ class AcademyQuizzesController extends Controller
         }
 
         $updateData = [
-            'module_id' => $validated['module_id'] ?? null,
+            'module_id' => $validated['module_id'],
             'titulo' => $validated['titulo'],
             'descricao' => $validated['descricao'] ?? null,
             'pontuacao_maxima' => $validated['pontuacao_maxima'],
-            'is_draft' => $isDraft,
         ];
-
-        // If completing draft, activate it and ensure is_draft is false
-        if ($completingDraft) {
-            $updateData['is_active'] = true;
-            $updateData['is_draft'] = false; // Explicitly set to false when completing draft
-        }
 
         $quiz->update($updateData);
 
@@ -440,6 +433,7 @@ class AcademyQuizzesController extends Controller
                                 $option->update([
                                     'opcao' => $optionData['opcao'],
                                     'is_correct' => $optionData['is_correct'],
+                                    'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
                                 ]);
                                 $updatedOptionIds[] = $option->id;
@@ -447,6 +441,7 @@ class AcademyQuizzesController extends Controller
                                 $newOption = $question->options()->create([
                                     'opcao' => $optionData['opcao'],
                                     'is_correct' => $optionData['is_correct'],
+                                    'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
                                 ]);
                                 $updatedOptionIds[] = $newOption->id;
@@ -471,6 +466,7 @@ class AcademyQuizzesController extends Controller
                             $question->options()->create([
                                 'opcao' => $optionData['opcao'],
                                 'is_correct' => $optionData['is_correct'],
+                                'is_other_option' => $optionData['is_other_option'] ?? false,
                                 'ordem' => $optionData['ordem'],
                             ]);
                         }
@@ -484,14 +480,6 @@ class AcademyQuizzesController extends Controller
         // Detect if we're in the trainer context based on the route name
         $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
         $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
-
-        if ($completingDraft) {
-            return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação finalizado com sucesso! O rascunho foi convertido em teste de avaliação final.');
-        }
-
-        if ($isDraft) {
-            return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso.');
-        }
 
         return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação atualizado com sucesso.');
     }
@@ -669,20 +657,107 @@ class AcademyQuizzesController extends Controller
         ])
             ->findOrFail($id);
 
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator']);
-        
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
         // Add flag to indicate if quiz was created by Academy Director
         $quiz->is_academy_director_quiz = is_null($quiz->formador_id);
         // Check if current user created this quiz (Academy Director with null formador_id)
         $quiz->is_created_by_current_user = $isAcademyDirector && is_null($quiz->formador_id);
 
-        $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
-        $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        // Filter classes and trainees based on user role
+        if ($trainer && !$isAcademyDirector) {
+            // Trainers only see their own classes
+            $classes = AcademyClass::where('formador_id', $trainer->id)
+                ->where('status', '!=', 'cancelled')
+                ->get();
+
+            // Trainers only see trainees enrolled in their classes
+            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+            $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
+                $q->whereIn('class_id', $trainerClassIds);
+            })->with(['user', 'candidate'])->get();
+        } else {
+            // Academy Directors see all classes and trainees
+            $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
+            $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
+        }
 
         return Inertia::render('Academy/Quizzes/Assign', [
             'quiz' => $quiz,
             'classes' => $classes,
             'trainees' => $trainees,
         ]);
+    }
+
+    /**
+     * Toggle quiz archive status (activate/deactivate)
+     */
+    public function toggleArchive(Request $request, $id)
+    {
+        $quiz = AcademyQuiz::findOrFail($id);
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        // Only allow archive if user is AcademyDirector or the trainer who created the quiz
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        if (!$isAcademyDirector && (!$trainer || $quiz->formador_id !== $trainer->id)) {
+            return redirect()->back()->withErrors(['error' => 'Não tem permissão para arquivar/ativar este teste de avaliação.']);
+        }
+
+        // Toggle the is_active status
+        $quiz->update([
+            'is_active' => !$quiz->is_active,
+        ]);
+
+        $message = $quiz->is_active
+            ? 'Teste de avaliação ativado com sucesso.'
+            : 'Teste de avaliação arquivado com sucesso.';
+
+        // Detect if we're in the trainer context
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+        return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', $message);
+    }
+
+    /**
+     * Delete a quiz permanently
+     */
+    public function destroy(Request $request, $id)
+    {
+        $quiz = AcademyQuiz::with(['attempts', 'assignments'])->findOrFail($id);
+        $user = Auth::user();
+        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+        // Only allow delete if user is AcademyDirector or the trainer who created the quiz
+        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        if (!$isAcademyDirector && (!$trainer || $quiz->formador_id !== $trainer->id)) {
+            return redirect()->back()->withErrors(['error' => 'Não tem permissão para eliminar este teste de avaliação.']);
+        }
+
+        // Check if quiz has attempts
+        if ($quiz->attempts()->count() > 0) {
+            return redirect()->back()->withErrors([
+                'error' => 'Não é possível eliminar este teste de avaliação porque já existem tentativas associadas. Considere arquivar em vez de eliminar.'
+            ]);
+        }
+
+        // Delete related records
+        $quiz->sections()->delete();
+        $quiz->questions()->each(function ($question) {
+            $question->options()->delete();
+            $question->delete();
+        });
+        $quiz->assignments()->delete();
+
+        // Delete the quiz
+        $quiz->delete();
+
+        // Detect if we're in the trainer context
+        $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
+        $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
+
+        return redirect()->route($routePrefix . '.index')->with('success', 'Teste de avaliação eliminado com sucesso.');
     }
 }

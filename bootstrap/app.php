@@ -12,14 +12,25 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        // Exclude public simulation routes from CSRF protection
+        // Exclude simulation routes from CSRF protection
+        // Public simulators should work without authentication/CSRF tokens
+        // Authenticated simulators are also excepted for API/testing purposes
         $middleware->validateCsrfTokens(except: [
+            // Public simulator routes (no authentication required)
             'publico/simular/vida-pleno',
             'publico/simular/vida-habitacao',
             'publico/simular/saude',
+            'publico/simular/saude-rvs',
             'publico/simular/acidentes-pessoais',
             'publico/simulacoes',
             'publico/simulacoes/*',
+
+            // Authenticated simulator routes (for API/testing)
+            'simular/vida-pleno',
+            'simular/vida-habitacao',
+            'simular/saude',
+            'simular/saude-rvs',
+            'simular/acidentes-pessoais',
         ]);
 
         $middleware->web(append: [

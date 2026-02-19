@@ -22,7 +22,7 @@ export default function Index({ auth, documents, categories, filters, academyUse
         if (!user || !user.roles) return false;
         return user.roles.some((role) => {
             const roleName = typeof role === 'string' ? role : role?.name;
-            return roleName === 'AcademyDirector';
+            return ['AcademyDirector', 'CEO', 'SuperAdmin'].includes(roleName);
         });
     };
 

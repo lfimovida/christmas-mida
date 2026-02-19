@@ -4,7 +4,7 @@ import ResponsibilityCard from "../ResponsibilityCard";
 export default function EvaluateTraineesCard({ ...props }) {
     const getTitle = () => (
         <>
-            Avaliar os<br></br>Formandos
+            Testes de<br></br>Avaliação
         </>
     );
     return (

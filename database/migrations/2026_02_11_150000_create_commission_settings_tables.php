@@ -11,9 +11,9 @@ return new class extends Migration
         Schema::create('commission_settings', function (Blueprint $table) {
             $table->id();
             $table->string('category', 50);
-            $table->string('role', 100)->nullable();
-            $table->string('insurance_type_slug', 100)->nullable();
-            $table->string('setting_key', 100);
+            $table->string('role', 50)->nullable();
+            $table->string('insurance_type_slug', 50)->nullable();
+            $table->string('setting_key', 50);
             $table->text('setting_value');
             $table->string('value_type', 20)->default('decimal');
             $table->foreignId('updated_by')->nullable()->constrained('users')->onDelete('set null');

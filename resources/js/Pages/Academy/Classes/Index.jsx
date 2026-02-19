@@ -5,7 +5,7 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 
-export default function Index({ auth, classes, isTrainer = false, filters }) {
+export default function Index({ auth, classes, isTrainer = false, isAcademyDirector = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
     const [status, setStatus] = useState(filters?.status || '');
 
@@ -58,9 +58,11 @@ export default function Index({ auth, classes, isTrainer = false, filters }) {
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Turmas</h2>
-                        <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
-                            <PrimaryButton>+ Criar Turma</PrimaryButton>
-                        </Link>
+                        {(isAcademyDirector || isTrainer) && (
+                            <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
+                                <PrimaryButton>+ Criar Turma</PrimaryButton>
+                            </Link>
+                        )}
                     </div>
 
                     {/* Filters */}
@@ -102,9 +104,11 @@ export default function Index({ auth, classes, isTrainer = false, filters }) {
                                 </div>
                                 <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhuma turma criada</h3>
                                 <p className="text-gray-500 mb-6">Comece por criar a primeira turma de formação.</p>
-                                <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
-                                    <PrimaryButton>Criar Primeira Turma</PrimaryButton>
-                                </Link>
+                                {(isAcademyDirector || isTrainer) && (
+                                    <Link href={isTrainer ? route('academy.trainer.classes.create') : route('academy.classes.create')}>
+                                        <PrimaryButton>Criar Primeira Turma</PrimaryButton>
+                                    </Link>
+                                )}
                             </div>
                         </div>
                     ) : (

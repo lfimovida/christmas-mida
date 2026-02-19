@@ -18,10 +18,10 @@ php artisan migrate --force
 
 # Seed commission settings and role history (idempotent)
 echo "🌱 Seeding commission settings..."
-php artisan commission:seed-settings
+php artisan seed:commission-settings
 
 echo "🌱 Seeding role history..."
-php artisan commission:seed-role-history
+php artisan seed:role-history
 
 # Clear caches
 echo "🧹 Clearing caches..."
