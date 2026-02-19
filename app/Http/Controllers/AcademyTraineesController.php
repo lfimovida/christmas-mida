@@ -6,6 +6,8 @@ use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
+use App\Models\RoleHistory;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -160,8 +162,13 @@ class AcademyTraineesController extends Controller
             ])->findOrFail($id);
         }
 
+        $authUser = Auth::user();
+        $canComplete = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])
+            && $trainee->status === 'in_training';
+
         return Inertia::render('Academy/Trainees/Show', [
             'trainee' => $trainee,
+            'canComplete' => $canComplete,
         ]);
     }
 
@@ -190,5 +197,56 @@ class AcademyTraineesController extends Controller
         return Inertia::render('Academy/Trainee/Progress', [
             'trainee' => $trainee,
         ]);
+    }
+
+    public function complete(Request $request, $id)
+    {
+        $authUser = Auth::user();
+
+        if (!$authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])) {
+            abort(403);
+        }
+
+        $trainee = AcademyTrainee::with('candidate', 'user')->findOrFail($id);
+
+        if (in_array($trainee->status, ['completed', 'failed'])) {
+            return redirect()->back()->withErrors(['error' => 'Este formando já concluiu ou reprovou a formação.']);
+        }
+
+        $request->validate([
+            'target_role' => 'required|in:Consultant,TeamDirector,JuniorDistrictDirector',
+        ]);
+
+        $targetRole = $request->target_role;
+        $today = Carbon::now()->format('Y-m-d');
+
+        // 1. Update trainee status and end date
+        $trainee->update(['status' => 'completed', 'training_end_date' => $today]);
+
+        // 2. Update linked candidate status
+        if ($trainee->candidate) {
+            $trainee->candidate->update(['status' => 'completed']);
+        }
+
+        // 3. Close current RoleHistory entry
+        $currentRH = RoleHistory::where('user_id', $trainee->user_id)->whereNull('end_date')->first();
+        if ($currentRH) {
+            $currentRH->update(['end_date' => $today]);
+        }
+
+        // 4. Create new RoleHistory entry for target role
+        RoleHistory::create([
+            'user_id'            => $trainee->user_id,
+            'role_name'          => $targetRole,
+            'start_date'         => $today,
+            'end_date'           => null,
+            'changed_by_user_id' => $authUser->id,
+            'notes'              => 'Transição após conclusão da formação na Academia.',
+        ]);
+
+        // 5. Sync Spatie role
+        $trainee->user->syncRoles([$targetRole]);
+
+        return redirect()->back()->with('success', 'Formação concluída com sucesso!');
     }
 }

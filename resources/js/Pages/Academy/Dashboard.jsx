@@ -41,10 +41,10 @@ export default function Dashboard({
             cancelled: 'bg-red-100 text-red-800',
         };
         const labels = {
-            pending: 'Pendente',
-            registered: 'Registado',
-            in_training: 'Em Formação',
-            completed: 'Concluído',
+            pending: 'Candidato pendente',
+            registered: 'Inscrito',
+            in_training: 'Formando',
+            completed: 'Fim da formação',
             failed: 'Reprovado',
             scheduled: 'Agendada',
             in_progress: 'Em Curso',

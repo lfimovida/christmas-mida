@@ -86,11 +86,9 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_created':
                 return `Financiamento escriturado: ${data.funding_number || 'N/A'}`;
             case 'post_training_followup_form_sent':
-                const typeLabel = data.question_set_type === 'academy' ? 'Academia' : 'Marketing';
-                return `Recebeu um novo formulário de acompanhamento pós-formação - ${typeLabel}`;
+                return 'Recebeu um novo formulário de acompanhamento pós-formação';
             case 'post_training_followup_form_submitted':
-                const submittedTypeLabel = data.question_set_type === 'academy' ? 'Academia' : 'Marketing';
-                return `Um utilizador submeteu um formulário de acompanhamento pós-formação - ${submittedTypeLabel}`;
+                return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
             default:
                 return 'Nova notificação';
         }

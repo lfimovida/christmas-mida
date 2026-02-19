@@ -5,42 +5,27 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { handleToast } from '@/Components/toast';
 
-export default function Index({ auth, questionSet, submissions, users, type }) {
+export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab }) {
     const { flash } = usePage().props;
-    const typeLabel = type === 'academy' ? 'Academia' : 'Marketing';
-    const [activeTab, setActiveTab] = useState('users'); // 'users' or 'submissions'
+    const [activeTab, setActiveTab] = useState(initialTab || 'users');
     const [selectedUsers, setSelectedUsers] = useState([]);
-    const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'Trainee'
+    const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'
     const [userFilterStatus, setUserFilterStatus] = useState('all'); // 'all', 'sent', 'not_sent'
-    const [userFilterTurmaStatus, setUserFilterTurmaStatus] = useState('all'); // 'all', 'scheduled', 'in_progress', 'completed', 'cancelled'
     const [processing, setProcessing] = useState(false);
+    const [expandedSubmissions, setExpandedSubmissions] = useState(new Set());
 
-    // Get submission user IDs to check who already received the form
+    // Derived from the active set only — used exclusively by the Users tab
     const submissionUserIds = useMemo(() => {
-        return submissions.data?.map(s => s.user?.id).filter(Boolean) || [];
-    }, [submissions]);
+        return Object.keys(activeSetUserStatuses || {}).map(Number);
+    }, [activeSetUserStatuses]);
 
-    // Get user submission status map (user_id -> status)
     const userSubmissionStatus = useMemo(() => {
         const statusMap = {};
-        submissions.data?.forEach(submission => {
-            if (submission.user?.id) {
-                statusMap[submission.user.id] = submission.status;
-            }
+        Object.entries(activeSetUserStatuses || {}).forEach(([userId, status]) => {
+            statusMap[Number(userId)] = status;
         });
         return statusMap;
-    }, [submissions]);
-
-    // Helper function to get turma status label
-    const getTurmaStatusLabel = (status) => {
-        const labels = {
-            scheduled: 'Agendada',
-            in_progress: 'Em Curso',
-            completed: 'Concluída',
-            cancelled: 'Cancelada',
-        };
-        return labels[status] || status || '-';
-    };
+    }, [activeSetUserStatuses]);
 
     // Filter users based on selected filters
     const filteredUsers = useMemo(() => {
@@ -58,19 +43,8 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
             filtered = filtered.filter(u => !submissionUserIds.includes(u.id));
         }
 
-        // Filter by turma status
-        if (userFilterTurmaStatus !== 'all') {
-            if (userFilterTurmaStatus === 'no_turma') {
-                // Show users without turma (consultants or trainees without class)
-                filtered = filtered.filter(u => !u.turma_status);
-            } else {
-                // Show users with specific turma status
-                filtered = filtered.filter(u => u.turma_status === userFilterTurmaStatus);
-            }
-        }
-
         return filtered;
-    }, [users, userFilterType, userFilterStatus, userFilterTurmaStatus, submissionUserIds]);
+    }, [users, userFilterType, userFilterStatus, submissionUserIds]);
 
     const handleUserToggle = (userId) => {
         setSelectedUsers((prev) => {
@@ -83,15 +57,13 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
     };
 
     const handleSelectAll = () => {
-        const filteredUserIds = filteredUsers.map(u => u.id);
-        const allFilteredSelected = filteredUserIds.every(id => selectedUsers.includes(id));
-        
-        if (allFilteredSelected) {
-            // Deselect all filtered users, but keep any selected users that are not in filtered list
-            setSelectedUsers(selectedUsers.filter(id => !filteredUserIds.includes(id)));
+        const selectableUserIds = filteredUsers.filter(u => !submissionUserIds.includes(u.id)).map(u => u.id);
+        const allSelectableSelected = selectableUserIds.length > 0 && selectableUserIds.every(id => selectedUsers.includes(id));
+
+        if (allSelectableSelected) {
+            setSelectedUsers(selectedUsers.filter(id => !selectableUserIds.includes(id)));
         } else {
-            // Select all filtered users, add to existing selections
-            const newSelections = [...new Set([...selectedUsers, ...filteredUserIds])];
+            const newSelections = [...new Set([...selectedUsers, ...selectableUserIds])];
             setSelectedUsers(newSelections);
         }
     };
@@ -111,6 +83,19 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
             });
         }
     }, [flash]);
+
+    const handleCloseQuestionSet = () => {
+        if (!window.confirm('Tem a certeza que quer fechar este conjunto de perguntas? Não poderá enviar mais formulários com ele, mas as submissões existentes serão mantidas.')) return;
+        router.post(route('post-training-followup.close', questionSet.id), {}, { preserveScroll: true });
+    };
+
+    const toggleSubmission = (id) => {
+        setExpandedSubmissions(prev => {
+            const next = new Set(prev);
+            next.has(id) ? next.delete(id) : next.add(id);
+            return next;
+        });
+    };
 
     const handleSendForm = (e) => {
         e.preventDefault();
@@ -171,19 +156,26 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={`Acompanhamento Pós-Formação - ${typeLabel}`} />
+            <Head title="Acompanhamento Pós-Formação" />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="flex justify-between items-center mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
-                            Acompanhamento Pós-Formação - {typeLabel}
+                            Acompanhamento Pós-Formação
                         </h2>
-                        <Link href={route('post-training-followup.create')}>
-                            <SecondaryButton>
-                                {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
-                            </SecondaryButton>
-                        </Link>
+                        <div className="flex gap-2">
+                            {questionSet && (
+                                <SecondaryButton onClick={handleCloseQuestionSet} className="text-red-600 border-red-300 hover:bg-red-50">
+                                    Fechar Conjunto
+                                </SecondaryButton>
+                            )}
+                            <Link href={route('post-training-followup.create')}>
+                                <SecondaryButton>
+                                    {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
+                                </SecondaryButton>
+                            </Link>
+                        </div>
                     </div>
 
                     {/* Question Set Info */}
@@ -237,7 +229,7 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                             <div className="p-6">
                                 <form onSubmit={handleSendForm}>
                                     {/* Filters */}
-                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                         <div>
                                             <label className="block text-sm font-medium text-gray-700 mb-2">
                                                 Tipo de Utilizador
@@ -249,7 +241,6 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                             >
                                                 <option value="all">Todos</option>
                                                 <option value="Consultant">Consultor</option>
-                                                <option value="Trainee">Formando</option>
                                                 <option value="TeamDirector">Diretor de Equipa</option>
                                                 <option value="JuniorDistrictDirector">Diretor de Distrito Júnior</option>
                                             </select>
@@ -268,30 +259,14 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                 <option value="sent">Já Enviado</option>
                                             </select>
                                         </div>
-                                        <div>
-                                            <label className="block text-sm font-medium text-gray-700 mb-2">
-                                                Estado da Turma
-                                            </label>
-                                            <select
-                                                value={userFilterTurmaStatus}
-                                                onChange={(e) => setUserFilterTurmaStatus(e.target.value)}
-                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
-                                            >
-                                                <option value="all">Todas</option>
-                                                <option value="scheduled">Agendada</option>
-                                                <option value="in_progress">Em Curso</option>
-                                                <option value="completed">Concluída</option>
-                                                <option value="cancelled">Cancelada</option>
-                                                <option value="no_turma">Sem Turma</option>
-                                            </select>
-                                        </div>
                                         <div className="flex items-end">
                                             <button
                                                 type="button"
                                                 onClick={handleSelectAll}
                                                 className="text-sm text-primary hover:text-accent font-medium"
                                             >
-                                                {filteredUsers.length > 0 && filteredUsers.every(u => selectedUsers.includes(u.id))
+                                                {filteredUsers.filter(u => !submissionUserIds.includes(u.id)).length > 0 &&
+                                                    filteredUsers.filter(u => !submissionUserIds.includes(u.id)).every(u => selectedUsers.includes(u.id))
                                                     ? 'Desselecionar Todos'
                                                     : 'Selecionar Todos'}
                                             </button>
@@ -313,7 +288,7 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                             <th className="px-4 py-3 text-left w-12">
                                                                 <input
                                                                     type="checkbox"
-                                                                    checked={filteredUsers.length > 0 && filteredUsers.every(u => selectedUsers.includes(u.id))}
+                                                                    checked={filteredUsers.filter(u => !submissionUserIds.includes(u.id)).length > 0 && filteredUsers.filter(u => !submissionUserIds.includes(u.id)).every(u => selectedUsers.includes(u.id))}
                                                                     onChange={handleSelectAll}
                                                                     className="rounded border-gray-300 text-primary focus:ring-primary"
                                                                 />
@@ -327,9 +302,6 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                             <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                                                                 Estado
                                                             </th>
-                                                            <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
-                                                                Estado da Turma
-                                                            </th>
                                                         </tr>
                                                     </thead>
                                                     <tbody className="bg-white divide-y divide-gray-200">
@@ -340,15 +312,16 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                             return (
                                                                 <tr
                                                                     key={user.id}
-                                                                    className="hover:bg-gray-50 cursor-pointer"
-                                                                    onClick={() => handleUserToggle(user.id)}
+                                                                    className={hasReceived ? 'bg-gray-50 opacity-60' : 'hover:bg-gray-50 cursor-pointer'}
+                                                                    onClick={() => !hasReceived && handleUserToggle(user.id)}
                                                                 >
                                                                     <td className="px-4 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                                                                         <input
                                                                             type="checkbox"
                                                                             checked={selectedUsers.includes(user.id)}
                                                                             onChange={() => handleUserToggle(user.id)}
-                                                                            className="rounded border-gray-300 text-primary focus:ring-primary"
+                                                                            disabled={hasReceived}
+                                                                            className="rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-40 disabled:cursor-not-allowed"
                                                                         />
                                                                     </td>
                                                                     <td className="px-4 py-3 whitespace-nowrap">
@@ -375,20 +348,6 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                                             <span className="text-xs px-2 py-1 rounded-full bg-gray-100 text-gray-800 font-semibold">
                                                                                 Não recebeu
                                                                             </span>
-                                                                        )}
-                                                                    </td>
-                                                                    <td className="px-4 py-3 whitespace-nowrap">
-                                                                        {user.turma_status ? (
-                                                                            <span className={`text-xs px-2 py-1 rounded-full font-semibold ${
-                                                                                user.turma_status === 'completed' ? 'bg-green-100 text-green-800' :
-                                                                                user.turma_status === 'in_progress' ? 'bg-blue-100 text-blue-800' :
-                                                                                user.turma_status === 'cancelled' ? 'bg-red-100 text-red-800' :
-                                                                                'bg-yellow-100 text-yellow-800'
-                                                                            }`}>
-                                                                                {getTurmaStatusLabel(user.turma_status)}
-                                                                            </span>
-                                                                        ) : (
-                                                                            <span className="text-xs text-gray-500">-</span>
                                                                         )}
                                                                     </td>
                                                                 </tr>
@@ -427,7 +386,27 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                         {/* Submissions Tab */}
                         {activeTab === 'submissions' && (
                             <div className="p-6">
-                                <h3 className="font-semibold text-lg mb-4">Submissões</h3>
+                                <div className="flex justify-between items-center mb-4">
+                                    <h3 className="font-semibold text-lg">Submissões</h3>
+                                    {allQuestionSets?.length > 0 && (
+                                        <select
+                                            value={selectedQuestionSetId || ''}
+                                            onChange={(e) => router.get(
+                                                route('post-training-followup.index'),
+                                                { question_set_id: e.target.value || undefined, tab: 'submissions' },
+                                                { preserveState: false }
+                                            )}
+                                            className="border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm text-sm"
+                                        >
+                                            <option value="">Todos os conjuntos</option>
+                                            {allQuestionSets.map(qs => (
+                                                <option key={qs.id} value={qs.id}>
+                                                    {qs.name}{!qs.is_active ? ' (fechado)' : ''}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    )}
+                                </div>
                                 {submissions.data?.length === 0 ? (
                                     <div className="text-center text-gray-500 py-8">
                                         Nenhuma submissão encontrada.
@@ -437,8 +416,12 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                         <table className="min-w-full divide-y divide-gray-200">
                                             <thead className="bg-gray-50">
                                                 <tr>
+                                                    <th className="px-4 py-3 w-8"></th>
                                                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                                                         Utilizador
+                                                    </th>
+                                                    <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                                                        Conjunto
                                                     </th>
                                                     <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
                                                         Data Envio
@@ -452,25 +435,66 @@ export default function Index({ auth, questionSet, submissions, users, type }) {
                                                 </tr>
                                             </thead>
                                             <tbody className="bg-white divide-y divide-gray-200">
-                                                {submissions.data?.map((submission) => (
-                                                    <tr key={submission.id}>
-                                                        <td className="px-4 py-3 whitespace-nowrap">
-                                                            <div className="text-sm font-medium text-gray-900">
-                                                                {submission.user?.name}
-                                                            </div>
-                                                            <div className="text-sm text-gray-500">{submission.user?.email}</div>
-                                                        </td>
-                                                        <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                                                            {new Date(submission.sent_at).toLocaleDateString('pt-PT')}
-                                                        </td>
-                                                        <td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(submission.status)}</td>
-                                                        <td className="px-4 py-3 whitespace-nowrap text-sm">
-                                                            <Link href={route('post-training-followup.submission.show', submission.id)}>
-                                                                <SecondaryButton className="text-xs">Ver Respostas</SecondaryButton>
-                                                            </Link>
-                                                        </td>
-                                                    </tr>
-                                                ))}
+                                                {submissions.data?.map((submission) => {
+                                                    const isExpanded = expandedSubmissions.has(submission.id);
+                                                    const answers = submission.answers || [];
+                                                    const sortedAnswers = [...answers].sort((a, b) => (a.question?.order ?? 0) - (b.question?.order ?? 0));
+                                                    return (
+                                                        <React.Fragment key={submission.id}>
+                                                            <tr className="hover:bg-gray-50">
+                                                                <td className="px-4 py-3 w-8">
+                                                                    {sortedAnswers.length > 0 && (
+                                                                        <button
+                                                                            onClick={() => toggleSubmission(submission.id)}
+                                                                            className="text-gray-400 hover:text-gray-600 transition-transform duration-150"
+                                                                            style={{ transform: isExpanded ? 'rotate(90deg)' : 'none' }}
+                                                                        >
+                                                                            ▶
+                                                                        </button>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                                    <div className="text-sm font-medium text-gray-900">{submission.user?.name}</div>
+                                                                    <div className="text-sm text-gray-500">{submission.user?.email}</div>
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    <div>{submission.version?.question_set?.name}</div>
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {new Date(submission.sent_at).toLocaleDateString('pt-PT')}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap">{getStatusBadge(submission.status)}</td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm">
+                                                                    <Link href={route('post-training-followup.submission.show', submission.id)}>
+                                                                        <SecondaryButton className="text-xs">Ver Detalhes</SecondaryButton>
+                                                                    </Link>
+                                                                </td>
+                                                            </tr>
+                                                            {isExpanded && (
+                                                                <tr className="bg-gray-50">
+                                                                    <td></td>
+                                                                    <td colSpan={5} className="px-4 py-4">
+                                                                        <div className="space-y-4">
+                                                                            {sortedAnswers.map((answer, idx) => (
+                                                                                <div key={answer.id} className="border-l-4 border-primary pl-4">
+                                                                                    <p className="text-xs font-semibold text-gray-500 uppercase mb-1">
+                                                                                        Pergunta {idx + 1}
+                                                                                    </p>
+                                                                                    <p className="text-sm font-medium text-gray-800 mb-1">
+                                                                                        {answer.question?.question_text}
+                                                                                    </p>
+                                                                                    <p className="text-sm text-gray-600 whitespace-pre-wrap">
+                                                                                        {answer.answer_text || <span className="italic text-gray-400">Sem resposta</span>}
+                                                                                    </p>
+                                                                                </div>
+                                                                            ))}
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </React.Fragment>
+                                                    );
+                                                })}
                                             </tbody>
                                         </table>
                                     </div>

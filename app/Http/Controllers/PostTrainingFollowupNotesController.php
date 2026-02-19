@@ -3,38 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\Models\PostTrainingNote;
-use App\Models\PostTrainingFormSubmission;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class PostTrainingFollowupNotesController extends Controller
 {
     /**
-     * Check if user has access (has AcademyDirector or MarketingDirector role)
+     * Check if user has access (CEO, SuperAdmin, AcademyDirector)
      */
     private function checkUserAccess(): void
     {
         $user = Auth::user();
-        
-        // Check if user has any of the required roles
-        if (!$user->hasAnyRole(['AcademyDirector', 'MarketingDirector'])) {
-            abort(403, 'Acesso negado. Apenas Diretores de Academia ou Marketing podem aceder.');
-        }
-    }
 
-    /**
-     * Get the allowed question set type based on user role
-     */
-    private function getAllowedType(): string
-    {
-        $user = Auth::user();
-        if ($user->hasRole('AcademyDirector')) {
-            return 'academy';
-        } elseif ($user->hasRole('MarketingDirector')) {
-            return 'marketing';
+        if (!$user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])) {
+            abort(403, 'Acesso negado. Apenas CEO, SuperAdmin ou Diretor de Academia podem aceder.');
         }
-        
-        abort(403, 'Acesso negado.');
     }
 
     /**
@@ -43,20 +26,11 @@ class PostTrainingFollowupNotesController extends Controller
     public function store(Request $request)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
+
         $validated = $request->validate([
             'submission_id' => 'required|exists:post_training_form_submissions,id',
             'note' => 'required|string|max:5000',
         ]);
-
-        // Verify submission belongs to director's type
-        $submission = PostTrainingFormSubmission::with('version.questionSet')
-            ->findOrFail($validated['submission_id']);
-        
-        if ($submission->version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta submissão.');
-        }
 
         $note = PostTrainingNote::create([
             'submission_id' => $validated['submission_id'],
@@ -76,15 +50,8 @@ class PostTrainingFollowupNotesController extends Controller
     public function update(Request $request, $id)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        $note = PostTrainingNote::with('submission.version.questionSet')
-            ->findOrFail($id);
 
-        // Verify submission belongs to director's type
-        if ($note->submission->version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta nota.');
-        }
+        $note = PostTrainingNote::findOrFail($id);
 
         // Verify user owns the note
         if ($note->user_id !== Auth::id()) {
@@ -109,15 +76,8 @@ class PostTrainingFollowupNotesController extends Controller
     public function destroy($id)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        $note = PostTrainingNote::with('submission.version.questionSet')
-            ->findOrFail($id);
 
-        // Verify submission belongs to director's type
-        if ($note->submission->version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta nota.');
-        }
+        $note = PostTrainingNote::findOrFail($id);
 
         // Verify user owns the note
         if ($note->user_id !== Auth::id()) {

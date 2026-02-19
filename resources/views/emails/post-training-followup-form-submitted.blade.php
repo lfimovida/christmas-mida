@@ -13,17 +13,14 @@
         <h2 style="color: #333; font-weight: bold;">Formulário de Acompanhamento Pós-Formação Submetido</h2>
 
         @php
-            $type = $data['question_set_type'] ?? 'academia';
-            $typeLabel = $type === 'academy' ? 'Academia' : 'Marketing';
             $userName = $data['user_name'] ?? 'Utilizador';
         @endphp
 
-        <p>O formulário de acompanhamento pós-formação da área de <strong>{{ $typeLabel }}</strong> foi submetido por <strong>{{ $userName }}</strong>.</p>
+        <p>O formulário de acompanhamento pós-formação foi submetido por <strong>{{ $userName }}</strong>.</p>
 
         <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #333; margin-top: 0;">Informações:</h3>
             <p style="margin: 10px 0;"><strong>Utilizador:</strong> {{ $userName }}</p>
-            <p style="margin: 10px 0;"><strong>Área:</strong> {{ $typeLabel }}</p>
             @if(isset($relatedModel) && $relatedModel)
             <p style="margin: 10px 0;"><strong>Data de Submissão:</strong> {{ $relatedModel->submitted_at ? $relatedModel->submitted_at->format('d-m-Y H:i') : 'N/A' }}</p>
             @endif

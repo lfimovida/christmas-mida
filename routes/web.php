@@ -117,8 +117,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
 
     // Post-Training Follow-up routes
-    // Director routes (AcademyDirector, MarketingDirector) - Access checked in controller
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified'])->group(function () {
+    // Management routes (CEO, SuperAdmin, AcademyDirector only)
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
@@ -129,6 +129,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/utilizadores/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getUsers'])->name('users.list');
         Route::get('/submissoes/lista', [\App\Http\Controllers\PostTrainingFollowupController::class, 'getSubmissions'])->name('submissions.list');
         Route::post('/{id}/marcar-revisado', [\App\Http\Controllers\PostTrainingFollowupController::class, 'markAsReviewed'])->name('mark-reviewed');
+        Route::post('/{id}/fechar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'closeQuestionSet'])->name('close');
 
         // Notes routes
         Route::post('/notas', [\App\Http\Controllers\PostTrainingFollowupNotesController::class, 'store'])->name('notes.store');

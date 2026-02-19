@@ -6,6 +6,7 @@ use App\Models\AcademyQuizAttempt;
 use App\Models\AcademyQuiz;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
+use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyModuleEvaluation;
 use Illuminate\Http\Request;
@@ -186,14 +187,25 @@ class AcademyQuizAttemptsController extends Controller
         $attempt = AcademyQuizAttempt::with(['quiz.questions', 'answers.question', 'answers.selectedOption', 'enrollment'])->findOrFail($attemptId);
         $user = Auth::user();
 
-        // Only trainers (formadores) and Academy Directors can evaluate quizzes
-        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
-        $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
+        // Only Academy Directors/CEO/SuperAdmin and the affiliated trainer can grade
+        $isAcademyDirector = $user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']);
 
-        if (!$trainer && !$isAcademyDirector) {
-            return redirect()->back()->withErrors([
-                'error' => 'Apenas formadores e diretores da academia podem avaliar testes de avaliação.'
-            ]);
+        if (!$isAcademyDirector) {
+            $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+
+            if (!$trainer) {
+                abort(403, 'Apenas formadores e diretores da academia podem avaliar testes de avaliação.');
+            }
+
+            // Verify this trainer is affiliated with the trainee's class
+            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id');
+            $isAffiliated = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
+                ->whereIn('class_id', $trainerClassIds)
+                ->exists();
+
+            if (!$isAffiliated) {
+                abort(403, 'Apenas o formador da turma do formando pode avaliar este teste de avaliação.');
+            }
         }
 
         $validated = $request->validate([

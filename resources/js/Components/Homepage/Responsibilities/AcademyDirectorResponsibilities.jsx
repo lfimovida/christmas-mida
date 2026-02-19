@@ -9,6 +9,7 @@ import {
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 
 export default function AcademyDirectorResponsibilities() {
     return (
@@ -18,6 +19,7 @@ export default function AcademyDirectorResponsibilities() {
                 Icon={DashboardIcon}
                 onClick={route("academy.dashboard")}
             />}
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} />
             <ResponsibilityCard
                 title="Turmas"
                 Icon={PersonIcon}

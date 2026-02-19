@@ -68,13 +68,4 @@ class PostTrainingFormSubmission extends Model
             ->orderBy('created_at', 'desc');
     }
 
-    /**
-     * Scope to filter by question set type
-     */
-    public function scopeForQuestionSetType($query, $type)
-    {
-        return $query->whereHas('version.questionSet', function ($q) use ($type) {
-            $q->where('type', $type);
-        });
-    }
 }

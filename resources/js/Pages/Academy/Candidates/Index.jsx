@@ -6,7 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import { BiX } from 'react-icons/bi';
 
-export default function Index({ auth, candidates, filters }) {
+export default function Index({ auth, candidates, filters, isReadOnly = false }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || 'pending');
 
@@ -38,15 +38,15 @@ export default function Index({ auth, candidates, filters }) {
             pending: 'bg-yellow-100 text-yellow-800',
             registered: 'bg-green-100 text-green-800',
             rejected: 'bg-red-100 text-red-800',
-            in_training: 'bg-blue-100 text-blue-800',
+            in_training: 'bg-purple-100 text-purple-800',
             completed: 'bg-purple-100 text-purple-800',
         };
         const labels = {
-            pending: 'Pendente',
-            registered: 'Registado',
+            pending: 'Candidato pendente',
+            registered: 'Inscrito',
             rejected: 'Recusado',
-            in_training: 'Em Formação',
-            completed: 'Completo',
+            in_training: 'Formando',
+            completed: 'Fim da formação',
         };
         return (
             <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
@@ -66,12 +66,14 @@ export default function Index({ auth, candidates, filters }) {
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
                             Candidatos à Academia
                         </h2>
-                        <Link 
-                            href={route('academy.candidates.create')}
-                            className="inline-block"
-                        >
-                            <PrimaryButton>Criar Candidato</PrimaryButton>
-                        </Link>
+                        {!isReadOnly && (
+                            <Link
+                                href={route('academy.candidates.create')}
+                                className="inline-block"
+                            >
+                                <PrimaryButton>Criar Candidato</PrimaryButton>
+                            </Link>
+                        )}
                     </div>
 
                     {/* Filters */}
@@ -102,11 +104,11 @@ export default function Index({ auth, candidates, filters }) {
                                 className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
                             >
                                 <option value="">Todos os estados</option>
-                                <option value="pending">Pendente</option>
-                                <option value="registered">Registado</option>
+                                <option value="pending">Candidato pendente</option>
+                                <option value="registered">Inscrito</option>
+                                <option value="in_training">Formando</option>
+                                <option value="completed">Fim da formação</option>
                                 <option value="rejected">Recusado</option>
-                                <option value="in_training">Em Formação</option>
-                                <option value="completed">Completo</option>
                             </select>
                             <div className="flex gap-2 w-full sm:w-auto">
                                 <PrimaryButton type="submit" className="flex-1 sm:flex-none">Filtrar</PrimaryButton>

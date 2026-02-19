@@ -12,7 +12,6 @@ class PostTrainingQuestionSet extends Model
     use HasFactory;
 
     protected $fillable = [
-        'type',
         'name',
         'description',
         'is_active',
@@ -48,11 +47,4 @@ class PostTrainingQuestionSet extends Model
             ->where('is_active', true);
     }
 
-    /**
-     * Scope to filter by type
-     */
-    public function scopeForType($query, $type)
-    {
-        return $query->where('type', $type);
-    }
 }

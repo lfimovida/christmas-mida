@@ -261,8 +261,18 @@ class AcademyClassesController extends Controller
                     'status' => 'enrolled',
                 ]);
 
-                // Update trainee's current class
-                AcademyTrainee::where('id', $traineeId)->update(['class_id' => $id]);
+                // Update trainee's current class and status
+                $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+                if ($trainee) {
+                    $updates = ['class_id' => $id, 'status' => 'in_training'];
+                    if (!$trainee->training_start_date) {
+                        $updates['training_start_date'] = now()->format('Y-m-d');
+                    }
+                    $trainee->update($updates);
+                    if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
+                        $trainee->candidate->update(['status' => 'in_training']);
+                    }
+                }
             }
         }
 
@@ -275,12 +285,29 @@ class AcademyClassesController extends Controller
             ->where('class_id', $id)
             ->firstOrFail();
 
+        $traineeId = $enrollment->trainee_id;
+
         // Reset trainee's current class
-        AcademyTrainee::where('id', $enrollment->trainee_id)
+        AcademyTrainee::where('id', $traineeId)
             ->where('class_id', $id)
             ->update(['class_id' => null]);
 
         $enrollment->delete();
+
+        // Revert status to 'registered' if no active enrollments remain
+        $remaining = AcademyClassEnrollment::where('trainee_id', $traineeId)
+            ->where('status', 'enrolled')
+            ->count();
+
+        if ($remaining === 0) {
+            $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+            if ($trainee) {
+                $trainee->update(['status' => 'registered']);
+                if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
+                    $trainee->candidate->update(['status' => 'registered']);
+                }
+            }
+        }
 
         return redirect()->back()->with('success', 'Formando removido da turma.');
     }
@@ -325,7 +352,18 @@ class AcademyClassesController extends Controller
                     'status' => 'enrolled',
                 ]);
 
-                AcademyTrainee::where('id', $traineeId)->update(['class_id' => $class->id]);
+                // Update trainee's current class and status
+                $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+                if ($trainee) {
+                    $updates = ['class_id' => $class->id, 'status' => 'in_training'];
+                    if (!$trainee->training_start_date) {
+                        $updates['training_start_date'] = now()->format('Y-m-d');
+                    }
+                    $trainee->update($updates);
+                    if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
+                        $trainee->candidate->update(['status' => 'in_training']);
+                    }
+                }
             }
         }
 
@@ -356,11 +394,28 @@ class AcademyClassesController extends Controller
             ->where('class_id', $class->id)
             ->firstOrFail();
 
-        AcademyTrainee::where('id', $enrollment->trainee_id)
+        $traineeId = $enrollment->trainee_id;
+
+        AcademyTrainee::where('id', $traineeId)
             ->where('class_id', $class->id)
             ->update(['class_id' => null]);
 
         $enrollment->delete();
+
+        // Revert status to 'registered' if no active enrollments remain
+        $remaining = AcademyClassEnrollment::where('trainee_id', $traineeId)
+            ->where('status', 'enrolled')
+            ->count();
+
+        if ($remaining === 0) {
+            $trainee = AcademyTrainee::with('candidate')->find($traineeId);
+            if ($trainee) {
+                $trainee->update(['status' => 'registered']);
+                if ($trainee->candidate && $trainee->candidate->status !== 'completed') {
+                    $trainee->candidate->update(['status' => 'registered']);
+                }
+            }
+        }
 
         return redirect()->back()->with('success', 'Formando removido da turma.');
     }

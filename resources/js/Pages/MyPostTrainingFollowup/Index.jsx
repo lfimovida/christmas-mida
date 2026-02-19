@@ -49,7 +49,6 @@ export default function Index({ auth, submissions }) {
                                                 <div>
                                                     <h4 className="font-medium text-gray-900">{submission.question_set.name}</h4>
                                                     <p className="text-sm text-gray-500 mt-1">
-                                                        {submission.question_set.type === 'academy' ? 'Academia' : 'Marketing'} - 
                                                         Versão {submission.version.version_number}
                                                     </p>
                                                     <p className="text-sm text-gray-500 mt-1">
@@ -84,7 +83,6 @@ export default function Index({ auth, submissions }) {
                                                 <div>
                                                     <h4 className="font-medium text-gray-900">{submission.question_set.name}</h4>
                                                     <p className="text-sm text-gray-500 mt-1">
-                                                        {submission.question_set.type === 'academy' ? 'Academia' : 'Marketing'} - 
                                                         Versão {submission.version.version_number}
                                                     </p>
                                                     <p className="text-sm text-gray-500 mt-1">

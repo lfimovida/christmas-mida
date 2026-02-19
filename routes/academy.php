@@ -110,10 +110,13 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::post('/calendario/{id}/presencas', [AcademyScheduleController::class, 'recordAttendance'])->name('academy.schedule.attendance');
     Route::delete('/calendario/{id}', [AcademyScheduleController::class, 'destroy'])->name('academy.schedule.destroy');
     // Note: The show route is now in the read-only group above to allow all academy roles to view schedule
+
+    // Trainees - management actions
+    Route::post('/formandos/{id}/concluir', [AcademyTraineesController::class, 'complete'])->name('academy.trainees.complete');
 });
 
-// Candidates routes (accessible to all authenticated users)
-Route::middleware(['auth'])->prefix('academia')->group(function () {
+// Candidates routes (CEO, SuperAdmin, AcademyDirector = full access; supervisors = read-only)
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
     // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');

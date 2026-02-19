@@ -16,43 +16,17 @@ use Inertia\Inertia;
 class PostTrainingFollowupController extends Controller
 {
     /**
-     * Check if user has access (has AcademyDirector or MarketingDirector role)
+     * Check if user has access (CEO, SuperAdmin, AcademyDirector)
      */
     private function checkUserAccess(): void
     {
         $user = Auth::user();
-        
-        // Check if user has any of the required roles
-        if (!$user->hasAnyRole(['AcademyDirector', 'MarketingDirector'])) {
-            abort(403, 'Acesso negado. Apenas Diretores de Academia ou Marketing podem aceder.');
+
+        if (!$user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])) {
+            abort(403, 'Acesso negado. Apenas CEO, SuperAdmin ou Diretor de Academia podem aceder.');
         }
     }
 
-    /**
-     * Get the allowed question set type based on user role
-     */
-    private function getAllowedType(): string
-    {
-        $user = Auth::user();
-        if ($user->hasRole('AcademyDirector')) {
-            return 'academy';
-        } elseif ($user->hasRole('MarketingDirector')) {
-            return 'marketing';
-        }
-        
-        abort(403, 'Acesso negado. Apenas Diretores de Academia ou Marketing podem aceder.');
-    }
-
-    /**
-     * Check if user has access to a question set
-     */
-    private function checkAccess(PostTrainingQuestionSet $questionSet): void
-    {
-        $allowedType = $this->getAllowedType();
-        if ($questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a este conjunto de perguntas.');
-        }
-    }
 
     /**
      * Display the main management page
@@ -60,11 +34,8 @@ class PostTrainingFollowupController extends Controller
     public function index()
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        // Get the active question set for this type
-        $questionSet = PostTrainingQuestionSet::forType($allowedType)
-            ->where('is_active', true)
+
+        $questionSet = PostTrainingQuestionSet::where('is_active', true)
             ->with(['activeVersion.questions'])
             ->first();
 
@@ -89,33 +60,43 @@ class PostTrainingFollowupController extends Controller
             ];
         }
 
-        // Get submissions filtered by type
-        $submissions = PostTrainingFormSubmission::forQuestionSetType($allowedType)
-            ->with(['user', 'version.questionSet', 'answers.question', 'notes.user'])
-            ->orderBy('created_at', 'desc')
-            ->paginate(20);
+        // All question sets for the filter dropdown
+        $allQuestionSets = PostTrainingQuestionSet::orderBy('created_at', 'desc')
+            ->get(['id', 'name', 'is_active']);
 
-        // Get list of users (Consultants, Trainees, Team Directors, and Junior District Directors) for sending forms
-        $users = User::role(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])
-            ->with(['roles', 'academyTrainee.currentClass'])
+        // Submissions tab: filterable by any question set, defaults to the active one
+        $filterQuestionSetId = request('question_set_id', $questionSet?->id);
+        $submissions = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user'])
+            ->when($filterQuestionSetId, function ($query) use ($filterQuestionSetId) {
+                $query->whereHas('version', function ($q) use ($filterQuestionSetId) {
+                    $q->where('question_set_id', $filterQuestionSetId);
+                });
+            })
+            ->orderBy('created_at', 'desc')
+            ->paginate(20)
+            ->withQueryString();
+
+        // Users tab: always scoped to the active set regardless of the submissions filter
+        $activeSetUserStatuses = $questionSet
+            ? PostTrainingFormSubmission::whereHas('version', function ($q) use ($questionSet) {
+                    $q->where('question_set_id', $questionSet->id);
+                })
+                ->get(['user_id', 'status'])
+                ->mapWithKeys(fn($s) => [$s->user_id => $s->status])
+            : collect();
+
+        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->with(['roles'])
             ->orderBy('name')
             ->get()
             ->map(function ($user) {
                 $role = $user->roles->first();
-                $turmaStatus = null;
-                
-                // Get turma status for trainees
-                if ($role && $role->name === 'Trainee' && $user->academyTrainee) {
-                    $turmaStatus = $user->academyTrainee->currentClass?->status ?? null;
-                }
-                
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $role->display_name ?? '',
                     'role_name' => $role->name ?? '',
-                    'turma_status' => $turmaStatus,
                 ];
             });
 
@@ -123,7 +104,10 @@ class PostTrainingFollowupController extends Controller
             'questionSet' => $questionSetData,
             'submissions' => $submissions,
             'users' => $users,
-            'type' => $allowedType,
+            'allQuestionSets' => $allQuestionSets,
+            'selectedQuestionSetId' => $filterQuestionSetId ? (int) $filterQuestionSetId : null,
+            'activeSetUserStatuses' => $activeSetUserStatuses,
+            'initialTab' => request('tab', 'users'),
         ]);
     }
 
@@ -133,11 +117,8 @@ class PostTrainingFollowupController extends Controller
     public function create()
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        // Get existing active question set if any
-        $questionSet = PostTrainingQuestionSet::forType($allowedType)
-            ->where('is_active', true)
+
+        $questionSet = PostTrainingQuestionSet::where('is_active', true)
             ->with(['activeVersion.questions'])
             ->first();
 
@@ -164,7 +145,6 @@ class PostTrainingFollowupController extends Controller
 
         return Inertia::render('PostTrainingFollowup/QuestionSetForm', [
             'questionSet' => $questionSetData,
-            'type' => $allowedType,
         ]);
     }
 
@@ -174,7 +154,6 @@ class PostTrainingFollowupController extends Controller
     public function store(Request $request)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
         
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -186,18 +165,13 @@ class PostTrainingFollowupController extends Controller
 
         DB::beginTransaction();
         try {
-            // Get or create question set for this type
-            $questionSet = PostTrainingQuestionSet::forType($allowedType)
-                ->where('is_active', true)
-                ->first();
+            $questionSet = PostTrainingQuestionSet::where('is_active', true)->first();
 
             if (!$questionSet) {
-                // Deactivate any existing question sets of this type
-                PostTrainingQuestionSet::forType($allowedType)->update(['is_active' => false]);
-                
-                // Create new question set
+                // Deactivate any existing question sets
+                PostTrainingQuestionSet::query()->update(['is_active' => false]);
+
                 $questionSet = PostTrainingQuestionSet::create([
-                    'type' => $allowedType,
                     'name' => $validated['name'],
                     'description' => $validated['description'] ?? null,
                     'is_active' => true,
@@ -257,8 +231,6 @@ class PostTrainingFollowupController extends Controller
         $this->checkUserAccess();
         $questionSet = PostTrainingQuestionSet::with(['activeVersion.questions'])
             ->findOrFail($id);
-        
-        $this->checkAccess($questionSet);
 
         // Format question set for frontend
         $questionSetData = null;
@@ -283,7 +255,6 @@ class PostTrainingFollowupController extends Controller
 
         return Inertia::render('PostTrainingFollowup/QuestionSetForm', [
             'questionSet' => $questionSetData,
-            'type' => $questionSet->type,
         ]);
     }
 
@@ -293,8 +264,6 @@ class PostTrainingFollowupController extends Controller
     public function update(Request $request, $id)
     {
         $this->checkUserAccess();
-        $questionSet = PostTrainingQuestionSet::findOrFail($id);
-        $this->checkAccess($questionSet);
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -314,7 +283,6 @@ class PostTrainingFollowupController extends Controller
     public function sendForm(Request $request)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
         
         $validated = $request->validate([
             'user_ids' => 'required|array|min:1',
@@ -322,21 +290,27 @@ class PostTrainingFollowupController extends Controller
             'question_set_version_id' => 'required|exists:post_training_question_set_versions,id',
         ]);
 
-        // Verify the version belongs to the director's type
         $version = PostTrainingQuestionSetVersion::with('questionSet')
             ->findOrFail($validated['question_set_version_id']);
-        
-        if ($version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta versão de perguntas.');
-        }
 
         DB::beginTransaction();
         try {
             $sentCount = 0;
+            $skippedCount = 0;
             foreach ($validated['user_ids'] as $userId) {
                 // Check if user has Consultant, Trainee, TeamDirector, or JuniorDistrictDirector role
                 $user = User::findOrFail($userId);
-                if (!$user->hasAnyRole(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])) {
+                if (!$user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+                    continue;
+                }
+
+                // Skip users who already have a submission for this question set version
+                $existingSubmission = PostTrainingFormSubmission::where('user_id', $userId)
+                    ->where('question_set_version_id', $validated['question_set_version_id'])
+                    ->exists();
+
+                if ($existingSubmission) {
+                    $skippedCount++;
                     continue;
                 }
 
@@ -353,7 +327,6 @@ class PostTrainingFollowupController extends Controller
                 try {
                     EmailNotificationService::send('post_training_followup_form_sent', [
                         'submission_id' => $submission->id,
-                        'question_set_type' => $allowedType,
                     ], $submission);
                 } catch (\Exception $e) {
                     // Log but don't throw - email notifications are best effort
@@ -365,8 +338,12 @@ class PostTrainingFollowupController extends Controller
 
             DB::commit();
 
-            return redirect()->back()
-                ->with('success', "Formulários enviados com sucesso para {$sentCount} utilizador(es).");
+            $message = "Formulários enviados com sucesso para {$sentCount} utilizador(es).";
+            if ($skippedCount > 0) {
+                $message .= " {$skippedCount} utilizador(es) ignorado(s) por já terem recebido o formulário.";
+            }
+
+            return redirect()->back()->with('success', $message);
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()
@@ -380,26 +357,18 @@ class PostTrainingFollowupController extends Controller
     public function getUsers()
     {
         $this->checkUserAccess();
-        $users = User::role(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])
-            ->with(['roles', 'academyTrainee.currentClass'])
+        $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->with(['roles'])
             ->orderBy('name')
             ->get()
             ->map(function ($user) {
                 $role = $user->roles->first();
-                $turmaStatus = null;
-                
-                // Get turma status for trainees
-                if ($role && $role->name === 'Trainee' && $user->academyTrainee) {
-                    $turmaStatus = $user->academyTrainee->currentClass?->status ?? null;
-                }
-                
                 return [
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
                     'role' => $role->display_name ?? '',
                     'role_name' => $role->name ?? '',
-                    'turma_status' => $turmaStatus,
                 ];
             });
 
@@ -412,10 +381,8 @@ class PostTrainingFollowupController extends Controller
     public function getSubmissions(Request $request)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        $query = PostTrainingFormSubmission::forQuestionSetType($allowedType)
-            ->with(['user', 'version.questionSet', 'answers.question', 'notes.user']);
+
+        $query = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user']);
 
         // Apply filters
         if ($request->has('status') && $request->status) {
@@ -446,8 +413,7 @@ class PostTrainingFollowupController extends Controller
     public function showSubmission($id)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
+
         $submission = PostTrainingFormSubmission::with([
             'user',
             'version.questionSet',
@@ -455,10 +421,6 @@ class PostTrainingFollowupController extends Controller
             'answers.question',
             'notes.user.roles'
         ])->findOrFail($id);
-        
-        if ($submission->version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta submissão.');
-        }
 
         // Prepare questions with answers
         $questions = $submission->version->questions->map(function ($question) use ($submission) {
@@ -488,7 +450,6 @@ class PostTrainingFollowupController extends Controller
                 'question_set' => [
                     'id' => $submission->version->questionSet->id,
                     'name' => $submission->version->questionSet->name,
-                    'type' => $submission->version->questionSet->type,
                 ],
                 'version' => [
                     'id' => $submission->version->id,
@@ -504,11 +465,25 @@ class PostTrainingFollowupController extends Controller
                         'id' => $note->user->id,
                         'name' => $note->user->name,
                     ],
-                    'is_director' => $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']),
+                    'is_director' => $note->user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']),
                     'created_at' => $note->created_at->toISOString(),
                 ];
             }),
         ]);
+    }
+
+    /**
+     * Close (deactivate) a question set so a new one can be created
+     */
+    public function closeQuestionSet($id)
+    {
+        $this->checkUserAccess();
+
+        $questionSet = PostTrainingQuestionSet::findOrFail($id);
+        $questionSet->update(['is_active' => false]);
+
+        return redirect()->route('post-training-followup.index')
+            ->with('success', 'Conjunto de perguntas fechado. Pode agora criar um novo conjunto.');
     }
 
     /**
@@ -517,14 +492,8 @@ class PostTrainingFollowupController extends Controller
     public function markAsReviewed($id)
     {
         $this->checkUserAccess();
-        $allowedType = $this->getAllowedType();
-        
-        $submission = PostTrainingFormSubmission::with('version.questionSet')
-            ->findOrFail($id);
-        
-        if ($submission->version->questionSet->type !== $allowedType) {
-            abort(403, 'Acesso negado a esta submissão.');
-        }
+
+        $submission = PostTrainingFormSubmission::findOrFail($id);
 
         $submission->update([
             'status' => 'reviewed',

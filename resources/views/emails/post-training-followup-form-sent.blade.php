@@ -12,20 +12,14 @@
 
         <h2 style="color: #333; font-weight: bold;">Novo Formulário de Acompanhamento Pós-Formação</h2>
 
-        @php
-            $type = $data['question_set_type'] ?? 'academia';
-            $typeLabel = $type === 'academy' ? 'Academia' : 'Marketing';
-        @endphp
+        <p>Foi-lhe enviado um novo formulário de acompanhamento pós-formação.</p>
 
-        <p>Foi-lhe enviado um novo formulário de acompanhamento pós-formação da área de <strong>{{ $typeLabel }}</strong>.</p>
-
+        @if(isset($relatedModel) && $relatedModel)
         <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #333; margin-top: 0;">Informações:</h3>
-            <p style="margin: 10px 0;"><strong>Área:</strong> {{ $typeLabel }}</p>
-            @if(isset($relatedModel) && $relatedModel)
             <p style="margin: 10px 0;"><strong>Data de Envio:</strong> {{ $relatedModel->sent_at ? $relatedModel->sent_at->format('d-m-Y H:i') : 'N/A' }}</p>
-            @endif
         </div>
+        @endif
 
         <p style="margin-top: 30px; color: #333;">
             Por favor, aceda à plataforma para preencher o formulário.

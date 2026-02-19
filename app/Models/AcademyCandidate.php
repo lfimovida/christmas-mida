@@ -4,8 +4,10 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Str;
 use App\Models\User;
+use App\Models\RoleHistory;
 use App\Services\UserPasswordService;
 
 class AcademyCandidate extends Model
@@ -66,7 +68,7 @@ class AcademyCandidate extends Model
     {
         // Check if already has a trainee record
         if ($this->trainee) {
-            throw new \Exception('Este candidato já foi registado como formando.');
+            throw new \Exception('Este candidato já foi inscrito.');
         }
 
         // Check if user with this email already exists
@@ -103,6 +105,22 @@ class AcademyCandidate extends Model
         ]);
 
         $this->update(['status' => 'registered']);
+
+        // Close any existing open RoleHistory entry (for existing users switching to Trainee)
+        $existingRH = RoleHistory::where('user_id', $user->id)->whereNull('end_date')->first();
+        if ($existingRH) {
+            $existingRH->update(['end_date' => now()->format('Y-m-d')]);
+        }
+
+        // Create RoleHistory entry for Trainee role
+        RoleHistory::create([
+            'user_id'            => $user->id,
+            'role_name'          => 'Trainee',
+            'start_date'         => now()->format('Y-m-d'),
+            'end_date'           => null,
+            'changed_by_user_id' => Auth::id(),
+            'notes'              => 'Inscrito na Academia.',
+        ]);
 
         // Send trainee registered notification
         try {

@@ -14,17 +14,17 @@ import { isValidPhoneNumber } from 'libphonenumber-js';
 import PhoneInput from '@/Components/PhoneInput';
 
 const DOCUMENT_TYPES = [
-    { key: 'cc_frente', label: 'CC Frente' },
-    { key: 'cc_verso', label: 'CC Verso' },
-    { key: 'certidao_criminal', label: 'Certidão Criminal' },
-    { key: 'certidao_habilitacoes', label: 'Certidão de Habilitações' },
-    { key: 'foto_3x4', label: 'Foto 3x4' },
-    { key: 'comprovativo_iban', label: 'Comprovativo IBAN' },
-    { key: 'contrato', label: 'Contrato Assinado' },
-    { key: 'comprovativo_pagamento', label: 'Comprovativo Pagamento' },
+    { key: 'cc_frente', label: 'CC Frente', required: true },
+    { key: 'cc_verso', label: 'CC Verso', required: true },
+    { key: 'certidao_criminal', label: 'Certidão Criminal', required: true },
+    { key: 'certidao_habilitacoes', label: 'Certidão de Habilitações', required: true },
+    { key: 'foto_3x4', label: 'Foto 3x4', required: true },
+    { key: 'comprovativo_iban', label: 'Comprovativo IBAN', required: true },
+    { key: 'contrato', label: 'Contrato Assinado', required: true },
+    { key: 'comprovativo_pagamento', label: 'Comprovativo Pagamento', required: true },
 ];
 
-export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false }) {
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
@@ -59,10 +59,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
     });
 
     const handleRegister = () => {
-        if (confirm('Tem certeza que deseja registar este candidato como formando?')) {
+        if (confirm('Tem certeza que deseja inscrever este candidato? Será criada uma conta de acesso e o candidato passará ao estado Inscrito.')) {
             router.post(route('academy.candidates.register', candidate.id), {}, {
                 onSuccess: () => {
-                    handleToast({ message: 'Candidato registado como formando com sucesso!', type: 'success' });
+                    handleToast({ message: 'Candidato inscrito com sucesso!', type: 'success' });
                 },
                 onError: (errors) => {
                     console.error('Registration error:', errors);
@@ -369,11 +369,11 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
 
     const getStatusLabel = (status) => {
         const labels = {
-            pending: 'Pendente',
-            registered: 'Registado',
+            pending: 'Candidato pendente',
+            registered: 'Inscrito',
             rejected: 'Recusado',
-            in_training: 'Em Formação',
-            completed: 'Completo',
+            in_training: 'Formando',
+            completed: 'Fim da formação',
         };
         return labels[status] || status;
     };
@@ -392,10 +392,16 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Candidato</h2>
                         <div className="flex gap-2">
-                            {!isEditing && (
+                            {!isEditing && !isReadOnly && (
                                 <PrimaryButton onClick={() => setIsEditing(true)}>Editar</PrimaryButton>
                             )}
-                            <Link href={route('academy.candidates.index')}>
+                            <Link href={(() => {
+                                const params = new URLSearchParams(window.location.search);
+                                if (params.get('from') === 'trainee' && params.get('trainee_id')) {
+                                    return route('academy.trainees.show', params.get('trainee_id'));
+                                }
+                                return route('academy.candidates.index');
+                            })()}>
                                 <SecondaryButton>Voltar</SecondaryButton>
                             </Link>
                         </div>
@@ -741,7 +747,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <p className="text-sm text-gray-500">Estado</p>
                                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                                             candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                                            candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
+                                            candidate.status === 'registered' ? 'bg-green-100 text-green-800' :
                                             candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
                                             candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
                                             candidate.status === 'completed' ? 'bg-green-100 text-green-800' :
@@ -801,8 +807,26 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                             {isAdmin && candidate.status === 'pending' && (
                                 <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                                     <h3 className="text-lg font-semibold mb-4">Ações</h3>
+
+                                    {/* Flow tip */}
+                                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-5">
+                                        <p className="text-sm font-semibold text-blue-800 mb-2">ℹ️ Percurso do candidato</p>
+                                        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-2 text-xs text-blue-700">
+                                            <span className="font-medium px-2 py-1 bg-blue-100 rounded-full">1. Candidato pendente</span>
+                                            <span className="hidden sm:block text-blue-400">→</span>
+                                            <span className="font-medium px-2 py-1 bg-blue-100 rounded-full">2. Inscrito</span>
+                                            <span className="hidden sm:block text-blue-400">→</span>
+                                            <span className="font-medium px-2 py-1 bg-blue-100 rounded-full">3. Formando</span>
+                                            <span className="hidden sm:block text-blue-400">→</span>
+                                            <span className="font-medium px-2 py-1 bg-blue-100 rounded-full">4. Fim da formação</span>
+                                        </div>
+                                        <p className="text-xs text-blue-600 mt-3">
+                                            Ao clicar em <strong>Inscrever Candidato</strong>, será criada uma conta de acesso e o candidato passará ao estado <strong>Inscrito</strong>. Após ser adicionado a uma turma, o estado avança automaticamente para <strong>Formando</strong>. No final da formação, o diretor da academia conclui o percurso e atribui o cargo definitivo.
+                                        </p>
+                                    </div>
+
                                     <div className="flex flex-col sm:flex-row gap-2 sm:gap-4">
-                                        <PrimaryButton onClick={handleRegister}>Registar como Formando</PrimaryButton>
+                                        <PrimaryButton onClick={handleRegister}>Inscrever Candidato</PrimaryButton>
                                         <button
                                             onClick={handleReject}
                                             className="inline-flex items-center justify-center px-4 py-2 bg-orange-600 hover:bg-orange-500 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
@@ -823,6 +847,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                     {DOCUMENT_TYPES.map((docType) => {
                                         const existingDoc = getDocumentByType(docType.key);
                                         const isUploading = uploadingDoc === docType.key;
+                                        const isMissingRequired = docType.required && !existingDoc;
 
                                         return (
                                             <div
@@ -830,11 +855,18 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 className={`border-2 rounded-lg p-4 transition-colors ${
                                                     existingDoc
                                                         ? 'border-green-300 bg-green-50'
-                                                        : 'border-gray-200 hover:border-primary'
+                                                        : isMissingRequired && !isReadOnly
+                                                            ? 'border-red-300 bg-red-50 hover:border-red-400'
+                                                            : 'border-gray-200'
                                                 }`}
                                             >
                                                 <div className="flex items-center justify-between mb-2">
-                                                    <span className="text-sm font-medium text-gray-700">{docType.label}</span>
+                                                    <div className="flex items-center gap-1">
+                                                        <span className="text-sm font-medium text-gray-700">{docType.label}</span>
+                                                        {docType.required && !existingDoc && !isReadOnly && (
+                                                            <span className="text-red-500 text-xs font-bold">*</span>
+                                                        )}
+                                                    </div>
                                                     {existingDoc && (
                                                         <MdCheckCircle className="text-green-500" size={20} />
                                                     )}
@@ -849,19 +881,23 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         >
                                                             Ver documento
                                                         </a>
-                                                        <div className="flex gap-2">
-                                                            <label className="cursor-pointer text-xs bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded inline-flex items-center">
-                                                                <input
-                                                                    type="file"
-                                                                    className="hidden"
-                                                                    accept="image/*,.pdf"
-                                                                    onChange={(e) => handleFileUpload(e, docType.key)}
-                                                                    disabled={isUploading}
-                                                                />
-                                                                Substituir
-                                                            </label>
-                                                        </div>
+                                                        {!isReadOnly && (
+                                                            <div className="flex gap-2">
+                                                                <label className="cursor-pointer text-xs bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded inline-flex items-center">
+                                                                    <input
+                                                                        type="file"
+                                                                        className="hidden"
+                                                                        accept="image/*,.pdf"
+                                                                        onChange={(e) => handleFileUpload(e, docType.key)}
+                                                                        disabled={isUploading}
+                                                                    />
+                                                                    Substituir
+                                                                </label>
+                                                            </div>
+                                                        )}
                                                     </div>
+                                                ) : isReadOnly ? (
+                                                    <span className="text-xs text-gray-400 italic">Sem documento</span>
                                                 ) : (
                                                     <label className="cursor-pointer flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-primary transition-colors">
                                                         <input
@@ -885,6 +921,10 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         );
                                     })}
                                 </div>
+
+                                {!isReadOnly && DOCUMENT_TYPES.some(dt => dt.required && !getDocumentByType(dt.key)) && (
+                                    <p className="text-xs text-red-500 mt-3">* Documentos obrigatórios</p>
+                                )}
 
                                 {/* Other documents */}
                                 {candidate.documents?.filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type)).length > 0 && (
@@ -911,29 +951,31 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                             </div>
 
                             {/* Notes Section */}
-                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6">
+                            <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mt-6">
                                 <h3 className="text-lg font-semibold mb-4">Notas</h3>
 
-                                {/* Add Note Form */}
-                                <div className="mb-6">
-                                    <div className="flex flex-col gap-3">
-                                        <textarea
-                                            value={newNote}
-                                            onChange={(e) => setNewNote(e.target.value)}
-                                            placeholder="Escreva uma nota sobre este candidato..."
-                                            className="w-full border border-gray-300 rounded-lg p-3 text-sm resize-none focus:ring-primary focus:border-primary"
-                                            rows={3}
-                                        />
-                                        <div className="flex justify-end">
-                                            <PrimaryButton
-                                                onClick={handleAddNote}
-                                                disabled={isSavingNote || !newNote.trim()}
-                                            >
-                                                {isSavingNote ? 'A adicionar...' : 'Adicionar Nota'}
-                                            </PrimaryButton>
+                                {/* Add Note Form - hidden for read-only users */}
+                                {!isReadOnly && (
+                                    <div className="mb-6">
+                                        <div className="flex flex-col gap-3">
+                                            <textarea
+                                                value={newNote}
+                                                onChange={(e) => setNewNote(e.target.value)}
+                                                placeholder="Escreva uma nota sobre este candidato..."
+                                                className="w-full border border-gray-300 rounded-lg p-3 text-sm resize-none focus:ring-primary focus:border-primary"
+                                                rows={3}
+                                            />
+                                            <div className="flex justify-end">
+                                                <PrimaryButton
+                                                    onClick={handleAddNote}
+                                                    disabled={isSavingNote || !newNote.trim()}
+                                                >
+                                                    {isSavingNote ? 'A adicionar...' : 'Adicionar Nota'}
+                                                </PrimaryButton>
+                                            </div>
                                         </div>
                                     </div>
-                                </div>
+                                )}
 
                                 {/* Notes List */}
                                 <div className="space-y-4 max-h-96 overflow-y-auto">

@@ -8,7 +8,6 @@ import { handleToast } from '@/Components/toast';
 
 export default function ShowSubmission({ auth, submission, questions, notes }) {
     const { flash } = usePage().props;
-    const typeLabel = submission.question_set.type === 'academy' ? 'Academia' : 'Marketing';
 
     const [noteText, setNoteText] = useState('');
 

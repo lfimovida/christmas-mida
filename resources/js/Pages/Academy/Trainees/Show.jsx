@@ -1,10 +1,42 @@
-import React from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
-export default function Show({ auth, trainee }) {
+const cargoToRole = {
+    'Consultor': 'Consultant',
+    'Diretor de Equipa': 'TeamDirector',
+    'Diretor Distrito Júnior': 'JuniorDistrictDirector',
+};
+
+const roleLabels = {
+    'Consultant': 'Consultor(a)',
+    'TeamDirector': 'Diretor(a) de Equipa',
+    'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
+};
+
+export default function Show({ auth, trainee, canComplete }) {
+    const [showCompleteModal, setShowCompleteModal] = useState(false);
+    const [targetRole, setTargetRole] = useState('');
+    const [completing, setCompleting] = useState(false);
+
+    const openCompleteModal = () => {
+        const prefilledRole = cargoToRole[trainee.candidate?.cargo_pretendido] || '';
+        setTargetRole(prefilledRole);
+        setShowCompleteModal(true);
+    };
+
+    const handleComplete = () => {
+        if (!targetRole) return;
+        setCompleting(true);
+        router.post(route('academy.trainees.complete', trainee.id), { target_role: targetRole }, {
+            onFinish: () => {
+                setCompleting(false);
+                setShowCompleteModal(false);
+            },
+        });
+    };
     // Helper function to check if user has a specific role
     const hasRole = (roleName) => {
         const user = auth.user;
@@ -66,16 +98,16 @@ export default function Show({ auth, trainee }) {
     const getStatusBadge = (status) => {
         const colors = {
             registered: 'bg-blue-100 text-blue-800',
-            in_training: 'bg-yellow-100 text-yellow-800',
+            in_training: 'bg-purple-100 text-purple-800',
             completed: 'bg-green-100 text-green-800',
             failed: 'bg-red-100 text-red-800',
             enrolled: 'bg-blue-100 text-blue-800',
             dropped: 'bg-gray-100 text-gray-800',
         };
         const labels = {
-            registered: 'Registado',
-            in_training: 'Em Formação',
-            completed: 'Completo',
+            registered: 'Inscrito',
+            in_training: 'Formando',
+            completed: 'Fim da formação',
             failed: 'Reprovado',
             enrolled: 'Inscrito',
             dropped: 'Desistiu',
@@ -105,8 +137,16 @@ export default function Show({ auth, trainee }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Formando</h2>
                         <div className="flex gap-2">
+                            {canComplete && (
+                                <button
+                                    onClick={openCompleteModal}
+                                    className="inline-flex items-center justify-center px-4 py-2 bg-green-600 hover:bg-green-700 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
+                                >
+                                    Concluir Formação
+                                </button>
+                            )}
                             {trainee.candidate?.id && isAcademyDirector() && (
-                                <Link href={route('academy.candidates.show', trainee.candidate.id)}>
+                                <Link href={route('academy.candidates.show', trainee.candidate.id) + '?from=trainee&trainee_id=' + trainee.id}>
                                     <PrimaryButton>Ver Candidatura</PrimaryButton>
                                 </Link>
                             )}
@@ -124,9 +164,9 @@ export default function Show({ auth, trainee }) {
                                 <p className="text-sm text-gray-500">Nome</p>
                                 <p className="font-medium">{trainee.candidate?.nome_completo || trainee.user?.name}</p>
                             </div>
-                            <div>
+                            <div className="min-w-0">
                                 <p className="text-sm text-gray-500">Email</p>
-                                <p className="font-medium">{trainee.candidate?.email || trainee.user?.email}</p>
+                                <p className="font-medium truncate">{trainee.candidate?.email || trainee.user?.email}</p>
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Data de Registo</p>
@@ -140,6 +180,16 @@ export default function Show({ auth, trainee }) {
                             </div>
                         </div>
                     </div>
+
+                    {/* Completion tip */}
+                    {canComplete && (
+                        <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-6">
+                            <p className="text-sm font-semibold text-green-800 mb-1">ℹ️ Concluir Formação</p>
+                            <p className="text-xs text-green-700">
+                                Ao clicar em <strong>Concluir Formação</strong>, o formando transitará para o cargo para o qual se candidatou. O estado passará a <strong>Fim da formação</strong>, o acesso como formando será removido e será atribuído o novo cargo no sistema. Esta ação ficará registada no histórico de cargos do colaborador.
+                            </p>
+                        </div>
+                    )}
 
                     {/* Enrollments */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
@@ -354,6 +404,44 @@ export default function Show({ auth, trainee }) {
                     </div>
                 </div>
             </div>
+            {/* Complete Training Modal */}
+            {showCompleteModal && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
+                    <div className="bg-white rounded-lg shadow-xl p-6 w-full max-w-md">
+                        <h3 className="text-lg font-semibold text-gray-800 mb-2">Concluir Formação</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            O formando <strong>{trainee.candidate?.nome_completo || trainee.user?.name}</strong> será transferido para o cargo selecionado a partir de hoje. Esta ação não pode ser desfeita.
+                        </p>
+
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Cargo de destino <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                            value={targetRole}
+                            onChange={(e) => setTargetRole(e.target.value)}
+                            className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-6"
+                        >
+                            <option value="">Selecionar cargo...</option>
+                            <option value="Consultant">Consultor(a)</option>
+                            <option value="TeamDirector">Diretor(a) de Equipa</option>
+                            <option value="JuniorDistrictDirector">Diretor(a) de Distrito Júnior</option>
+                        </select>
+
+                        <div className="flex justify-end gap-3">
+                            <SecondaryButton onClick={() => setShowCompleteModal(false)} disabled={completing}>
+                                Cancelar
+                            </SecondaryButton>
+                            <button
+                                onClick={handleComplete}
+                                disabled={!targetRole || completing}
+                                className="inline-flex items-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
+                            >
+                                {completing ? 'A processar...' : 'Confirmar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }

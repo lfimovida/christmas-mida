@@ -29,14 +29,14 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
     const getStatusBadge = (status) => {
         const colors = {
             registered: 'bg-blue-100 text-blue-800',
-            in_training: 'bg-yellow-100 text-yellow-800',
+            in_training: 'bg-purple-100 text-purple-800',
             completed: 'bg-green-100 text-green-800',
             failed: 'bg-red-100 text-red-800',
         };
         const labels = {
-            registered: 'Registado',
-            in_training: 'Em Formação',
-            completed: 'Completo',
+            registered: 'Inscrito',
+            in_training: 'Formando',
+            completed: 'Fim da formação',
             failed: 'Reprovado',
         };
         return (
@@ -73,9 +73,9 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
                                 className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
                             >
                                 <option value="">Todos os estados</option>
-                                <option value="registered">Registado</option>
-                                <option value="in_training">Em Formação</option>
-                                <option value="completed">Completo</option>
+                                <option value="registered">Inscrito</option>
+                                <option value="in_training">Formando</option>
+                                <option value="completed">Fim da formação</option>
                                 <option value="failed">Reprovado</option>
                             </select>
                             <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>

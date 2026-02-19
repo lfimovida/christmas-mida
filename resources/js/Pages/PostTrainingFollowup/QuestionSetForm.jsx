@@ -5,18 +5,16 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 
-export default function QuestionSetForm({ auth, questionSet, type }) {
-    const typeLabel = type === 'academy' ? 'Academia' : 'Marketing';
-    
+export default function QuestionSetForm({ auth, questionSet }) {
     const initialQuestions = questionSet?.active_version?.questions || [];
     const [questions, setQuestions] = useState(
-        initialQuestions.length > 0 
+        initialQuestions.length > 0
             ? initialQuestions.map((q, idx) => ({ id: q.id, question_text: q.question_text, order: q.order || idx }))
             : [{ question_text: '', order: 0 }]
     );
 
     const { data, setData, post, processing, errors } = useForm({
-        name: questionSet?.name || `Acompanhamento Pós-Formação - ${typeLabel}`,
+        name: questionSet?.name || 'Acompanhamento Pós-Formação',
         description: questionSet?.description || '',
         questions: questions.map((q, idx) => ({
             question_text: q.question_text,
@@ -51,12 +49,12 @@ export default function QuestionSetForm({ auth, questionSet, type }) {
 
     return (
         <AuthenticatedLayout user={auth.user}>
-            <Head title={`${questionSet ? 'Editar' : 'Criar'} Conjunto de Perguntas - ${typeLabel}`} />
+            <Head title={`${questionSet ? 'Editar' : 'Criar'} Conjunto de Perguntas`} />
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-6">
-                        {questionSet ? 'Editar' : 'Criar'} Conjunto de Perguntas - {typeLabel}
+                        {questionSet ? 'Editar' : 'Criar'} Conjunto de Perguntas
                     </h2>
 
                     <form onSubmit={handleSubmit} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">

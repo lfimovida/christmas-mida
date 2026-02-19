@@ -16,14 +16,23 @@ use Inertia\Inertia;
 class AcademyCandidatesController extends Controller
 {
     /**
-     * Check if user has admin-level access to candidates
+     * Full management access (see all, create, edit, register, reject, delete)
      */
     private function isAdminRole(User $user): bool
     {
+        return $user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
+    }
+
+    /**
+     * Read-only access to all candidates (no create/edit/upload/notes)
+     */
+    private function isSupervisorRole(User $user): bool
+    {
         return $user->hasAnyRole([
-            'CEO',
-            'SuperAdmin',
-            'AcademyDirector'
+            'OperationsDirector',
+            'NationalCoordinator',
+            'Coordinator',
+            'AdministrativeCoordinator',
         ]);
     }
 
@@ -31,11 +40,12 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
+        $isSupervisor = !$isAdmin && $this->isSupervisorRole($user);
 
         $query = AcademyCandidate::query();
 
-        // If not admin, only show candidates they referred
-        if (!$isAdmin) {
+        // Admins and supervisors see all candidates; Trainers see only their own
+        if (!$isAdmin && !$isSupervisor) {
             $query->where('referrer_id', $user->id);
         }
 
@@ -65,6 +75,7 @@ class AcademyCandidatesController extends Controller
                 'search' => $request->input('search', ''),
             ],
             'isAdmin' => $isAdmin,
+            'isReadOnly' => $isSupervisor,
         ]);
     }
 
@@ -97,12 +108,13 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
+        $isSupervisor = !$isAdmin && $this->isSupervisorRole($user);
 
         $candidate = AcademyCandidate::with(['trainee.user', 'emailHistory.sender', 'referrer'])
             ->findOrFail($id);
 
-        // Check access: non-admin users can only see candidates they referred
-        if (!$isAdmin && $candidate->referrer_id !== $user->id) {
+        // Admins and supervisors see all; Trainers only see their own
+        if (!$isAdmin && !$isSupervisor && $candidate->referrer_id !== $user->id) {
             abort(403, 'Não tem permissão para ver este candidato.');
         }
 
@@ -174,6 +186,7 @@ class AcademyCandidatesController extends Controller
             'coordinators' => $coordinators,
             'allUsers' => $allUsers,
             'isAdmin' => $isAdmin,
+            'isReadOnly' => $isSupervisor,
         ]);
     }
 
@@ -181,6 +194,10 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
+
+        if ($this->isSupervisorRole($user)) {
+            abort(403, 'Não tem permissão para criar candidatos.');
+        }
 
         // Get all users for referrer dropdown (admin only). Exclude Trainees (formandos don't refer candidates).
         $allUsers = $isAdmin ? User::orderBy('name')
@@ -231,6 +248,10 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
+
+        if ($this->isSupervisorRole($user)) {
+            abort(403, 'Não tem permissão para criar candidatos.');
+        }
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
@@ -308,6 +329,10 @@ class AcademyCandidatesController extends Controller
     {
         $user = Auth::user();
         $isAdmin = $this->isAdminRole($user);
+
+        if ($this->isSupervisorRole($user)) {
+            abort(403, 'Não tem permissão para editar candidatos.');
+        }
 
         $candidate = AcademyCandidate::findOrFail($id);
 
@@ -388,18 +413,50 @@ class AcademyCandidatesController extends Controller
 
         // Only admin roles can register candidates as trainees
         if (!$this->isAdminRole($user)) {
-            abort(403, 'Não tem permissão para registar candidatos como formandos.');
+            abort(403, 'Não tem permissão para inscrever candidatos.');
         }
 
-        $candidate = AcademyCandidate::with('trainee')->findOrFail($id);
+        $candidate = AcademyCandidate::with('trainee', 'documents')->findOrFail($id);
 
         // Check if already registered
         if ($candidate->status === 'registered' || $candidate->trainee) {
-            return redirect()->back()->withErrors(['error' => 'Este candidato já foi registado como formando.']);
+            return redirect()->back()->withErrors(['error' => 'Este candidato já foi inscrito.']);
         }
 
         if ($candidate->status === 'rejected') {
             return redirect()->back()->withErrors(['error' => 'Este candidato foi recusado e não pode ser registado.']);
+        }
+
+        // Check all required documents are uploaded
+        $requiredDocumentTypes = [
+            'cc_frente',
+            'cc_verso',
+            'certidao_criminal',
+            'certidao_habilitacoes',
+            'foto_3x4',
+            'comprovativo_iban',
+            'contrato',
+            'comprovativo_pagamento',
+        ];
+
+        $uploadedTypes = $candidate->documents->pluck('document_type')->toArray();
+        $missingTypes = array_diff($requiredDocumentTypes, $uploadedTypes);
+
+        if (!empty($missingTypes)) {
+            $labels = [
+                'cc_frente'               => 'CC Frente',
+                'cc_verso'                => 'CC Verso',
+                'certidao_criminal'       => 'Certidão Criminal',
+                'certidao_habilitacoes'   => 'Certidão de Habilitações',
+                'foto_3x4'                => 'Foto 3x4',
+                'comprovativo_iban'       => 'Comprovativo IBAN',
+                'contrato'                => 'Contrato Assinado',
+                'comprovativo_pagamento'  => 'Comprovativo Pagamento',
+            ];
+            $missingLabels = array_map(fn($type) => $labels[$type] ?? $type, $missingTypes);
+            return redirect()->back()->withErrors([
+                'error' => 'Não é possível registar o candidato. Documentos obrigatórios em falta: ' . implode(', ', $missingLabels) . '.',
+            ]);
         }
 
         try {
@@ -413,7 +470,7 @@ class AcademyCandidatesController extends Controller
                 'sent_by' => Auth::id(),
             ]);
 
-            return redirect()->back()->with('success', 'Candidato registado como formando com sucesso.');
+            return redirect()->back()->with('success', 'Candidato inscrito com sucesso.');
         } catch (\Exception $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }
@@ -453,7 +510,7 @@ class AcademyCandidatesController extends Controller
 
         // Prevent deletion if candidate has been registered as trainee
         if ($candidate->trainee) {
-            return redirect()->back()->withErrors(['error' => 'Não é possível eliminar um candidato que já foi registado como formando.']);
+            return redirect()->back()->withErrors(['error' => 'Não é possível eliminar um candidato que já foi inscrito.']);
         }
 
         // Delete candidate (cascade will handle related records: documents, notes, email history)
@@ -485,6 +542,10 @@ class AcademyCandidatesController extends Controller
 
     public function uploadDocument(Request $request, $id)
     {
+        if ($this->isSupervisorRole(Auth::user())) {
+            abort(403, 'Não tem permissão para carregar documentos.');
+        }
+
         $candidate = AcademyCandidate::findOrFail($id);
 
         // Check for PHP upload errors before validation
@@ -556,6 +617,10 @@ class AcademyCandidatesController extends Controller
      */
     public function addNote(Request $request, $id)
     {
+        if ($this->isSupervisorRole(Auth::user())) {
+            abort(403, 'Não tem permissão para adicionar notas.');
+        }
+
         $candidate = AcademyCandidate::findOrFail($id);
 
         $validated = $request->validate([

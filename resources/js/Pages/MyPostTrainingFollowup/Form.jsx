@@ -83,8 +83,7 @@ export default function Form({ auth, submission, questions, notes = [] }) {
                             {submission.question_set.name}
                         </h2>
                         <p className="text-gray-600">
-                            Versão {submission.version.version_number} - 
-                            {submission.question_set.type === 'academy' ? ' Academia' : ' Marketing'}
+                            Versão {submission.version.version_number}
                         </p>
                     </div>
 

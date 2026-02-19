@@ -5,7 +5,6 @@ namespace App\Http\Controllers;
 use App\Models\PostTrainingFormSubmission;
 use App\Models\PostTrainingFormAnswer;
 use App\Models\PostTrainingNote;
-use App\Models\AcademyTrainee;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -20,18 +19,10 @@ class PostTrainingFollowupUserController extends Controller
     private function checkAccess()
     {
         $user = Auth::user();
-        
-        // Check if user has any of the required roles
-        if ($user->hasAnyRole(['Consultant', 'Trainee', 'TeamDirector', 'JuniorDistrictDirector'])) {
-            return;
+
+        if (!$user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+            abort(403, 'Não tem permissão para aceder a esta página.');
         }
-        
-        // Also allow if user is a trainee (has AcademyTrainee record) even without the role
-        if (AcademyTrainee::where('user_id', $user->id)->exists()) {
-            return;
-        }
-        
-        abort(403, 'Não tem permissão para aceder a esta página.');
     }
 
     /**
@@ -55,7 +46,6 @@ class PostTrainingFollowupUserController extends Controller
                     'question_set' => [
                         'id' => $submission->version->questionSet->id,
                         'name' => $submission->version->questionSet->name,
-                        'type' => $submission->version->questionSet->type,
                     ],
                     'version' => [
                         'id' => $submission->version->id,
@@ -84,9 +74,9 @@ class PostTrainingFollowupUserController extends Controller
             ->with(['version.questionSet', 'version.questions', 'answers.question', 'notes.user.roles'])
             ->findOrFail($id);
 
-        // Check if director has added notes (if any note is from AcademyDirector or MarketingDirector)
+        // Check if director has added notes (if any note is from CEO, SuperAdmin, or AcademyDirector)
         $hasDirectorNotes = $submission->notes->some(function ($note) {
-            return $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']);
+            return $note->user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
         });
 
         // Prepare questions with answers
@@ -112,7 +102,7 @@ class PostTrainingFollowupUserController extends Controller
                     'id' => $note->user->id,
                     'name' => $note->user->name,
                 ],
-                'is_director' => $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']),
+                'is_director' => $note->user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']),
                 'created_at' => $note->created_at->toISOString(),
             ];
         })->sortByDesc('created_at')->values()->toArray();
@@ -125,7 +115,6 @@ class PostTrainingFollowupUserController extends Controller
                 'question_set' => [
                     'id' => $submission->version->questionSet->id,
                     'name' => $submission->version->questionSet->name,
-                    'type' => $submission->version->questionSet->type,
                 ],
                 'version' => [
                     'id' => $submission->version->id,
@@ -157,7 +146,7 @@ class PostTrainingFollowupUserController extends Controller
 
         // Check if director has added notes
         $hasDirectorNotes = $submission->notes->some(function ($note) {
-            return $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']);
+            return $note->user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
         });
 
         if ($hasDirectorNotes) {
@@ -195,11 +184,10 @@ class PostTrainingFollowupUserController extends Controller
 
             // Send notification to director via service (respects email settings)
             try {
-                $submission->load('version.questionSet', 'sentBy');
+                $submission->load('version.questionSet');
                 EmailNotificationService::send('post_training_followup_form_submitted', [
                     'submission_id' => $submission->id,
                     'user_name' => $user->name,
-                    'question_set_type' => $submission->version->questionSet->type,
                 ], $submission);
             } catch (\Exception $e) {
                 // Log but don't throw - email notifications are best effort
@@ -235,7 +223,7 @@ class PostTrainingFollowupUserController extends Controller
 
         // Check if director has added notes
         $hasDirectorNotes = $submission->notes->some(function ($note) {
-            return $note->user->hasAnyRole(['AcademyDirector', 'MarketingDirector']);
+            return $note->user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
         });
 
         if ($hasDirectorNotes) {

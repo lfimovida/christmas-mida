@@ -7,6 +7,7 @@ import DelayedPaymentsCard from "../../ResponsibilityCards/DelayedPayments";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
+import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
@@ -40,6 +41,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {isCEO && <EmailSettingsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
+            {isCEO && <PostTrainingFollowupCard />}
         </ResponsibilityContainer>
     );
 }

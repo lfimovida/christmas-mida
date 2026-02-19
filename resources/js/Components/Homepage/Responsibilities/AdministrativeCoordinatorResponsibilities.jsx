@@ -8,6 +8,7 @@ import SimulateCard from "../ResponsibilityCards/Simulate";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
+import ModulesCard from "../ResponsibilityCards/Modules";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
@@ -33,6 +34,7 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             {<CalendarCard invertColors />}
             {hasDocumentsManagementAccess(user) && <DocumentsManagementCard invertColors />}
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
+            <ModulesCard onClick={route("academy.modules.index")} invertColors />
         </div>
     );
 }

@@ -7,6 +7,7 @@ import {
     DocumentsIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
+import ModulesCard from "../ResponsibilityCards/Modules";
 
 export default function TrainerResponsibilities() {
     return (
@@ -47,6 +48,7 @@ export default function TrainerResponsibilities() {
                 onClick={route("academy.trainer.documents.index")}
                 invertColors
             />
+            <ModulesCard onClick={route("academy.trainer.modules.index")} invertColors />
         </div>
     );
 }
