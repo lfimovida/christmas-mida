@@ -1,6 +1,7 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { FaCamera } from "react-icons/fa";
 import { useForm, router } from "@inertiajs/react";
+import { handleToast } from "@/Components/toast";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
@@ -124,9 +125,8 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 onChange={(e) =>
                     setData("agent_code", e.target.value)
                 }
-                errorMessage={errors.agent_code && 'Insira o código de agente'}
+                errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
                 optional={true}
-                disabled={!!data.agent_code}
             />
 
             <PersonSelectorInput
@@ -667,6 +667,16 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
     const handleSubmit = (e) => {
         e.preventDefault();
 
+        const submitOptions = {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: 'Utilizador atualizado com sucesso!', type: 'success' });
+            },
+            onError: () => {
+                handleToast({ message: 'Ocorreu um erro ao atualizar o utilizador.', type: 'error' });
+            },
+        };
+
         if (data.photo && data.photo instanceof File) {
             // For photo uploads, use POST with _method=PATCH
             const formData = new FormData();
@@ -681,10 +691,11 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
             post(route('staff.update', user.id), {
                 data: formData,
                 forceFormData: true,
+                ...submitOptions,
             });
         } else {
             // For regular updates without photo, use patch
-            patch(route('staff.update', user.id));
+            patch(route('staff.update', user.id), submitOptions);
         }
     };
 

@@ -7,9 +7,11 @@ use App\Models\AcademyTrainer;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
 use App\Models\RoleHistory;
+use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class AcademyTraineesController extends Controller
@@ -166,9 +168,16 @@ class AcademyTraineesController extends Controller
         $canComplete = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])
             && $trainee->status === 'in_training';
 
+        // Compute the next agent_code suggestion (max existing + 1)
+        $lastAgentCode = User::whereNotNull('agent_code')
+            ->selectRaw('MAX(CAST(agent_code AS UNSIGNED)) as max_code')
+            ->value('max_code');
+        $nextAgentCode = $lastAgentCode ? (string) ((int) $lastAgentCode + 1) : '1';
+
         return Inertia::render('Academy/Trainees/Show', [
             'trainee' => $trainee,
             'canComplete' => $canComplete,
+            'nextAgentCode' => $nextAgentCode,
         ]);
     }
 
@@ -215,6 +224,11 @@ class AcademyTraineesController extends Controller
 
         $request->validate([
             'target_role' => 'required|in:Consultant,TeamDirector,JuniorDistrictDirector',
+            'agent_code'  => ['required', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($trainee->user_id)],
+        ], [
+            'agent_code.required' => 'O código de agente é obrigatório.',
+            'agent_code.unique'   => 'Este código de agente já está atribuído a outro utilizador.',
+            'agent_code.max'      => 'O código de agente não pode ter mais de 50 caracteres.',
         ]);
 
         $targetRole = $request->target_role;
@@ -228,10 +242,26 @@ class AcademyTraineesController extends Controller
             $trainee->candidate->update(['status' => 'completed']);
         }
 
-        // 3. Close current RoleHistory entry
+        // 3. Close current RoleHistory entry (or backfill a missing Trainee entry)
         $currentRH = RoleHistory::where('user_id', $trainee->user_id)->whereNull('end_date')->first();
         if ($currentRH) {
             $currentRH->update(['end_date' => $today]);
+        } else {
+            // No open RoleHistory found — trainee was likely created before role_history table existed.
+            // Backfill the Trainee entry using registration_date or training_start_date as start_date.
+            $traineeStartDate = $trainee->training_start_date
+                ?? $trainee->registration_date
+                ?? $trainee->created_at?->format('Y-m-d')
+                ?? $today;
+
+            RoleHistory::create([
+                'user_id'            => $trainee->user_id,
+                'role_name'          => 'Trainee',
+                'start_date'         => $traineeStartDate,
+                'end_date'           => $today,
+                'changed_by_user_id' => $authUser->id,
+                'notes'              => 'Entrada retroativa como formando na Academia.',
+            ]);
         }
 
         // 4. Create new RoleHistory entry for target role
@@ -244,7 +274,10 @@ class AcademyTraineesController extends Controller
             'notes'              => 'Transição após conclusão da formação na Academia.',
         ]);
 
-        // 5. Sync Spatie role
+        // 5. Set the agent_code on the user
+        $trainee->user->update(['agent_code' => $request->agent_code]);
+
+        // 6. Sync Spatie role
         $trainee->user->syncRoles([$targetRole]);
 
         return redirect()->back()->with('success', 'Formação concluída com sucesso!');

@@ -478,6 +478,7 @@ class StaffController extends Controller
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
+            'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
         ]);
 
         Log::info('Validation passed successfully!');
@@ -491,7 +492,8 @@ class StaffController extends Controller
         }
 
         $data = [
-            // Note: name, email, and agent_code are not editable on update
+            // Note: name and email are not editable on update
+            'agent_code' => $request->agent_code,
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,
@@ -589,7 +591,7 @@ class StaffController extends Controller
             }
         }
 
-        return redirect()->route('staff')->with('success', 'Utilizador atualizado com sucesso!');
+        return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
     }
 
     /**

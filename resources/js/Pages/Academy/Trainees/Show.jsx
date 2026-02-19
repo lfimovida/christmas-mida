@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 
@@ -16,9 +16,11 @@ const roleLabels = {
     'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
 };
 
-export default function Show({ auth, trainee, canComplete }) {
+export default function Show({ auth, trainee, canComplete, nextAgentCode }) {
+    const { errors } = usePage().props;
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [targetRole, setTargetRole] = useState('');
+    const [agentCode, setAgentCode] = useState(trainee.user?.agent_code || nextAgentCode || '');
     const [completing, setCompleting] = useState(false);
 
     const openCompleteModal = () => {
@@ -28,13 +30,16 @@ export default function Show({ auth, trainee, canComplete }) {
     };
 
     const handleComplete = () => {
-        if (!targetRole) return;
+        if (!targetRole || !agentCode) return;
         setCompleting(true);
-        router.post(route('academy.trainees.complete', trainee.id), { target_role: targetRole }, {
-            onFinish: () => {
-                setCompleting(false);
+        router.post(route('academy.trainees.complete', trainee.id), { target_role: targetRole, agent_code: agentCode }, {
+            onSuccess: () => {
                 setShowCompleteModal(false);
             },
+            onFinish: () => {
+                setCompleting(false);
+            },
+            preserveScroll: true,
         });
     };
     // Helper function to check if user has a specific role
@@ -419,7 +424,7 @@ export default function Show({ auth, trainee, canComplete }) {
                         <select
                             value={targetRole}
                             onChange={(e) => setTargetRole(e.target.value)}
-                            className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-6"
+                            className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-4"
                         >
                             <option value="">Selecionar cargo...</option>
                             <option value="Consultant">Consultor(a)</option>
@@ -427,13 +432,30 @@ export default function Show({ auth, trainee, canComplete }) {
                             <option value="JuniorDistrictDirector">Diretor(a) de Distrito Júnior</option>
                         </select>
 
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Código de Agente <span className="text-red-500">*</span>
+                        </label>
+                        <input
+                            type="text"
+                            value={agentCode}
+                            onChange={(e) => setAgentCode(e.target.value)}
+                            placeholder="Ex: 12345"
+                            className={`w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm mb-1 ${errors?.agent_code ? 'border-red-500' : ''}`}
+                        />
+                        {errors?.agent_code && (
+                            <p className="text-sm text-red-600 mb-4">{errors.agent_code}</p>
+                        )}
+                        {!errors?.agent_code && (
+                            <div className="mb-4" />
+                        )}
+
                         <div className="flex justify-end gap-3">
                             <SecondaryButton onClick={() => setShowCompleteModal(false)} disabled={completing}>
                                 Cancelar
                             </SecondaryButton>
                             <button
                                 onClick={handleComplete}
-                                disabled={!targetRole || completing}
+                                disabled={!targetRole || !agentCode || completing}
                                 className="inline-flex items-center px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
                             >
                                 {completing ? 'A processar...' : 'Confirmar'}
