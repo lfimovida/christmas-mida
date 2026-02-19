@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
@@ -79,12 +79,12 @@ export default function Form({ auth, submission, questions, notes = [] }) {
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <div className="mb-6">
+                        <Link href={route('my-post-training-followup.index')} className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 mb-4">
+                            ← Voltar
+                        </Link>
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-2">
                             {submission.question_set.name}
                         </h2>
-                        <p className="text-gray-600">
-                            Versão {submission.version.version_number}
-                        </p>
                     </div>
 
                     <form onSubmit={handleSubmit} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">

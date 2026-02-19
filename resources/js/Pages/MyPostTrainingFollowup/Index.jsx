@@ -49,9 +49,6 @@ export default function Index({ auth, submissions }) {
                                                 <div>
                                                     <h4 className="font-medium text-gray-900">{submission.question_set.name}</h4>
                                                     <p className="text-sm text-gray-500 mt-1">
-                                                        Versão {submission.version.version_number}
-                                                    </p>
-                                                    <p className="text-sm text-gray-500 mt-1">
                                                         Enviado em: {new Date(submission.sent_at).toLocaleDateString('pt-PT')}
                                                     </p>
                                                 </div>
@@ -83,19 +80,14 @@ export default function Index({ auth, submissions }) {
                                                 <div>
                                                     <h4 className="font-medium text-gray-900">{submission.question_set.name}</h4>
                                                     <p className="text-sm text-gray-500 mt-1">
-                                                        Versão {submission.version.version_number}
-                                                    </p>
-                                                    <p className="text-sm text-gray-500 mt-1">
                                                         Submetido em: {submission.submitted_at ? new Date(submission.submitted_at).toLocaleDateString('pt-PT') : 'N/A'}
                                                     </p>
                                                 </div>
                                                 <div className="flex items-center gap-3">
                                                     {getStatusBadge(submission.status)}
-                                                    {submission.status !== 'reviewed' && (
-                                                        <Link href={route('my-post-training-followup.show', submission.id)}>
-                                                            <SecondaryButton>Ver/Editar</SecondaryButton>
-                                                        </Link>
-                                                    )}
+                                                    <Link href={route('my-post-training-followup.show', submission.id)}>
+                                                        <SecondaryButton>Ver</SecondaryButton>
+                                                    </Link>
                                                 </div>
                                             </div>
                                         </div>
