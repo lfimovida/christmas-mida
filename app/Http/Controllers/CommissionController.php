@@ -311,6 +311,7 @@ class CommissionController extends Controller
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
+                    'wallet_value' => 0,
                 ],
                 'status' => $mockReceipt ? 'pending-payment' : 'pending-receipt',
                 'total_api' => 15000.00,
@@ -514,6 +515,7 @@ class CommissionController extends Controller
                         'id' => $targetUser->id,
                         'name' => $targetUser->name,
                         'email' => $targetUser->email,
+                        'wallet_value' => $this->getUserWalletValue($targetUser),
                     ],
                     'status' => 'pending-receipt',
                     'total_api' => (float) $commissionSummary->total_api,
@@ -638,6 +640,7 @@ class CommissionController extends Controller
                 'id' => $commission->user->id,
                 'name' => $commission->user->name,
                 'email' => $commission->user->email,
+                'wallet_value' => $this->getUserWalletValue($commission->user),
             ] : null,
             'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
             'total_api' => (float) $commission->total_api,
@@ -670,6 +673,20 @@ class CommissionController extends Controller
             default:
                 return 'Exclusivo';
         }
+    }
+
+    private function getUserWalletValue($user)
+    {
+        if (!$user) {
+            return 0;
+        }
+
+        $policies = $user->policies()
+            ->whereNull('cancel_date')
+            ->where('current_payment_status', 'all_paid')
+            ->get();
+
+        return (float) $policies->sum(fn($policy) => $policy->getValorCarteira());
     }
 
 }

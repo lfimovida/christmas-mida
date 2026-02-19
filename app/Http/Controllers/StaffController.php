@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Auth;
 use App\Models\AcademyTrainee;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
+use App\Models\WalletThresholdHistory;
 
 class StaffController extends Controller
 {
@@ -404,6 +405,20 @@ class StaffController extends Controller
                 'start_date' => $rh->start_date?->format('Y-m-d'),
                 'end_date' => $rh->end_date?->format('Y-m-d'),
                 'changed_by' => $rh->changedBy?->name,
+                'notes' => $rh->notes,
+            ]);
+
+        // Load wallet threshold history for this user
+        $thresholdHistory = WalletThresholdHistory::where('user_id', $user->id)
+            ->with('changedBy:id,name')
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(fn($th) => [
+                'id' => $th->id,
+                'old_value' => $th->old_value,
+                'new_value' => $th->new_value,
+                'changed_by' => $th->changedBy?->name,
+                'created_at' => $th->created_at?->format('Y-m-d H:i:s'),
             ]);
 
         return Inertia::render("Staff/Edit", [
@@ -412,6 +427,7 @@ class StaffController extends Controller
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
+            'thresholdHistory' => $thresholdHistory,
         ]);
     }
 
@@ -498,6 +514,23 @@ class StaffController extends Controller
         } else if ($role_name == 'TeamDirector') {
             $data['unlock_start_date'] = $request->register_date;
             $data['team_unlock_start_date'] = $request->register_date;
+        }
+
+        // Track wallet threshold changes
+        $oldThreshold = $user->wallet_personal_unlock_threshold;
+        $newThreshold = $request->wallet_personal_unlock_threshold ?: null;
+        
+        if ($oldThreshold != $newThreshold) {
+            $data['wallet_personal_unlock_threshold'] = $newThreshold;
+            
+            // Record the change in history
+            WalletThresholdHistory::create([
+                'user_id' => $user->id,
+                'old_value' => $oldThreshold,
+                'new_value' => $newThreshold,
+                'changed_by_user_id' => Auth::id(),
+                'created_at' => Carbon::now(),
+            ]);
         }
 
         $user->update($data);
@@ -609,5 +642,104 @@ class StaffController extends Controller
     public function destroy(string $id)
     {
         //
+    }
+
+    /**
+     * Store a new role history entry
+     */
+    public function storeRoleHistory(Request $request, string $id)
+    {
+        $user = User::findOrFail($id);
+
+        $request->validate([
+            'role_name' => 'required|string',
+            'start_date' => 'required|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        RoleHistory::create([
+            'user_id' => $user->id,
+            'role_name' => $request->role_name,
+            'start_date' => $request->start_date,
+            'end_date' => $request->end_date,
+            'changed_by_user_id' => Auth::id(),
+            'notes' => $request->notes,
+        ]);
+
+        return redirect()->back()->with('success', 'Histórico de cargo adicionado com sucesso!');
+    }
+
+    /**
+     * Update a role history entry
+     */
+    public function updateRoleHistory(Request $request, string $id, string $historyId)
+    {
+        $user = User::findOrFail($id);
+        $roleHistory = RoleHistory::where('user_id', $user->id)->findOrFail($historyId);
+
+        $request->validate([
+            'role_name' => 'required|string',
+            'start_date' => 'required|date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $roleHistory->update([
+            'role_name' => $request->role_name,
+            'start_date' => $request->start_date,
+            'end_date' => $request->end_date,
+            'changed_by_user_id' => Auth::id(),
+            'notes' => $request->notes,
+        ]);
+
+        return redirect()->back()->with('success', 'Histórico de cargo atualizado com sucesso!');
+    }
+
+    /**
+     * Delete a role history entry
+     */
+    public function destroyRoleHistory(string $id, string $historyId)
+    {
+        $user = User::findOrFail($id);
+        $roleHistory = RoleHistory::where('user_id', $user->id)->findOrFail($historyId);
+
+        $roleHistory->delete();
+
+        return redirect()->back()->with('success', 'Histórico de cargo removido com sucesso!');
+    }
+
+    /**
+     * Update a threshold history entry
+     */
+    public function updateThresholdHistory(Request $request, string $id, string $historyId)
+    {
+        $user = User::findOrFail($id);
+        $thresholdHistory = WalletThresholdHistory::where('user_id', $user->id)->findOrFail($historyId);
+
+        $validated = $request->validate([
+            'old_value' => 'nullable|numeric|min:0',
+            'new_value' => 'nullable|numeric|min:0',
+        ]);
+
+        $thresholdHistory->update([
+            'old_value' => $validated['old_value'] ?? null,
+            'new_value' => $validated['new_value'] ?? null,
+        ]);
+
+        return redirect()->back()->with('success', 'Histórico de limite atualizado com sucesso!');
+    }
+
+    /**
+     * Delete a threshold history entry
+     */
+    public function destroyThresholdHistory(string $id, string $historyId)
+    {
+        $user = User::findOrFail($id);
+        $thresholdHistory = WalletThresholdHistory::where('user_id', $user->id)->findOrFail($historyId);
+
+        $thresholdHistory->delete();
+
+        return redirect()->back()->with('success', 'Histórico de limite removido com sucesso!');
     }
 }

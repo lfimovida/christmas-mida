@@ -46,7 +46,7 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
             ];
         }
 
-        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('Consultant');
+        $apiForWalletUnlock = CommissionSetting::getWalletUnlockThreshold('Consultant', $this->date, $this->consultant);
 
         if (!GenericWalletUnlockMethods::hasOneYearPassedSinceUnlockStart($this->date, Carbon::parse($this->consultant->unlock_start_date))) {
             Log::info("A year has not passed since: " . $this->consultant->unlock_start_date);
