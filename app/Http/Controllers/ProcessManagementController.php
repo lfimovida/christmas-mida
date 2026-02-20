@@ -76,15 +76,22 @@ class ProcessManagementController extends Controller
         }
 
         // Consultant and AdministrativeCoordinator see only their own processos
+        // (created by them OR assigned to them)
         if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
-            return $baseQuery->where('creator_id', $user->id);
+            return $baseQuery->where(function ($q) use ($user) {
+                $q->where('creator_id', $user->id)
+                  ->orWhere('assigned_id', $user->id);
+            });
         }
 
         // Other roles (DE, DDJ, Coordinator, etc.) see their own + team's processos
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         $teamMemberIds[] = $user->id; // Include themselves
 
-        return $baseQuery->whereIn('creator_id', $teamMemberIds);
+        return $baseQuery->where(function ($q) use ($teamMemberIds) {
+            $q->whereIn('creator_id', $teamMemberIds)
+              ->orWhereIn('assigned_id', $teamMemberIds);
+        });
     }
 
     /**
@@ -108,7 +115,7 @@ class ProcessManagementController extends Controller
             }
 
             // Consultant can only edit their own processos (with restrictions)
-            if ($proposal->creator_id !== $user->id) {
+            if ($proposal->creator_id !== $user->id && $proposal->assigned_id !== $user->id) {
                 return false;
             }
 
@@ -125,7 +132,7 @@ class ProcessManagementController extends Controller
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         $teamMemberIds[] = $user->id;
 
-        if (!in_array($proposal->creator_id, $teamMemberIds)) {
+        if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
             return false;
         }
 

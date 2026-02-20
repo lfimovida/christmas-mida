@@ -718,9 +718,9 @@ class CCDocumentController extends Controller
             return;
         }
 
-        // Consultant can only access their own proposals
+        // Consultant can only access their own proposals (created or assigned)
         // Use loose comparison (!=) instead of strict (!==) to handle type differences (string vs integer)
-        if ($userRole === 'Consultant' && $proposal->creator_id != $user->id) {
+        if ($userRole === 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
             abort(403, 'You can only access your own proposals');
         }
 
@@ -729,7 +729,7 @@ class CCDocumentController extends Controller
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
-            if (!in_array($proposal->creator_id, $teamMemberIds)) {
+            if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
                 abort(403, 'You can only access proposals from your team');
             }
         }
