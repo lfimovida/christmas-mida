@@ -10,6 +10,10 @@ class Proposal extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'assigned_at' => 'datetime',
+    ];
+
     public function businessSector()
     {
         return $this->belongsTo(BusinessSector::class);
@@ -27,6 +31,10 @@ class Proposal extends Model
 
     public function creator() {
         return $this->belongsTo(User::class,  'creator_id');
+    }
+
+    public function assignee() {
+        return $this->belongsTo(User::class, 'assigned_id');
     }
 
     public function funding()

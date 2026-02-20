@@ -362,9 +362,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </div>
 
                 <div className="text-sm text-black">
-                    <span className="font-medium">Submetido por </span>
-                    <span>{consultant.submittedBy}</span>
+                    <span className="font-medium">{consultant.submittedBy === consultant.responsibleBy ? 'Responsável / Submetido por ' : 'Responsável '}</span>
+                    <span>{consultant.responsibleBy}</span>
                 </div>
+                {consultant.submittedBy !== consultant.responsibleBy && (
+                    <div className="text-sm text-black">
+                        <span className="font-medium">Submetido por </span>
+                        <span>{consultant.submittedBy}</span>
+                    </div>
+                )}
             </div>
 
             {/* Bottom Section - Blue Background with rounded bottom corners */}
@@ -389,6 +395,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         submittedBy: proposal.submittedBy,
+        responsibleBy: proposal.responsibleBy,
         stage: proposal.stage,
         priority: proposal.priority,
     }));
@@ -404,6 +411,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
             clientName: proposal.clientName,
             gcNumber: proposal.gcNumber,
             submittedBy: proposal.submittedBy,
+            responsibleBy: proposal.responsibleBy,
             stage: proposal.stage,
             priority: proposal.priority,
         }));

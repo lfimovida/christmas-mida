@@ -50,6 +50,39 @@ function WebsiteSubmissionCard() {
     );
 }
 
+// Responsible Person Card Component
+// When isAlsoSubmitter is true, combines "Responsável" and "Submetido por" into one card
+function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate }) {
+    if (!responsible) return null;
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">
+                {isAlsoSubmitter ? 'Responsável / Submetido por' : 'Responsável pelo Processo'}
+            </h3>
+            <div className="flex items-start gap-3">
+                <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                    <PersonIcon className="w-6 h-6 text-black" />
+                </div>
+                <div className="flex flex-col gap-1">
+                    <p className="text-black font-medium text-sm sm:text-base">{responsible.name || 'N/A'}</p>
+                    <p className="text-gray-600 text-xs sm:text-sm">{responsible.phone || 'N/A'}</p>
+                    <p className="text-gray-600 text-xs sm:text-sm">{responsible.email || 'N/A'}</p>
+                    {responsible.assigned_at && (
+                        <p className="text-gray-500 text-xs mt-1">
+                            Responsável desde: {responsible.assigned_at}
+                        </p>
+                    )}
+                    {isAlsoSubmitter && emissionDate && (
+                        <p className="text-gray-500 text-xs mt-1">
+                            Emitido em: {emissionDate}
+                        </p>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}
+
 // Pending Side Card Component
 function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true }) {
     const allSides = [
@@ -1126,6 +1159,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         role: null
     };
 
+    // Check if the responsible person is the same as the submitter
+    const responsibleIsSubmitter = !!(proposal?.responsible?.id && proposal?.creator?.id && proposal.responsible.id === proposal.creator.id);
+
     const fundingProposal = proposal?.fundingProposal || {};
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
@@ -1349,17 +1385,25 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {/* Contact Cards on Mobile */}
                                 {isPublicSubmission ? (
                                     <div className="grid grid-cols-1 gap-4 sm:gap-6">
+                                        <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                                        <ContactCard
-                                            title="Submetido por"
-                                            name={consultantData.name}
-                                            phone={consultantData.phone}
-                                            email={consultantData.email}
+                                        <ResponsibleCard
+                                            responsible={proposal?.responsible}
+                                            isAlsoSubmitter={responsibleIsSubmitter}
                                             emissionDate={proposal?.created_at_formatted}
                                         />
+                                        {!responsibleIsSubmitter && (
+                                            <ContactCard
+                                                title="Submetido por"
+                                                name={consultantData.name}
+                                                phone={consultantData.phone}
+                                                email={consultantData.email}
+                                                emissionDate={proposal?.created_at_formatted}
+                                            />
+                                        )}
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -1383,17 +1427,25 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {/* Contact Cards on Desktop - aligned to end */}
                                 {isPublicSubmission ? (
                                     <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                        <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
                                     </div>
                                 ) : (
                                     <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
-                                        <ContactCard
-                                            title="Submetido por"
-                                            name={consultantData.name}
-                                            phone={consultantData.phone}
-                                            email={consultantData.email}
+                                        <ResponsibleCard
+                                            responsible={proposal?.responsible}
+                                            isAlsoSubmitter={responsibleIsSubmitter}
                                             emissionDate={proposal?.created_at_formatted}
                                         />
+                                        {!responsibleIsSubmitter && (
+                                            <ContactCard
+                                                title="Submetido por"
+                                                name={consultantData.name}
+                                                phone={consultantData.phone}
+                                                email={consultantData.email}
+                                                emissionDate={proposal?.created_at_formatted}
+                                            />
+                                        )}
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -1444,7 +1496,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <section className="mb-6 sm:mb-8">
                                 <AssignmentCard
                                     itemId={proposal?.id}
-                                    currentCreatorId={proposal?.creator?.id}
+                                    currentAssignedId={proposal?.responsible?.id}
                                     assignableUsers={assignableUsers}
                                     routeName="process.update-assignment"
                                     title="Reatribuir Processo"

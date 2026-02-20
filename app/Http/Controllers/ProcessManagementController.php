@@ -328,6 +328,7 @@ class ProcessManagementController extends Controller
             'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
             'gcNumber' => $proposal->number ?? 'N/A',
             'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
+            'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : ($proposal->creator ? $proposal->creator->name : 'N/A'),
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
             'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
@@ -446,7 +447,7 @@ class ProcessManagementController extends Controller
         }
 
         // Eager load relationships
-        $proposals = $query->with(['creator'])->get();
+        $proposals = $query->with(['creator', 'assignee'])->get();
 
         // Load proposal details for each proposal
         foreach ($proposals as $proposal) {
@@ -779,6 +780,7 @@ class ProcessManagementController extends Controller
             })
             ->with([
                 'creator',
+                'assignee',
             ])
             ->firstOrFail();
 
@@ -866,6 +868,18 @@ class ProcessManagementController extends Controller
         $creatorEmail = $proposal->creator ? $proposal->creator->email : null;
         $creatorPhone = $proposal->creator ? $proposal->creator->phone_number : null;
 
+        // Build responsible person data from assignee (falls back to creator if not yet assigned)
+        $responsibleUser = $proposal->assignee ?? $proposal->creator;
+        $responsibleData = $responsibleUser ? [
+            'id' => $responsibleUser->id,
+            'name' => $responsibleUser->name,
+            'email' => $responsibleUser->email,
+            'phone' => $responsibleUser->phone_number,
+            'assigned_at' => $proposal->assigned_at
+                ? $proposal->assigned_at->format('d-m-Y H:i')
+                : ($proposal->created_at ? $proposal->created_at->format('d-m-Y H:i') : null),
+        ] : null;
+
         // Load process notes (comments)
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
@@ -900,6 +914,7 @@ class ProcessManagementController extends Controller
                 'email' => $creatorEmail,
                 'phone' => $creatorPhone,
             ] : null,
+            'responsible' => $responsibleData,
             'supervisor' => $supervisorData,
             'fundingProposal' => [
                 'id' => $proposal->proposalDetails->id ?? null,
@@ -963,8 +978,7 @@ class ProcessManagementController extends Controller
         if ($canReassign) {
             if (in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
                 // Top roles can assign to all eligible roles
-                $assignableUsers = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
-                    ->where('id', '!=', $user->id)
+                $assignableUsers = User::role(['CEO', 'CreditManager', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->orderBy('name')
                     ->get(['id', 'name', 'email'])
                     ->toArray();
@@ -1908,6 +1922,8 @@ class ProcessManagementController extends Controller
             $proposal = new Proposal();
             $proposal->business_sector_id = 2; // Funding
             $proposal->creator_id = $creatorId;
+            $proposal->assigned_id = $creatorId;
+            $proposal->assigned_at = now();
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
@@ -2054,7 +2070,7 @@ class ProcessManagementController extends Controller
         }
 
         $validated = $request->validate([
-            'creator_id' => 'required|exists:users,id',
+            'assigned_id' => 'required|exists:users,id',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -2065,7 +2081,8 @@ class ProcessManagementController extends Controller
         }
 
         // Check if already assigned to the same user
-        if (ProcessAssignmentService::isSameAssignment($proposal->creator_id, (int) $validated['creator_id'])) {
+        $currentAssignedId = $proposal->assigned_id ?? $proposal->creator_id;
+        if ($currentAssignedId && ProcessAssignmentService::isSameAssignment($currentAssignedId, (int) $validated['assigned_id'])) {
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->with('info', 'O processo já está atribuído a este utilizador');
             }
@@ -2076,17 +2093,19 @@ class ProcessManagementController extends Controller
         }
 
         // Re-validate assignee is still valid (fixes race condition)
-        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['creator_id'])) {
+        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'])) {
             abort(403, 'You cannot assign to this user');
         }
 
-        // Update the creator_id
-        $proposal->creator_id = $validated['creator_id'];
+        // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)
+        $proposal->assigned_id = $validated['assigned_id'];
+        $proposal->assigned_at = now();
         $proposal->save();
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
-            return redirect()->back()->with('success', 'Processo reatribuído com sucesso');
+            return redirect()->back()
+                ->with('success', 'Processo reatribuído com sucesso');
         }
 
         // Otherwise return JSON (for API calls)

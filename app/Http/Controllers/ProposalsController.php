@@ -1703,14 +1703,15 @@ class ProposalsController extends Controller
         }
 
         $validated = $request->validate([
-            'creator_id' => 'required|exists:users,id',
+            'assigned_id' => 'required|exists:users,id',
         ]);
 
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
 
         // Check if already assigned to the same user
-        if (ProcessAssignmentService::isSameAssignment($proposal->creator_id, (int) $validated['creator_id'])) {
+        $currentAssignedId = $proposal->assigned_id ?? $proposal->creator_id;
+        if ($currentAssignedId && ProcessAssignmentService::isSameAssignment($currentAssignedId, (int) $validated['assigned_id'])) {
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->with('info', 'A proposta já está atribuída a este utilizador');
             }
@@ -1721,12 +1722,13 @@ class ProposalsController extends Controller
         }
 
         // Re-validate assignee is still valid (fixes race condition)
-        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['creator_id'])) {
+        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'])) {
             abort(403, 'You cannot assign to this user');
         }
 
-        // Update the creator_id
-        $proposal->creator_id = $validated['creator_id'];
+        // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)
+        $proposal->assigned_id = $validated['assigned_id'];
+        $proposal->assigned_at = now();
         $proposal->save();
 
         // If this is an Inertia request, redirect back to reload the page

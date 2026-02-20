@@ -33,6 +33,8 @@ class ProcessAssignmentService
      * Roles that can be assigned to by top-level roles
      */
     private const ELIGIBLE_ASSIGNEE_ROLES = [
+        'CEO',
+        'CreditManager',
         'Consultant',
         'TeamDirector',
         'JuniorDistrictDirector',
@@ -66,7 +68,7 @@ class ProcessAssignmentService
         $validUserIds = [];
 
         if (in_array($userRole, self::TOP_ROLES)) {
-            // Top roles can assign to all eligible roles (excluding self)
+            // Top roles can assign to all eligible roles
             $validUserIds = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
                 ->where('id', '!=', $user->id)
                 ->pluck('id')
@@ -103,7 +105,6 @@ class ProcessAssignmentService
         if (in_array($userRole, self::TOP_ROLES)) {
             // Top roles can assign to all eligible roles
             $users = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
-                ->where('id', '!=', $user->id)
                 ->orderBy('name')
                 ->get(['id', 'name', 'email'])
                 ->toArray();
@@ -134,24 +135,24 @@ class ProcessAssignmentService
      * Validate that the new assignee ID is valid for the given user
      *
      * @param User $user The user performing the assignment
-     * @param int $newCreatorId The ID of the user to assign to
+     * @param int $newAssigneeId The ID of the user to assign to
      * @return bool
      */
-    public static function isValidAssignee(User $user, int $newCreatorId): bool
+    public static function isValidAssignee(User $user, int $newAssigneeId): bool
     {
         $validUserIds = self::getValidAssigneeIds($user);
-        return in_array($newCreatorId, $validUserIds);
+        return in_array($newAssigneeId, $validUserIds);
     }
 
     /**
      * Check if assignment would be to the same user (no change)
      *
-     * @param int $currentCreatorId Current creator ID
-     * @param int $newCreatorId New creator ID
+     * @param int $currentAssignedId Current assigned user ID
+     * @param int $newAssigneeId New assignee ID
      * @return bool
      */
-    public static function isSameAssignment(int $currentCreatorId, int $newCreatorId): bool
+    public static function isSameAssignment(int $currentAssignedId, int $newAssigneeId): bool
     {
-        return $currentCreatorId === $newCreatorId;
+        return $currentAssignedId === $newAssigneeId;
     }
 }

@@ -402,7 +402,7 @@ export default function ReviewInsuranceProposal({
                         {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && (
                             <AssignmentCard
                                 itemId={proposal?.id}
-                                currentCreatorId={proposal?.creator?.id}
+                                currentAssignedId={proposal?.responsible?.id || proposal?.creator?.id}
                                 assignableUsers={assignableUsers}
                                 routeName="proposals.update-assignment"
                                 title="Reatribuir Proposta"

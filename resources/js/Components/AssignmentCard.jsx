@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { router } from "@inertiajs/react";
+import { useState, useEffect } from "react";
+import { router, usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 
@@ -7,7 +7,7 @@ import { handleToast } from "@/Components/toast";
  * AssignmentCard Component - for reassigning process/proposal to another user
  *
  * @param {number} itemId - The ID of the item (process or proposal) to reassign
- * @param {number} currentCreatorId - The current creator/owner ID
+ * @param {number} currentAssignedId - The current assigned responsible person's ID
  * @param {Array} assignableUsers - List of users that can be assigned to [{id, name, email}]
  * @param {Function} onAssignmentChange - Callback when assignment changes
  * @param {string} routeName - The route name to call for updating assignment
@@ -16,48 +16,48 @@ import { handleToast } from "@/Components/toast";
  */
 export default function AssignmentCard({
     itemId,
-    currentCreatorId,
+    currentAssignedId,
     assignableUsers = [],
     onAssignmentChange,
     routeName,
     title = "Reatribuir",
     itemType = "item"
 }) {
-    const [selectedUserId, setSelectedUserId] = useState(currentCreatorId ? String(currentCreatorId) : "");
+    const [selectedUserId, setSelectedUserId] = useState(currentAssignedId ? String(currentAssignedId) : "");
     const [isSaving, setIsSaving] = useState(false);
+    const { auth } = usePage().props;
+    const authUserId = auth?.user?.id;
 
-    const handleAssign = async () => {
-        if (!itemId || !selectedUserId || String(selectedUserId) === String(currentCreatorId)) return;
+    useEffect(() => {
+        setSelectedUserId(currentAssignedId ? String(currentAssignedId) : "");
+    }, [currentAssignedId]);
+
+    const handleAssign = () => {
+        if (!itemId || !selectedUserId || String(selectedUserId) === String(currentAssignedId)) return;
 
         setIsSaving(true);
-        try {
-            await router.patch(route(routeName, { id: itemId }), {
-                creator_id: selectedUserId
-            }, {
-                preserveScroll: true,
-                preserveState: false,
-                onSuccess: () => {
-                    handleToast({
-                        message: `${itemType.charAt(0).toUpperCase() + itemType.slice(1)} reatribuído(a) com sucesso!`,
-                        type: 'success'
-                    });
-                    if (onAssignmentChange) {
-                        onAssignmentChange(selectedUserId);
-                    }
-                },
-                onError: (errors) => {
-                    console.error(`Error reassigning ${itemType}:`, errors);
-                    handleToast({ message: `Erro ao reatribuir ${itemType}`, type: 'error' });
-                },
-                onFinish: () => {
-                    setIsSaving(false);
+
+        router.patch(route(routeName, { id: itemId }), {
+            assigned_id: selectedUserId
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: `${itemType.charAt(0).toUpperCase() + itemType.slice(1)} reatribuído(a) com sucesso!`,
+                    type: 'success'
+                });
+                if (onAssignmentChange) {
+                    onAssignmentChange(selectedUserId);
                 }
-            });
-        } catch (error) {
-            console.error(`Error reassigning ${itemType}:`, error);
-            handleToast({ message: `Erro ao reatribuir ${itemType}`, type: 'error' });
-            setIsSaving(false);
-        }
+            },
+            onError: (errors) => {
+                console.error(`Error reassigning ${itemType}:`, errors);
+                handleToast({ message: `Erro ao reatribuir ${itemType}`, type: 'error' });
+            },
+            onFinish: () => {
+                setIsSaving(false);
+            }
+        });
     };
 
     return (
@@ -78,14 +78,14 @@ export default function AssignmentCard({
                         <option value="">Selecione um utilizador...</option>
                         {assignableUsers.map((user) => (
                             <option key={user.id} value={user.id}>
-                                {user.name} ({user.email})
+                                {user.name}{user.id === authUserId ? ' (eu)' : ''} ({user.email})
                             </option>
                         ))}
                     </select>
                 </div>
                 <button
                     onClick={handleAssign}
-                    disabled={!selectedUserId || String(selectedUserId) === String(currentCreatorId) || isSaving}
+                    disabled={!selectedUserId || String(selectedUserId) === String(currentAssignedId) || isSaving}
                     className="w-full sm:w-auto bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                     {isSaving ? (
