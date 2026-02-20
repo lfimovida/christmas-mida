@@ -361,10 +361,19 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
                 </div>
 
                 <div className="text-sm text-black">
-                    <span className="font-medium">{consultant.submittedBy === consultant.responsibleBy ? 'Responsável / Submetido por ' : 'Responsável '}</span>
-                    <span>{consultant.responsibleBy}</span>
+                    {consultant.responsibleBy ? (
+                        <>
+                            <span className="font-medium">{consultant.submittedBy === consultant.responsibleBy ? 'Responsável / Submetido por ' : 'Responsável '}</span>
+                            <span>{consultant.responsibleBy}</span>
+                        </>
+                    ) : (
+                        <>
+                            <span className="font-medium">Submetido por </span>
+                            <span>{consultant.submittedBy}</span>
+                        </>
+                    )}
                 </div>
-                {consultant.submittedBy !== consultant.responsibleBy && (
+                {consultant.responsibleBy && consultant.submittedBy !== consultant.responsibleBy && (
                     <div className="text-sm text-black">
                         <span className="font-medium">Submetido por </span>
                         <span>{consultant.submittedBy}</span>

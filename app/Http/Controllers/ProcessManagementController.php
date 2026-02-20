@@ -335,7 +335,7 @@ class ProcessManagementController extends Controller
             'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
             'gcNumber' => $proposal->number ?? 'N/A',
             'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
-            'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : ($proposal->creator ? $proposal->creator->name : 'N/A'),
+            'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : null,
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
             'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
@@ -875,8 +875,8 @@ class ProcessManagementController extends Controller
         $creatorEmail = $proposal->creator ? $proposal->creator->email : null;
         $creatorPhone = $proposal->creator ? $proposal->creator->phone_number : null;
 
-        // Build responsible person data from assignee (falls back to creator if not yet assigned)
-        $responsibleUser = $proposal->assignee ?? $proposal->creator;
+        // Build responsible person data from assignee (null if not yet assigned)
+        $responsibleUser = $proposal->assignee;
         $responsibleData = $responsibleUser ? [
             'id' => $responsibleUser->id,
             'name' => $responsibleUser->name,
@@ -884,7 +884,7 @@ class ProcessManagementController extends Controller
             'phone' => $responsibleUser->phone_number,
             'assigned_at' => $proposal->assigned_at
                 ? $proposal->assigned_at->format('d-m-Y H:i')
-                : ($proposal->created_at ? $proposal->created_at->format('d-m-Y H:i') : null),
+                : null,
         ] : null;
 
         // Load process notes (comments)
@@ -1929,8 +1929,7 @@ class ProcessManagementController extends Controller
             $proposal = new Proposal();
             $proposal->business_sector_id = 2; // Funding
             $proposal->creator_id = $creatorId;
-            $proposal->assigned_id = $creatorId;
-            $proposal->assigned_at = now();
+            // assigned_id stays NULL until a manager explicitly assigns a responsible person
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
@@ -2087,8 +2086,8 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to edit this process');
         }
 
-        // Check if already assigned to the same user
-        $currentAssignedId = $proposal->assigned_id ?? $proposal->creator_id;
+        // Check if already assigned to the same user (only if already assigned)
+        $currentAssignedId = $proposal->assigned_id;
         if ($currentAssignedId && ProcessAssignmentService::isSameAssignment($currentAssignedId, (int) $validated['assigned_id'])) {
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->with('info', 'O processo já está atribuído a este utilizador');

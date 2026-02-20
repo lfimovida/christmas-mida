@@ -1159,8 +1159,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         role: null
     };
 
+    // Check if there is an assigned responsible person
+    const hasResponsible = !!proposal?.responsible;
     // Check if the responsible person is the same as the submitter
-    const responsibleIsSubmitter = !!(proposal?.responsible?.id && proposal?.creator?.id && proposal.responsible.id === proposal.creator.id);
+    const responsibleIsSubmitter = hasResponsible && !!(proposal?.responsible?.id && proposal?.creator?.id && proposal.responsible.id === proposal.creator.id);
 
     const fundingProposal = proposal?.fundingProposal || {};
     const detailsData = {
@@ -1390,11 +1392,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                                        <ResponsibleCard
-                                            responsible={proposal?.responsible}
-                                            isAlsoSubmitter={responsibleIsSubmitter}
-                                            emissionDate={proposal?.created_at_formatted}
-                                        />
+                                        {hasResponsible && (
+                                            <ResponsibleCard
+                                                responsible={proposal?.responsible}
+                                                isAlsoSubmitter={responsibleIsSubmitter}
+                                                emissionDate={proposal?.created_at_formatted}
+                                            />
+                                        )}
                                         {!responsibleIsSubmitter && (
                                             <ContactCard
                                                 title="Submetido por"
@@ -1432,11 +1436,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </div>
                                 ) : (
                                     <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
-                                        <ResponsibleCard
-                                            responsible={proposal?.responsible}
-                                            isAlsoSubmitter={responsibleIsSubmitter}
-                                            emissionDate={proposal?.created_at_formatted}
-                                        />
+                                        {hasResponsible && (
+                                            <ResponsibleCard
+                                                responsible={proposal?.responsible}
+                                                isAlsoSubmitter={responsibleIsSubmitter}
+                                                emissionDate={proposal?.created_at_formatted}
+                                            />
+                                        )}
                                         {!responsibleIsSubmitter && (
                                             <ContactCard
                                                 title="Submetido por"
@@ -1496,7 +1502,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <section className="mb-6 sm:mb-8">
                                 <AssignmentCard
                                     itemId={proposal?.id}
-                                    currentAssignedId={proposal?.responsible?.id}
+                                    currentAssignedId={proposal?.responsible?.id || null}
                                     assignableUsers={assignableUsers}
                                     routeName="process.update-assignment"
                                     title="Reatribuir Processo"

@@ -1709,8 +1709,8 @@ class ProposalsController extends Controller
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
 
-        // Check if already assigned to the same user
-        $currentAssignedId = $proposal->assigned_id ?? $proposal->creator_id;
+        // Check if already assigned to the same user (only if already assigned)
+        $currentAssignedId = $proposal->assigned_id;
         if ($currentAssignedId && ProcessAssignmentService::isSameAssignment($currentAssignedId, (int) $validated['assigned_id'])) {
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->with('info', 'A proposta já está atribuída a este utilizador');
