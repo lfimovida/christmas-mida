@@ -772,7 +772,7 @@ class TeamDirectorCommission implements CommissionInterface
         $teamFunding = $this->commissionsSummary->getTeamFunding();
 
 
-        $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
+        $totalAPI = round($personalMonth->active_api + $teamMonth->active_api, 2);
 
         $grossPersonalCommission = round(
             $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
@@ -797,7 +797,7 @@ class TeamDirectorCommission implements CommissionInterface
             + $personalWallet->commission_refund + $teamWallet->commission_refund,
             2
         );
-        $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged;
+        $this->commissionsSummary->total_charged = round($personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged, 2);
 
         if ($grossCommission >= 0) {
             $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
