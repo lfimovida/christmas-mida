@@ -8,6 +8,7 @@ import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessMan
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import { compressImage } from "@/lib/compressImage";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
@@ -334,6 +335,8 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
     const [isSaving, setIsSaving] = useState(false);
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
+    const [isUploadingZip, setIsUploadingZip] = useState(false);
+    const zipInputRef = useRef(null);
 
     // Fetch documents on mount and when holderId changes
     useEffect(() => {
@@ -355,8 +358,23 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
 
         setIsUploading(true);
         try {
+            // Compress images client-side before upload
+            let fileToUpload = file;
+            if (file.type.startsWith('image/')) {
+                try {
+                    const originalSizeMB = (file.size / (1024 * 1024)).toFixed(1);
+                    fileToUpload = await compressImage(file);
+                    const compressedSizeMB = (fileToUpload.size / (1024 * 1024)).toFixed(1);
+                    if (parseFloat(originalSizeMB) > parseFloat(compressedSizeMB)) {
+                        console.info(`Compressed: ${originalSizeMB}MB → ${compressedSizeMB}MB`);
+                    }
+                } catch {
+                    fileToUpload = file; // fallback to original if compression fails
+                }
+            }
+
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append('file', fileToUpload);
             if (holderId) {
                 formData.append('holder_id', holderId);
             }
@@ -400,6 +418,32 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
             });
         } catch (error) {
             throw error;
+        }
+    };
+
+    const handleZipUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !proposalId) return;
+
+        setIsUploadingZip(true);
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            await router.post(route('process.upload-zip', { proposalId }), formData, {
+                forceFormData: true,
+                preserveScroll: true,
+                preserveState: false,
+                onError: () => {
+                    handleToast({ type: 'error', message: 'Erro ao processar ZIP', description: 'Verifique o ficheiro e tente novamente.' });
+                },
+                onFinish: () => {
+                    setIsUploadingZip(false);
+                    if (e.target) e.target.value = '';
+                },
+            });
+        } catch {
+            setIsUploadingZip(false);
         }
     };
 
@@ -526,7 +570,34 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
 
             {/* Documents Section */}
             <div>
-                <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
+                <div className="flex items-center justify-between mb-4">
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
+                    <div className="flex gap-2">
+                        {/* ZIP Upload */}
+                        <label className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${isUploadingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}>
+                            <input
+                                ref={zipInputRef}
+                                type="file"
+                                accept=".zip"
+                                className="hidden"
+                                onChange={handleZipUpload}
+                                disabled={isUploadingZip}
+                            />
+                            {isUploadingZip ? <FaSpinner className="animate-spin w-3 h-3" /> : null}
+                            {isUploadingZip ? 'A importar...' : 'Upload ZIP'}
+                        </label>
+                        {/* Download All */}
+                        {holderDocuments.length > 0 && (
+                            <a
+                                href={route('process.download-all', { proposalId })}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
+                                download
+                            >
+                                Descarregar todos
+                            </a>
+                        )}
+                    </div>
+                </div>
                 <div className="flex flex-wrap gap-3 sm:gap-4 p-2">
                     {holderDocuments.map((doc) => (
                         <DocumentItem

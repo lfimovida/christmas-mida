@@ -1550,6 +1550,139 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Upload a ZIP file and extract its documents into the proposal
+     */
+    public function uploadZip(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $request->validate([
+            'file' => 'required|file|mimes:zip|max:51200', // 50MB max
+        ], [
+            'file.required' => 'Por favor, selecione um ficheiro ZIP.',
+            'file.mimes' => 'O ficheiro deve ser do tipo ZIP.',
+            'file.max' => 'O ficheiro ZIP é demasiado grande. O tamanho máximo é 50MB.',
+        ]);
+
+        // Mock mode not supported for ZIP upload
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        $zipFile = $request->file('file');
+        $zipPath = $zipFile->getRealPath();
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath) !== true) {
+            return response()->json(['success' => false, 'message' => 'Não foi possível abrir o ficheiro ZIP.'], 422);
+        }
+
+        $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png'];
+        $maxFileSizeBytes = 8 * 1024 * 1024; // 8MB per file
+        $createdCount = 0;
+        $skippedCount = 0;
+
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $entry = $zip->getNameIndex($i);
+
+            // Skip directories and hidden files (e.g. __MACOSX)
+            if (str_ends_with($entry, '/') || str_contains($entry, '__MACOSX') || str_starts_with(basename($entry), '.')) {
+                continue;
+            }
+
+            $extension = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
+            if (!in_array($extension, $allowedExtensions)) {
+                $skippedCount++;
+                continue;
+            }
+
+            $content = $zip->getFromIndex($i);
+            if ($content === false || strlen($content) > $maxFileSizeBytes) {
+                $skippedCount++;
+                continue;
+            }
+
+            // Store file
+            $filename = basename($entry);
+            $storedPath = 'documents/' . uniqid() . '_' . $filename;
+            Storage::disk('public')->put($storedPath, $content);
+
+            Document::create([
+                'name' => $filename,
+                'path' => $storedPath,
+                'size' => strlen($content),
+                'url' => asset('storage/' . $storedPath),
+                'proposal_id' => $proposal->id,
+                'document_type' => 'other',
+            ]);
+
+            $createdCount++;
+        }
+
+        $zip->close();
+
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->with('success', "ZIP processado: {$createdCount} documento(s) importado(s)" . ($skippedCount > 0 ? ", {$skippedCount} ignorado(s)." : '.'));
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "{$createdCount} documento(s) importado(s) do ZIP.",
+            'created' => $createdCount,
+            'skipped' => $skippedCount,
+        ]);
+    }
+
+    /**
+     * Download all documents for a proposal as a ZIP file
+     */
+    public function downloadAllDocuments(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        // Mock mode not supported for download
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        $documents = Document::where('proposal_id', $proposal->id)->get();
+
+        if ($documents->isEmpty()) {
+            abort(404, 'Sem documentos para descarregar.');
+        }
+
+        $zipFileName = 'documentos-processo-' . $proposalId . '.zip';
+        $zipTempPath = sys_get_temp_dir() . '/' . $zipFileName;
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            abort(500, 'Não foi possível criar o ficheiro ZIP.');
+        }
+
+        $addedNames = [];
+        foreach ($documents as $document) {
+            if (!Storage::disk('public')->exists($document->path)) {
+                continue;
+            }
+
+            // Avoid name collisions
+            $name = $document->name;
+            if (in_array($name, $addedNames)) {
+                $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
+            }
+            $addedNames[] = $name;
+
+            $content = Storage::disk('public')->get($document->path);
+            $zip->addFromString($name, $content);
+        }
+
+        $zip->close();
+
+        return response()->download($zipTempPath, $zipFileName, [
+            'Content-Type' => 'application/zip',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /**
      * Add a new process note (comment)
      */
     public function addProcessNote(Request $request, $id)
