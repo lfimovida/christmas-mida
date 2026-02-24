@@ -666,10 +666,10 @@ class TeamDirectorCommission implements CommissionInterface
         $totalCommissionToReceive = 0.;
         $totalDeedAmount = 0.;
         foreach ($fundings as $funding) {
-            $commissionForFunding = $percentageToReceive * $funding->deed_amount;
+            $commissionForFunding = round($percentageToReceive * $funding->deed_amount, 2);
 
             $totalDeedAmount += $funding->deed_amount;
-            $totalCommissionToReceive += $commissionForFunding;
+            $totalCommissionToReceive = round($totalCommissionToReceive + $commissionForFunding, 2);
 
             $fundingSummary = [
                 'funding' => $funding,
@@ -774,25 +774,34 @@ class TeamDirectorCommission implements CommissionInterface
 
         $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
 
-        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
+        $grossPersonalCommission = round(
+            $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
             + $personalWallet->commission_receivable - $personalWallet->commission_refund
-            + $personalFunding->commission_receivable;
+            + $personalFunding->commission_receivable,
+            2
+        );
 
-        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund
+        $grossTeamCommission = round(
+            $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund
             + $teamWallet->commission_receivable - $teamWallet->commission_refund
-            + $teamFunding->commission_receivable;
-        $grossCommission = $grossPersonalCommission + $grossTeamCommission;
+            + $teamFunding->commission_receivable,
+            2
+        );
+        $grossCommission = round($grossPersonalCommission + $grossTeamCommission, 2);
 
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
-        $this->commissionsSummary->commission_refund_total = $personalMonth->commission_refund + $teamMonth->commission_refund
-            + $personalWallet->commission_refund + $teamWallet->commission_refund;
+        $this->commissionsSummary->commission_refund_total = round(
+            $personalMonth->commission_refund + $teamMonth->commission_refund
+            + $personalWallet->commission_refund + $teamWallet->commission_refund,
+            2
+        );
         $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged;
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * CommissionSetting::getRetentionPercentage();
-            $finalCommission = $grossCommission - $retentionFundCommission;
+            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $finalCommission = round($grossCommission - $retentionFundCommission, 2);
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
