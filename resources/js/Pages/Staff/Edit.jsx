@@ -319,7 +319,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId }) => {
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -377,6 +377,21 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 checked={data.is_interno || false}
                 onChange={(e) => setData("is_interno", e.target.checked)}
             />
+
+            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+                <div className="border-t pt-4">
+                    <CheckboxInput
+                        id="wallet_force_unlocked"
+                        name="wallet_force_unlocked"
+                        labelName="Forçar desbloqueio de carteira (override manual)"
+                        checked={data.wallet_force_unlocked || false}
+                        onChange={(e) => setData("wallet_force_unlocked", e.target.checked)}
+                    />
+                    <p className="text-xs text-amber-600 mt-1">
+                        Atenção: ativa o acesso à carteira independentemente dos critérios automáticos.
+                    </p>
+                </div>
+            )}
         </div>
     );
 };
@@ -636,7 +651,7 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [] }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], canOverrideWallet = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -652,7 +667,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         is_interno: user.is_interno || false,
         morada: user.morada || "",
         photo: null,
-        wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || ""
+        wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || "",
+        wallet_force_unlocked: user.wallet_force_unlocked || false,
     });
 
     const selectedRoleIsConsultant = () => {
@@ -751,6 +767,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     roles={roles}
                     thresholdHistory={thresholdHistory}
                     userId={user.id}
+                    canOverrideWallet={canOverrideWallet}
                 />
 
                 <div className="flex justify-between items-center">

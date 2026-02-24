@@ -38,6 +38,15 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
         $initialUnlockStartDate = $this->consultant->unlock_start_date;
 
         Log::info("--- Verifying wallet unlock for consultant " . $this->consultant->id . " ---");
+
+        if ($this->consultant->wallet_force_unlocked) {
+            Log::info("Wallet is force-unlocked (manual override) for consultant: " . $this->consultant->id);
+            return [
+                'initialUnlockStatus'   => true,
+                'initialUnlockStartDate' => $initialUnlockStartDate
+            ];
+        }
+
         if ($this->consultant->wallet_unlocked) {
             Log::info("Wallet is unlocked for consultant : " . $this->consultant->id);
             return [
