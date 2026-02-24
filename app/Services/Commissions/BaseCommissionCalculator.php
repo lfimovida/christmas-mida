@@ -99,10 +99,10 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             $fundingsObj = $userCommissionSummary->$getter()->getFundings();
             foreach($fundingsObj as $fundingObj) {
                 $funding = $fundingObj['funding'];
-                $commissionForFunding = $funding->deed_amount * $percentageToReceive;
+                $commissionForFunding = round($funding->deed_amount * $percentageToReceive, 2);
 
                 $totalUserDeedAmount += $funding->deed_amount;
-                $totalUserCommissionToReceive += $commissionForFunding;
+                $totalUserCommissionToReceive = round($totalUserCommissionToReceive + $commissionForFunding, 2);
 
                 $fundingSummary = [
                     'funding' => $funding,
@@ -168,17 +168,17 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $teamFunding->commission_receivable = $totalCommissionToReceiveFromFundings;
         $teamFunding->total_deed_amount = $totalDeedAmount;
 
-        $grossCommission = $totalCommissionToReceive - $totalCommissionToReturn+ $teamFunding->commission_receivable;
+        $grossCommission = round($totalCommissionToReceive - $totalCommissionToReturn + $teamFunding->commission_receivable, 2);
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
-        $this->commissionsSummary->commission_refund_total = $teamMonth->commission_refund;
+        $this->commissionsSummary->commission_refund_total = round($teamMonth->commission_refund, 2);
         $this->commissionsSummary->total_charged = $teamMonth->active_charged - $teamMonth->cancelled_charged;
         Log::info("Comissão bruta: {$grossCommission}");
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * CommissionSetting::getRetentionPercentage();
-            $finalCommission = $grossCommission - $retentionFundCommission;
+            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $finalCommission = round($grossCommission - $retentionFundCommission, 2);
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
