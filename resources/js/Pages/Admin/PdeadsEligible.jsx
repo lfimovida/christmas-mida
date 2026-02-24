@@ -1,0 +1,83 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head } from "@inertiajs/react";
+
+export default function PdeadsEligible({ auth, consultants }) {
+    return (
+        <>
+            <Head title="Consultores Elegíveis para PDEADS" />
+            <AuthenticatedLayout
+                user={auth.user}
+                header={
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Consultores Elegíveis para PDEADS
+                    </h2>
+                }
+            >
+                <div className="py-12">
+                    <div className="max-w-6xl mx-auto sm:px-6 lg:px-8">
+                        <div className="mb-6">
+                            <h1 className="text-3xl font-bold text-primary mb-1">
+                                Consultores Elegíveis para PDEADS
+                            </h1>
+                            <p className="text-gray-500 text-sm">
+                                Consultores que atingiram 5 ou mais apólices ativas e estão elegíveis para o curso PDEADS.
+                            </p>
+                        </div>
+
+                        <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+                            {consultants.length > 0 ? (
+                                <table className="min-w-full divide-y divide-gray-200">
+                                    <thead className="bg-gray-50">
+                                        <tr>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                Nome
+                                            </th>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                Email
+                                            </th>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                Data de Elegibilidade
+                                            </th>
+                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                Apólices Ativas
+                                            </th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="bg-white divide-y divide-gray-200">
+                                        {consultants.map((consultant) => (
+                                            <tr key={consultant.id} className="hover:bg-gray-50">
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                                                    {consultant.name}
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                    {consultant.email}
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                    {consultant.pdeads_eligible_at}
+                                                </td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-sm">
+                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                                        {consultant.active_policies_count} apólices
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            ) : (
+                                <div className="p-16 text-center">
+                                    <h3 className="text-lg font-medium text-gray-900 mb-1">
+                                        Sem consultores elegíveis
+                                    </h3>
+                                    <p className="text-gray-500">
+                                        Nenhum consultor atingiu ainda 5 apólices ativas.
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            </AuthenticatedLayout>
+        </>
+    );
+}

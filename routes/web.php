@@ -292,6 +292,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/financeira/escriturados/bulk-update', [\App\Http\Controllers\FinancialEscrituradosController::class, 'bulkUpdateToFundingDeeded'])->name('financial.escriturados.bulk-update');
     });
 
+    // PDEADS Eligible Consultants Report (CEO and FinancialDirector)
+    Route::get('/financeira/pdeads-elegiveis', [\App\Http\Controllers\PdeadsEligibleController::class, 'index'])
+        ->middleware(['role:CEO|FinancialDirector|OperationsDirector'])
+        ->name('pdeads.eligible');
+
     // Commission Receipt Routes
     Route::prefix('api/commissions')->group(function () {
         // Use explicit parameter name to avoid model binding for mock commission IDs

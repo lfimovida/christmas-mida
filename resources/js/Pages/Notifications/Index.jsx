@@ -47,6 +47,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'new_user_registered': 'Novo Utilizador Registado',
             'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
             'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
+            'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'trainee_reproved': 'Formando Reprovado',
         };
         return titles[type] || 'Notificação';
     };
@@ -89,6 +91,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return 'Recebeu um novo formulário de acompanhamento pós-formação';
             case 'post_training_followup_form_submitted':
                 return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
+            case 'pdeads_eligible':
+                return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
+            case 'trainee_reproved':
+                return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
             default:
                 return 'Nova notificação';
         }
@@ -160,6 +166,14 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'post_training_followup_form_submitted':
                 // Go to post training followup submissions (for directors)
                 router.visit(route('post-training-followup.index'));
+                break;
+
+            case 'pdeads_eligible':
+                router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'trainee_reproved':
+                router.visit(route('homepage'));
                 break;
 
             default:
