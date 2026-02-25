@@ -1,7 +1,9 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import { Head, Link } from "@inertiajs/react";
 
 export default function PdeadsEligible({ auth, consultants }) {
+    const items = consultants.data ?? [];
+
     return (
         <>
             <Head title="Consultores Elegíveis para PDEADS" />
@@ -25,45 +27,64 @@ export default function PdeadsEligible({ auth, consultants }) {
                         </div>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
-                            {consultants.length > 0 ? (
-                                <table className="min-w-full divide-y divide-gray-200">
-                                    <thead className="bg-gray-50">
-                                        <tr>
-                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                Nome
-                                            </th>
-                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                Email
-                                            </th>
-                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                Data de Elegibilidade
-                                            </th>
-                                            <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                Apólices Ativas
-                                            </th>
-                                        </tr>
-                                    </thead>
-                                    <tbody className="bg-white divide-y divide-gray-200">
-                                        {consultants.map((consultant) => (
-                                            <tr key={consultant.id} className="hover:bg-gray-50">
-                                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                                                    {consultant.name}
-                                                </td>
-                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                    {consultant.email}
-                                                </td>
-                                                <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                    {consultant.pdeads_eligible_at}
-                                                </td>
-                                                <td className="px-6 py-4 whitespace-nowrap text-sm">
-                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                                                        {consultant.active_policies_count} apólices
-                                                    </span>
-                                                </td>
+                            {items.length > 0 ? (
+                                <>
+                                    <table className="min-w-full divide-y divide-gray-200">
+                                        <thead className="bg-gray-50">
+                                            <tr>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                    Nome
+                                                </th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                    Email
+                                                </th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                    Data de Elegibilidade
+                                                </th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                    Apólices Ativas
+                                                </th>
                                             </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
+                                        </thead>
+                                        <tbody className="bg-white divide-y divide-gray-200">
+                                            {items.map((consultant) => (
+                                                <tr key={consultant.id} className="hover:bg-gray-50">
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                                                        {consultant.name}
+                                                    </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                        {consultant.email}
+                                                    </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                                                        {consultant.pdeads_eligible_at}
+                                                    </td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm">
+                                                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                                                            {consultant.active_policies_count} apólices
+                                                        </span>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+
+                                    {consultants.links && consultants.links.length > 3 && (
+                                        <div className="px-6 py-4 border-t border-gray-100 flex justify-center flex-wrap gap-1">
+                                            {consultants.links.map((link, index) => (
+                                                <Link
+                                                    key={index}
+                                                    href={link.url || "#"}
+                                                    className={`px-3 py-1.5 rounded text-sm ${
+                                                        link.active
+                                                            ? "bg-primary text-white"
+                                                            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                                                    } ${!link.url && "opacity-50 cursor-not-allowed pointer-events-none"}`}
+                                                    dangerouslySetInnerHTML={{ __html: link.label }}
+                                                />
+                                            ))}
+                                        </div>
+                                    )}
+                                </>
                             ) : (
                                 <div className="p-16 text-center">
                                     <h3 className="text-lg font-medium text-gray-900 mb-1">

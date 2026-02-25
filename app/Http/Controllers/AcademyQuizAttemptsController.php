@@ -270,10 +270,11 @@ class AcademyQuizAttemptsController extends Controller
             );
         }
 
-        // Notify FinancialDirector if trainee scored below 50% (LF-072)
+        // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
         try {
             $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
-            $isReproved = $maxScore > 0 && $validated['final_score'] < ($maxScore * 0.5);
+            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
+            $isReproved = $maxScore > 0 && $validated['final_score'] < ($maxScore * $passingThreshold);
 
             if ($isReproved) {
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';

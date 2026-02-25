@@ -1,5 +1,6 @@
 // pdfGeneratorSingle.jsx
 import React, { useState } from 'react';
+import { ROLE_LABELS } from '@/utils/roleLabels';
 import { pdf } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
 import { formatarCurrency } from '@/lib/format-currency';
@@ -295,12 +296,12 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>ID do consultor:</Text>
-                <Text style={styles.infoValue}>{commission?.user_id?.toString().padStart(3, '0') || '001'}</Text>
+                <Text style={styles.infoValue}>{commission?.user?.agent_code || 'N/A'}</Text>
               </View>
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>Contrato:</Text>
-                <Text style={styles.infoValue}>Consultor - {commission?.type || 'Exclusivo'}</Text>
+                <Text style={styles.infoValue}>{ROLE_LABELS[commission?.user?.role] || commission?.user?.role || 'Consultor(a)'}</Text>
               </View>
             </View>
 

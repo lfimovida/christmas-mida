@@ -68,7 +68,12 @@ abstract class RealVidaBaseImport implements ToCollection
         // Extract policy data
         $modalidade = $this->getValue($row, 'Modalidade');
         $apolice = $this->getValue($row, 'Apolice');
-        $policyNumber = "{$modalidade}/{$apolice}";
+        // Prevent double-prefixing if apolice already contains the modalidade prefix
+        if (str_starts_with((string)$apolice, "{$modalidade}/")) {
+            $policyNumber = $apolice;
+        } else {
+            $policyNumber = "{$modalidade}/{$apolice}";
+        }
         $agentCode = $this->getValue($row, 'Cod. Agente');
         
         Log::info("Processing row {$index}: Policy {$policyNumber}, Agent Code: '{$agentCode}'");

@@ -283,8 +283,8 @@ class User extends Authenticatable
     public function visiblePolicies($endDate = null)
     {
         $query = !$this->unlock_start_date
-        ? $this->policies()->with(['paymentSplitting', 'insuranceType', 'user'])
-        : $this->policies()->with(['paymentSplitting', 'insuranceType', 'user'])->where('start_date', '>=', $this->unlock_start_date);
+        ? $this->policies()->with(['paymentSplitting', 'insuranceType', 'user', 'priceHistory'])
+        : $this->policies()->with(['paymentSplitting', 'insuranceType', 'user', 'priceHistory'])->where('start_date', '>=', $this->unlock_start_date);
 
         if ($endDate) {
             $query->where('start_date', '<=', $endDate);

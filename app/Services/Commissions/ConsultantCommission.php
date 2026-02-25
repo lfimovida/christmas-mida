@@ -58,8 +58,12 @@ class ConsultantCommission implements CommissionInterface
         return $this->consultant->policies()
             ->whereYear('cancel_date', $this->date->year)
             ->whereMonth('cancel_date', $this->date->month)
+            ->with('priceHistory')
             ->get()
-            ->sum(fn($policy) => $policy->totalAPI());
+            ->sum(function ($policy) {
+                $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+                return $policy->totalApiAt($cancelDate);
+            });
     }
 
     public function calculateTotalAPIInMonth(Carbon $data)
@@ -73,8 +77,9 @@ class ConsultantCommission implements CommissionInterface
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $data);
             })
+            ->with('priceHistory')
             ->get()
-            ->sum(fn($policy) => $policy->totalAPI());
+            ->sum(fn($policy) => $policy->totalApiAt($data));
     }
 
     public function calculateGlobalWalletInAPI()
@@ -88,7 +93,7 @@ class ConsultantCommission implements CommissionInterface
             ->get();
 
 
-        $totalApi = $policies->sum(fn($policy) => $policy->totalAPI());
+        $totalApi = $policies->sum(fn($policy) => $policy->totalApiAt($this->date));
 
         return [$policies->count(), $totalApi];
     }
@@ -117,12 +122,14 @@ class ConsultantCommission implements CommissionInterface
             $commissionRefund = 0;
             $baseRate = 0;
             $complementaryRate = 0;
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $apiAt = $policy->apiAt($cancelDate);
 
             if ($cancelledThisMonth && $wasInWallet && $this->consultant->wallet_unlocked) {
                 $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
                 $baseRate = $commissionRates['base'];
                 $complementaryRate = $commissionRates['complementary'];
-                $commissionRefund = $policy->getWalletTotalCommission($baseRate, $complementaryRate);
+                $commissionRefund = $policy->getWalletTotalCommissionAt($cancelDate, $baseRate, $complementaryRate);
                 $totalCommissionRefund += $commissionRefund;
 
                 Log::info("Wallet refund for cancelled policy {$policy->number}: €{$commissionRefund}");
@@ -130,20 +137,20 @@ class ConsultantCommission implements CommissionInterface
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policy->totalAPI(),
+                'total_api' => $policy->totalApiAt($cancelDate),
                 'total_commission' => $commissionRefund,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
+                'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseRate,
-                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommission($baseRate) : 0,
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
+                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommissionAt($cancelDate, $baseRate) : 0,
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
+                'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryRate,
-                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommission($complementaryRate) : 0,
+                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommissionAt($cancelDate, $complementaryRate) : 0,
             ];
             $personalWallet->addCancelledPolicy($policySummary);
-            $totalAPICancelled += $policy->totalAPI();
-            $totalCancelledCharged += $policy->getTotalChargedAmount();
+            $totalAPICancelled += $policy->totalApiAt($cancelDate);
+            $totalCancelledCharged += $policy->getTotalChargedAmountAt($cancelDate);
         }
 
         $personalWallet->cancelled_api = $totalAPICancelled;
@@ -189,25 +196,26 @@ class ConsultantCommission implements CommissionInterface
             $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
+            $apiAt = $policy->apiAt($this->date);
 
-            $totalAPI += $policy->totalAPI();
-            $totalCharged += $policy->getTotalChargedAmount();
+            $totalAPI += $policy->totalApiAt($this->date);
+            $totalCharged += $policy->getTotalChargedAmountAt($this->date);
 
-            $commission = $policy->getWalletTotalCommission($baseCommissionRate, $complementaryCommissionRate);
+            $commission = $policy->getWalletTotalCommissionAt($this->date, $baseCommissionRate, $complementaryCommissionRate);
             $totalCommission += $commission;
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policy->totalAPI(),
+                'total_api' => $policy->totalApiAt($this->date),
                 'total_commission' => $commission,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date),
+                'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getWalletBaseCommission($baseCommissionRate),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
+                'base_commission' => $policy->getWalletBaseCommissionAt($this->date, $baseCommissionRate),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date),
+                'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getWalletComplementaryCommission($complementaryCommissionRate),
+                'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $complementaryCommissionRate),
             ];
 
             $personalWallet->addActivePolicy($policySummary);
@@ -274,49 +282,46 @@ class ConsultantCommission implements CommissionInterface
                     Log::error("Policy ID {$policy->id} está sem tipo de seguro definido. Ignorando.");
                     continue;
                 }
-                
+
                 $insuranceSlug = $policy->insuranceType->slug;
-                
+                $policyStartDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
+
                 // Use first-year commission rates (same as original system for new policies)
                 $commissionRates = $this->getCommissionRatesForPolicy($policy);
-                
-                // Calculate using policy API values directly
-                $policyAPI = $policy->totalAPI(); // base_api + complementary_api
-                $policyCommission = $policy->getTotalCommission(
-                    $commissionRates['base'], 
-                    $commissionRates['complementary']
-                );
-                
-                // For charged amount, use the monthly/period amount based on payment splitting
-                $policyCharged = $policy->getTotalChargedAmount();
-                
+
+                // Calculate using policy API values at start date
+                $policyAPI = $policy->totalApiAt($policyStartDate);
+                $policyCommission = $policy->getTotalCommissionAt($policyStartDate, $commissionRates['base'], $commissionRates['complementary']);
+                $policyCharged = $policy->getTotalChargedAmountAt($policyStartDate);
+                $apiAt = $policy->apiAt($policyStartDate);
+
                 $totalCommission += $policyCommission;
                 $totalAPI += $policyAPI;
                 $totalActiveCharged += $policyCharged;
-                
+
                 // Check if eligible for rappel bonus
                 $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
                 if ($allowedForRappel) {
                     $totalAPIForRappel += $policyAPI;
                 }
-                
+
                 Log::info("Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Charged: €{$policyCharged}, Insurance: {$policy->insuranceType->name}");
-                
+
                 // Create policy summary matching the structure used with PolicyPayment records
                 $policySummary = [
                     'policy' => $policy,
                     'total_api' => $policyAPI,
                     'total_commission' => $policyCommission,
-                    'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                    'base_api' => floatval($policy->base_api),
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyStartDate),
+                    'base_api' => $apiAt['base_api'],
                     'base_rate' => $commissionRates['base'],
-                    'base_commission' => $policy->getBaseCommission($commissionRates['base']),
-                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                    'complementary_api' => floatval($policy->complementary_api),
+                    'base_commission' => $policy->getBaseCommissionAt($policyStartDate, $commissionRates['base']),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyStartDate),
+                    'complementary_api' => $apiAt['complementary_api'],
                     'complementary_rate' => $commissionRates['complementary'],
-                    'complementary_commission' => $policy->getComplementaryCommission($commissionRates['complementary']),
+                    'complementary_commission' => $policy->getComplementaryCommissionAt($policyStartDate, $commissionRates['complementary']),
                 ];
-                
+
                 $personalMonth->addActivePolicy($policySummary);
             }
             

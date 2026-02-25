@@ -421,6 +421,7 @@ class StaffController extends Controller
                 'created_at' => $th->created_at?->format('Y-m-d H:i:s'),
             ]);
 
+        $canOverrideWallet = Auth::user()->hasAnyRole(['CEO', 'FinancialDirector']);
         $canEditAgentCode = Auth::user()->hasAnyRole([
             'AdministrativeCoordinator',
             'OperationsDirector',
@@ -435,6 +436,7 @@ class StaffController extends Controller
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
+            'canOverrideWallet' => $canOverrideWallet,
             'canEditAgentCode' => $canEditAgentCode,
         ]);
     }
@@ -542,10 +544,10 @@ class StaffController extends Controller
         // Track wallet threshold changes
         $oldThreshold = $user->wallet_personal_unlock_threshold;
         $newThreshold = $request->wallet_personal_unlock_threshold ?: null;
-        
+
         if ($oldThreshold != $newThreshold) {
             $data['wallet_personal_unlock_threshold'] = $newThreshold;
-            
+
             // Record the change in history
             WalletThresholdHistory::create([
                 'user_id' => $user->id,
@@ -554,6 +556,25 @@ class StaffController extends Controller
                 'changed_by_user_id' => Auth::id(),
                 'created_at' => Carbon::now(),
             ]);
+        }
+
+        // Handle wallet force unlock override (only for CEO and FinancialDirector)
+        if (Auth::user()->hasAnyRole(['CEO', 'FinancialDirector']) && $request->has('wallet_force_unlocked')) {
+            $newForceUnlocked = (bool) $request->wallet_force_unlocked;
+            if ($user->wallet_force_unlocked !== $newForceUnlocked) {
+                $data['wallet_force_unlocked'] = $newForceUnlocked;
+                $note = $newForceUnlocked
+                    ? 'Override manual: carteira desbloqueada pela Diretora Financeira'
+                    : 'Override manual removido: desbloqueio automático restaurado';
+                WalletThresholdHistory::create([
+                    'user_id' => $user->id,
+                    'old_value' => $user->wallet_force_unlocked ? 'force_unlocked' : 'auto',
+                    'new_value' => $newForceUnlocked ? 'force_unlocked' : 'auto',
+                    'changed_by_user_id' => Auth::id(),
+                    'notes' => $note,
+                    'created_at' => Carbon::now(),
+                ]);
+            }
         }
 
         $user->update($data);

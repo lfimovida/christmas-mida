@@ -12,7 +12,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
-            initial[`${doc.titular_type}_${doc.titular_index}_${doc.side}`] = { name: doc.name, size: doc.size };
+            initial[`${doc.titular_type}_${doc.titular_index}_${doc.document_type}_${doc.side}`] = { name: doc.name, size: doc.size };
         });
         return initial;
     });
@@ -37,8 +37,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         if (!ccUploadMandatory) return [];
         const missing = [];
         for (const titular of titulars) {
-            const titularKey = `${titular.type}_${titular.index}`;
-            if (titular.identity_document_type === 'cc') {
+            const docType = titular.identity_document_type || 'cc';
+            const titularKey = `${titular.type}_${titular.index}_${docType}`;
+            if (docType === 'cc') {
                 if (!uploadedFiles[`${titularKey}_front`]) missing.push(`Frente do CC de ${titular.name}`);
                 if (!uploadedFiles[`${titularKey}_back`])  missing.push(`Verso do CC de ${titular.name}`);
             } else {
@@ -156,11 +157,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 titularType={titular.type}
                                 titularIndex={titular.index}
                                 documentType={titular.identity_document_type}
-                                onUploadSuccess={(side, fileData) => 
-                                    handleUploadSuccess(`${titular.type}_${titular.index}`, side, fileData)
+                                onUploadSuccess={(side, fileData) =>
+                                    handleUploadSuccess(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side, fileData)
                                 }
-                                onRemove={(side) => 
-                                    handleRemove(`${titular.type}_${titular.index}`, side)
+                                onRemove={(side) =>
+                                    handleRemove(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side)
                                 }
                             />
                         ))

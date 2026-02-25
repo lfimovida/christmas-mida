@@ -24,11 +24,12 @@ class StaffManagementAccess
         // Define roles that have access to staff management
         $allowedRoles = [
             'CEO',
-            'OperationsDirector', 
+            'OperationsDirector',
             'NationalCoordinator',
             'AdministrativeCoordinator',
             'TeamDirector',
             'JuniorDistrictDirector',
+            'FinancialDirector',
         ];
 
         // Check if user has any of the allowed roles

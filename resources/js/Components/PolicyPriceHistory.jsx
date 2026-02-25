@@ -1,0 +1,84 @@
+import { useState } from "react";
+import { IoChevronDown, IoChevronUp } from "react-icons/io5";
+
+const SOURCE_LABELS = {
+    import: "Importação RVS",
+    manual: "Manual",
+    api: "API",
+};
+
+function fmt(value) {
+    if (value === null || value === undefined) return "—";
+    return `€ ${parseFloat(value).toFixed(2)}`;
+}
+
+function fmtDate(dateStr) {
+    if (!dateStr) return "—";
+    try {
+        return new Date(dateStr).toLocaleDateString("pt-PT", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+        });
+    } catch {
+        return dateStr;
+    }
+}
+
+export default function PolicyPriceHistory({ priceHistory }) {
+    const [open, setOpen] = useState(false);
+
+    if (!priceHistory || priceHistory.length === 0) return null;
+
+    return (
+        <div className="mt-4 border border-gray-200 rounded-xl overflow-hidden">
+            <button
+                type="button"
+                onClick={() => setOpen((v) => !v)}
+                className="w-full flex items-center justify-between px-4 py-3 bg-gray-50 hover:bg-gray-100 transition-colors text-left"
+            >
+                <span className="text-sm font-semibold text-gray-700">
+                    Histórico de Preços ({priceHistory.length} {priceHistory.length === 1 ? "entrada" : "entradas"})
+                </span>
+                {open ? (
+                    <IoChevronUp className="text-gray-500 shrink-0" />
+                ) : (
+                    <IoChevronDown className="text-gray-500 shrink-0" />
+                )}
+            </button>
+
+            {open && (
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b border-gray-200">
+                            <tr>
+                                <th className="px-4 py-2 text-left">Data Efetiva</th>
+                                <th className="px-4 py-2 text-right">API Base</th>
+                                <th className="px-4 py-2 text-right">API Complementar</th>
+                                <th className="px-4 py-2 text-right">Total</th>
+                                <th className="px-4 py-2 text-left">Fonte</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                            {priceHistory.map((entry, i) => {
+                                const base = parseFloat(entry.base_api || 0);
+                                const comp = parseFloat(entry.complementary_api || 0);
+                                return (
+                                    <tr key={i} className="hover:bg-gray-50">
+                                        <td className="px-4 py-2 text-gray-700">{fmtDate(entry.effective_date)}</td>
+                                        <td className="px-4 py-2 text-right font-mono">{fmt(base)}</td>
+                                        <td className="px-4 py-2 text-right font-mono">{fmt(comp)}</td>
+                                        <td className="px-4 py-2 text-right font-mono font-semibold">{fmt(base + comp)}</td>
+                                        <td className="px-4 py-2 text-gray-500 text-xs">
+                                            {SOURCE_LABELS[entry.source] || entry.source || "—"}
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    );
+}

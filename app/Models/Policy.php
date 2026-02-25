@@ -233,4 +233,91 @@ class Policy extends Model
         return $factorsList[$this->paymentSplitting->name] ?? 1;
     }
 
+    // -------------------------------------------------------
+    // Date-aware API price methods (use PolicyPriceHistory)
+    // Falls back to current base_api / complementary_api when no history exists.
+    // -------------------------------------------------------
+
+    public function apiAt(Carbon $date): array
+    {
+        // Use loaded collection to avoid N+1 when priceHistory is eager-loaded
+        if ($this->relationLoaded('priceHistory')) {
+            $history = $this->priceHistory
+                ->filter(fn($h) => $h->effective_date->lte($date))
+                ->sortByDesc('effective_date')
+                ->first();
+        } else {
+            $history = PolicyPriceHistory::priceAt($this->id, $date);
+        }
+
+        return [
+            'base_api'          => $history ? (float) $history->base_api          : (float) $this->base_api,
+            'complementary_api' => $history ? (float) $history->complementary_api : (float) $this->complementary_api,
+        ];
+    }
+
+    public function totalApiAt(Carbon $date): float
+    {
+        $api = $this->apiAt($date);
+        return $api['base_api'] + $api['complementary_api'];
+    }
+
+    public function getChargedBaseAmountAt(Carbon $date): float
+    {
+        return $this->apiAt($date)['base_api'] / $this->getSplittingFactorForCommission();
+    }
+
+    public function getChargedComplementaryAmountAt(Carbon $date): float
+    {
+        return $this->apiAt($date)['complementary_api'] / $this->getSplittingFactorForCommission();
+    }
+
+    public function getTotalChargedAmountAt(Carbon $date): float
+    {
+        return $this->getChargedBaseAmountAt($date) + $this->getChargedComplementaryAmountAt($date);
+    }
+
+    public function getBaseCommissionAt(Carbon $date, float $baseRate): float
+    {
+        return $this->apiAt($date)['base_api'] * $baseRate;
+    }
+
+    public function getComplementaryCommissionAt(Carbon $date, float $compRate): float
+    {
+        return $this->apiAt($date)['complementary_api'] * $compRate;
+    }
+
+    public function getTotalCommissionAt(Carbon $date, float $baseRate, float $compRate): float
+    {
+        $api = $this->apiAt($date);
+        return ($api['base_api'] * $baseRate) + ($api['complementary_api'] * $compRate);
+    }
+
+    public function getWalletBaseCommissionAt(Carbon $date, float $baseRate): float
+    {
+        return $this->getChargedBaseAmountAt($date) * $baseRate;
+    }
+
+    public function getWalletComplementaryCommissionAt(Carbon $date, float $compRate): float
+    {
+        return $this->getChargedComplementaryAmountAt($date) * $compRate;
+    }
+
+    public function getWalletTotalCommissionAt(Carbon $date, float $baseRate, float $compRate): float
+    {
+        return $this->getWalletBaseCommissionAt($date, $baseRate) + $this->getWalletComplementaryCommissionAt($date, $compRate);
+    }
+
+    public function getTotalCommissionToReturnAt(Carbon $date, float $baseRate, float $compRate, int $monthsToPay): float
+    {
+        $api = $this->apiAt($date);
+        $baseReturn = ($monthsToPay === 12)
+            ? $api['base_api'] * $baseRate
+            : ($api['base_api'] / 12) * $monthsToPay * $baseRate;
+        $compReturn = ($monthsToPay === 12)
+            ? $api['complementary_api'] * $compRate
+            : ($api['complementary_api'] / 12) * $monthsToPay * $compRate;
+        return $baseReturn + $compReturn;
+    }
+
 }
