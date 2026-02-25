@@ -128,14 +128,33 @@ export default function NotificationsIndex({ auth, notifications }) {
                 }
                 break;
 
-            case 'new_funding_proposal':
+            case 'new_funding_proposal': {
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
             case 'new_insurance_proposal':
             case 'proposal_status_changed':
-            case 'funding_stage_changed':
-            case 'funding_created':
                 // Go to proposals review page
                 router.visit(route('proposal.review'));
                 break;
+
+            case 'funding_stage_changed':
+            case 'funding_created': {
+                // Navigate to the specific process if we have the ID
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
 
             case 'policy_created':
                 // Go to policies page
