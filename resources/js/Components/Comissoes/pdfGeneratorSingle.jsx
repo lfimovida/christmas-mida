@@ -1,4 +1,27 @@
 // pdfGeneratorSingle.jsx
+// Role labels for display in PDF
+const ROLE_LABELS = {
+  Consultant: 'Consultor(a)',
+  TeamDirector: 'Diretor(a) de Equipa',
+  JuniorDistrictDirector: 'Diretor(a) de Distrito Júnior',
+  Coordinator: 'Coordenador(a)',
+  NationalCoordinator: 'Coordenador(a) Nacional',
+  FinancialDirector: 'Diretor(a) Financeiro(a)',
+  OperationsDirector: 'Diretor(a) de Operações',
+  AdministrativeCoordinator: 'Coordenador(a) Administrativo(a)',
+  MarketingDirector: 'Diretor(a) de Marketing',
+  CEO: 'CEO',
+  AcademyDirector: 'Diretor(a) da Academia',
+  Trainer: 'Formador(a)',
+  Trainee: 'Estagiário(a)',
+  CreditManager: 'Gestor(a) de Crédito',
+  NorthCoordinator: 'Coordenador(a) Norte',
+  SouthCoordinator: 'Coordenador(a) Sul',
+  RealEstateManager: 'Gestor(a) Imobiliário(a)',
+  RealEstateAgent: 'Agente Imobiliário(a)',
+  SuperAdmin: 'Super Admin',
+};
+
 import React, { useState } from 'react';
 import { pdf } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
@@ -295,12 +318,12 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>ID do consultor:</Text>
-                <Text style={styles.infoValue}>{commission?.user_id?.toString().padStart(3, '0') || '001'}</Text>
+                <Text style={styles.infoValue}>{commission?.user?.agent_code || 'N/A'}</Text>
               </View>
 
               <View style={styles.infoSection}>
                 <Text style={styles.infoTitle}>Contrato:</Text>
-                <Text style={styles.infoValue}>Consultor - {commission?.type || 'Exclusivo'}</Text>
+                <Text style={styles.infoValue}>{ROLE_LABELS[commission?.user?.role] || commission?.user?.role || 'Consultor(a)'}</Text>
               </View>
             </View>
 

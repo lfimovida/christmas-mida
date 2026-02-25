@@ -50,17 +50,16 @@ const Section = ({ title, children, defaultOpen = false }) => {
 // -------------------------------------------------------
 // Rate Input (percentage or number)
 // -------------------------------------------------------
-const RateInput = ({ label, value, onChange, suffix = "%", step = "0.01", min = "0" }) => (
+const RateInput = ({ label, value, onChange, suffix = "%" }) => (
     <div className="flex flex-col gap-1">
         <label className="text-xs text-gray-500 font-medium">{label}</label>
         <div className="flex items-center gap-1">
             <input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={value}
-                onChange={(e) => onChange(e.target.value)}
-                step={step}
-                min={min}
-                className="w-24 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                onChange={(e) => onChange(e.target.value.replace(',', '.'))}
+                className="w-32 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
             />
             {suffix && <span className="text-xs text-gray-500">{suffix}</span>}
         </div>
