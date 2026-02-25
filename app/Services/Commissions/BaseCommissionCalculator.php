@@ -29,7 +29,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     protected function getCommissionRatesForPolicy(Policy $policy)
     {
-        $rates = CommissionSetting::getInsuranceRates('global', $this->getCommissionRole(), $policy->insuranceType->slug);
+        $rates = CommissionSetting::getInsuranceRates('global', $this->getCommissionRole(), $policy->insuranceType->slug, $this->date);
 
         return [
             'base' => $rates['base_commission'],
@@ -83,7 +83,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
                 $totalAPI += $policyAPI;
                 $totalCommission += $commission;
-                $totalCharged += $policy->getTotalChargedAmount();
+                $totalCharged += $policy->getTotalChargedAmountAt($policyDate);
             }
         }
 

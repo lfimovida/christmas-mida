@@ -571,6 +571,7 @@ class StaffController extends Controller
                     'old_value' => $user->wallet_force_unlocked ? 'force_unlocked' : 'auto',
                     'new_value' => $newForceUnlocked ? 'force_unlocked' : 'auto',
                     'changed_by_user_id' => Auth::id(),
+                    'notes' => $note,
                     'created_at' => Carbon::now(),
                 ]);
             }

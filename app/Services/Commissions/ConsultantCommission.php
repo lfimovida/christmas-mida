@@ -58,8 +58,12 @@ class ConsultantCommission implements CommissionInterface
         return $this->consultant->policies()
             ->whereYear('cancel_date', $this->date->year)
             ->whereMonth('cancel_date', $this->date->month)
+            ->with('priceHistory')
             ->get()
-            ->sum(fn($policy) => $policy->totalAPI());
+            ->sum(function ($policy) {
+                $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+                return $policy->totalApiAt($cancelDate);
+            });
     }
 
     public function calculateTotalAPIInMonth(Carbon $data)
@@ -73,8 +77,9 @@ class ConsultantCommission implements CommissionInterface
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $data);
             })
+            ->with('priceHistory')
             ->get()
-            ->sum(fn($policy) => $policy->totalAPI());
+            ->sum(fn($policy) => $policy->totalApiAt($data));
     }
 
     public function calculateGlobalWalletInAPI()
@@ -88,7 +93,7 @@ class ConsultantCommission implements CommissionInterface
             ->get();
 
 
-        $totalApi = $policies->sum(fn($policy) => $policy->totalAPI());
+        $totalApi = $policies->sum(fn($policy) => $policy->totalApiAt($this->date));
 
         return [$policies->count(), $totalApi];
     }

@@ -892,12 +892,18 @@ class ProposalsController extends Controller
                         ->count();
 
                     if ($activePoliciesCount >= 5) {
-                        $consultant->update(['pdeads_eligible_at' => now()]);
-                        \App\Services\EmailNotificationService::send('pdeads_eligible', [
-                            'consultant_name' => $consultant->name,
-                            'active_policies_count' => $activePoliciesCount,
-                            'eligible_since' => now()->format('d/m/Y'),
-                        ], $policy);
+                        // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
+                        $updated = \App\Models\User::where('id', $consultant->id)
+                            ->whereNull('pdeads_eligible_at')
+                            ->update(['pdeads_eligible_at' => now()]);
+
+                        if ($updated) {
+                            \App\Services\EmailNotificationService::send('pdeads_eligible', [
+                                'consultant_name' => $consultant->name,
+                                'active_policies_count' => $activePoliciesCount,
+                                'eligible_since' => now()->format('d/m/Y'),
+                            ], $policy);
+                        }
                     }
                 }
             } catch (\Exception $e) {

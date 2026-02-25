@@ -1,6 +1,7 @@
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { useState } from "react";
+import { ROLE_LABELS } from "@/utils/roleLabels";
 
 // -------------------------------------------------------
 // Label maps
@@ -33,13 +34,6 @@ const KEY_LABELS = {
     commission_rate: "Taxa de Comissão",
 };
 
-const ROLE_LABELS = {
-    Consultant: "Consultor(a)",
-    TeamDirector: "Diretor(a) de Equipa",
-    JuniorDistrictDirector: "Diretor(a) de Distrito Júnior",
-    NationalCoordinator: "Coordenador(a) Nacional",
-    OperationsDirector: "Diretor(a) de Operações",
-};
 
 const SLUG_LABELS = {
     "home-life": "Vida Habitação",
@@ -53,17 +47,15 @@ const SLUG_LABELS = {
 // -------------------------------------------------------
 function formatDate(dateStr) {
     if (!dateStr) return "—";
-    try {
-        return new Date(dateStr).toLocaleString("pt-PT", {
-            day: "2-digit",
-            month: "2-digit",
-            year: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-        });
-    } catch {
-        return dateStr;
-    }
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
+    return d.toLocaleString("pt-PT", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
 }
 
 function formatValue(key, value) {
@@ -72,7 +64,7 @@ function formatValue(key, value) {
     // Try to parse JSON (tiers, slugs, etc.)
     try {
         const parsed = JSON.parse(value);
-        if (typeof parsed === "object") {
+        if (parsed !== null && typeof parsed === "object") {
             return (
                 <span className="font-mono text-xs break-all">
                     {JSON.stringify(parsed, null, 2)}

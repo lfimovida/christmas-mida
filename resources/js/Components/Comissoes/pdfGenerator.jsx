@@ -13,28 +13,7 @@ import { handleToast } from '@/Components/toast';
 // Logo will be referenced as a URL string
 import axios from 'axios';
 
-// Role labels for display in PDF
-const ROLE_LABELS = {
-  Consultant: 'Consultor(a)',
-  TeamDirector: 'Diretor(a) de Equipa',
-  JuniorDistrictDirector: 'Diretor(a) de Distrito Júnior',
-  Coordinator: 'Coordenador(a)',
-  NationalCoordinator: 'Coordenador(a) Nacional',
-  FinancialDirector: 'Diretor(a) Financeiro(a)',
-  OperationsDirector: 'Diretor(a) de Operações',
-  AdministrativeCoordinator: 'Coordenador(a) Administrativo(a)',
-  MarketingDirector: 'Diretor(a) de Marketing',
-  CEO: 'CEO',
-  AcademyDirector: 'Diretor(a) da Academia',
-  Trainer: 'Formador(a)',
-  Trainee: 'Estagiário(a)',
-  CreditManager: 'Gestor(a) de Crédito',
-  NorthCoordinator: 'Coordenador(a) Norte',
-  SouthCoordinator: 'Coordenador(a) Sul',
-  RealEstateManager: 'Gestor(a) Imobiliário(a)',
-  RealEstateAgent: 'Agente Imobiliário(a)',
-  SuperAdmin: 'Super Admin',
-};
+import { ROLE_LABELS } from '@/utils/roleLabels';
 
 // Definindo estilos para o PDF no estilo Liberty
 const styles = StyleSheet.create({
