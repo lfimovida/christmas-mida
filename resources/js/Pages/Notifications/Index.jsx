@@ -128,7 +128,16 @@ export default function NotificationsIndex({ auth, notifications }) {
                 }
                 break;
 
-            case 'new_funding_proposal':
+            case 'new_funding_proposal': {
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
             case 'new_insurance_proposal':
             case 'proposal_status_changed':
                 // Go to proposals review page
