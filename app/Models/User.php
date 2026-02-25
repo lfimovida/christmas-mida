@@ -46,6 +46,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => PasswordCast::class,
             'is_interno' => 'boolean',
+            'pdeads_eligible_at' => 'datetime',
         ];
     }
 
