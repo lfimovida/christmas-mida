@@ -47,6 +47,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'new_user_registered': 'Novo Utilizador Registado',
             'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
             'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
+            'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'trainee_reproved': 'Formando Reprovado',
         };
         return titles[type] || 'Notificação';
     };
@@ -89,6 +91,10 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return 'Recebeu um novo formulário de acompanhamento pós-formação';
             case 'post_training_followup_form_submitted':
                 return 'Um utilizador submeteu um formulário de acompanhamento pós-formação';
+            case 'pdeads_eligible':
+                return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
+            case 'trainee_reproved':
+                return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
             default:
                 return 'Nova notificação';
         }
@@ -119,28 +125,58 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(route('homepage'));
                 break;
 
-            case 'recruitment_form_submitted':
-                // Find candidate by email
-                if (data.email) {
-                    router.visit(route('academy.candidates.find-by-email', { email: data.email }));
+            case 'recruitment_form_submitted': {
+                const candidateId = data.candidate_id || notification.data?.related_model_id;
+                if (candidateId) {
+                    router.visit(route('academy.candidates.show', { id: candidateId }));
                 } else {
                     router.visit(route('academy.candidates.index'));
                 }
                 break;
+            }
 
-            case 'new_funding_proposal':
+            case 'new_funding_proposal': {
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
             case 'new_insurance_proposal':
-            case 'proposal_status_changed':
-            case 'funding_stage_changed':
-            case 'funding_created':
-                // Go to proposals review page
-                router.visit(route('proposal.review'));
+            case 'proposal_status_changed': {
+                const proposalId = data.proposal_id || notification.data?.related_model_id;
+                if (proposalId) {
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                } else {
+                    router.visit(route('proposal.review'));
+                }
                 break;
+            }
 
-            case 'policy_created':
-                // Go to policies page
-                router.visit(route('policies'));
+            case 'funding_stage_changed':
+            case 'funding_created': {
+                // Navigate to the specific process if we have the ID
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
                 break;
+            }
+
+            case 'policy_created': {
+                const proposalId = data.proposal_id || notification.data?.related_model_id;
+                if (proposalId) {
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                } else {
+                    router.visit(route('proposal.review'));
+                }
+                break;
+            }
 
             case 'commission_generated':
                 // Go to commissions financial page
@@ -160,6 +196,18 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'post_training_followup_form_submitted':
                 // Go to post training followup submissions (for directors)
                 router.visit(route('post-training-followup.index'));
+                break;
+
+            case 'pdeads_eligible':
+                router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'trainee_reproved':
+                if (data.attempt_id) {
+                    router.visit(route('academy.trainer.quiz-attempts.show', { attemptId: data.attempt_id }));
+                } else {
+                    router.visit(route('homepage'));
+                }
                 break;
 
             default:

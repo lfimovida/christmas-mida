@@ -317,16 +317,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const personalPolicies = regularPolicies.filter(c => c.type === 'Exclusivo');
   const teamProductionPolicies = regularPolicies.filter(c => c.type === 'Ligado');
 
-  // Personal production totals
-  const personalTotalApi = personalPolicies.reduce((sum, item) => sum + getAnnualizedTotal(item), 0);
+  // Personal production totals (use stored total_api from DB to avoid floating-point drift)
+  const personalTotalApi = personalPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
   const personalTotalCommission = personalPolicies.reduce((sum, item) => sum + item.total_commission, 0);
 
   // Team production totals
-  const teamTotalApi = teamProductionPolicies.reduce((sum, item) => sum + getAnnualizedTotal(item), 0);
+  const teamTotalApi = teamProductionPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
   const teamTotalCommission = teamProductionPolicies.reduce((sum, item) => sum + item.total_commission, 0);
 
   // Wallet totals for CARTEIRA DE CLIENTES section
-  const walletTotalApi = walletPolicies.reduce((sum, item) => sum + getAnnualizedTotal(item), 0);
+  const walletTotalApi = walletPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
   const walletTotalCommission = walletPolicies.reduce((sum, item) => sum + item.total_commission, 0);
 
   // Grand total API (personal + team + wallet)
@@ -360,7 +360,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
       <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
       <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
       <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
-      <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(getAnnualizedTotal(commission))}</Text>
+      <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
       <View style={styles.tableCol8}>
         <Text style={[styles.tableRowText, { fontSize: 9 }]}>
           B: {formatarCurrency(commission.base_commission)} ({((commission.base_rate || 0) * 100).toFixed(0)}%)
@@ -600,7 +600,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
               <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
               <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(getAnnualizedTotal(commission))}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
               <View style={styles.tableCol8}>
                 <Text style={[styles.tableRowText, { fontSize: 9 }]}>
                   B: {formatarCurrency(commission.base_commission)} ({((commission.base_rate || 0) * 100).toFixed(0)}%)

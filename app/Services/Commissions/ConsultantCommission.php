@@ -760,10 +760,10 @@ class ConsultantCommission implements CommissionInterface
             2
         );
 
-        $this->commissionsSummary->total_api = $totalAPI;
+        $this->commissionsSummary->total_api = round($totalAPI, 2);
         $this->commissionsSummary->gross_commission = $grossCommission;
         $this->commissionsSummary->commission_refund_total = round($personalMonth->commission_refund + $personalWallet->commission_refund, 2);
-        $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged;
+        $this->commissionsSummary->total_charged = round($personalMonth->active_charged - $personalMonth->cancelled_charged, 2);
 
         if ($grossCommission >= 0) {
             $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);

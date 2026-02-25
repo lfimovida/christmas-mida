@@ -174,10 +174,10 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
         $grossCommission = round($totalCommissionToReceive - $totalCommissionToReturn + $teamFunding->commission_receivable, 2);
 
-        $this->commissionsSummary->total_api = $totalAPI;
+        $this->commissionsSummary->total_api = round($totalAPI, 2);
         $this->commissionsSummary->gross_commission = $grossCommission;
         $this->commissionsSummary->commission_refund_total = round($teamMonth->commission_refund, 2);
-        $this->commissionsSummary->total_charged = $teamMonth->active_charged - $teamMonth->cancelled_charged;
+        $this->commissionsSummary->total_charged = round($teamMonth->active_charged - $teamMonth->cancelled_charged, 2);
         Log::info("Comissão bruta: {$grossCommission}");
 
         if ($grossCommission >= 0) {

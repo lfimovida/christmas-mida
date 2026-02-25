@@ -14,6 +14,7 @@ import WalletsCard from "../ResponsibilityCards/Wallets";
 import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions";
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -87,6 +88,7 @@ export default function FinancialDirectorResponsibilities() {
             />}
             <GenerateCommissionsCard invertColors />
             <CommissionSettingsCard invertColors />
+            <PdeadsEligibleCard invertColors />
         </ResponsibilityContainer>
     );
 }
