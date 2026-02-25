@@ -125,28 +125,58 @@ export default function NotificationsIndex({ auth, notifications }) {
                 router.visit(route('homepage'));
                 break;
 
-            case 'recruitment_form_submitted':
-                // Find candidate by email
-                if (data.email) {
-                    router.visit(route('academy.candidates.find-by-email', { email: data.email }));
+            case 'recruitment_form_submitted': {
+                const candidateId = data.candidate_id || notification.data?.related_model_id;
+                if (candidateId) {
+                    router.visit(route('academy.candidates.show', { id: candidateId }));
                 } else {
                     router.visit(route('academy.candidates.index'));
                 }
                 break;
+            }
 
-            case 'new_funding_proposal':
+            case 'new_funding_proposal': {
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
+                break;
+            }
+
             case 'new_insurance_proposal':
-            case 'proposal_status_changed':
-            case 'funding_stage_changed':
-            case 'funding_created':
-                // Go to proposals review page
-                router.visit(route('proposal.review'));
+            case 'proposal_status_changed': {
+                const proposalId = data.proposal_id || notification.data?.related_model_id;
+                if (proposalId) {
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                } else {
+                    router.visit(route('proposal.review'));
+                }
                 break;
+            }
 
-            case 'policy_created':
-                // Go to policies page
-                router.visit(route('policies'));
+            case 'funding_stage_changed':
+            case 'funding_created': {
+                // Navigate to the specific process if we have the ID
+                const processId = data.proposal_id || notification.data?.related_model_id;
+                if (processId) {
+                    router.visit(route('process.detail', { processId }));
+                } else {
+                    router.visit(route('processes'));
+                }
                 break;
+            }
+
+            case 'policy_created': {
+                const proposalId = data.proposal_id || notification.data?.related_model_id;
+                if (proposalId) {
+                    router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
+                } else {
+                    router.visit(route('proposal.review'));
+                }
+                break;
+            }
 
             case 'commission_generated':
                 // Go to commissions financial page

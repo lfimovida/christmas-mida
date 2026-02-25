@@ -678,10 +678,10 @@ class ConsultantCommission implements CommissionInterface
         $totalCommissionToReceive = 0.;
         $totalDeedAmount = 0.;
         foreach ($fundings as $funding) {
-            $commissionForFunding = $percentageToReceive * $funding->deed_amount;
+            $commissionForFunding = round($percentageToReceive * $funding->deed_amount, 2);
 
             $totalDeedAmount += $funding->deed_amount;
-            $totalCommissionToReceive += $commissionForFunding;
+            $totalCommissionToReceive = round($totalCommissionToReceive + $commissionForFunding, 2);
 
             $fundingSummary = [
                 'funding' => $funding,
@@ -753,18 +753,21 @@ class ConsultantCommission implements CommissionInterface
 
         $personalFunding = $this->commissionsSummary->getPersonalFunding();
 
-        $grossCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
+        $grossCommission = round(
+            $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
             + $personalWallet->commission_receivable - $personalWallet->commission_refund
-            + $personalFunding->commission_receivable;
+            + $personalFunding->commission_receivable,
+            2
+        );
 
-        $this->commissionsSummary->total_api = $totalAPI;
+        $this->commissionsSummary->total_api = round($totalAPI, 2);
         $this->commissionsSummary->gross_commission = $grossCommission;
-        $this->commissionsSummary->commission_refund_total = $personalMonth->commission_refund + $personalWallet->commission_refund;
-        $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged;
+        $this->commissionsSummary->commission_refund_total = round($personalMonth->commission_refund + $personalWallet->commission_refund, 2);
+        $this->commissionsSummary->total_charged = round($personalMonth->active_charged - $personalMonth->cancelled_charged, 2);
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * CommissionSetting::getRetentionPercentage();
-            $finalCommission = $grossCommission - $retentionFundCommission;
+            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $finalCommission = round($grossCommission - $retentionFundCommission, 2);
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;

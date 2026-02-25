@@ -16,6 +16,9 @@ use App\Services\MockModeService;
 
 class SimulateController extends Controller
 {
+    /** Holds the detected error type from the last API call (used to enrich error responses) */
+    private ?string $lastApiErrorType = null;
+
     /**
      * Validate NIF (Portuguese or foreign)
      * Portuguese NIF: exactly 9 digits
@@ -56,41 +59,85 @@ class SimulateController extends Controller
      */
     private function getErrorMessage($errorCode, $field = null)
     {
+        $fieldTranslations = [
+            'award'       => 'Prémio',
+            'birthDay'    => 'Data de Nascimento',
+            'capital'     => 'Capital',
+            'deadLine'    => 'Prazo',
+            'date'        => 'Data',
+            'paymentType' => 'Tipo de Pagamento',
+            'risks'       => 'Coberturas',
+            'risks 52'    => 'Doenças Graves',
+            'risk52Value' => 'Doenças Graves',
+        ];
+
+        // Specific field+code combinations with user-friendly messages
+        if ($field === 'award' && $errorCode === 984) {
+            return 'O prémio calculado é inferior ao mínimo de 93,66 €/mês. Reduza as coberturas selecionadas ou aumente o capital segurado.';
+        }
+
         $messages = [
             900 => 'Campo obrigatório não preenchido',
             901 => 'Campo inválido',
             902 => 'Tamanho máximo excedido',
-            910 => 'Número total de items inválido ou vazio',
+            910 => 'Número total de itens inválido ou vazio',
             911 => 'Número(s) de item inválido(s)',
-            912 => 'Valor fora dos parâmetros',
-            913 => 'Valor inferior ao esperado',
-            914 => 'Valor superior ao esperado',
+            912 => 'Valor fora dos parâmetros aceites',
+            913 => 'Valor inferior ao mínimo esperado',
+            914 => 'Valor superior ao máximo esperado',
             915 => 'Valor duplicado',
-            // Additional error codes that may appear
-            984 => 'Erro de validação no campo award (prémio/bonificação)',
+            984 => 'O prémio calculado é inferior ao mínimo de 93,66 €/mês. Reduza as coberturas selecionadas ou aumente o capital segurado.',
         ];
 
         $message = $messages[$errorCode] ?? "Erro de validação (código: {$errorCode})";
 
         if ($field) {
-            // Translate common field names to Portuguese
-            $fieldTranslations = [
-                'award' => 'Prémio/Bonificação',
-                'birthDay' => 'Data de Nascimento',
-                'capital' => 'Capital',
-                'deadLine' => 'Prazo',
-                'date' => 'Data',
-                'paymentType' => 'Tipo de Pagamento',
-                'risks' => 'Riscos/Coberturas',
-                'risks 52' => 'Doenças Graves (Percentagem)',
-                'risk52Value' => 'Doenças Graves (Percentagem)',
-            ];
-
             $fieldName = $fieldTranslations[$field] ?? $field;
+            // For capital-specific errors, add a hint
+            if ($field === 'capital') {
+                return "{$message} - Campo: {$fieldName}. Verifique se o valor do capital é suportado pela seguradora.";
+            }
             return "{$message} - Campo: {$fieldName}";
         }
 
         return $message;
+    }
+
+    /**
+     * Detect a specific error type from the raw API response body.
+     * Returns a string identifier used to provide targeted feedback on the frontend.
+     */
+    private function detectErrorType(string $responseBody): ?string
+    {
+        $data = json_decode($responseBody, true);
+        if (!is_array($data)) {
+            // Plain text response — check for known keywords
+            if (stripos($responseBody, '93.66') !== false || stripos($responseBody, '93,66') !== false
+                || stripos($responseBody, 'minimo') !== false || stripos($responseBody, 'mínimo') !== false) {
+                return 'minimum_premium';
+            }
+            return null;
+        }
+
+        // Minimum premium: award field with error code 984
+        if (isset($data['award'])) {
+            $awardCodes = is_array($data['award']) ? $data['award'] : [$data['award']];
+            if (in_array(984, array_map('intval', $awardCodes))) {
+                return 'minimum_premium';
+            }
+        }
+
+        // Capital validation error
+        if (isset($data['capital'])) {
+            return 'capital_invalid';
+        }
+
+        // Risk52 / Doenças Graves error
+        if (isset($data['risk52Value']) || isset($data['risks 52'])) {
+            return 'risk52_invalid';
+        }
+
+        return null;
     }
 
     /**
@@ -133,6 +180,30 @@ class SimulateController extends Controller
 
         // If no structured error found, return the raw response
         return $responseBody;
+    }
+
+    /**
+     * Strip internal prefixes from exception messages to produce clean, user-facing text.
+     */
+    private function formatApiErrorMessage(string $message): string
+    {
+        $prefixes = [
+            'API call failed: ',
+            'Error calling VP API: API call failed: ',
+            'Error calling VP API: ',
+        ];
+        foreach ($prefixes as $prefix) {
+            if (str_starts_with($message, $prefix)) {
+                return substr($message, strlen($prefix));
+            }
+        }
+
+        // Generic connectivity error — surface a safe message
+        if (str_contains($message, 'cURL') || str_contains($message, 'Connection') || str_contains($message, 'timed out')) {
+            return 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.';
+        }
+
+        return $message;
     }
 
     /**
@@ -367,8 +438,10 @@ class SimulateController extends Controller
                 return $data;
             }
 
-            // Parse error response
-            $errorMessage = $this->parseApiError($response->body());
+            // Parse error response and detect specific error type for richer frontend feedback
+            $responseBody = $response->body();
+            $this->lastApiErrorType = $this->detectErrorType($responseBody);
+            $errorMessage = $this->parseApiError($responseBody);
             throw new \Exception('API call failed: ' . $errorMessage);
         } catch (\Exception $e) {
             if (strpos($e->getMessage(), 'API call failed') === false) {
@@ -911,10 +984,12 @@ class SimulateController extends Controller
             ], 200);
         } catch (\Exception $e) {
             Log::error("VP Simulation Error: " . $e->getMessage());
+            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
             return response()->json([
                 'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $errorMessage,
+                'error_type' => $this->lastApiErrorType,
+            ], 422);
         }
     }
 
@@ -1369,10 +1444,12 @@ class SimulateController extends Controller
             ], 200);
         } catch (\Exception $e) {
             Log::error("VP Public Simulation Error: " . $e->getMessage());
+            $errorMessage = $this->formatApiErrorMessage($e->getMessage());
             return response()->json([
                 'success' => false,
-                'error' => $e->getMessage(),
-            ], 500);
+                'error' => $errorMessage,
+                'error_type' => $this->lastApiErrorType,
+            ], 422);
         }
     }
 

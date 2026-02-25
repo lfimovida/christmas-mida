@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use App\Enums\IdentityDocumentTypeEnum;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
 
@@ -257,6 +258,50 @@ class FundingProposalEmissionController extends Controller
 
         $steps = $proposal['steps'];
 
+        // Validate CC document uploads when mandatory
+        if (\App\Models\GeneralSetting::isCCUploadMandatory()) {
+            $ccDocuments = $proposal['cc_documents'] ?? [];
+            $missingDocs = [];
+
+            foreach ($steps as $stepKey => $step) {
+                if (strpos($stepKey, 'holder') === false) continue;
+
+                $titularType = 'account_holder';
+                $titularIndex = $stepKey === 'proposal.first-holder' ? 0 : 1;
+                $docTypeStr = $step['identity_document_type'] ?? 'cc';
+                $titularName = $step['name'] ?? 'Titular ' . ($titularIndex + 1);
+
+                try {
+                    $docType = IdentityDocumentTypeEnum::from($docTypeStr);
+                } catch (\ValueError $e) {
+                    $docType = IdentityDocumentTypeEnum::CC;
+                    $docTypeStr = 'cc';
+                }
+
+                if ($docType->requiresTwoSides()) {
+                    if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_front"])) {
+                        $missingDocs[] = "Frente do documento de {$titularName}";
+                    }
+                    if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_back"])) {
+                        $missingDocs[] = "Verso do documento de {$titularName}";
+                    }
+                } else {
+                    if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_single"])) {
+                        $missingDocs[] = "Documento de identificação de {$titularName}";
+                    }
+                }
+            }
+
+            if (!empty($missingDocs)) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'cc_documents' => 'Documentos de identificação em falta: ' . implode(', ', $missingDocs) . '.',
+                    ]);
+                }
+                return response()->json(['error' => 'Documentos de identificação em falta'], 422);
+            }
+        }
+
         try {
             DB::beginTransaction();
 
@@ -470,10 +515,20 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
+            'titular_type' => $doc['titular_type'],
+            'titular_index' => $doc['titular_index'],
+            'document_type' => $doc['document_type'],
+            'side' => $doc['side'],
+            'name' => $doc['original_name'],
+            'size' => $doc['size'],
+        ])->values()->toArray();
+
         return Inertia::render('Proposal/Funding/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
+            'existingDocuments' => $existingDocuments,
         ]);
     }
 

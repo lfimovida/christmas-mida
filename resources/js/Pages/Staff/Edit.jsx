@@ -41,7 +41,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -116,18 +116,20 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 errorMessage={errors.taxpayer_number && 'Insira o NIF'}
             />
 
-            <TextInput
-                id="agent_code"
-                name="agent_code"
-                title="Código de Agente"
-                value={data.agent_code}
-                className="mt-1 block w-full"
-                onChange={(e) =>
-                    setData("agent_code", e.target.value)
-                }
-                errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
-                optional={true}
-            />
+            {canEditAgentCode && (
+                <TextInput
+                    id="agent_code"
+                    name="agent_code"
+                    title="Código de Agente"
+                    value={data.agent_code}
+                    className="mt-1 block w-full"
+                    onChange={(e) =>
+                        setData("agent_code", e.target.value)
+                    }
+                    errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
+                    optional={true}
+                />
+            )}
 
             <PersonSelectorInput
                 title="Supervisor"
@@ -636,7 +638,7 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [] }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], canEditAgentCode = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -742,6 +744,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     errors={errors}
                     possibleSupervisors={possibleSupervisors}
                     possibleResponsiblePersons={possibleResponsiblePersons}
+                    canEditAgentCode={canEditAgentCode}
                 />
 
                 <ProfessionalInformationForm

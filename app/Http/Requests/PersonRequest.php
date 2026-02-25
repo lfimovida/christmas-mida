@@ -37,9 +37,14 @@ class PersonRequest extends FormRequest
         $identityDocumentType = $this->input('identity_document_type', 'cc');
         $isCC = $identityDocumentType === 'cc';
 
+        $isForeignTaxpayer = $this->boolean('taxpayer_number_is_foreign');
+
         $rules = [
             'name' => 'required|string|max:255',
-            'taxpayer_number' => ['required', 'string', 'regex:/^[0-9]{9}$/'],
+            'taxpayer_number_is_foreign' => ['nullable', 'boolean'],
+            'taxpayer_number' => $isForeignTaxpayer
+                ? ['required', 'string', 'regex:/^[A-Z0-9]+$/i', 'min:5', 'max:20']
+                : ['required', 'string', 'regex:/^[0-9]{9}$/'],
             'identity_document_type' => ['required', 'string', Rule::in(['cc', 'passport', 'titulo_residencia', 'other'])],
             'citizen_card' => ['required', 'string', 'max:50'],
             'birth_date' => ['required', 'date', 'before_or_equal:today'],
@@ -106,7 +111,11 @@ class PersonRequest extends FormRequest
             'name.required' => 'O nome é obrigatório.',
             'name.max' => 'O nome não pode ter mais de 255 caracteres.',
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',
-            'taxpayer_number.regex' => 'O número de contribuinte deve ter exatamente 9 dígitos.',
+            'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
+                ? 'O NIF estrangeiro deve ser alfanumérico.'
+                : 'O número de contribuinte deve ter exatamente 9 dígitos.',
+            'taxpayer_number.min' => 'O NIF estrangeiro deve ter entre 5 e 20 caracteres.',
+            'taxpayer_number.max' => 'O NIF estrangeiro deve ter entre 5 e 20 caracteres.',
             'identity_document_type.required' => 'O tipo de documento de identificação é obrigatório.',
             'identity_document_type.in' => 'O tipo de documento de identificação selecionado é inválido.',
             'citizen_card.required' => "O número do {$documentTypeLabel} é obrigatório.",

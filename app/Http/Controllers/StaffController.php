@@ -421,6 +421,13 @@ class StaffController extends Controller
                 'created_at' => $th->created_at?->format('Y-m-d H:i:s'),
             ]);
 
+        $canEditAgentCode = Auth::user()->hasAnyRole([
+            'AdministrativeCoordinator',
+            'OperationsDirector',
+            'SuperAdmin',
+            'CEO',
+        ]);
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
@@ -428,6 +435,7 @@ class StaffController extends Controller
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
+            'canEditAgentCode' => $canEditAgentCode,
         ]);
     }
 
@@ -459,14 +467,24 @@ class StaffController extends Controller
         Log::info('  iban: ' . ($request->input('iban') ?? 'NULL'));
         Log::info('=======================');
 
-        // Convert empty strings to null for optional fields
-        $request->merge([
-            'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
-            'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
-            'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
+        $canEditAgentCodeForValidation = Auth::user()->hasAnyRole([
+            'AdministrativeCoordinator',
+            'OperationsDirector',
+            'SuperAdmin',
+            'CEO',
         ]);
 
-        $request->validate([
+        // Convert empty strings to null for optional fields
+        $merge = [
+            'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
+            'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
+        ];
+        if ($canEditAgentCodeForValidation) {
+            $merge['agent_code'] = $request->agent_code === '' ? null : $request->agent_code;
+        }
+        $request->merge($merge);
+
+        $validationRules = [
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
@@ -478,8 +496,11 @@ class StaffController extends Controller
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
-            'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
-        ]);
+        ];
+        if ($canEditAgentCodeForValidation) {
+            $validationRules['agent_code'] = ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)];
+        }
+        $request->validate($validationRules);
 
         Log::info('Validation passed successfully!');
 
@@ -493,7 +514,7 @@ class StaffController extends Controller
 
         $data = [
             // Note: name and email are not editable on update
-            'agent_code' => $request->agent_code,
+            'agent_code' => $canEditAgentCodeForValidation ? $request->agent_code : $user->agent_code,
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
             'taxpayer_number' => $request->taxpayer_number,
