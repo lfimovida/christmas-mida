@@ -421,8 +421,6 @@ class StaffController extends Controller
                 'created_at' => $th->created_at?->format('Y-m-d H:i:s'),
             ]);
 
-        $canEditAgentCode = Auth::user()->hasAnyRole(['CEO', 'OperationsDirector', 'AdministrativeCoordinator', 'NationalCoordinator']);
-
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
@@ -430,7 +428,6 @@ class StaffController extends Controller
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
-            'canEditAgentCode' => $canEditAgentCode,
         ]);
     }
 

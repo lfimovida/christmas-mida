@@ -41,7 +41,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -127,7 +127,6 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 }
                 errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
                 optional={true}
-                disabled={!canEditAgentCode}
             />
 
             <PersonSelectorInput
@@ -637,7 +636,7 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], canEditAgentCode = false }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [] }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -743,7 +742,6 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     errors={errors}
                     possibleSupervisors={possibleSupervisors}
                     possibleResponsiblePersons={possibleResponsiblePersons}
-                    canEditAgentCode={canEditAgentCode}
                 />
 
                 <ProfessionalInformationForm
