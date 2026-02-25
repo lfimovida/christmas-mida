@@ -448,7 +448,9 @@ class ProposalsController extends Controller
         }
 
         // Load policy if it exists
-        $policy = Policy::with(['policyStatus', 'insuranceType'])
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'priceHistory' => function ($q) {
+            $q->orderBy('effective_date', 'asc');
+        }])
             ->where('proposal_id', $proposal->id)
             ->first();
 

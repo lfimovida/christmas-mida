@@ -50,25 +50,29 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             $policiesObj = $userCommissionSummary->$getter()->$method();
             foreach ($policiesObj as $policyObj) {
                 $policy = $policyObj['policy'];
-                $policyAPI = $policy->totalApi();
+                $policyDate = $isCancelled && $policy->cancel_date
+                    ? \Carbon\Carbon::parse($policy->cancel_date)
+                    : $this->date;
+                $policyAPI = $policy->totalApiAt($policyDate);
                 $commissionRates = $this->getCommissionRatesForPolicy($policy);
+                $apiAt = $policy->apiAt($policyDate);
 
                 $commission = $isCancelled
-                    ? $policy->getTotalCommissionToReturn($commissionRates['base'], $commissionRates['complementary'], 12)
-                    : $policy->getTotalCommission($commissionRates['base'], $commissionRates['complementary']);
+                    ? $policy->getTotalCommissionToReturnAt($policyDate, $commissionRates['base'], $commissionRates['complementary'], 12)
+                    : $policy->getTotalCommissionAt($policyDate, $commissionRates['base'], $commissionRates['complementary']);
 
                 $policySummary = [
                     'policy' => $policy,
                     'total_api' => $policyAPI,
                     'total_commission' => $commission,
-                    'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                    'base_api' => floatval($policy->base_api),
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyDate),
+                    'base_api' => $apiAt['base_api'],
                     'base_rate' => $commissionRates['base'],
-                    'base_commission' => $policy->getBaseCommission($commissionRates['base']),
-                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                    'complementary_api' => floatval($policy->complementary_api),
+                    'base_commission' => $policy->getBaseCommissionAt($policyDate, $commissionRates['base']),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyDate),
+                    'complementary_api' => $apiAt['complementary_api'],
                     'complementary_rate' => $commissionRates['complementary'],
-                    'complementary_commission' => $policy->getComplementaryCommission($commissionRates['complementary']),
+                    'complementary_commission' => $policy->getComplementaryCommissionAt($policyDate, $commissionRates['complementary']),
                 ];
 
                 if ($isCancelled) {

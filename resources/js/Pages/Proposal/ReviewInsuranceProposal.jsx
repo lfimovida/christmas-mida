@@ -17,6 +17,7 @@ import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
+import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -497,6 +498,7 @@ export default function ReviewInsuranceProposal({
                                             />
                                         </div>
                                     </div>
+                                    <PolicyPriceHistory priceHistory={policy.price_history} />
                                 </div>
                             </div>
                         )}

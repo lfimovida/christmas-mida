@@ -54,6 +54,47 @@ class CommissionSettingsController extends Controller
         ]);
     }
 
+    public function history(Request $request)
+    {
+        $this->checkAccess();
+
+        $query = CommissionSettingAudit::with(['setting', 'user'])
+            ->orderBy('created_at', 'desc');
+
+        if ($category = $request->query('category')) {
+            $query->whereHas('setting', fn($q) => $q->where('category', $category));
+        }
+
+        if ($role = $request->query('role')) {
+            $query->whereHas('setting', fn($q) => $q->where('role', $role));
+        }
+
+        $audits = $query->paginate(30)->withQueryString();
+
+        $audits->through(function ($audit) {
+            return [
+                'id' => $audit->id,
+                'created_at' => $audit->created_at,
+                'user_name' => $audit->user?->name ?? 'Sistema',
+                'category' => $audit->setting?->category,
+                'role' => $audit->setting?->role,
+                'insurance_type_slug' => $audit->setting?->insurance_type_slug,
+                'setting_key' => $audit->setting?->setting_key,
+                'old_value' => $audit->old_value,
+                'new_value' => $audit->new_value,
+                'change_reason' => $audit->change_reason,
+            ];
+        });
+
+        return Inertia::render('Admin/CommissionSettingsHistory', [
+            'audits' => $audits,
+            'filters' => [
+                'category' => $request->query('category', ''),
+                'role' => $request->query('role', ''),
+            ],
+        ]);
+    }
+
     public function update(Request $request)
     {
         $this->checkAccess();

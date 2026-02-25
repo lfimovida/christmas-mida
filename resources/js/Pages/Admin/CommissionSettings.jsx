@@ -1,4 +1,4 @@
-import { Head, router, usePage } from "@inertiajs/react";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -311,11 +311,19 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
             <AuthenticatedLayout user={auth.user} news={true}>
                 <div className="py-8">
                     <div className="max-w-5xl mx-auto sm:px-6 lg:px-8 space-y-4">
-                        <div className="bg-white rounded-2xl p-6">
-                            <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
-                            <p className="text-sm text-gray-500 mt-1">
-                                Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
-                            </p>
+                        <div className="bg-white rounded-2xl p-6 flex items-start justify-between gap-4">
+                            <div>
+                                <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
+                                <p className="text-sm text-gray-500 mt-1">
+                                    Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
+                                </p>
+                            </div>
+                            <Link
+                                href={route("admin.commission-settings.history")}
+                                className="shrink-0 text-sm text-primary font-semibold underline underline-offset-2 hover:opacity-70"
+                            >
+                                Ver Histórico
+                            </Link>
                         </div>
 
                         {/* 1. First Year Commissions */}
