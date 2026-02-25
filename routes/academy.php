@@ -121,7 +121,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
     Route::post('/candidatos', [AcademyCandidatesController::class, 'store'])->name('academy.candidates.store');
-    Route::get('/candidatos/{id}', [AcademyCandidatesController::class, 'show'])->name('academy.candidates.show');
+    Route::get('/candidatos/{id}', [AcademyCandidatesController::class, 'show'])->where('id', '[0-9]+')->name('academy.candidates.show');
     Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
     Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
     Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
