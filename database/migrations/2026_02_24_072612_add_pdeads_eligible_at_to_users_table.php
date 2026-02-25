@@ -9,7 +9,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::table('users', function (Blueprint $table) {
-            $table->timestamp('pdeads_eligible_at')->nullable()->after('wallet_force_unlocked');
+            $table->timestamp('pdeads_eligible_at')->nullable();
         });
     }
 
