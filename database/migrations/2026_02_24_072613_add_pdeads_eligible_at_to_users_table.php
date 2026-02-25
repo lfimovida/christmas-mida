@@ -8,15 +8,19 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            $table->timestamp('pdeads_eligible_at')->nullable();
-        });
+        if (!Schema::hasColumn('users', 'pdeads_eligible_at')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->timestamp('pdeads_eligible_at')->nullable();
+            });
+        }
     }
 
     public function down(): void
     {
-        Schema::table('users', function (Blueprint $table) {
-            $table->dropColumn('pdeads_eligible_at');
-        });
+        if (Schema::hasColumn('users', 'pdeads_eligible_at')) {
+            Schema::table('users', function (Blueprint $table) {
+                $table->dropColumn('pdeads_eligible_at');
+            });
+        }
     }
 };
