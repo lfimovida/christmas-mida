@@ -270,6 +270,26 @@ class AcademyQuizAttemptsController extends Controller
             );
         }
 
+        // Notify FinancialDirector if trainee scored below 50% (LF-072)
+        try {
+            $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
+            $isReproved = $maxScore > 0 && $validated['final_score'] < ($maxScore * 0.5);
+
+            if ($isReproved) {
+                $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
+                \App\Services\EmailNotificationService::send('trainee_reproved', [
+                    'attempt_id' => $attempt->id,
+                    'trainee_name' => $traineeName,
+                    'quiz_name' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste',
+                    'score' => $validated['final_score'],
+                    'max_score' => $maxScore,
+                    'date' => now()->format('d/m/Y'),
+                ], $attempt);
+            }
+        } catch (\Exception $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send trainee reproved notification: ' . $e->getMessage());
+        }
+
         return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');
     }
 }

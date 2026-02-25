@@ -178,8 +178,7 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::delete('/rascunhos/{id}', [AcademyQuizDraftsController::class, 'destroy'])->name('academy.trainer.drafts.destroy');
     Route::post('/rascunhos/{id}/finalizar', [AcademyQuizDraftsController::class, 'complete'])->name('academy.trainer.drafts.complete');
 
-    // Quiz Attempts - view and grade attempts from trainees
-    Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.trainer.quiz-attempts.show');
+    // Quiz Attempts - grade only (view route is defined separately to allow FinancialDirector access)
     Route::post('/tentativas/{attemptId}/avaliar', [AcademyQuizAttemptsController::class, 'grade'])->name('academy.trainer.quiz-attempts.grade');
     
     // Schedule - view and create for their classes (specific routes before generic {id} routes)
@@ -204,6 +203,11 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::put('/documentos/{id}', [AcademyDocumentsController::class, 'update'])->name('academy.trainer.documents.update');
     Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.trainer.documents.destroy');
 });
+
+// Quiz attempt view - separate route to allow FinancialDirector read-only access via reproved notifications
+Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin|FinancialDirector'])
+    ->get('/academia/formador/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])
+    ->name('academy.trainer.quiz-attempts.show');
 
 // Trainee routes (Trainee role)
 Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function () {

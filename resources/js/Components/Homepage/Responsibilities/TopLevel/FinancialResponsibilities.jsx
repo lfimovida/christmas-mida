@@ -10,10 +10,10 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
             Dashboard<br></br>Financeira
         </>
     );
-    
+
     // Hide InternalPayments for Coordinator and NationalCoordinator
     const shouldShowInternalPayments = userRole !== 'Coordinator' && userRole !== 'NationalCoordinator';
-    
+
     // Show CEO Debug Commissions for CEO and Financial Director roles
     const shouldShowCEODebug = userRole === 'CEO' || userRole === 'FinancialDirector';
 
