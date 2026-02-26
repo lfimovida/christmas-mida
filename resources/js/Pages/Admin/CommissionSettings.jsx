@@ -5,20 +5,13 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
 import { useEffect, useState, useCallback } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
+import { ROLE_LABELS } from "@/utils/roleLabels";
 
 // -------------------------------------------------------
 // Helpers
 // -------------------------------------------------------
 const pct = (v) => (parseFloat(v) * 100).toFixed(2);
 const fromPct = (v) => (parseFloat(v) / 100).toString();
-
-const ROLE_LABELS = {
-    Consultant: "Consultor(a)",
-    TeamDirector: "Diretor(a) de Equipa",
-    JuniorDistrictDirector: "Diretor(a) de Distrito Júnior",
-    NationalCoordinator: "Coordenador(a) Nacional",
-    OperationsDirector: "Diretor(a) de Operações",
-};
 
 const SLUG_LABELS = {
     "home-life": "Vida Habitação",
