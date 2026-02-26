@@ -71,18 +71,23 @@ Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('re
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
-    Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
-    Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
-    Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-    Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
-    Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+
+    // Data-lookup routes used by both public and authenticated simulators
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
-    Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
-    Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-    Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
-    Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
-    Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+
+    Route::middleware(['auth', 'verified'])->group(function () {
+        Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
+        Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
+        Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+        Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
+        Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+        Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
+        Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+        Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
+        Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
+        Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+    });
 });
 
 Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
