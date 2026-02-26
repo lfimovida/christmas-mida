@@ -280,6 +280,7 @@ class AcademyQuizAttemptsController extends Controller
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
                 \App\Services\EmailNotificationService::send('trainee_reproved', [
                     'attempt_id' => $attempt->id,
+                    'trainee_user_id' => $attempt->trainee->user->id ?? null,
                     'trainee_name' => $traineeName,
                     'quiz_name' => $attempt->quiz->titulo ?? $attempt->quiz->title ?? 'Teste',
                     'score' => $validated['final_score'],

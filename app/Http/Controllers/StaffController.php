@@ -438,6 +438,7 @@ class StaffController extends Controller
             'thresholdHistory' => $thresholdHistory,
             'canOverrideWallet' => $canOverrideWallet,
             'canEditAgentCode' => $canEditAgentCode,
+            'readOnly' => Auth::user()->hasRole('FinancialDirector'),
         ]);
     }
 

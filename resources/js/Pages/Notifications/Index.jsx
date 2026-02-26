@@ -203,8 +203,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                 break;
 
             case 'trainee_reproved':
-                if (data.attempt_id) {
-                    router.visit(route('academy.trainer.quiz-attempts.show', { attemptId: data.attempt_id }));
+                if (data.trainee_user_id) {
+                    router.visit(route('staff.edit', data.trainee_user_id));
                 } else {
                     router.visit(route('homepage'));
                 }
