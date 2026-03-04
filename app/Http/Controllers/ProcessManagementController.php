@@ -2356,9 +2356,9 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Only CEO can delete
-        if ($user_role !== 'CEO') {
-            abort(403, 'Only CEO can delete credit processes');
+        // Only CEO and CreditManager can delete
+        if (!in_array($user_role, ['CEO', 'CreditManager'])) {
+            abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 
         try {
@@ -2389,28 +2389,10 @@ class ProcessManagementController extends Controller
 
             // Delete funding proposal details and related data
             if ($fundingProposal) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1374','message'=>'Before accountHolders access','data'=>['funding_proposal_id'=>$fundingProposal->id,'has_method'=>method_exists($fundingProposal, 'accountHolders')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
-                // Delete account holders using relationship method
-                try {
-                    $accountHoldersRelation = $fundingProposal->accountHolders();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1377','message'=>'accountHolders relation result','data'=>['is_null'=>is_null($accountHoldersRelation),'type'=>gettype($accountHoldersRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
-                    if ($accountHoldersRelation !== null) {
-                        $accountHolders = $accountHoldersRelation->get();
-                        if ($accountHolders && $accountHolders->count() > 0) {
-                            foreach ($accountHolders as $accountHolder) {
-                                $accountHolder->delete();
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1385','message'=>'accountHolders error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
-                    // Ignore if relationship doesn't exist
+                // Delete account holders
+                $accountHolders = $fundingProposal->accountHolders()->get();
+                foreach ($accountHolders as $accountHolder) {
+                    $accountHolder->delete();
                 }
 
                 // Delete funding proposal

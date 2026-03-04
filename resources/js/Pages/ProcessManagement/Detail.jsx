@@ -1258,20 +1258,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // Check if user is CEO
-    // Handle both array of strings and array of objects
-    const checkCEO = () => {
-        if (auth?.user?.roles) {
-            if (Array.isArray(auth.user.roles)) {
-                return auth.user.roles.some(role =>
-                    (typeof role === 'string' && role === 'CEO') ||
-                    (typeof role === 'object' && role?.name === 'CEO')
-                );
-            }
+    // Check if user can delete processes (CEO or CreditManager)
+    const canDeleteProcess = (() => {
+        if (auth?.user?.roles && Array.isArray(auth.user.roles)) {
+            return auth.user.roles.some(role => {
+                const name = typeof role === 'string' ? role : role?.name;
+                return name === 'CEO' || name === 'CreditManager';
+            });
         }
         return false;
-    };
-    const isCEO = checkCEO();
+    })();
 
     // Default permissions if not provided
     const defaultPermissions = {
@@ -1450,24 +1446,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
-            header={
-                <div className="flex justify-between items-center w-full">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                        Detalhes do Processo
-                    </h2>
-                    {/* Delete Button - CEO Only */}
-                    {isCEO && proposal?.id && (
-                        <button
-                            type="button"
-                            onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
-                        >
-                            <Trash2 size={18} />
-                            Eliminar Processo
-                        </button>
-                    )}
-                </div>
-            }
         >
             <Head title={`Processo N° GC ${processId}`} />
 
@@ -1482,6 +1460,19 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
+                {/* Delete Button - CEO & CreditManager */}
+                {canDeleteProcess && proposal?.id && (
+                    <div className="flex justify-end px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12 mb-4">
+                        <button
+                            type="button"
+                            onClick={() => setIsDeleteDialogOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                        >
+                            <Trash2 size={18} />
+                            Eliminar Processo
+                        </button>
+                    </div>
+                )}
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
