@@ -1663,6 +1663,8 @@ class ProcessManagementController extends Controller
         // Mock mode not supported for download
         MockModeService::ensureNotMockMode();
 
+        set_time_limit(300); // Allow up to 5 minutes for large downloads
+
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         $documents = Document::where('proposal_id', $proposal->id)->get();
 
@@ -1673,6 +1675,10 @@ class ProcessManagementController extends Controller
         $zipFileName = 'documentos-processo-' . $proposalId . '.zip';
         $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
 
+        if (!$zipTempPath) {
+            abort(500, 'Não foi possível criar ficheiro temporário.');
+        }
+
         try {
             $zip = new \ZipArchive();
             if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
@@ -1680,29 +1686,78 @@ class ProcessManagementController extends Controller
             }
 
             $addedNames = [];
-            foreach ($documents as $document) {
-                if (!Storage::disk('public')->exists($document->path)) {
-                    continue;
-                }
+            $skipped = 0;
+            $tempFiles = []; // Track temp files for remote downloads
 
-                // Avoid name collisions
+            foreach ($documents as $document) {
+                // Resolve unique name first
                 $name = $document->name;
                 if (in_array($name, $addedNames)) {
                     $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
                 }
-                $addedNames[] = $name;
 
-                $content = Storage::disk('public')->get($document->path);
-                $zip->addFromString($name, $content);
+                // Try local storage first — use addFile() to avoid loading into memory
+                if ($document->path && Storage::disk('public')->exists($document->path)) {
+                    $localPath = Storage::disk('public')->path($document->path);
+                    $zip->addFile($localPath, $name);
+                    $addedNames[] = $name;
+                    continue;
+                }
+
+                // Fallback: fetch from URL (e.g., production DB with remote files)
+                if ($document->url) {
+                    try {
+                        $content = @file_get_contents($document->url);
+                        if ($content !== false) {
+                            // Save to temp file to use addFile() instead of addFromString()
+                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
+                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
+                                unset($content);
+                                $zip->addFile($tempFile, $name);
+                                $tempFiles[] = $tempFile;
+                                $addedNames[] = $name;
+                                continue;
+                            }
+                            unset($content);
+                            if ($tempFile) @unlink($tempFile);
+                        }
+                    } catch (\Throwable $e) {
+                        // Fall through to skipped
+                    }
+                }
+
+                $skipped++;
+                \Log::warning('Download ZIP: ficheiro não encontrado', [
+                    'document_id' => $document->id,
+                    'path' => $document->path,
+                    'url' => $document->url,
+                ]);
+            }
+
+            if (empty($addedNames)) {
+                $zip->close();
+                unlink($zipTempPath);
+                foreach ($tempFiles as $tf) { @unlink($tf); }
+                abort(404, 'Nenhum ficheiro disponível para descarregar.');
             }
 
             $zip->close();
+
+            // Clean up remote temp files after ZIP is built
+            foreach ($tempFiles as $tf) { @unlink($tf); }
 
             return response()->download($zipTempPath, $zipFileName, [
                 'Content-Type' => 'application/zip',
             ])->deleteFileAfterSend(true);
         } catch (\Throwable $e) {
-            @unlink($zipTempPath);
+            foreach ($tempFiles ?? [] as $tf) { @unlink($tf); }
+            if (file_exists($zipTempPath)) {
+                unlink($zipTempPath);
+            }
+            \Log::error('Download ZIP falhou', [
+                'proposal_id' => $proposalId,
+                'error' => $e->getMessage(),
+            ]);
             throw $e;
         }
     }
