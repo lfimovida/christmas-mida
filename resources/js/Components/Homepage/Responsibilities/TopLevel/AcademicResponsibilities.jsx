@@ -7,8 +7,13 @@ import EvaluateTraineesCard from "../../ResponsibilityCards/EvaluateTrainees";
 import DocumentsCard from "../../ResponsibilityCards/Documents";
 import CalendarCard from "../../ResponsibilityCards/Calendar";
 import ModulesCard from "../../ResponsibilityCards/Modules";
+import PdeadsEligibleCard from "../../ResponsibilityCards/PdeadsEligible";
 
-export default function AcademicResponsibilities({ isOpen }) {
+const PDEADS_ROLES = ['CEO', 'OperationsDirector'];
+
+export default function AcademicResponsibilities({ isOpen, userRole }) {
+    const showPdeads = !userRole || PDEADS_ROLES.includes(userRole);
+
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {<DashboardCard specificRoute="academy.dashboard" />}
@@ -19,6 +24,7 @@ export default function AcademicResponsibilities({ isOpen }) {
             <DocumentsCard onClick={route("academy.documents.index")} title="Documentos" />
             <CalendarCard onClick={route("academy.schedule.index")} />
             {<ModulesCard onClick={route("academy.modules.index")} />}
+            {showPdeads && <PdeadsEligibleCard />}
         </ResponsibilityContainer>
     );
 }

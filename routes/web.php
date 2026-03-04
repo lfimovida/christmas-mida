@@ -71,18 +71,23 @@ Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('re
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
-    Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
-    Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
-    Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
-    Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
-    Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+
+    // Data-lookup routes used by both public and authenticated simulators
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
-    Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
-    Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
-    Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
-    Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
-    Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+
+    Route::middleware(['auth', 'verified'])->group(function () {
+        Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
+        Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
+        Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
+        Route::get('/saude-rvs', [SimulateController::class, 'healthRVS'])->name('simulate.health.rvs');
+        Route::get('/acidentes-pessoais', [SimulateController::class, 'personalAccidents'])->name('simulate.personal-accidents');
+        Route::post('/vida-pleno', [SimulateController::class, 'simulateVP'])->name('simulate-vp');
+        Route::post('/saude', [SimulateController::class, 'simulateHealth'])->name('simulate-health');
+        Route::post('/saude-rvs', [SimulateController::class, 'simulateHealthRVS'])->name('simulate-health-rvs');
+        Route::post('/vida-habitacao', [SimulateController::class, 'simulateVH'])->name('simulate-vh');
+        Route::post('/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidents'])->name('simulate-personal-accidents');
+    });
 });
 
 Route::get('/pagina-inicial', HomepageController::class)->middleware(['auth', 'verified'])->name('homepage');
@@ -298,6 +303,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/financeira/escriturados/bulk-update', [\App\Http\Controllers\FinancialEscrituradosController::class, 'bulkUpdateToFundingDeeded'])->name('financial.escriturados.bulk-update');
     });
 
+    // PDEADS Eligible Consultants Report (CEO and FinancialDirector)
+    Route::get('/financeira/pdeads-elegiveis', [\App\Http\Controllers\PdeadsEligibleController::class, 'index'])
+        ->middleware(['role:CEO|FinancialDirector|OperationsDirector'])
+        ->name('pdeads.eligible');
+
     // Commission Receipt Routes
     Route::prefix('api/commissions')->group(function () {
         // Use explicit parameter name to avoid model binding for mock commission IDs
@@ -436,6 +446,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
+        Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

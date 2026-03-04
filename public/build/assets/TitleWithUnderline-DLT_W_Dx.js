@@ -1,0 +1,5 @@
+<<<<<<< HEAD:public/build/assets/TitleWithUnderline-DRw_FcdJ.js
+import{j as e}from"./app-Cd8v3HGO.js";function i({title:t,titleColor:s="text-secondary-light",size:x="text-2xl sm:text-3xl md:text-4xl",className:l="",underlineWidth:c="w-1/2",underlineThickness:a="h-1",maxWidth:n="max-w-2xl"}){return e.jsxs("div",{className:`flex flex-col items-center ${l}`,children:[e.jsx("h2",{className:`font-black uppercase ${x} ${s} text-center ${n}`,children:t}),e.jsx("div",{className:`${c} ${a} bg-accent mt-2`})]})}export{i as T};
+=======
+import{j as e}from"./app-CnNhmgku.js";function i({title:t,titleColor:s="text-secondary-light",size:x="text-2xl sm:text-3xl md:text-4xl",className:l="",underlineWidth:c="w-1/2",underlineThickness:a="h-1",maxWidth:n="max-w-2xl"}){return e.jsxs("div",{className:`flex flex-col items-center ${l}`,children:[e.jsx("h2",{className:`font-black uppercase ${x} ${s} text-center ${n}`,children:t}),e.jsx("div",{className:`${c} ${a} bg-accent mt-2`})]})}export{i as T};
+>>>>>>> origin/main:public/build/assets/TitleWithUnderline-DLT_W_Dx.js

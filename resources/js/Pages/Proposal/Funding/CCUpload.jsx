@@ -8,8 +8,14 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
-    const [uploadedFiles, setUploadedFiles] = useState({});
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [] }) {
+    const [uploadedFiles, setUploadedFiles] = useState(() => {
+        const initial = {};
+        existingDocuments.forEach(doc => {
+            initial[`${doc.titular_type}_${doc.titular_index}_${doc.document_type}_${doc.side}`] = { name: doc.name, size: doc.size };
+        });
+        return initial;
+    });
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
@@ -27,15 +33,20 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         });
     };
 
-    // Check if all required identity documents are uploaded
-    // Note: This is a simplified check - the CCUploader component handles type-specific validation
-    const areAllIdentityDocumentsUploaded = () => {
-        if (!ccUploadMandatory) return true;
-        
-        // For now, we'll rely on the CCUploader component's internal validation
-        // This function can be enhanced to check specific document types if needed
-        // The validation is primarily handled by the individual CCUploader components
-        return true; // Let individual components handle validation
+    const getMissingDocuments = () => {
+        if (!ccUploadMandatory) return [];
+        const missing = [];
+        for (const titular of titulars) {
+            const docType = titular.identity_document_type || 'cc';
+            const titularKey = `${titular.type}_${titular.index}_${docType}`;
+            if (docType === 'cc') {
+                if (!uploadedFiles[`${titularKey}_front`]) missing.push(`Frente do CC de ${titular.name}`);
+                if (!uploadedFiles[`${titularKey}_back`])  missing.push(`Verso do CC de ${titular.name}`);
+            } else {
+                if (!uploadedFiles[`${titularKey}_single`]) missing.push(`Documento de ${titular.name}`);
+            }
+        }
+        return missing;
     };
 
     const handleSaveDraft = async (e) => {
@@ -70,15 +81,19 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
     const submit = (e) => {
         e.preventDefault();
-        
-        // Validate identity document uploads if mandatory
-        // Note: Individual CCUploader components handle their own validation
-        // This is a placeholder - can be enhanced to check all uploaders
+
         if (ccUploadMandatory) {
-            // Individual CCUploader components will show validation errors
-            // We can add a more sophisticated check here if needed
+            const missing = getMissingDocuments();
+            if (missing.length > 0) {
+                handleToast({
+                    message: 'Documentos de identificação em falta',
+                    type: 'error',
+                    description: missing.join('; '),
+                });
+                return;
+            }
         }
-        
+
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
@@ -99,7 +114,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             onError: (errors) => {
                 setIsSubmitting(false);
                 console.error('Error submitting proposal:', errors);
-                const errorMessage = errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
+                const errorMessage = errors.cc_documents || errors.error || errors.general || errors.message || 'Por favor, tente novamente.';
                 handleToast({
                     message: 'Erro ao submeter proposta',
                     type: 'error',
@@ -142,11 +157,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 titularType={titular.type}
                                 titularIndex={titular.index}
                                 documentType={titular.identity_document_type}
-                                onUploadSuccess={(side, fileData) => 
-                                    handleUploadSuccess(`${titular.type}_${titular.index}`, side, fileData)
+                                onUploadSuccess={(side, fileData) =>
+                                    handleUploadSuccess(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side, fileData)
                                 }
-                                onRemove={(side) => 
-                                    handleRemove(`${titular.type}_${titular.index}`, side)
+                                onRemove={(side) =>
+                                    handleRemove(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side)
                                 }
                             />
                         ))

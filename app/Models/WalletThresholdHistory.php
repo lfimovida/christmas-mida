@@ -15,6 +15,7 @@ class WalletThresholdHistory extends Model
         'old_value',
         'new_value',
         'changed_by_user_id',
+        'notes',
         'created_at',
     ];
 

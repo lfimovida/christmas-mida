@@ -1,24 +1,17 @@
-import { Head, router, usePage } from "@inertiajs/react";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
 import { useEffect, useState, useCallback } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
+import { ROLE_LABELS } from "@/utils/roleLabels";
 
 // -------------------------------------------------------
 // Helpers
 // -------------------------------------------------------
 const pct = (v) => (parseFloat(v) * 100).toFixed(2);
 const fromPct = (v) => (parseFloat(v) / 100).toString();
-
-const ROLE_LABELS = {
-    Consultant: "Consultor(a)",
-    TeamDirector: "Diretor(a) de Equipa",
-    JuniorDistrictDirector: "Diretor(a) de Distrito Júnior",
-    NationalCoordinator: "Coordenador(a) Nacional",
-    OperationsDirector: "Diretor(a) de Operações",
-};
 
 const SLUG_LABELS = {
     "home-life": "Vida Habitação",
@@ -50,17 +43,16 @@ const Section = ({ title, children, defaultOpen = false }) => {
 // -------------------------------------------------------
 // Rate Input (percentage or number)
 // -------------------------------------------------------
-const RateInput = ({ label, value, onChange, suffix = "%", step = "0.01", min = "0" }) => (
+const RateInput = ({ label, value, onChange, suffix = "%" }) => (
     <div className="flex flex-col gap-1">
         <label className="text-xs text-gray-500 font-medium">{label}</label>
         <div className="flex items-center gap-1">
             <input
-                type="number"
+                type="text"
+                inputMode="decimal"
                 value={value}
-                onChange={(e) => onChange(e.target.value)}
-                step={step}
-                min={min}
-                className="w-24 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                onChange={(e) => onChange(e.target.value.replace(',', '.'))}
+                className="w-32 border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary"
             />
             {suffix && <span className="text-xs text-gray-500">{suffix}</span>}
         </div>
@@ -312,11 +304,19 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
             <AuthenticatedLayout user={auth.user} news={true}>
                 <div className="py-8">
                     <div className="max-w-5xl mx-auto sm:px-6 lg:px-8 space-y-4">
-                        <div className="bg-white rounded-2xl p-6">
-                            <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
-                            <p className="text-sm text-gray-500 mt-1">
-                                Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
-                            </p>
+                        <div className="bg-white rounded-2xl p-6 flex items-start justify-between gap-4">
+                            <div>
+                                <h2 className="text-2xl font-black text-primary">Configurações de Comissões</h2>
+                                <p className="text-sm text-gray-500 mt-1">
+                                    Configure as taxas de comissão, patamares de rappel e royal para cada cargo.
+                                </p>
+                            </div>
+                            <Link
+                                href={route("admin.commission-settings.history")}
+                                className="shrink-0 text-sm text-primary font-semibold underline underline-offset-2 hover:opacity-70"
+                            >
+                                Ver Histórico
+                            </Link>
                         </div>
 
                         {/* 1. First Year Commissions */}

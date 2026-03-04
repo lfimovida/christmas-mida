@@ -448,7 +448,9 @@ class ProposalsController extends Controller
         }
 
         // Load policy if it exists
-        $policy = Policy::with(['policyStatus', 'insuranceType'])
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'priceHistory' => function ($q) {
+            $q->orderBy('effective_date', 'asc');
+        }])
             ->where('proposal_id', $proposal->id)
             ->first();
 
@@ -879,6 +881,33 @@ class ProposalsController extends Controller
                 ], $policy);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
+            }
+
+            // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
+            try {
+                $consultant = \App\Models\User::find($policy->user_id);
+                if ($consultant && $consultant->hasRole('Consultant') && is_null($consultant->pdeads_eligible_at)) {
+                    $activePoliciesCount = \App\Models\Policy::where('user_id', $consultant->id)
+                        ->whereNull('cancel_date')
+                        ->count();
+
+                    if ($activePoliciesCount >= 5) {
+                        // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
+                        $updated = \App\Models\User::where('id', $consultant->id)
+                            ->whereNull('pdeads_eligible_at')
+                            ->update(['pdeads_eligible_at' => now()]);
+
+                        if ($updated) {
+                            \App\Services\EmailNotificationService::send('pdeads_eligible', [
+                                'consultant_name' => $consultant->name,
+                                'active_policies_count' => $activePoliciesCount,
+                                'eligible_since' => now()->format('d/m/Y'),
+                            ], $policy);
+                        }
+                    }
+                }
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to process PDEADS eligibility check: ' . $e->getMessage());
             }
         }
         $proposal->proposal_status_id = $newStatus->id;

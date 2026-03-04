@@ -46,6 +46,7 @@ export default function SimulatorVP({
         phone: "",
     });
     const [loading, setLoading] = useState(false);
+    const [simulationError, setSimulationError] = useState(null); // { message, type }
 
     const printRef = useRef(null);
 
@@ -75,7 +76,8 @@ export default function SimulatorVP({
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        
+        setSimulationError(null);
+
         // Validate required fields
         if (!formData.birthDay1Insurance) {
             handleToast({
@@ -282,11 +284,18 @@ export default function SimulatorVP({
 
             if (!response.ok || !result.success) {
                 setLoading(false);
-                const errorMessage = result.error || `Error: ${response.statusText}`;
+                const errorType = result.error_type || null;
+                const errorMessage = result.error || `Erro: ${response.statusText}`;
+                // Show inline error for specific cases so the user sees actionable guidance
+                setSimulationError({ message: errorMessage, type: errorType });
                 handleToast({
                     type: 'error',
                     message: 'Erro na simulação',
-                    description: errorMessage
+                    description: errorType === 'minimum_premium'
+                        ? 'O prémio calculado é inferior ao mínimo permitido.'
+                        : errorType === 'capital_invalid'
+                        ? 'O capital inserido não é suportado pela seguradora.'
+                        : 'Verifique os dados introduzidos e tente novamente.',
                 });
                 return;
             }
@@ -317,10 +326,11 @@ export default function SimulatorVP({
         } catch (error) {
             setLoading(false);
             console.error("Simulation error:", error);
+            setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
             handleToast({
                 type: 'error',
                 message: 'Erro ao enviar simulação',
-                description: error.message
+                description: 'Não foi possível contactar a seguradora. Tente novamente.',
             });
         }
 
@@ -928,6 +938,30 @@ export default function SimulatorVP({
                                 })}
                             </div>
                         </div>
+                        {simulationError && (
+                            <div className="w-full mb-4 px-2 md:px-0">
+                                <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800">
+                                    <p className="font-semibold mb-1">
+                                        {simulationError.type === 'minimum_premium'
+                                            ? 'Prémio inferior ao mínimo permitido'
+                                            : simulationError.type === 'capital_invalid'
+                                            ? 'Capital não suportado'
+                                            : 'Erro na simulação'}
+                                    </p>
+                                    <p>{simulationError.message}</p>
+                                    {simulationError.type === 'minimum_premium' && (
+                                        <p className="mt-2 text-xs text-red-600">
+                                            Sugestão: desselecione algumas coberturas opcionais ou aumente o capital segurado.
+                                        </p>
+                                    )}
+                                    {simulationError.type === 'capital_invalid' && (
+                                        <p className="mt-2 text-xs text-red-600">
+                                            Sugestão: experimente valores como 120.000€, 150.000€ ou 200.000€.
+                                        </p>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                         <div className="w-full pb-8 md:pb-12 flex justify-center">
                             <Button
                                 type="submit"

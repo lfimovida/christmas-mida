@@ -17,15 +17,27 @@ import { format } from 'date-fns';
 import { useState } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
-            <PhotoUpload
-                onPhotoChange={onPhotoChange}
-                currentPhoto={currentPhoto}
-                title="Foto do Utilizador"
-                className="mb-5"
-            />
+            {readOnly ? (
+                currentPhoto && (
+                    <div className="flex flex-col items-center mb-5">
+                        <img
+                            src={currentPhoto}
+                            alt="Foto do utilizador"
+                            className="w-32 h-32 rounded-full object-cover border-4 border-primary"
+                        />
+                    </div>
+                )
+            ) : (
+                <PhotoUpload
+                    onPhotoChange={onPhotoChange}
+                    currentPhoto={currentPhoto}
+                    title="Foto do Utilizador"
+                    className="mb-5"
+                />
+            )}
 
             <SingleSelectionInput
                 title="Cargo a desempenhar"
@@ -34,14 +46,15 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 value={data.role}
                 eloquent
                 errorMessage={errors.role && "Escolha um dos cargos"}
+                disabled={readOnly}
             />
 
-            <RoleHistorySection roleHistory={roleHistory} userId={userId} />
+            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={readOnly} />
         </div>
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -78,6 +91,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 className="mt-1 block w-full"
                 onChange={(e) => setData("birth_date", e.target.value)}
                 errorMessage={errors.birth_date && 'Insira a data de nascimento'}
+                disabled={readOnly}
             />
 
             <PhoneNumberInput
@@ -88,6 +102,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 className="mt-1 block w-full"
                 onChange={(e) => setData("phone_number", e.target.value)}
                 errorMessage={errors.phone_number && 'Insira o número de telefone'}
+                disabled={readOnly}
             />
 
             <TextInput
@@ -99,6 +114,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 onChange={(e) => setData("morada", e.target.value)}
                 errorMessage={errors.morada}
                 optional={true}
+                disabled={readOnly}
             />
 
             <NumberInput
@@ -114,20 +130,23 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                     )
                 }
                 errorMessage={errors.taxpayer_number && 'Insira o NIF'}
+                disabled={readOnly}
             />
 
-            <TextInput
-                id="agent_code"
-                name="agent_code"
-                title="Código de Agente"
-                value={data.agent_code}
-                className="mt-1 block w-full"
-                onChange={(e) =>
-                    setData("agent_code", e.target.value)
-                }
-                errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
-                optional={true}
-            />
+            {canEditAgentCode && (
+                <TextInput
+                    id="agent_code"
+                    name="agent_code"
+                    title="Código de Agente"
+                    value={data.agent_code}
+                    className="mt-1 block w-full"
+                    onChange={(e) =>
+                        setData("agent_code", e.target.value)
+                    }
+                    errorMessage={errors.agent_code && (errors.agent_code || 'Insira um código de agente válido')}
+                    optional={true}
+                />
+            )}
 
             <PersonSelectorInput
                 title="Supervisor"
@@ -138,6 +157,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 }
                 people={possibleSupervisors}
                 optional={true}
+                disabled={readOnly}
             />
 
             <PersonSelectorInput
@@ -149,12 +169,13 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 }
                 people={possibleResponsiblePersons}
                 optional={true}
+                disabled={readOnly}
             />
         </div>
     );
 };
 
-const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId }) => {
+const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, readOnly = false }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [editingId, setEditingId] = useState(null);
     const [editData, setEditData] = useState({});
@@ -280,24 +301,26 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId }) => {
                                                                 {entry.new_value ? `€${parseFloat(entry.new_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
                                                         </div>
-                                                        <div className="flex gap-2">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleEdit(entry)}
-                                                                className="text-blue-600 hover:text-blue-800"
-                                                                title="Editar"
-                                                            >
-                                                                <Pencil size={14} />
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleDelete(entry.id)}
-                                                                className="text-red-600 hover:text-red-800"
-                                                                title="Remover"
-                                                            >
-                                                                <Trash2 size={14} />
-                                                            </button>
-                                                        </div>
+                                                        {!readOnly && (
+                                                            <div className="flex gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleEdit(entry)}
+                                                                    className="text-blue-600 hover:text-blue-800"
+                                                                    title="Editar"
+                                                                >
+                                                                    <Pencil size={14} />
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleDelete(entry.id)}
+                                                                    className="text-red-600 hover:text-red-800"
+                                                                    title="Remover"
+                                                                >
+                                                                    <Trash2 size={14} />
+                                                                </button>
+                                                            </div>
+                                                        )}
                                                     </div>
                                                     <div className="text-xs text-gray-500">
                                                         Alterado por <span className="font-medium">{entry.changed_by}</span>
@@ -319,7 +342,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId }) => {
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, readOnly = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -334,6 +357,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 className="mt-1 block w-full"
                 onChange={(e) => setData("register_date", e.target.value)}
                 errorMessage={errors.register_date && 'Insira a data de registo'}
+                disabled={readOnly}
             />
 
             {(data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
@@ -347,9 +371,10 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                         onChange={(e) => setData("wallet_personal_unlock_threshold", e.target.value)}
                         errorMessage={errors.wallet_personal_unlock_threshold}
                         optional={true}
+                        disabled={readOnly}
                     />
                     <div className="absolute right-2 top-9">
-                        <WalletThresholdHistoryPopover thresholdHistory={thresholdHistory} userId={userId} />
+                        <WalletThresholdHistoryPopover thresholdHistory={thresholdHistory} userId={userId} readOnly={readOnly} />
                     </div>
                 </div>
             )}
@@ -368,6 +393,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 className="mt-1 block w-full"
                 onChange={(e) => setData("iban", e.target.value)}
                 errorMessage={errors.iban && 'Insira o IBAN'}
+                disabled={readOnly}
             />
 
             <CheckboxInput
@@ -376,12 +402,28 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 labelName="Interno (pagamento de salário)"
                 checked={data.is_interno || false}
                 onChange={(e) => setData("is_interno", e.target.checked)}
+                disabled={readOnly}
             />
+
+            {canOverrideWallet && !readOnly && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+                <div className="border-t pt-4">
+                    <CheckboxInput
+                        id="wallet_force_unlocked"
+                        name="wallet_force_unlocked"
+                        labelName="Forçar desbloqueio de carteira (override manual)"
+                        checked={data.wallet_force_unlocked || false}
+                        onChange={(e) => setData("wallet_force_unlocked", e.target.checked)}
+                    />
+                    <p className="text-xs text-amber-600 mt-1">
+                        Atenção: ativa o acesso à carteira independentemente dos critérios automáticos.
+                    </p>
+                </div>
+            )}
         </div>
     );
 };
 
-const RoleHistorySection = ({ roleHistory = [], userId }) => {
+const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
     const [editingId, setEditingId] = useState(null);
     const [addingNew, setAddingNew] = useState(false);
     const [editData, setEditData] = useState({});
@@ -461,17 +503,19 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
         <div className="flex flex-col gap-y-5 border-t pt-5 mt-5">
             <div className="flex justify-between items-center">
                 <span className="text-primary text-lg font-black">Histórico de Cargos</span>
-                <button
-                    type="button"
-                    onClick={() => {
-                        setAddingNew(true);
-                        setEditData({ role_name: '', start_date: '', end_date: '', notes: '' });
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
-                >
-                    <Plus size={16} />
-                    Adicionar
-                </button>
+                {!readOnly && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setAddingNew(true);
+                            setEditData({ role_name: '', start_date: '', end_date: '', notes: '' });
+                        }}
+                        className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
+                    >
+                        <Plus size={16} />
+                        Adicionar
+                    </button>
+                )}
             </div>
 
             <div className="overflow-x-auto">
@@ -606,24 +650,26 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
                                         </td>
                                         <td className="px-4 py-3">{entry.changed_by || '-'}</td>
                                         <td className="px-4 py-3">
-                                            <div className="flex gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleEdit(entry)}
-                                                    className="text-blue-600 hover:text-blue-800"
-                                                    title="Editar"
-                                                >
-                                                    <Pencil size={16} />
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => handleDelete(entry.id)}
-                                                    className="text-red-600 hover:text-red-800"
-                                                    title="Remover"
-                                                >
-                                                    <Trash2 size={16} />
-                                                </button>
-                                            </div>
+                                            {!readOnly && (
+                                                <div className="flex gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleEdit(entry)}
+                                                        className="text-blue-600 hover:text-blue-800"
+                                                        title="Editar"
+                                                    >
+                                                        <Pencil size={16} />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleDelete(entry.id)}
+                                                        className="text-red-600 hover:text-red-800"
+                                                        title="Remover"
+                                                    >
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </div>
+                                            )}
                                         </td>
                                     </>
                                 )}
@@ -636,7 +682,7 @@ const RoleHistorySection = ({ roleHistory = [], userId }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [] }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], canOverrideWallet = false, canEditAgentCode = false, readOnly = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -653,7 +699,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         morada: user.morada || "",
         photo: null,
         remove_photo: false,
-        wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || ""
+        wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || "",
+        wallet_force_unlocked: user.wallet_force_unlocked || false,
     });
 
     const selectedRoleIsConsultant = () => {
@@ -726,8 +773,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
     return (
         <GenericResponsibilityLayout
             auth={auth}
-            headerTitle="Editar Utilizador"
-            title={`Editar ${user.name}`}
+            headerTitle={readOnly ? user.name : "Editar Utilizador"}
+            title={readOnly ? user.name : `Editar ${user.name}`}
         >
             <form onSubmit={handleSubmit} className="flex flex-col gap-y-10">
                 <ChooseRoleContainer
@@ -739,6 +786,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     currentPhoto={user.photo ? `/storage/${user.photo}` : null}
                     roleHistory={roleHistory}
                     userId={user.id}
+                    readOnly={readOnly}
                 />
 
                 <PersonalInformationForm
@@ -747,6 +795,8 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     errors={errors}
                     possibleSupervisors={possibleSupervisors}
                     possibleResponsiblePersons={possibleResponsiblePersons}
+                    canEditAgentCode={canEditAgentCode}
+                    readOnly={readOnly}
                 />
 
                 <ProfessionalInformationForm
@@ -756,24 +806,28 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     roles={roles}
                     thresholdHistory={thresholdHistory}
                     userId={user.id}
+                    canOverrideWallet={canOverrideWallet}
+                    readOnly={readOnly}
                 />
 
-                <div className="flex justify-between items-center">
-                    {isCEO && (
-                        <SecondaryButton
-                            type="button"
-                            onClick={handleArchive}
-                            className="!bg-red-600 !hover:bg-red-700 !text-white"
-                        >
-                            Arquivar Utilizador
-                        </SecondaryButton>
-                    )}
-                    <div className={isCEO ? "ml-auto" : ""}>
-                        <PrimaryButton disabled={processing}>
-                            {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
-                        </PrimaryButton>
+                {!readOnly && (
+                    <div className="flex justify-between items-center">
+                        {isCEO && (
+                            <SecondaryButton
+                                type="button"
+                                onClick={handleArchive}
+                                className="!bg-red-600 !hover:bg-red-700 !text-white"
+                            >
+                                Arquivar Utilizador
+                            </SecondaryButton>
+                        )}
+                        <div className={isCEO ? "ml-auto" : ""}>
+                            <PrimaryButton disabled={processing}>
+                                {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
+                            </PrimaryButton>
+                        </div>
                     </div>
-                </div>
+                )}
             </form>
         </GenericResponsibilityLayout>
     );

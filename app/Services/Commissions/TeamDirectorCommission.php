@@ -59,7 +59,7 @@ class TeamDirectorCommission implements CommissionInterface
     private function teamPolicies()
     {
         return Policy::whereIn('user_id', $this->teamDirector->subordinates()->pluck('id'))
-            ->with('insuranceType', 'paymentSplitting', 'user')
+            ->with('insuranceType', 'paymentSplitting', 'user', 'priceHistory')
             ->where('start_date', '>=', $this->teamDirector->team_unlock_start_date)
             ->where('start_date', '<=', $this->date);
     }
@@ -81,7 +81,7 @@ class TeamDirectorCommission implements CommissionInterface
             })
             ->get();
 
-        $totalApi = $policies->sum(fn($policy) => $policy->totalAPI());
+        $totalApi = $policies->sum(fn($policy) => $policy->totalApiAt($this->date));
         return [$policies->count(), $totalApi];
     }
 
@@ -109,6 +109,8 @@ class TeamDirectorCommission implements CommissionInterface
             $commissionRefund = 0;
             $baseRate = 0;
             $complementaryRate = 0;
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $apiAt = $policy->apiAt($cancelDate);
 
             if ($cancelledThisMonth && $wasInWallet && $this->teamDirector->team_wallet_unlocked) {
                 $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
@@ -123,7 +125,7 @@ class TeamDirectorCommission implements CommissionInterface
                 $totalBaseRate = $consultantWalletIsNotUnlocked ? $baseRate + $extraBaseRate : $baseRate;
                 $totalComplementaryRate = $consultantWalletIsNotUnlocked ? $complementaryRate + $extraComplementaryRate : $complementaryRate;
 
-                $commissionRefund = $policy->getWalletTotalCommission($totalBaseRate, $totalComplementaryRate);
+                $commissionRefund = $policy->getWalletTotalCommissionAt($cancelDate, $totalBaseRate, $totalComplementaryRate);
                 $totalCommissionRefund += $commissionRefund;
 
                 Log::info("Team wallet refund for cancelled policy {$policy->number}: €{$commissionRefund}");
@@ -131,20 +133,20 @@ class TeamDirectorCommission implements CommissionInterface
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policy->totalAPI(),
+                'total_api' => $policy->totalApiAt($cancelDate),
                 'total_commission' => $commissionRefund,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
+                'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseRate,
-                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommission($baseRate) : 0,
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
+                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommissionAt($cancelDate, $baseRate) : 0,
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
+                'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryRate,
-                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommission($complementaryRate) : 0,
+                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommissionAt($cancelDate, $complementaryRate) : 0,
             ];
             $teamWallet->addCancelledPolicy($policySummary);
-            $totalAPICancelled += $policy->totalAPI();
-            $totalCancelledCharged += $policy->getTotalChargedAmount();
+            $totalAPICancelled += $policy->totalApiAt($cancelDate);
+            $totalCancelledCharged += $policy->getTotalChargedAmountAt($cancelDate);
         }
 
         $teamWallet->cancelled_api = $totalAPICancelled;
@@ -182,40 +184,37 @@ class TeamDirectorCommission implements CommissionInterface
         $totalAPI = 0;
 
         foreach ($policies as $policy) {
-            // Calculate base and complementary commission
+            // Calculate base and complementary commission using historical prices at commission month
             $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
-            $totalCharged += $policy->getTotalChargedAmount();
-
-
-            $totalAPI += $policy->totalAPI();
+            $totalCharged += $policy->getTotalChargedAmountAt($this->date);
+            $totalAPI += $policy->totalApiAt($this->date);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
             $extraBaseCommissionRate = $commissionRates['extra_base'];
             $extraComplementaryCommissionRate = $commissionRates['extra_complementary'];
+            $apiAt = $policy->apiAt($this->date);
 
             $consultantWalletIsNotUnlocked = !$policy->user->wallet_unlocked &&
                 Carbon::parse($policy->start_date)->isBefore(Carbon::parse($policy->user->unlock_start_date));
 
             $totalBaseCommissionRate = $consultantWalletIsNotUnlocked ? $baseCommissionRate + $extraBaseCommissionRate : $baseCommissionRate;
-
             $totalComplementaryCommissionRate = $consultantWalletIsNotUnlocked ? $complementaryCommissionRate + $extraComplementaryCommissionRate : $complementaryCommissionRate;
 
-
-            $commission = $policy->getWalletTotalCommission($totalBaseCommissionRate, $totalComplementaryCommissionRate);
+            $commission = $policy->getWalletTotalCommissionAt($this->date, $totalBaseCommissionRate, $totalComplementaryCommissionRate);
             $totalCommission += $commission;
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policy->totalAPI(),
+                'total_api' => $policy->totalApiAt($this->date),
                 'total_commission' => $commission,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date),
+                'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getWalletBaseCommission($baseCommissionRate),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
+                'base_commission' => $policy->getWalletBaseCommissionAt($this->date, $baseCommissionRate),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date),
+                'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getWalletComplementaryCommission($complementaryCommissionRate),
+                'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $complementaryCommissionRate),
             ];
 
             $teamWallet->addActivePolicy($policySummary);
@@ -264,9 +263,9 @@ class TeamDirectorCommission implements CommissionInterface
                     $query->whereNull('cancel_date')
                         ->orWhere('cancel_date', '>', $this->date);
                 })
-                ->with(['insuranceType', 'paymentSplitting', 'user'])
+                ->with(['insuranceType', 'paymentSplitting', 'user', 'priceHistory'])
                 ->get();
-            
+
             if ($policies->isEmpty()) {
                 Log::info("No team policies found for month {$this->month}/{$this->year}");
                 return [0, 0, 0];
@@ -285,49 +284,46 @@ class TeamDirectorCommission implements CommissionInterface
                     Log::error("Policy ID {$policy->id} está sem tipo de seguro definido. Ignorando.");
                     continue;
                 }
-                
+
                 $insuranceSlug = $policy->insuranceType->slug;
-                
+                $policyStartDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
+
                 // Use first-year commission rates (same as original system for new policies)
                 $commissionRates = $this->getCommissionRatesForPolicy($policy);
-                
-                // Calculate using policy API values directly
-                $policyAPI = $policy->totalAPI(); // base_api + complementary_api
-                $policyCommission = $policy->getTotalCommission(
-                    $commissionRates['base'], 
-                    $commissionRates['complementary']
-                );
-                
-                // For charged amount, use the monthly/period amount based on payment splitting
-                $policyCharged = $policy->getTotalChargedAmount();
-                
+
+                // Calculate using historical API values at start date
+                $policyAPI = $policy->totalApiAt($policyStartDate);
+                $policyCommission = $policy->getTotalCommissionAt($policyStartDate, $commissionRates['base'], $commissionRates['complementary']);
+                $policyCharged = $policy->getTotalChargedAmountAt($policyStartDate);
+                $apiAt = $policy->apiAt($policyStartDate);
+
                 $totalCommission += $policyCommission;
                 $totalAPI += $policyAPI;
                 $totalActiveCharged += $policyCharged;
-                
+
                 // Check if eligible for rappel bonus
                 $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
                 if ($allowedForRappel) {
                     $totalAPIForRappel += $policyAPI;
                 }
-                
+
                 Log::info("Team Policy {$policy->number} -> API: €{$policyAPI}, Commission: €{$policyCommission}, Charged: €{$policyCharged}, Insurance: {$policy->insuranceType->name}");
-                
+
                 // Create policy summary matching the structure used with PolicyPayment records
                 $policySummary = [
                     'policy' => $policy,
                     'total_api' => $policyAPI,
                     'total_commission' => $policyCommission,
-                    'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                    'base_api' => floatval($policy->base_api),
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyStartDate),
+                    'base_api' => $apiAt['base_api'],
                     'base_rate' => $commissionRates['base'],
-                    'base_commission' => $policy->getBaseCommission($commissionRates['base']),
-                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                    'complementary_api' => floatval($policy->complementary_api),
+                    'base_commission' => $policy->getBaseCommissionAt($policyStartDate, $commissionRates['base']),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyStartDate),
+                    'complementary_api' => $apiAt['complementary_api'],
                     'complementary_rate' => $commissionRates['complementary'],
-                    'complementary_commission' => $policy->getComplementaryCommission($commissionRates['complementary']),
+                    'complementary_commission' => $policy->getComplementaryCommissionAt($policyStartDate, $commissionRates['complementary']),
                 ];
-                
+
                 $teamMonth->addActivePolicy($policySummary);
             }
             
@@ -502,21 +498,21 @@ class TeamDirectorCommission implements CommissionInterface
             $query->where('is_reactivated', false);
         }
         
-        $policies = $query->with(['insuranceType'])->get();
-        
+        $policies = $query->with(['insuranceType', 'priceHistory'])->get();
+
         if ($excludePolicy) {
             $policies = $policies->reject(fn($p) => $p->id === $excludePolicy->id);
         }
-        
+
         $totalAPIForRappel = 0;
         foreach ($policies as $policy) {
             if (!$policy->insuranceType) {
                 continue;
             }
-            
+
             $insuranceSlug = $policy->insuranceType->slug;
             if (in_array($insuranceSlug, $allowedRappelSlugs)) {
-                $totalAPIForRappel += $policy->totalAPI();
+                $totalAPIForRappel += $policy->totalApiAt($targetDate);
             }
         }
         
@@ -544,40 +540,42 @@ class TeamDirectorCommission implements CommissionInterface
         $allowedRappelSlugs = CommissionSetting::getRappelInsuranceSlugs('TeamDirector');
 
         foreach ($policies as $policy) {
-            $cancelledApi = $policy->totalAPI();
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $apiAt = $policy->apiAt($cancelDate);
+            $cancelledApi = $policy->totalApiAt($cancelDate);
             $totalAPICancelled += $cancelledApi;
 
             $commissionRates = $this->getCommissionRatesForPolicy($policy);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
-            $commissionToReturn = $policy->getTotalCommissionToReturn($baseCommissionRate, $complementaryCommissionRate, 12);
+            $commissionToReturn = $policy->getTotalCommissionToReturnAt($cancelDate, $baseCommissionRate, $complementaryCommissionRate, 12);
             $totalCommissionToReturn += $commissionToReturn;
 
-            $totalCancelledCharged += $policy->getTotalChargedAmount();
+            $totalCancelledCharged += $policy->getTotalChargedAmountAt($cancelDate);
 
             // Calculate rapel refund if this policy was eligible for rapel in its original month
             if ($policy->insuranceType) {
                 $insuranceSlug = $policy->insuranceType->slug;
                 $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
-                
+
                 if ($eligibleForRappel && $policy->start_date) {
                     // Get the original month when the policy was created
                     $originalMonth = Carbon::parse($policy->start_date)->month;
                     $originalYear = Carbon::parse($policy->start_date)->year;
-                    
+
                     // Calculate what the total API for rapel was in the original month (WITH this policy, including cancelled)
                     $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
-                    
+
                     // Calculate what it would be WITHOUT this cancelled policy
                     $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
-                    
+
                     // Calculate original rapel and new rapel
                     $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
                     $newRappel = $this->calculateRappel($newTotalAPIForRappel);
-                    
+
                     // The difference is what needs to be refunded
                     $rappelRefund = $originalRappel - $newRappel;
-                    
+
                     if ($rappelRefund > 0) {
                         $totalBonusRefund += $rappelRefund;
                         Log::info("Team Policy {$policy->number} -> Original month: {$originalMonth}/{$originalYear}, Original API for rapel: €{$originalTotalAPIForRappel}, New API for rapel: €{$newTotalAPIForRappel}, Original rappel: €{$originalRappel}, New rappel: €{$newRappel}, Rappel refund: €{$rappelRefund}");
@@ -589,14 +587,14 @@ class TeamDirectorCommission implements CommissionInterface
                 'policy' => $policy,
                 'total_api' => $cancelledApi,
                 'total_commission' => $commissionToReturn,
-                'charged_base_ammount' => $policy->getChargedBaseAmount(),
-                'base_api' => $policy->base_api,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
+                'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseCommissionRate,
-                'base_commission' => $policy->getBaseCommissionToReturn($baseCommissionRate, 12),
-                'charged_complementary_ammount' => $policy->getChargedComplementaryAmount(),
-                'complementary_api' => $policy->complementary_api,
+                'base_commission' => round($policy->getChargedBaseAmountAt($cancelDate) * $baseCommissionRate * 12, 2),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
+                'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => $policy->getComplementaryCommissionToReturn($complementaryCommissionRate, 12),
+                'complementary_commission' => round($policy->getChargedComplementaryAmountAt($cancelDate) * $complementaryCommissionRate * 12, 2),
             ];
 
             $teamMonth->addCancelledPolicy($policySummary);
@@ -666,10 +664,10 @@ class TeamDirectorCommission implements CommissionInterface
         $totalCommissionToReceive = 0.;
         $totalDeedAmount = 0.;
         foreach ($fundings as $funding) {
-            $commissionForFunding = $percentageToReceive * $funding->deed_amount;
+            $commissionForFunding = round($percentageToReceive * $funding->deed_amount, 2);
 
             $totalDeedAmount += $funding->deed_amount;
-            $totalCommissionToReceive += $commissionForFunding;
+            $totalCommissionToReceive = round($totalCommissionToReceive + $commissionForFunding, 2);
 
             $fundingSummary = [
                 'funding' => $funding,
@@ -772,27 +770,36 @@ class TeamDirectorCommission implements CommissionInterface
         $teamFunding = $this->commissionsSummary->getTeamFunding();
 
 
-        $totalAPI = $personalMonth->active_api + $teamMonth->active_api;
+        $totalAPI = round($personalMonth->active_api + $teamMonth->active_api, 2);
 
-        $grossPersonalCommission = $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
+        $grossPersonalCommission = round(
+            $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
             + $personalWallet->commission_receivable - $personalWallet->commission_refund
-            + $personalFunding->commission_receivable;
+            + $personalFunding->commission_receivable,
+            2
+        );
 
-        $grossTeamCommission = $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund
+        $grossTeamCommission = round(
+            $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund
             + $teamWallet->commission_receivable - $teamWallet->commission_refund
-            + $teamFunding->commission_receivable;
-        $grossCommission = $grossPersonalCommission + $grossTeamCommission;
+            + $teamFunding->commission_receivable,
+            2
+        );
+        $grossCommission = round($grossPersonalCommission + $grossTeamCommission, 2);
 
 
         $this->commissionsSummary->total_api = $totalAPI;
         $this->commissionsSummary->gross_commission = $grossCommission;
-        $this->commissionsSummary->commission_refund_total = $personalMonth->commission_refund + $teamMonth->commission_refund
-            + $personalWallet->commission_refund + $teamWallet->commission_refund;
-        $this->commissionsSummary->total_charged = $personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged;
+        $this->commissionsSummary->commission_refund_total = round(
+            $personalMonth->commission_refund + $teamMonth->commission_refund
+            + $personalWallet->commission_refund + $teamWallet->commission_refund,
+            2
+        );
+        $this->commissionsSummary->total_charged = round($personalMonth->active_charged - $personalMonth->cancelled_charged + $teamMonth->active_charged - $teamMonth->cancelled_charged, 2);
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = $grossCommission * CommissionSetting::getRetentionPercentage();
-            $finalCommission = $grossCommission - $retentionFundCommission;
+            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $finalCommission = round($grossCommission - $retentionFundCommission, 2);
             Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;

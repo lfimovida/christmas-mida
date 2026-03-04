@@ -46,6 +46,15 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
     {
         $initialUnlockStartDate = $this->teamDirector->team_unlock_start_date;
         Log::info("--- Verifying wallet unlock for teamDirector " . $this->teamDirector->id . " ---");
+
+        if ($this->teamDirector->wallet_force_unlocked) {
+            Log::info("Wallet is force-unlocked (manual override) for teamDirector: " . $this->teamDirector->id);
+            return [
+                'initialUnlockStatus'   => true,
+                'initialUnlockStartDate' => $initialUnlockStartDate
+            ];
+        }
+
         if ($this->teamDirector->team_wallet_unlocked) {
             Log::info("Wallet is unlocked for teamDirector : " . $this->teamDirector->id);
             return [
