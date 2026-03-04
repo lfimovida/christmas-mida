@@ -71,14 +71,17 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
         });
     });
 
+    // Content profile — used by modal to adapt messaging
+    const imageCount = entries.filter(e => e.type === 'image').length;
+    const hasImages = imageCount > 0;
+
     if (entries.length === 0) {
-        onProgress({ stage: 'done', files, overallProgress: 100, originalZipSize: originalSize, optimizedZipSize: originalSize });
+        onProgress({ stage: 'done', files, overallProgress: 100, originalZipSize: originalSize, optimizedZipSize: originalSize, hasImages });
         return { optimizedFile: zipFile, files, originalSize, optimizedSize: originalSize, tooLarge: false };
     }
 
     // --- Stage 2: Compress images, pass through PDFs, drop unsupported ---
     const processedBlobs = new Map();
-    const imageCount = entries.filter(e => e.type === 'image').length;
     let imagesProcessed = 0;
 
     for (let i = 0; i < entries.length; i++) {
@@ -100,6 +103,7 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
                 optimizedZipSize: 0,
                 currentFile: imagesProcessed + 1,
                 totalImages: imageCount,
+                hasImages,
             });
 
             try {
@@ -134,13 +138,14 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             overallProgress: 10 + Math.round(((i + 1) / entries.length) * 60),
             originalZipSize: originalSize,
             optimizedZipSize: 0,
+            hasImages,
         });
     }
 
     if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
     // --- Stage 3: Repack ---
-    onProgress({ stage: 'repacking', files: [...files], overallProgress: 75, originalZipSize: originalSize, optimizedZipSize: 0 });
+    onProgress({ stage: 'repacking', files: [...files], overallProgress: 75, originalZipSize: originalSize, optimizedZipSize: 0, hasImages });
 
     const newZip = new JSZip();
     for (const [path, blob] of processedBlobs) {
@@ -163,6 +168,7 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
                         overallProgress: 75 + Math.round(metadata.percent * 0.2),
                         originalZipSize: originalSize,
                         optimizedZipSize: 0,
+                        hasImages,
                     });
                 },
             ).then(resolve, reject).finally(() => {
@@ -220,6 +226,7 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             sizeMB: formatMB(finalSize),
             limitMB: (SERVER_UPLOAD_LIMIT / (1024 * 1024)).toFixed(0),
             reason,
+            hasImages,
         });
         return { optimizedFile: finalFile, files, originalSize, optimizedSize: finalSize, tooLarge: true };
     }
@@ -231,6 +238,7 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
         originalZipSize: originalSize,
         optimizedZipSize: finalSize,
         usedOriginal: optimizedSize >= originalSize,
+        hasImages,
     });
 
     return { optimizedFile: finalFile, files, originalSize, optimizedSize: finalSize, tooLarge: false };

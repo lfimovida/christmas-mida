@@ -31,15 +31,17 @@ function FileStatusIcon({ status }) {
 
 function stageLabel(state) {
     if (!state) return '';
+    const img = state.hasImages;
     switch (state.stage) {
         case 'extracting':
             return 'A extrair ZIP...';
         case 'compressing':
-            return state.currentFile && state.totalImages
-                ? `A comprimir imagens... (${state.currentFile}/${state.totalImages})`
-                : 'A comprimir imagens...';
+            if (img && state.currentFile && state.totalImages) {
+                return `A comprimir imagens... (${state.currentFile}/${state.totalImages})`;
+            }
+            return img ? 'A comprimir imagens...' : 'A processar ficheiros...';
         case 'repacking':
-            return 'A reembalar ZIP...';
+            return img ? 'A reembalar ZIP...' : 'A preparar ZIP...';
         case 'done':
             return 'Concluído!';
         case 'too_large':
@@ -52,16 +54,17 @@ function stageLabel(state) {
 }
 
 function stageTitle(state) {
-    if (!state) return 'A otimizar ZIP...';
+    if (!state) return 'A processar ZIP...';
+    const img = state.hasImages;
     switch (state.stage) {
         case 'done':
-            return 'ZIP otimizado';
+            return img ? 'ZIP otimizado' : 'ZIP processado';
         case 'too_large':
             return 'ZIP demasiado grande';
         case 'error':
             return 'Erro';
         default:
-            return 'A otimizar ZIP...';
+            return img ? 'A otimizar ZIP...' : 'A processar ZIP...';
     }
 }
 
@@ -145,7 +148,7 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                 {/* Size summary — only show when there was actual reduction */}
                 {showSummary && reduction > 0 && (
                     <p className="text-sm text-gray-600 text-center">
-                        Original: <strong>{formatSize(state.originalZipSize)}</strong> &rarr; Otimizado: <strong>{formatSize(state.optimizedZipSize)}</strong>
+                        Original: <strong>{formatSize(state.originalZipSize)}</strong> &rarr; {state.hasImages ? 'Otimizado' : 'Processado'}: <strong>{formatSize(state.optimizedZipSize)}</strong>
                         {' '}<span className={`font-medium ${isTooLarge ? 'text-orange-500' : 'text-green-600'}`}>(-{reduction}%)</span>
                     </p>
                 )}
