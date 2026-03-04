@@ -8,6 +8,11 @@ class CancellationDebtBalance extends Model
 {
     protected $guarded = [];
 
+    protected $casts = [
+        'amount' => 'float',
+        'balance_after' => 'float',
+    ];
+
     public function user()
     {
         return $this->belongsTo(User::class);
@@ -35,5 +40,26 @@ class CancellationDebtBalance extends Model
     public static function totalDebtFor(int $userId): float
     {
         return static::latestBalanceFor($userId);
+    }
+
+    /**
+     * Recompute balance_after for every ledger entry of a user in chronological order.
+     * Must be called (inside a transaction) after deleting entries so the running chain
+     * stays consistent.
+     */
+    public static function recalculateBalancesFor(int $userId): void
+    {
+        $entries = static::where('user_id', $userId)
+            ->orderBy('id')
+            ->get();
+
+        $running = 0.0;
+        foreach ($entries as $entry) {
+            $running += (float) $entry->amount;
+            if (abs($entry->balance_after - $running) > 0.001) {
+                $entry->balance_after = $running;
+                $entry->save();
+            }
+        }
     }
 }

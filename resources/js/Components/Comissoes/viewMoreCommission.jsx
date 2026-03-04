@@ -29,12 +29,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
 
         // Use window.axios to get default headers from bootstrap.js
         const response = await window.axios.get(url);
-        console.log('Commission summary response:', response.data);
         return response.data;
       } catch (error) {
-        console.error('Error fetching commission summary:', error);
-        console.error('Error response:', error.response);
-        console.error('Request URL was:', error.config?.url);
         throw error;
       }
     },
@@ -373,29 +369,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   cancellation_debt_created: commissionSummary.cancellation_debt_created,
                   publication_date: commissionSummary.created_at,
                   insurance_totals: commissionSummary.insurance_totals,
-                  user: commissionSummary.user, // Add user info for consultant name
+                  user: commissionSummary.user,
                 }}
                 commissions={commissionSummary.policies || []}
               />
-            ) : (
-              commissionSummary && (
-                <ComissionPdfGenerator
-                  groupData={{
-                    id: commissionSummary.id,
-                    name: `Comissão ${commissionSummary.month}/${commissionSummary.year}`,
-                    month: commissionSummary.month,
-                    year: commissionSummary.year,
-                    status: commissionSummary.status,
-                    total_amount: commissionSummary.gross_commission,
-                    total_value: commissionSummary.net_amount,
-                    publication_date: commissionSummary.created_at,
-                    insurance_totals: commissionSummary.insurance_totals,
-                    user: commissionSummary.user,
-                  }}
-                  commissions={commissionSummary.policies || []}
-                />
-              )
-            )}
+            ) : null}
           </TabsContent>
 
           <TabsContent value="receipt" className='px-4 py-4 overflow-y-auto'>

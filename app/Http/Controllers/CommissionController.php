@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CancellationDebtBalance;
+use App\Models\Commission;
 use App\Models\User;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
@@ -282,14 +284,15 @@ class CommissionController extends Controller
     public function getCommissionSummary(Request $request, $commissionId)
     {
         $user = Auth::guard('web')->user();
-        $user_role = $user->getRoleNames()->first();
-        
+
         if (!$user) {
             return response()->json([
                 'success' => false,
                 'error' => 'User not authenticated',
             ], 401);
         }
+
+        $user_role = $user->getRoleNames()->first();
 
         // Check if this is a mock commission (for Trainee users)
         if (is_string($commissionId) && str_starts_with($commissionId, 'mock_commission_') && MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
@@ -558,8 +561,8 @@ class CommissionController extends Controller
             'user' // Add user relationship to get consultant name
         ]);
 
-        // Financial users can view any commission, others only their own
-        if (!$user->hasRole('FinancialDirector')) {
+        // Financial/CEO users can view any commission, others only their own
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             $query->where('user_id', $user->id);
         }
 
@@ -636,8 +639,8 @@ class CommissionController extends Controller
         Log::info("Commission {$commissionId}: Returning response with " . count($policiesArray) . " policies");
         
         $commissionUserId = $commission->user_id;
-        $debtBalance = \App\Models\CancellationDebtBalance::latestBalanceFor($commissionUserId);
-        $retentionFundTotal = \App\Models\Commission::where('user_id', $commissionUserId)->sum('retention_fund');
+        $debtBalance = CancellationDebtBalance::latestBalanceFor($commissionUserId);
+        $retentionFundTotal = Commission::where('user_id', $commissionUserId)->sum('retention_fund');
 
         return response()->json([
             'id' => $commission->id,

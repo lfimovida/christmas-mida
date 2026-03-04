@@ -29,7 +29,21 @@ class CommissionToDBConverter
                 $count = $existingCommissions->count();
                 $ids = $existingCommissions->pluck('id')->toArray();
                 Log::info("Deleting {$count} existing commission(s) for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - IDs: " . implode(', ', $ids));
-                
+
+                // Delete associated debt_created ledger entries BEFORE deleting commissions.
+                // Without this, the FK nullOnDelete would orphan these entries and they would
+                // accumulate as phantom debt every time commissions are regenerated.
+                $deletedDebt = CancellationDebtBalance::whereIn('commission_id', $ids)
+                    ->where('entry_type', 'debt_created')
+                    ->delete();
+                if ($deletedDebt > 0) {
+                    Log::info("Deleted {$deletedDebt} debt_created ledger entry(ies) for user {$userId} (commission regeneration)");
+                    // Recompute balance_after for all remaining entries so the running chain
+                    // stays correct before we potentially insert a new debt_created entry below.
+                    CancellationDebtBalance::recalculateBalancesFor($userId);
+                    Log::info("Recalculated running balances for user {$userId} after debt_created deletion");
+                }
+
                 // Delete all existing commissions
                 // The cascade delete on the database will handle related records
                 // (commission_policies, commission_insurance_totals, commission_funding_totals)
