@@ -284,7 +284,7 @@ class StaffController extends Controller
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
-            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
         ]);
 
 
@@ -477,7 +477,7 @@ class StaffController extends Controller
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
-            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
+            'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
             'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
         ]);
 
@@ -508,6 +508,8 @@ class StaffController extends Controller
         // Add photo to data if uploaded
         if ($request->hasFile('photo')) {
             $data['photo'] = $request->file('photo')->store('photos', 'public');
+        } elseif ($request->boolean('remove_photo')) {
+            $data['photo'] = null;
         }
 
         $role_name = Role::where('id', $request->role)->first()->name;

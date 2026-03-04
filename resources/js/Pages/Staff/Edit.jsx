@@ -652,6 +652,7 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         is_interno: user.is_interno || false,
         morada: user.morada || "",
         photo: null,
+        remove_photo: false,
         wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || ""
     });
 
@@ -700,7 +701,11 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
     };
 
     const handlePhotoChange = (file) => {
-        setData("photo", file);
+        if (file) {
+            setData(prev => ({ ...prev, photo: file, remove_photo: false }));
+        } else {
+            setData(prev => ({ ...prev, photo: null, remove_photo: true }));
+        }
     };
 
     const isCEO = auth.user?.roles?.some(role => role.name === 'CEO' || (typeof role === 'string' && role === 'CEO'));

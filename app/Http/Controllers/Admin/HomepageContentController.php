@@ -64,14 +64,14 @@ class HomepageContentController extends Controller
             'homepage_welcome_tags' => 'nullable|string|max:255',
             'homepage_welcome_title' => 'required|string|max:255',
             'homepage_welcome_description' => 'required|string',
-            'homepage_welcome_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
+            'homepage_welcome_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
             // News section
             'homepage_news_tags' => 'nullable|string|max:255',
             'homepage_news_title' => 'required|string|max:255',
             'homepage_news_description' => 'required|string',
             'homepage_news_button_text' => 'nullable|string|max:100',
-            'homepage_news_button_pdf' => 'nullable|mimes:pdf|max:8192',
-            'homepage_news_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:8192',
+            'homepage_news_button_pdf' => 'nullable|mimes:pdf|max:16384',
+            'homepage_news_image' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
         ], [
             // Welcome section messages
             'homepage_welcome_title.required' => 'O título da secção de boas-vindas é obrigatório.',
@@ -79,17 +79,17 @@ class HomepageContentController extends Controller
             'homepage_welcome_description.required' => 'A descrição da secção de boas-vindas é obrigatória.',
             'homepage_welcome_image.image' => 'O ficheiro da imagem de boas-vindas deve ser uma imagem.',
             'homepage_welcome_image.mimes' => 'A imagem de boas-vindas deve ser do tipo: jpeg, png, jpg ou gif.',
-            'homepage_welcome_image.max' => 'A imagem de boas-vindas não pode ter mais de 8MB.',
+            'homepage_welcome_image.max' => 'A imagem de boas-vindas não pode ter mais de 16MB.',
             // News section messages
             'homepage_news_title.required' => 'O título da secção de newsletter é obrigatório.',
             'homepage_news_title.max' => 'O título da secção de newsletter não pode ter mais de 255 caracteres.',
             'homepage_news_description.required' => 'A descrição da secção de newsletter é obrigatória.',
             'homepage_news_button_text.max' => 'O texto do botão não pode ter mais de 100 caracteres.',
             'homepage_news_button_pdf.mimes' => 'O ficheiro do botão deve ser um PDF.',
-            'homepage_news_button_pdf.max' => 'O PDF do botão não pode ter mais de 8MB.',
+            'homepage_news_button_pdf.max' => 'O PDF do botão não pode ter mais de 16MB.',
             'homepage_news_image.image' => 'O ficheiro da imagem de newsletter deve ser uma imagem.',
             'homepage_news_image.mimes' => 'A imagem de newsletter deve ser do tipo: jpeg, png, jpg ou gif.',
-            'homepage_news_image.max' => 'A imagem de newsletter não pode ter mais de 8MB.',
+            'homepage_news_image.max' => 'A imagem de newsletter não pode ter mais de 16MB.',
         ]);
 
         // Custom validation: PDF is required when button text is filled

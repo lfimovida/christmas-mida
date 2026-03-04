@@ -6,6 +6,8 @@ import RichTextEditor from "@/Components/RichTextEditor";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function NewsEdit({ auth, news, categories }) {
     const { data, setData, patch, processing, errors } = useForm({
@@ -30,10 +32,22 @@ export default function NewsEdit({ auth, news, categories }) {
         }
     };
 
-    const handleImageChange = (e) => {
+    const handleImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("image", file);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("image", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 

@@ -4,6 +4,8 @@ import TextInput from "@/Components/TextInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function VouchersEdit({ auth, voucher, users }) {
     const { data, setData, patch, processing, errors } = useForm({
@@ -19,10 +21,22 @@ export default function VouchersEdit({ auth, voucher, users }) {
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("file", file);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("file", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 

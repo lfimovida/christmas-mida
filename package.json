@@ -48,6 +48,7 @@
         "dayjs": "^1.11.13",
         "file-saver": "^2.0.5",
         "json-server": "^0.17.4",
+        "jszip": "^3.10.1",
         "leaflet": "^1.9.4",
         "libphonenumber-js": "^1.12.33",
         "lucide-react": "^0.488.0",

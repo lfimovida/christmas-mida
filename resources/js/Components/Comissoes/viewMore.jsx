@@ -15,6 +15,7 @@ import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, Trash, Trash2, User, Wa
 import { useState } from "react";
 import { useDropzone } from 'react-dropzone';
 import { FaSpinner } from "react-icons/fa";
+import { maybeCompressImage } from '@/lib/compressImage';
 import InvoicePdfGeneratorSingle from "./pdfGeneratorSingle";
 
 export function ViewMore({ children, comissionName, date, status, value, id, data }) {
@@ -42,24 +43,36 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
       'image/jpeg': ['.jpeg', '.jpg'],
       'image/png': ['.png']
     },
-    maxSize: 8 * 1024 * 1024, // 8MB
     multiple: false,
-    onDrop: (acceptedFiles) => {
+    onDrop: async (acceptedFiles) => {
       if (acceptedFiles.length > 0) {
-        setUploadedFile(acceptedFiles[0]);
+        const file = acceptedFiles[0];
+        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+          handleToast({
+            message: 'Ficheiro muito grande. Tamanho máximo: 16MB',
+            type: 'error',
+          });
+          return;
+        }
+        try {
+          const compressed = await maybeCompressImage(file);
+          setUploadedFile(compressed);
+        } catch (err) {
+          if (err?.imageTooLarge) {
+            handleToast({
+              message: 'Imagem demasiado grande',
+              type: 'error',
+              description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+            });
+          }
+        }
       }
     },
     onDropRejected: (fileRejections) => {
       // Lidar com arquivos rejeitados
       if (fileRejections.length > 0) {
         const { errors } = fileRejections[0];
-        if (errors[0]?.code === 'file-too-large') {
-          handleToast({
-            message: 'Arquivo muito grande',
-            type: 'error',
-            description: 'O tamanho máximo permitido é 8MB.'
-          });
-        } else if (errors[0]?.code === 'file-invalid-type') {
+        if (errors[0]?.code === 'file-invalid-type') {
           handleToast({
             message: 'Tipo de arquivo inválido',
             type: 'error',
@@ -336,7 +349,7 @@ export function ViewMore({ children, comissionName, date, status, value, id, dat
                     </div>
                     <p className="text-base font-medium text-primary mb-1">Clique para selecionar</p>
                     <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
-                    <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 8MB)</p>
+                    <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 16MB)</p>
                   </div>
                 )}
               </div>

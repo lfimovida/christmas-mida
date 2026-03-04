@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { FaCamera, FaTimes } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { maybeCompressImage } from '@/lib/compressImage';
 
 export default function PhotoUpload({ 
     onPhotoChange, 
@@ -12,20 +13,35 @@ export default function PhotoUpload({
     const [preview, setPreview] = useState(currentPhoto);
     const [isUploading, setIsUploading] = useState(false);
 
-    const onDrop = useCallback((acceptedFiles) => {
+    const onDrop = useCallback(async (acceptedFiles) => {
         const file = acceptedFiles[0];
         if (file) {
             setIsUploading(true);
-            
-            // Create preview URL
-            const previewUrl = URL.createObjectURL(file);
+
+            let compressed;
+            try {
+                compressed = await maybeCompressImage(file);
+            } catch (err) {
+                setIsUploading(false);
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a para menos de 25 megapixéis antes de carregar.',
+                    });
+                }
+                return;
+            }
+
+            // Create preview URL from compressed file
+            const previewUrl = URL.createObjectURL(compressed);
             setPreview(previewUrl);
-            
-            // Call parent callback with file
-            onPhotoChange(file);
-            
+
+            // Call parent callback with compressed file
+            onPhotoChange(compressed);
+
             setIsUploading(false);
-            
+
             handleToast({
                 message: 'Foto carregada com sucesso!',
                 type: 'success',
@@ -41,17 +57,10 @@ export default function PhotoUpload({
             'image/png': ['.png'],
             'image/gif': ['.gif']
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDropRejected: (fileRejections) => {
             const { errors } = fileRejections[0];
-            if (errors[0]?.code === 'file-too-large') {
-                handleToast({
-                    message: 'Arquivo muito grande',
-                    type: 'error',
-                    description: 'O tamanho máximo permitido é 8MB.'
-                });
-            } else if (errors[0]?.code === 'file-invalid-type') {
+            if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
                     message: 'Tipo de arquivo inválido',
                     type: 'error',
@@ -124,7 +133,7 @@ export default function PhotoUpload({
                 {/* Instructions */}
                 <div className="mt-2 text-center text-xs text-gray-600 max-w-xs">
                     <p>Arraste uma foto para aqui ou clique para selecionar</p>
-                    <p className="mt-1">Formatos: JPG, PNG, GIF (máx. 8MB)</p>
+                    <p className="mt-1">Formatos: JPG, PNG, GIF</p>
                 </div>
             </div>
         </div>

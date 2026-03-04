@@ -8,7 +8,9 @@ import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessMan
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
-import { compressImage } from "@/lib/compressImage";
+import { maybeCompressImage } from "@/lib/compressImage";
+import { processZipFile } from "@/lib/zipProcessor";
+import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
@@ -233,11 +235,14 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
             return;
         }
 
-        // Validate file size (8MB max)
-        const maxSize = 8 * 1024 * 1024; // 8MB
-        if (file.size > maxSize) {
-            alert('O ficheiro é demasiado grande. O tamanho máximo é 8MB.');
-            return;
+        // Validate file size (16MB max) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
+        if (!file.type.startsWith('image/')) {
+            const maxSize = 16 * 1024 * 1024; // 16MB
+            if (file.size > maxSize) {
+                alert('O ficheiro é demasiado grande. O tamanho máximo é 16MB.');
+                return;
+            }
         }
 
         if (onUpload) {
@@ -336,6 +341,9 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
     const [isUploadingZip, setIsUploadingZip] = useState(false);
+    const [zipProcessingState, setZipProcessingState] = useState(null);
+    const [isProcessingZip, setIsProcessingZip] = useState(false);
+    const abortControllerRef = useRef(null);
     const zipInputRef = useRef(null);
 
     // Fetch documents on mount and when holderId changes
@@ -359,18 +367,22 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         setIsUploading(true);
         try {
             // Compress images client-side before upload
-            let fileToUpload = file;
-            if (file.type.startsWith('image/')) {
-                try {
-                    const originalSizeMB = (file.size / (1024 * 1024)).toFixed(1);
-                    fileToUpload = await compressImage(file);
-                    const compressedSizeMB = (fileToUpload.size / (1024 * 1024)).toFixed(1);
-                    if (parseFloat(originalSizeMB) > parseFloat(compressedSizeMB)) {
-                        console.info(`Compressed: ${originalSizeMB}MB → ${compressedSizeMB}MB`);
-                    }
-                } catch {
-                    fileToUpload = file; // fallback to original if compression fails
+            let fileToUpload;
+            try {
+                fileToUpload = await maybeCompressImage(file);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    // Image exceeds browser decode limits (e.g. ultra-high-res panoramas).
+                    // Uploading the original would be rejected by the server anyway.
+                    handleToast({
+                        type: 'error',
+                        message: 'Imagem demasiado grande',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a para menos de 25 megapixéis antes de carregar.',
+                    });
+                    setIsUploading(false);
+                    return;
                 }
+                fileToUpload = file;
             }
 
             const formData = new FormData();
@@ -425,26 +437,82 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         const file = e.target.files?.[0];
         if (!file || !proposalId) return;
 
+        // Reset input immediately so the same file can be re-selected
+        if (e.target) e.target.value = '';
+
+        setIsProcessingZip(true);
+        setZipProcessingState(null);
+
+        const abortController = new AbortController();
+        abortControllerRef.current = abortController;
+
+        let fileToUpload = file;
+        try {
+            const result = await processZipFile(file, setZipProcessingState, abortController.signal);
+
+            // If the optimized ZIP still exceeds the server limit, keep the
+            // modal open so the user can see the error — don't attempt upload.
+            if (result.tooLarge) {
+                // Modal stays open with the too_large state; user closes it.
+                return;
+            }
+
+            fileToUpload = result.optimizedFile;
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                setIsProcessingZip(false);
+                setZipProcessingState(null);
+                handleToast({ type: 'info', message: 'Upload cancelado' });
+                return;
+            }
+            // On processing error, fall back to original file
+            handleToast({ type: 'warning', message: 'Otimização falhou', description: 'A enviar ZIP original.' });
+        }
+
+        setIsProcessingZip(false);
+        setZipProcessingState(null);
         setIsUploadingZip(true);
+
+        const sizeMB = (fileToUpload.size / (1024 * 1024)).toFixed(1);
+
         try {
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append('file', fileToUpload);
+            if (holderId) {
+                formData.append('holder_id', holderId);
+            }
 
             await router.post(route('process.upload-zip', { proposalId }), formData, {
                 forceFormData: true,
                 preserveScroll: true,
                 preserveState: false,
-                onError: () => {
-                    handleToast({ type: 'error', message: 'Erro ao processar ZIP', description: 'Verifique o ficheiro e tente novamente.' });
+                onSuccess: () => {
+                    handleToast({ type: 'success', message: 'ZIP importado com sucesso!' });
+                },
+                onError: (errors) => {
+                    // Inertia validation errors
+                    const msg = errors?.file || 'Verifique o ficheiro e tente novamente.';
+                    handleToast({ type: 'error', message: 'Erro ao processar ZIP', description: msg });
                 },
                 onFinish: () => {
                     setIsUploadingZip(false);
-                    if (e.target) e.target.value = '';
                 },
             });
-        } catch {
+        } catch (err) {
             setIsUploadingZip(false);
+            // Network / 413 errors land here
+            handleToast({
+                type: 'error',
+                message: `Ficheiro demasiado grande (${sizeMB} MB)`,
+                description: 'O servidor rejeitou o upload. Reduza o tamanho do ZIP ou o número de ficheiros.',
+            });
         }
+    };
+
+    const handleCancelZipProcessing = () => {
+        abortControllerRef.current?.abort();
+        setIsProcessingZip(false);
+        setZipProcessingState(null);
     };
 
     const handleSave = async () => {
@@ -615,6 +683,12 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     />
                 </div>
             </div>
+
+            <ZipProcessingModal
+                isOpen={isProcessingZip}
+                onClose={handleCancelZipProcessing}
+                processingState={zipProcessingState}
+            />
         </div>
     );
 }

@@ -3,6 +3,7 @@ import { useDropzone } from 'react-dropzone';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { router } from '@inertiajs/react';
+import { maybeCompressImage } from '@/lib/compressImage';
 
 export default function CCUploader({
     titularName,
@@ -164,16 +165,35 @@ export default function CCUploader({
         const file = acceptedFiles[0];
         if (!file) return;
 
+        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            return;
+        }
+
+        let compressed;
+        try {
+            compressed = await maybeCompressImage(file);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+            }
+            return;
+        }
+
         setIsUploadingFront(true);
         try {
-            await uploadFile(file, 'front');
+            await uploadFile(compressed, 'front');
             // Only create preview for images, not PDFs
-            const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-            setFrontFile({ 
-                name: file.name, 
-                size: file.size, 
+            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+            setFrontFile({
+                name: compressed.name,
+                size: compressed.size,
                 preview: preview,
-                isPdf: file.type === 'application/pdf'
+                isPdf: compressed.type === 'application/pdf'
             });
         } catch (error) {
             console.error('Upload error:', error);
@@ -191,16 +211,35 @@ export default function CCUploader({
         const file = acceptedFiles[0];
         if (!file) return;
 
+        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            return;
+        }
+
+        let compressed;
+        try {
+            compressed = await maybeCompressImage(file);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+            }
+            return;
+        }
+
         setIsUploadingBack(true);
         try {
-            await uploadFile(file, 'back');
+            await uploadFile(compressed, 'back');
             // Only create preview for images, not PDFs
-            const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-            setBackFile({ 
-                name: file.name, 
-                size: file.size, 
+            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+            setBackFile({
+                name: compressed.name,
+                size: compressed.size,
                 preview: preview,
-                isPdf: file.type === 'application/pdf'
+                isPdf: compressed.type === 'application/pdf'
             });
         } catch (error) {
             console.error('Upload error:', error);
@@ -218,16 +257,35 @@ export default function CCUploader({
         const file = acceptedFiles[0];
         if (!file) return;
 
+        if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            return;
+        }
+
+        let compressed;
+        try {
+            compressed = await maybeCompressImage(file);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+            }
+            return;
+        }
+
         setIsUploadingSingle(true);
         try {
-            await uploadFile(file, 'single');
+            await uploadFile(compressed, 'single');
             // Only create preview for images, not PDFs
-            const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : null;
-            setSingleFile({ 
-                name: file.name, 
-                size: file.size, 
+            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+            setSingleFile({
+                name: compressed.name,
+                size: compressed.size,
                 preview: preview,
-                isPdf: file.type === 'application/pdf'
+                isPdf: compressed.type === 'application/pdf'
             });
         } catch (error) {
             console.error('Upload error:', error);
@@ -247,18 +305,11 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropFront,
         onDropRejected: (fileRejections) => {
             const { errors } = fileRejections[0];
-            if (errors[0]?.code === 'file-too-large') {
-                handleToast({
-                    message: 'Ficheiro muito grande',
-                    type: 'error',
-                    description: 'O tamanho máximo permitido é 8MB.',
-                });
-            } else if (errors[0]?.code === 'file-invalid-type') {
+            if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
                     message: 'Tipo de ficheiro inválido',
                     type: 'error',
@@ -274,18 +325,11 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropBack,
         onDropRejected: (fileRejections) => {
             const { errors } = fileRejections[0];
-            if (errors[0]?.code === 'file-too-large') {
-                handleToast({
-                    message: 'Ficheiro muito grande',
-                    type: 'error',
-                    description: 'O tamanho máximo permitido é 8MB.',
-                });
-            } else if (errors[0]?.code === 'file-invalid-type') {
+            if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
                     message: 'Tipo de ficheiro inválido',
                     type: 'error',
@@ -301,18 +345,11 @@ export default function CCUploader({
             'image/png': ['.png'],
             'application/pdf': ['.pdf'],
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
         onDrop: onDropSingle,
         onDropRejected: (fileRejections) => {
             const { errors } = fileRejections[0];
-            if (errors[0]?.code === 'file-too-large') {
-                handleToast({
-                    message: 'Ficheiro muito grande',
-                    type: 'error',
-                    description: 'O tamanho máximo permitido é 8MB.',
-                });
-            } else if (errors[0]?.code === 'file-invalid-type') {
+            if (errors[0]?.code === 'file-invalid-type') {
                 handleToast({
                     message: 'Tipo de ficheiro inválido',
                     type: 'error',
@@ -544,7 +581,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 8MB)
+                                        JPG, PNG ou PDF (máx. 16MB)
                                     </p>
                                 </div>
                             </div>
@@ -674,7 +711,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 8MB)
+                                        JPG, PNG ou PDF (máx. 16MB)
                                     </p>
                                 </div>
                             </div>
@@ -754,7 +791,7 @@ export default function CCUploader({
                                         : 'Clique ou arraste para carregar'}
                                 </p>
                                 <p className="text-xs text-gray-400">
-                                    JPG, PNG ou PDF (máx. 8MB)
+                                    JPG, PNG ou PDF (máx. 16MB)
                                 </p>
                             </div>
                         </div>

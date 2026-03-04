@@ -10,6 +10,7 @@ import InputError from '@/Components/InputError';
 import SelectInput from '@/Components/SelectInput';
 import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
+import { maybeCompressImage } from '@/lib/compressImage';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 import PhoneInput from '@/Components/PhoneInput';
 
@@ -249,15 +250,16 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         }
     };
 
-    const handleFileUpload = (e, docType) => {
+    const handleFileUpload = async (e, docType) => {
         const file = e.target.files[0];
         if (!file) return;
 
-        // Validate file size (max 8MB)
-        const maxSizeInBytes = 8 * 1024 * 1024;
-        if (file.size > maxSizeInBytes) {
+        // Validate file size (max 16MB) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
+        const maxSizeInBytes = 16 * 1024 * 1024;
+        if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
             handleToast({
-                message: 'O ficheiro excede 8MB.',
+                message: 'O ficheiro excede 16MB.',
                 type: 'error',
             });
             e.target.value = ''; // Reset input
@@ -276,10 +278,26 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
             return;
         }
 
+        let fileToUpload;
+        try {
+            fileToUpload = await maybeCompressImage(file);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+                e.target.value = '';
+                return;
+            }
+            fileToUpload = file;
+        }
+
         setUploadingDoc(docType);
 
         const formData = new FormData();
-        formData.append('file', file);
+        formData.append('file', fileToUpload);
         formData.append('document_type', docType);
 
         router.post(route('academy.candidates.upload-document', candidate.id), formData, {

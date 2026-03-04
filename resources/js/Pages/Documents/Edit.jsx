@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { maybeCompressImage } from "@/lib/compressImage";
+import { handleToast } from "@/Components/toast";
 import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
@@ -34,16 +36,11 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
     const submit = (e) => {
         e.preventDefault();
 
-        // Get file from the form input directly if provided
-        const form = e.target;
-        const fileInput = form.querySelector('input[type="file"]');
-        const file = fileInput?.files?.[0];
-
         // Create FormData manually to ensure boolean values are sent correctly
         const formData = new FormData();
 
-        if (file) {
-            formData.append('file', file);
+        if (data.file) {
+            formData.append('file', data.file);
         }
 
         formData.append('name', data.name || '');
@@ -70,10 +67,22 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("file", file);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("file", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        type: 'error',
+                        message: 'Imagem demasiado grande',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 
@@ -133,7 +142,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                 />
                                 {!errors.file && (
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 8MB
+                                        Tamanho máximo: 16MB
                                     </p>
                                 )}
                                 {data.file && (

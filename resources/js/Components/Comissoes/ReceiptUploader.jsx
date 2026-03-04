@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { router } from '@inertiajs/react';
+import { maybeCompressImage } from '@/lib/compressImage';
 import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose, MdEdit } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
@@ -122,7 +123,7 @@ export default function ReceiptUploader({
         window.open(apiUrl(`/api/commissions/${commissionId}/receipt/download`), '_blank');
     };
 
-    const onDrop = useCallback((acceptedFiles) => {
+    const onDrop = useCallback(async (acceptedFiles) => {
         const file = acceptedFiles[0];
         if (file) {
             // Validate file type
@@ -135,16 +136,28 @@ export default function ReceiptUploader({
                 return;
             }
 
-            // Validate file size (8MB max)
-            if (file.size > 8 * 1024 * 1024) {
+            // Validate file size (16MB max) for non-image files only.
+            // Images are compressed before upload so any size is acceptable here.
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
                 handleToast({
-                    message: 'Ficheiro muito grande. Tamanho máximo: 8MB',
+                    message: 'Ficheiro muito grande. Tamanho máximo: 16MB',
                     type: 'error',
                 });
                 return;
             }
 
-            setPreviewFile(file);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setPreviewFile(compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                }
+            }
         }
     }, []);
 
@@ -155,7 +168,6 @@ export default function ReceiptUploader({
             'image/jpeg': ['.jpg', '.jpeg'],
             'image/png': ['.png'],
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
     });
 
@@ -264,7 +276,7 @@ export default function ReceiptUploader({
                                     : 'Clique ou arraste o recibo aqui'}
                             </p>
                             <p className="text-xs text-gray-500">
-                                PDF, JPG ou PNG (máx. 8MB)
+                                PDF, JPG ou PNG
                             </p>
                         </div>
                     </div>

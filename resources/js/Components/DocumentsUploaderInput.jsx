@@ -1,4 +1,6 @@
 import { MdOutlineFileUpload } from "react-icons/md";
+import { handleToast } from '@/Components/toast';
+import { maybeCompressImages } from '@/lib/compressImage';
 
 export default function DocumentsUploaderInput({
     title,
@@ -6,7 +8,7 @@ export default function DocumentsUploaderInput({
     onFilesUploaded,
     required = true,
 }) {
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const selectedFiles = Array.from(e.target.files); // Convert FileList to an array
         const validFiles = [];
 
@@ -20,18 +22,21 @@ export default function DocumentsUploaderInput({
                 return;
             }
 
-            // Validate file size (up to 8MB)
-            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB in bytes
-            if (file.size > maxSizeInBytes) {
-                alert("File size exceeds 8MB.");
-                return;
-            }
-
             validFiles.push(file);
         });
 
-        onFilesUploaded(validFiles);
-
+        try {
+            const compressed = await maybeCompressImages(validFiles);
+            onFilesUploaded(compressed);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+            }
+        }
     };
 
     return (

@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
+import { handleToast } from '@/Components/toast';
+import { maybeCompressImage } from '@/lib/compressImage';
 
 export default function Create({ auth, categories, academyUsers, isTrainer = false }) {
     const [selectedUsers, setSelectedUsers] = useState([]);
@@ -34,12 +36,13 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
             return; // Error will be shown by backend validation
         }
 
-        // Validate file size before submit (8MB max)
+        // Validate file size before submit (16MB max) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
         if (uploadFile && data.file) {
-            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
-            if (data.file.size > maxSizeInBytes) {
+            const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
+            if (!data.file.type.startsWith('image/') && data.file.size > maxSizeInBytes) {
                 const fileSizeMB = (data.file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`);
                 return;
             }
         }
@@ -64,14 +67,15 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (8MB max)
-            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
-            if (file.size > maxSizeInBytes) {
+            // Validate file size (16MB max) for non-image files only.
+            // Images are compressed before upload so any size is acceptable here.
+            const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
+            if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
                 const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`);
+                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`);
                 e.target.value = ''; // Reset input
                 setData('file', null);
                 setFilePreview(null);
@@ -79,19 +83,37 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                 return;
             }
 
+            let compressed;
+            try {
+                compressed = await maybeCompressImage(file);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                    setData('file', null);
+                    setFilePreview(null);
+                    setIsPdf(false);
+                }
+                return;
+            }
+
             // Set both file and name together to avoid race condition
             const newName = !data.name ? file.name.replace(/\.[^/.]+$/, '') : data.name;
             setData(prevData => ({
                 ...prevData,
-                file: file,
+                file: compressed,
                 name: newName,
             }));
 
             // Create preview for images
-            if (file.type.startsWith('image/')) {
-                setFilePreview(URL.createObjectURL(file));
+            if (compressed.type.startsWith('image/')) {
+                setFilePreview(URL.createObjectURL(compressed));
                 setIsPdf(false);
-            } else if (file.type === 'application/pdf') {
+            } else if (compressed.type === 'application/pdf') {
                 setFilePreview(null);
                 setIsPdf(true);
             } else {
@@ -220,7 +242,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                                 <p className="text-sm text-gray-600">
                                                     Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                 </p>
-                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 8MB</p>
+                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 16MB</p>
                                             </>
                                         )}
                                         <input
@@ -242,7 +264,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     <InputError message={errors.file} />
                                     {!errors.file && (
                                         <p className="mt-1 text-xs text-gray-500">
-                                            Tamanho máximo: 8MB
+                                            Tamanho máximo: 16MB
                                         </p>
                                     )}
                                 </div>

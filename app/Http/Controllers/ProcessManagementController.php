@@ -1337,14 +1337,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:8192', // 8MB max
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB max
             'holder_id' => 'nullable',
             'document_type' => 'nullable|string|max:255',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
             'file.file' => 'O ficheiro não foi carregado corretamente.',
             'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
         ]);
 
         // Check if this is a mock process
@@ -1557,17 +1557,20 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $request->validate([
-            'file' => 'required|file|mimes:zip|max:51200', // 50MB max
+            'file' => 'required|file|mimes:zip|max:16384', // 16MB — matches PHP upload_max_filesize
         ], [
             'file.required' => 'Por favor, selecione um ficheiro ZIP.',
             'file.mimes' => 'O ficheiro deve ser do tipo ZIP.',
-            'file.max' => 'O ficheiro ZIP é demasiado grande. O tamanho máximo é 50MB.',
+            'file.max' => 'O ficheiro ZIP é demasiado grande. O tamanho máximo é 16MB.',
         ]);
 
         // Mock mode not supported for ZIP upload
         MockModeService::ensureNotMockMode();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        // Optional holder association — links documents to a specific account holder
+        $holderId = $request->input('holder_id') ?: null;
 
         $zipFile = $request->file('file');
         $zipPath = $zipFile->getRealPath();
@@ -1578,9 +1581,11 @@ class ProcessManagementController extends Controller
         }
 
         $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png'];
-        $maxFileSizeBytes = 8 * 1024 * 1024; // 8MB per file
+        $allowedMimes = ['application/pdf', 'image/jpeg', 'image/png'];
+        $maxFileSizeBytes = 16 * 1024 * 1024; // 16MB per file
         $createdCount = 0;
         $skippedCount = 0;
+        $finfo = new \finfo(FILEINFO_MIME_TYPE);
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
             $entry = $zip->getNameIndex($i);
@@ -1596,8 +1601,22 @@ class ProcessManagementController extends Controller
                 continue;
             }
 
+            // Check uncompressed size before extracting to prevent ZIP bomb attacks
+            $stat = $zip->statIndex($i);
+            if ($stat === false || $stat['size'] > $maxFileSizeBytes) {
+                $skippedCount++;
+                continue;
+            }
+
             $content = $zip->getFromIndex($i);
-            if ($content === false || strlen($content) > $maxFileSizeBytes) {
+            if ($content === false) {
+                $skippedCount++;
+                continue;
+            }
+
+            // Validate actual MIME type to prevent renamed malicious files
+            $detectedMime = $finfo->buffer($content);
+            if (!in_array($detectedMime, $allowedMimes)) {
                 $skippedCount++;
                 continue;
             }
@@ -1613,6 +1632,7 @@ class ProcessManagementController extends Controller
                 'size' => strlen($content),
                 'url' => asset('storage/' . $storedPath),
                 'proposal_id' => $proposal->id,
+                'account_holder_id' => $holderId,
                 'document_type' => 'other',
             ]);
 
@@ -1651,35 +1671,40 @@ class ProcessManagementController extends Controller
         }
 
         $zipFileName = 'documentos-processo-' . $proposalId . '.zip';
-        $zipTempPath = sys_get_temp_dir() . '/' . $zipFileName;
+        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
 
-        $zip = new \ZipArchive();
-        if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-            abort(500, 'Não foi possível criar o ficheiro ZIP.');
-        }
-
-        $addedNames = [];
-        foreach ($documents as $document) {
-            if (!Storage::disk('public')->exists($document->path)) {
-                continue;
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+                abort(500, 'Não foi possível criar o ficheiro ZIP.');
             }
 
-            // Avoid name collisions
-            $name = $document->name;
-            if (in_array($name, $addedNames)) {
-                $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
+            $addedNames = [];
+            foreach ($documents as $document) {
+                if (!Storage::disk('public')->exists($document->path)) {
+                    continue;
+                }
+
+                // Avoid name collisions
+                $name = $document->name;
+                if (in_array($name, $addedNames)) {
+                    $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
+                }
+                $addedNames[] = $name;
+
+                $content = Storage::disk('public')->get($document->path);
+                $zip->addFromString($name, $content);
             }
-            $addedNames[] = $name;
 
-            $content = Storage::disk('public')->get($document->path);
-            $zip->addFromString($name, $content);
+            $zip->close();
+
+            return response()->download($zipTempPath, $zipFileName, [
+                'Content-Type' => 'application/zip',
+            ])->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            @unlink($zipTempPath);
+            throw $e;
         }
-
-        $zip->close();
-
-        return response()->download($zipTempPath, $zipFileName, [
-            'Content-Type' => 'application/zip',
-        ])->deleteFileAfterSend(true);
     }
 
     /**

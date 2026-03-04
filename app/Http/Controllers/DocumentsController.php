@@ -231,8 +231,8 @@ class DocumentsController extends Controller
             $uploadError = $request->file('file')->getError();
             if ($uploadError !== UPLOAD_ERR_OK) {
                 $errorMessages = [
-                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
-                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 16MB.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 16MB.',
                     UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
                     UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
                     UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
@@ -247,7 +247,7 @@ class DocumentsController extends Controller
         }
 
         $validated = $request->validate([
-            'file' => 'required|file|max:8192', // 8MB max
+            'file' => 'required|file|max:16384', // 16MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
             'assigned_role' => 'nullable|string',
@@ -255,8 +255,8 @@ class DocumentsController extends Controller
             'assigned_user_ids.*' => 'exists:users,id',
         ], [
             'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 8MB e tente novamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
             'name.max' => 'O nome do documento não pode exceder 255 caracteres.',
             'assigned_user_ids.array' => 'Os utilizadores atribuídos devem ser uma lista válida.',
             'assigned_user_ids.*.exists' => 'Um ou mais utilizadores selecionados são inválidos.',
@@ -331,7 +331,7 @@ class DocumentsController extends Controller
             'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
-            'file' => 'nullable|file|max:8192',
+            'file' => 'nullable|file|max:16384',
         ]);
 
         // Update file if provided
