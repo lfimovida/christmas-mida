@@ -1,1 +1,5 @@
+<<<<<<< HEAD:public/build/assets/LoginLayout-C0i_E737.js
+import{j as s,a as o}from"./app-Cd8v3HGO.js";import{A as r}from"./ApplicationLogo-CDTaFtpX.js";function t({children:e}){return s.jsxs("div",{style:{backgroundPosition:"center"},className:"bg-hero min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900",children:[s.jsx("div",{children:s.jsx(o,{href:route("home"),children:s.jsx(r,{src:"img/logo.png",className:"w-auto h-12 sm:h-16 md:h-20"})})}),s.jsx("div",{className:"w-full sm:max-w-md",children:e})]})}export{t as L};
+=======
 import{j as s,a as o}from"./app-CnNhmgku.js";import{A as r}from"./ApplicationLogo-BE6zvjOc.js";function t({children:e}){return s.jsxs("div",{style:{backgroundPosition:"center"},className:"bg-hero min-h-screen flex flex-col sm:gap-y-3 items-center pt-10 md:pt-20 bg-neutral-900",children:[s.jsx("div",{children:s.jsx(o,{href:route("home"),children:s.jsx(r,{src:"img/logo.png",className:"w-auto h-12 sm:h-16 md:h-20"})})}),s.jsx("div",{className:"w-full sm:max-w-md",children:e})]})}export{t as L};
+>>>>>>> origin/main:public/build/assets/LoginLayout-W59HRz0B.js

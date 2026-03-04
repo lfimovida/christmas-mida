@@ -1,4 +1,8 @@
+<<<<<<< HEAD:public/build/assets/CCDocumentDisplay-DuxTG_n9.js
+import{j as e,r as b,y as v}from"./app-Cd8v3HGO.js";import{B as g}from"./index-BttSmBdY.js";import{D,a as k,b as w,c as C,e as z,d as F}from"./dialog-D80dvwgw.js";import{H as E}from"./index-BZtfd44l.js";import{c as M,h as j}from"./toast-CgAdmHPO.js";import{T}from"./trash-2-BhHXpheg.js";import{a0 as _,M as u,_ as f,$ as y,c as N}from"./AuthenticatedLayout-CiUPSbha.js";/**
+=======
 import{j as e,r as b,y as v}from"./app-CnNhmgku.js";import{B as g}from"./index-W9M8fDfi.js";import{D,a as k,b as w,c as C,e as z,d as F}from"./dialog-DunDssVI.js";import{H as E}from"./index-CBk5XD4v.js";import{c as M,h as j}from"./toast-DTsY_GBx.js";import{T}from"./trash-2-DYNohcRO.js";import{a0 as _,M as u,_ as f,$ as y,c as N}from"./AuthenticatedLayout-DzSR4ojg.js";/**
+>>>>>>> origin/main:public/build/assets/CCDocumentDisplay-BVPzjdIl.js
  * @license lucide-react v0.488.0 - ISC
  *
  * This source code is licensed under the ISC license.
