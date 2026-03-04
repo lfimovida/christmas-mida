@@ -1,0 +1,5 @@
+<<<<<<< HEAD:public/build/assets/NationalRanking-BTULLc2K.js
+import{j as o}from"./app-Cd8v3HGO.js";import{O as i,u as r}from"./AuthenticatedLayout-CiUPSbha.js";import{R as a}from"./ResponsibilityCard-COvjo5Yb.js";function m({...n}){return o.jsx(a,{Icon:i,title:"Organograma",onClick:n.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Organograma")}`,...n})}function s({...n}){return o.jsx(a,{Icon:r,title:"Ranking Nacional",onClick:`${route("coming-soon")}?feature=${encodeURIComponent("Ranking Nacional")}`,...n})}export{s as N,m as O};
+=======
+import{j as o}from"./app-CnNhmgku.js";import{O as i,u as r}from"./AuthenticatedLayout-DzSR4ojg.js";import{R as a}from"./ResponsibilityCard-D2Tka6WA.js";function m({...n}){return o.jsx(a,{Icon:i,title:"Organograma",onClick:n.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Organograma")}`,...n})}function s({...n}){return o.jsx(a,{Icon:r,title:"Ranking Nacional",onClick:`${route("coming-soon")}?feature=${encodeURIComponent("Ranking Nacional")}`,...n})}export{s as N,m as O};
+>>>>>>> origin/main:public/build/assets/NationalRanking-D2waBRX5.js

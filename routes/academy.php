@@ -204,8 +204,8 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::delete('/documentos/{id}', [AcademyDocumentsController::class, 'destroy'])->name('academy.trainer.documents.destroy');
 });
 
-// Quiz attempt view - separate route to allow FinancialDirector read-only access via reproved notifications
-Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin|FinancialDirector'])
+// Quiz attempt view for trainers and academy management
+Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])
     ->get('/academia/formador/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])
     ->name('academy.trainer.quiz-attempts.show');
 

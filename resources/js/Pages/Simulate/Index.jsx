@@ -73,7 +73,7 @@ export default function Simulate({ title, type, ...props }) {
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
                                     {/* Seguro de Vida Habitação */}
                                     <Link
-                                        href={route("simulate.vh")}
+                                        href={route("simulate.vh.public")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <BsFillHouseFill className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -84,7 +84,7 @@ export default function Simulate({ title, type, ...props }) {
 
                                     {/* Seguro de Vida Pleno */}
                                     <Link
-                                        href={route("simulate.vp")}
+                                        href={route("simulate.vp.public")}
                                         className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                     >
                                         <FaCloudRain className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -106,7 +106,7 @@ export default function Simulate({ title, type, ...props }) {
 
                                 {/* Seguro de Acidentes Pessoais */}
                                                 <Link
-                                                    href={route("simulate.personal-accidents")}
+                                                    href={route("simulate.personal-accidents.public")}
                                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                                 >
                                                     <FaPersonFalling className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
