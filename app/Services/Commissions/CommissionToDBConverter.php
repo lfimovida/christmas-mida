@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionFunding;
 use App\Models\CommissionInsuranceTotal;
@@ -36,10 +37,11 @@ class CommissionToDBConverter
             }
 
             // Check if commission summary has any meaningful data
-            $hasData = $commissionSummary->total_api > 0 
-                || $commissionSummary->gross_commission > 0 
+            $hasData = $commissionSummary->total_api > 0
+                || $commissionSummary->gross_commission > 0
                 || $commissionSummary->net_amount > 0
-                || $commissionSummary->commission_refund_total > 0;
+                || $commissionSummary->commission_refund_total > 0
+                || $commissionSummary->cancellation_debt_created > 0;
 
             if (!$hasData) {
                 Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
@@ -63,7 +65,24 @@ class CommissionToDBConverter
                 'net_amount' => $commissionSummary->net_amount,
                 'commission_refund_total' => $commissionSummary->commission_refund_total,
                 'total_charged' => $commissionSummary->total_charged,
+                'cancellation_debt_created' => $commissionSummary->cancellation_debt_created,
             ]);
+
+            // Create ledger entry if new cancellation debt was generated this month
+            if ($commissionSummary->cancellation_debt_created > 0) {
+                $currentDebt = CancellationDebtBalance::latestBalanceFor($userId);
+                $newBalance = $currentDebt + $commissionSummary->cancellation_debt_created;
+                CancellationDebtBalance::create([
+                    'user_id' => $userId,
+                    'entry_type' => 'debt_created',
+                    'amount' => $commissionSummary->cancellation_debt_created,
+                    'balance_after' => $newBalance,
+                    'description' => "Dívida de cancelados gerada em {$commissionSummary->month}/{$commissionSummary->year}",
+                    'commission_id' => $commission->id,
+                    'performed_by' => null,
+                ]);
+                Log::info("Cancellation debt ledger entry created for user {$userId}: +{$commissionSummary->cancellation_debt_created}€, balance now {$newBalance}€");
+            }
             
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 

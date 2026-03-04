@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\CalendarController;
+use App\Http\Controllers\CancellationDebtController;
 use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\CommissionController;
 use App\Http\Controllers\ContactController;
@@ -290,6 +291,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
+
+    // Cancellation debt management (CEO and FinancialDirector only)
+    Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
+        Route::get('/{user}', [CancellationDebtController::class, 'summary'])->name('cancellation-debt.summary');
+        Route::post('/{user}/recovery', [CancellationDebtController::class, 'recover'])->name('cancellation-debt.recover');
+    });
 
     // Financial Escriturados Routes (Financial only)
     Route::middleware(['role:FinancialDirector'])->group(function () {

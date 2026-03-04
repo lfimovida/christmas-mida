@@ -52,8 +52,9 @@ export default function TeamDashboard({ resultados }) {
     };
 
     const currentValueAPI = resultados?.api?.current ?? 0;
-    const maxValueAPI = resultados?.api?.max ?? 32000;
+    const maxValueAPI = resultados?.api?.max ?? 55000;
     const percentageAPI = Math.min(maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0, 100);
+    const teamWalletUnlocked = resultados?.api?.team_wallet_unlocked ?? false;
 
     const currentValueFunding = resultados?.funding?.current ?? 0;
     const maxValueFunding = resultados?.funding?.max ?? 375000;
@@ -62,9 +63,13 @@ export default function TeamDashboard({ resultados }) {
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="w-full flex flex-col items-center">
-                <span className="text-center text-xs">
-                    Quanto falta para o desbloqueio da tua carteira?
-                </span>
+                {teamWalletUnlocked ? (
+                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira de Equipa Desbloqueada</span>
+                ) : (
+                    <span className="text-center text-xs">
+                        Quanto falta para o desbloqueio da tua carteira?
+                    </span>
+                )}
                 <div className="mt-5 relative w-full max-w-full h-8 sm:h-10 rounded-full bg-lf-light-blue overflow-hidden">
                     <div
                         className="absolute top-0 left-0 h-full"

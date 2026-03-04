@@ -226,6 +226,60 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 </div>
 
+                {commissionSummary?.cancellation_debt_created > 0 && (
+                  <div className="px-4 mt-4">
+                    <Card className="bg-red-50 border-red-200">
+                      <CardContent className="p-4">
+                        <h3 className="font-bold text-red-700 mb-2">⚠️ Dívida de Cancelados</h3>
+                        <div className="space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-sm">Gerado este mês:</span>
+                            <span className="font-bold text-red-600">
+                              {formatarCurrency(commissionSummary.cancellation_debt_created)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-sm">Saldo total de dívida:</span>
+                            <span className="font-bold text-red-600">
+                              {formatarCurrency(commissionSummary.debt_balance || 0)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-sm">Fundo de retenção acumulado:</span>
+                            <span className="font-bold text-slate-700">
+                              {formatarCurrency(commissionSummary.retention_fund_total || 0)}
+                            </span>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
+                )}
+
+                {commissionSummary?.debt_balance > 0 && !commissionSummary?.cancellation_debt_created && (
+                  <div className="px-4 mt-4">
+                    <Card className="bg-orange-50 border-orange-200">
+                      <CardContent className="p-4">
+                        <h3 className="font-bold text-orange-700 mb-2">⚠️ Saldo de Cancelados</h3>
+                        <div className="space-y-1">
+                          <div className="flex justify-between">
+                            <span className="text-sm">Saldo de dívida:</span>
+                            <span className="font-bold text-orange-600">
+                              {formatarCurrency(commissionSummary.debt_balance)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-sm">Fundo de retenção acumulado:</span>
+                            <span className="font-bold text-slate-700">
+                              {formatarCurrency(commissionSummary.retention_fund_total || 0)}
+                            </span>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+                  </div>
+                )}
+
                 {commissionSummary?.insurance_totals?.P && (
                   <div className="px-4 mt-4">
                     <Card className="bg-green-50 border-green-200">
@@ -316,6 +370,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   retention_fund: commissionSummary.retention_fund,
                   commission_refund_total: commissionSummary.commission_refund_total,
                   net_amount: commissionSummary.net_amount,
+                  cancellation_debt_created: commissionSummary.cancellation_debt_created,
                   publication_date: commissionSummary.created_at,
                   insurance_totals: commissionSummary.insurance_totals,
                   user: commissionSummary.user, // Add user info for consultant name
