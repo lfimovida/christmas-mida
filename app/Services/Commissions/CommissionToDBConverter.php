@@ -84,7 +84,13 @@ class CommissionToDBConverter
 
             // Create ledger entry if new cancellation debt was generated this month
             if ($commissionSummary->cancellation_debt_created > 0) {
-                $currentDebt = CancellationDebtBalance::latestBalanceFor($userId);
+                // lockForUpdate() prevents a concurrent regeneration for the same user from
+                // reading a stale balance and producing an incorrect running total.
+                $latestEntry = CancellationDebtBalance::where('user_id', $userId)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->first();
+                $currentDebt = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
                 $newBalance = $currentDebt + $commissionSummary->cancellation_debt_created;
                 CancellationDebtBalance::create([
                     'user_id' => $userId,

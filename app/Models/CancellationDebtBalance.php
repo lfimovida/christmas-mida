@@ -3,10 +3,19 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class CancellationDebtBalance extends Model
 {
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'entry_type',
+        'amount',
+        'balance_after',
+        'description',
+        'commission_id',
+        'performed_by',
+    ];
 
     protected $casts = [
         'amount' => 'float',
@@ -54,12 +63,17 @@ class CancellationDebtBalance extends Model
             ->get();
 
         $running = 0.0;
+        $dirty = [];
         foreach ($entries as $entry) {
             $running += (float) $entry->amount;
-            if (abs($entry->balance_after - $running) > 0.001) {
-                $entry->balance_after = $running;
-                $entry->save();
+            if (abs((float) $entry->balance_after - $running) > 0.001) {
+                $dirty[] = ['id' => $entry->id, 'balance_after' => $running];
             }
+        }
+
+        if (!empty($dirty)) {
+            // Single bulk UPDATE instead of one save() per row.
+            DB::table('cancellation_debt_balances')->upsert($dirty, ['id'], ['balance_after']);
         }
     }
 }
