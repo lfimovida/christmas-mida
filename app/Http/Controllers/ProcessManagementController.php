@@ -14,6 +14,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
+use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -1423,13 +1424,33 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         $file = $request->file('file');
+        $originalFileSize = $file->getSize();
+        $fileSize = $originalFileSize;
+        $pdfCompression = null;
+
+        // Compress PDF server-side with Ghostscript (silent — no user-facing errors)
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+                $pdfCompression = [
+                    'originalSize' => $originalFileSize,
+                    'compressedSize' => $fileSize,
+                    'compressed' => $result['compressed'],
+                ];
+            }
+        }
+
         $path = $file->store('documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
@@ -1442,7 +1463,7 @@ class ProcessManagementController extends Controller
         }
 
         // Otherwise return JSON (for API calls)
-        return response()->json([
+        $response = [
             'success' => true,
             'message' => 'Document uploaded successfully',
             'document' => [
@@ -1450,7 +1471,13 @@ class ProcessManagementController extends Controller
                 'name' => $document->name,
                 'url' => $document->url,
             ],
-        ]);
+        ];
+
+        if ($pdfCompression) {
+            $response['pdfCompression'] = $pdfCompression;
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -1546,110 +1573,6 @@ class ProcessManagementController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Document deleted successfully',
-        ]);
-    }
-
-    /**
-     * Upload a ZIP file and extract its documents into the proposal
-     */
-    public function uploadZip(Request $request, $proposalId)
-    {
-        $this->checkAccess();
-
-        $request->validate([
-            'file' => 'required|file|mimes:zip|max:16384', // 16MB — matches PHP upload_max_filesize
-        ], [
-            'file.required' => 'Por favor, selecione um ficheiro ZIP.',
-            'file.mimes' => 'O ficheiro deve ser do tipo ZIP.',
-            'file.max' => 'O ficheiro ZIP é demasiado grande. O tamanho máximo é 16MB.',
-        ]);
-
-        // Mock mode not supported for ZIP upload
-        MockModeService::ensureNotMockMode();
-
-        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
-
-        // Optional holder association — links documents to a specific account holder
-        $holderId = $request->input('holder_id') ?: null;
-
-        $zipFile = $request->file('file');
-        $zipPath = $zipFile->getRealPath();
-
-        $zip = new \ZipArchive();
-        if ($zip->open($zipPath) !== true) {
-            return response()->json(['success' => false, 'message' => 'Não foi possível abrir o ficheiro ZIP.'], 422);
-        }
-
-        $allowedExtensions = ['pdf', 'jpg', 'jpeg', 'png'];
-        $allowedMimes = ['application/pdf', 'image/jpeg', 'image/png'];
-        $maxFileSizeBytes = 16 * 1024 * 1024; // 16MB per file
-        $createdCount = 0;
-        $skippedCount = 0;
-        $finfo = new \finfo(FILEINFO_MIME_TYPE);
-
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $entry = $zip->getNameIndex($i);
-
-            // Skip directories and hidden files (e.g. __MACOSX)
-            if (str_ends_with($entry, '/') || str_contains($entry, '__MACOSX') || str_starts_with(basename($entry), '.')) {
-                continue;
-            }
-
-            $extension = strtolower(pathinfo($entry, PATHINFO_EXTENSION));
-            if (!in_array($extension, $allowedExtensions)) {
-                $skippedCount++;
-                continue;
-            }
-
-            // Check uncompressed size before extracting to prevent ZIP bomb attacks
-            $stat = $zip->statIndex($i);
-            if ($stat === false || $stat['size'] > $maxFileSizeBytes) {
-                $skippedCount++;
-                continue;
-            }
-
-            $content = $zip->getFromIndex($i);
-            if ($content === false) {
-                $skippedCount++;
-                continue;
-            }
-
-            // Validate actual MIME type to prevent renamed malicious files
-            $detectedMime = $finfo->buffer($content);
-            if (!in_array($detectedMime, $allowedMimes)) {
-                $skippedCount++;
-                continue;
-            }
-
-            // Store file
-            $filename = basename($entry);
-            $storedPath = 'documents/' . uniqid() . '_' . $filename;
-            Storage::disk('public')->put($storedPath, $content);
-
-            Document::create([
-                'name' => $filename,
-                'path' => $storedPath,
-                'size' => strlen($content),
-                'url' => asset('storage/' . $storedPath),
-                'proposal_id' => $proposal->id,
-                'account_holder_id' => $holderId,
-                'document_type' => 'other',
-            ]);
-
-            $createdCount++;
-        }
-
-        $zip->close();
-
-        if ($request->header('X-Inertia')) {
-            return redirect()->back()->with('success', "ZIP processado: {$createdCount} documento(s) importado(s)" . ($skippedCount > 0 ? ", {$skippedCount} ignorado(s)." : '.'));
-        }
-
-        return response()->json([
-            'success' => true,
-            'message' => "{$createdCount} documento(s) importado(s) do ZIP.",
-            'created' => $createdCount,
-            'skipped' => $skippedCount,
         ]);
     }
 

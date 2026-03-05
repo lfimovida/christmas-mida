@@ -4,18 +4,17 @@ import { compressImage } from '@/lib/compressImage';
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|gif|bmp|webp|tiff?)$/i;
 const PDF_EXTENSION = /\.pdf$/i;
 const SKIP_PATTERN = /(^__MACOSX\/|\/\.|^\.|\.DS_Store$)/;
-const SERVER_UPLOAD_LIMIT = 16 * 1024 * 1024; // 16MB — PHP upload_max_filesize on server
 const MAX_ZIP_SIZE = 200 * 1024 * 1024; // 200MB — browser memory safety limit
 
 /**
- * Process a ZIP file: extract → compress images → repack.
- * Unsupported files (.docx, .xlsx, etc.) are excluded from the repack
- * since the backend only accepts pdf/jpg/jpeg/png.
+ * Process a ZIP file: extract → compress images → return individual blobs.
+ * Unsupported files (.docx, .xlsx, etc.) are excluded since the backend
+ * only accepts pdf/jpg/jpeg/png.
  *
  * @param {File} zipFile
  * @param {(state: object) => void} onProgress
  * @param {AbortSignal} [abortSignal]
- * @returns {Promise<{ optimizedFile: File, files: object[], originalSize: number, optimizedSize: number, tooLarge: boolean }>}
+ * @returns {Promise<{ processedFiles: Array<{path: string, blob: Blob, filename: string}>, files: object[], originalSize: number, hasImages: boolean, tooLarge: boolean }>}
  */
 export async function processZipFile(zipFile, onProgress, abortSignal) {
     const originalSize = zipFile.size;
@@ -30,22 +29,21 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             files,
             overallProgress: 100,
             originalZipSize: originalSize,
-            optimizedZipSize: originalSize,
             sizeMB,
-            limitMB: (SERVER_UPLOAD_LIMIT / (1024 * 1024)).toFixed(0),
+            limitMB,
             reason: `O ZIP (${sizeMB} MB) é demasiado grande para ser processado pelo browser. O limite de processamento é ${limitMB} MB.`,
         });
-        return { optimizedFile: zipFile, files, originalSize, optimizedSize: originalSize, tooLarge: true };
+        return { processedFiles: [], files, originalSize, hasImages: false, tooLarge: true };
     }
 
     // --- Stage 1: Extract ---
-    onProgress({ stage: 'extracting', files, overallProgress: 5, originalZipSize: originalSize, optimizedZipSize: 0 });
+    onProgress({ stage: 'extracting', files, overallProgress: 5, originalZipSize: originalSize });
 
     let zip;
     try {
         zip = await JSZip.loadAsync(zipFile);
     } catch {
-        onProgress({ stage: 'error', files, overallProgress: 0, originalZipSize: originalSize, optimizedZipSize: 0 });
+        onProgress({ stage: 'error', files, overallProgress: 0, originalZipSize: originalSize });
         throw new Error('ZIP inválido ou corrompido');
     }
 
@@ -76,12 +74,12 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
     const hasImages = imageCount > 0;
 
     if (entries.length === 0) {
-        onProgress({ stage: 'done', files, overallProgress: 100, originalZipSize: originalSize, optimizedZipSize: originalSize, hasImages });
-        return { optimizedFile: zipFile, files, originalSize, optimizedSize: originalSize, tooLarge: false };
+        onProgress({ stage: 'done', files, overallProgress: 100, originalZipSize: originalSize, hasImages });
+        return { processedFiles: [], files, originalSize, hasImages, tooLarge: false };
     }
 
-    // --- Stage 2: Compress images, pass through PDFs, drop unsupported ---
-    const processedBlobs = new Map();
+    // --- Stage 2: Compress images, collect blobs for individual upload ---
+    const processedFiles = [];
     let imagesProcessed = 0;
 
     for (let i = 0; i < entries.length; i++) {
@@ -98,9 +96,8 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             onProgress({
                 stage: 'compressing',
                 files: [...files],
-                overallProgress: 10 + Math.round((imagesProcessed / Math.max(imageCount, 1)) * 60),
+                overallProgress: 10 + Math.round((imagesProcessed / Math.max(imageCount, 1)) * 70),
                 originalZipSize: originalSize,
-                optimizedZipSize: 0,
                 currentFile: imagesProcessed + 1,
                 totalImages: imageCount,
                 hasImages,
@@ -109,12 +106,12 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             try {
                 const imageFile = new File([blob], relativePath.split('/').pop(), { type: blob.type || 'image/jpeg' });
                 const compressed = await compressImage(imageFile);
-                processedBlobs.set(relativePath, compressed);
+                processedFiles.push({ path: relativePath, blob: compressed, filename: relativePath.split('/').pop() });
                 fileInfo.compressedSize = compressed.size;
                 fileInfo.status = 'compressed';
             } catch (err) {
                 // Fallback to original on compression error
-                processedBlobs.set(relativePath, blob);
+                processedFiles.push({ path: relativePath, blob, filename: relativePath.split('/').pop() });
                 fileInfo.compressedSize = blob.size;
                 fileInfo.status = 'error';
                 fileInfo.error = err?.imageTooLarge
@@ -123,11 +120,11 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
             }
             imagesProcessed++;
         } else if (type === 'pdf') {
-            processedBlobs.set(relativePath, blob);
+            processedFiles.push({ path: relativePath, blob, filename: relativePath.split('/').pop() });
             fileInfo.compressedSize = blob.size;
             fileInfo.status = 'passthrough';
         } else {
-            // Unsupported files — don't include in repack (backend rejects them anyway)
+            // Unsupported files — don't include (backend rejects them anyway)
             fileInfo.compressedSize = 0;
             fileInfo.status = 'excluded';
         }
@@ -135,111 +132,21 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
         onProgress({
             stage: 'compressing',
             files: [...files],
-            overallProgress: 10 + Math.round(((i + 1) / entries.length) * 60),
+            overallProgress: 10 + Math.round(((i + 1) / entries.length) * 70),
             originalZipSize: originalSize,
-            optimizedZipSize: 0,
             hasImages,
         });
     }
 
     if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-    // --- Stage 3: Repack ---
-    onProgress({ stage: 'repacking', files: [...files], overallProgress: 75, originalZipSize: originalSize, optimizedZipSize: 0, hasImages });
-
-    const newZip = new JSZip();
-    for (const [path, blob] of processedBlobs) {
-        newZip.file(path, blob);
-    }
-
-    // Wrap generateAsync with abort support
-    let optimizedBlob;
-    try {
-        optimizedBlob = await new Promise((resolve, reject) => {
-            const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
-            abortSignal?.addEventListener('abort', onAbort, { once: true });
-
-            newZip.generateAsync(
-                { type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } },
-                (metadata) => {
-                    onProgress({
-                        stage: 'repacking',
-                        files: [...files],
-                        overallProgress: 75 + Math.round(metadata.percent * 0.2),
-                        originalZipSize: originalSize,
-                        optimizedZipSize: 0,
-                        hasImages,
-                    });
-                },
-            ).then(resolve, reject).finally(() => {
-                abortSignal?.removeEventListener('abort', onAbort);
-            });
-        });
-    } catch (err) {
-        if (err.name === 'AbortError') throw err;
-        throw new Error('Erro ao recriar o ZIP');
-    }
-
-    const optimizedSize = optimizedBlob.size;
-
-    // If optimized ZIP is not smaller, use original
-    const finalSize = optimizedSize < originalSize ? optimizedSize : originalSize;
-    const finalFile = optimizedSize < originalSize
-        ? new File([optimizedBlob], zipFile.name, { type: 'application/zip' })
-        : zipFile;
-
-    // Check against server upload limit
-    if (finalSize > SERVER_UPLOAD_LIMIT) {
-        // Mark non-image files and failed images as too_large
-        files.forEach(f => {
-            if (f.type !== 'image') f.status = 'too_large';
-        });
-
-        const formatMB = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
-
-        // Build a contextual reason based on what actually happened
-        const hasPdfs = files.some(f => f.type === 'pdf');
-        const hasFailedImages = files.some(f => f.type === 'image' && f.status === 'error');
-        const hasCompressedImages = files.some(f => f.type === 'image' && f.status === 'compressed');
-
-        let reason;
-        if (hasFailedImages && hasPdfs) {
-            reason = 'Os PDFs não podem ser comprimidos e algumas imagens excedem os limites de processamento do browser.';
-        } else if (hasFailedImages && !hasCompressedImages) {
-            reason = 'As imagens excedem os limites de processamento do browser e não puderam ser comprimidas.';
-        } else if (hasFailedImages && hasCompressedImages) {
-            reason = 'Algumas imagens foram otimizadas mas outras excedem os limites de processamento do browser.';
-        } else if (hasPdfs && hasCompressedImages) {
-            reason = 'As imagens foram otimizadas mas os PDFs mantêm o tamanho original.';
-        } else if (hasPdfs) {
-            reason = 'Os PDFs não podem ser comprimidos.';
-        } else {
-            reason = 'Não foi possível reduzir o tamanho do ZIP o suficiente.';
-        }
-
-        onProgress({
-            stage: 'too_large',
-            files: [...files],
-            overallProgress: 100,
-            originalZipSize: originalSize,
-            optimizedZipSize: finalSize,
-            sizeMB: formatMB(finalSize),
-            limitMB: (SERVER_UPLOAD_LIMIT / (1024 * 1024)).toFixed(0),
-            reason,
-            hasImages,
-        });
-        return { optimizedFile: finalFile, files, originalSize, optimizedSize: finalSize, tooLarge: true };
-    }
-
     onProgress({
-        stage: 'done',
+        stage: 'processed',
         files: [...files],
-        overallProgress: 100,
+        overallProgress: 80,
         originalZipSize: originalSize,
-        optimizedZipSize: finalSize,
-        usedOriginal: optimizedSize >= originalSize,
         hasImages,
     });
 
-    return { optimizedFile: finalFile, files, originalSize, optimizedSize: finalSize, tooLarge: false };
+    return { processedFiles, files, originalSize, hasImages, tooLarge: false };
 }

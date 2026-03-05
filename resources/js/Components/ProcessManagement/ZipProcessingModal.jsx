@@ -12,8 +12,10 @@ function formatSize(bytes) {
 function FileStatusIcon({ status }) {
     switch (status) {
         case 'compressing':
+        case 'uploading':
             return <FaSpinner className="w-3.5 h-3.5 text-blue-500 animate-spin flex-shrink-0" />;
         case 'compressed':
+        case 'uploaded':
             return <FaCheck className="w-3.5 h-3.5 text-green-600 flex-shrink-0" />;
         case 'passthrough':
             return <FaFile className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />;
@@ -23,6 +25,7 @@ function FileStatusIcon({ status }) {
         case 'skipped':
             return <AlertTriangle className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" />;
         case 'error':
+        case 'upload_failed':
             return <AlertTriangle className="w-3.5 h-3.5 text-orange-500 flex-shrink-0" />;
         default:
             return <div className="w-3.5 h-3.5 rounded-full border-2 border-gray-300 flex-shrink-0" />;
@@ -40,12 +43,17 @@ function stageLabel(state) {
                 return `A comprimir imagens... (${state.currentFile}/${state.totalImages})`;
             }
             return img ? 'A comprimir imagens...' : 'A processar ficheiros...';
-        case 'repacking':
-            return img ? 'A reembalar ZIP...' : 'A preparar ZIP...';
+        case 'uploading':
+            if (state.currentUpload && state.totalUploads) {
+                return `A enviar ficheiros... (${state.currentUpload}/${state.totalUploads})`;
+            }
+            return 'A enviar ficheiros...';
         case 'done':
             return 'Concluído!';
         case 'too_large':
             return 'Não foi possível enviar o ZIP';
+        case 'upload_error':
+            return 'Erro ao enviar ficheiros';
         case 'error':
             return 'Erro ao processar ZIP';
         default:
@@ -57,10 +65,14 @@ function stageTitle(state) {
     if (!state) return 'A processar ZIP...';
     const img = state.hasImages;
     switch (state.stage) {
+        case 'uploading':
+            return 'A enviar ficheiros...';
         case 'done':
-            return img ? 'ZIP otimizado' : 'ZIP processado';
+            return img ? 'ZIP otimizado e enviado' : 'ZIP processado e enviado';
         case 'too_large':
             return 'ZIP demasiado grande';
+        case 'upload_error':
+            return 'Erro no envio';
         case 'error':
             return 'Erro';
         default:
@@ -75,11 +87,18 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
     const isDone = state?.stage === 'done';
     const isTooLarge = state?.stage === 'too_large';
     const isError = state?.stage === 'error';
-    const isFinished = isDone || isTooLarge || isError;
-    const showSummary = (isDone || isTooLarge) && state.originalZipSize && state.optimizedZipSize;
-    const reduction = showSummary
-        ? Math.round((1 - state.optimizedZipSize / state.originalZipSize) * 100)
-        : 0;
+    const isUploadError = state?.stage === 'upload_error';
+    const isFinished = isDone || isTooLarge || isError || isUploadError;
+    const hasError = isTooLarge || isError || isUploadError;
+    // Calculate total savings from individual file compressions
+    const totalOriginal = files.reduce((sum, f) => sum + (f.originalSize || 0), 0);
+    const totalCompressed = files.reduce((sum, f) => {
+        if (f.status === 'compressed' || f.status === 'uploaded') return sum + (f.compressedSize || f.originalSize || 0);
+        if (f.status === 'excluded') return sum;
+        return sum + (f.originalSize || 0);
+    }, 0);
+    const showSummary = isDone && totalOriginal > 0 && totalCompressed < totalOriginal;
+    const reduction = showSummary ? Math.round((1 - totalCompressed / totalOriginal) * 100) : 0;
 
     return (
         <Dialog open={isOpen} onOpenChange={(open) => { if (!open && isFinished) onClose(); }}>
@@ -92,7 +111,7 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                 {/* Progress bar */}
                 <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
                     <div
-                        className={`h-2.5 rounded-full transition-all duration-300 ${isTooLarge || isError ? 'bg-red-500' : 'bg-primary'}`}
+                        className={`h-2.5 rounded-full transition-all duration-300 ${hasError ? 'bg-red-500' : 'bg-primary'}`}
                         style={{ width: `${progress}%` }}
                     />
                 </div>
@@ -106,6 +125,26 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                                 <p>O ZIP resultante ({state.sizeMB} MB) excede o limite de {state.limitMB} MB por ficheiro.</p>
                             )}
                             {state.reason && <p>{state.reason}</p>}
+                        </div>
+                    </div>
+                )}
+
+                {/* Upload error message */}
+                {isUploadError && (
+                    <div className="flex items-start gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+                        <XCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
+                        <div className="text-sm text-red-700 space-y-1">
+                            <p>{state.uploadError}</p>
+                            {state.failedFiles?.length > 0 && (
+                                <ul className="list-disc list-inside mt-1">
+                                    {state.failedFiles.map((f, i) => (
+                                        <li key={i}><strong>{f.name}</strong> — {f.reason}</li>
+                                    ))}
+                                </ul>
+                            )}
+                            {state.failedFiles?.length > 0 && (
+                                <p className="mt-1 text-red-600 font-medium">Nenhum ficheiro foi importado.</p>
+                            )}
                         </div>
                     </div>
                 )}
@@ -124,15 +163,32 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                                         {formatSize(f.originalSize)} &rarr; {formatSize(f.compressedSize)}
                                     </span>
                                 )}
-                                {f.status === 'passthrough' && (
-                                    <span className="text-xs text-blue-500 whitespace-nowrap">(PDF)</span>
+                                {f.status === 'uploaded' && f.originalSize > 0 && f.compressedSize > 0 && f.compressedSize < f.originalSize && (
+                                    <span className="text-xs text-green-600 whitespace-nowrap">
+                                        {formatSize(f.originalSize)} &rarr; {formatSize(f.compressedSize)}
+                                    </span>
+                                )}
+                                {f.status === 'uploaded' && (!f.compressedSize || f.compressedSize >= f.originalSize) && f.originalSize > 0 && (
+                                    <span className="text-xs text-green-600 whitespace-nowrap">
+                                        {formatSize(f.originalSize)}
+                                    </span>
+                                )}
+                                {f.status === 'uploading' && f.compressedSize > 0 && (
+                                    <span className="text-xs text-blue-500 whitespace-nowrap">
+                                        {formatSize(f.compressedSize)}
+                                    </span>
+                                )}
+                                {f.status === 'passthrough' && f.compressedSize > 0 && (
+                                    <span className="text-xs text-blue-500 whitespace-nowrap">
+                                        {formatSize(f.compressedSize)}
+                                    </span>
                                 )}
                                 {f.status === 'too_large' && f.compressedSize > 0 && (
                                     <span className="text-xs text-red-500 whitespace-nowrap">
                                         {formatSize(f.compressedSize)}
                                     </span>
                                 )}
-                                {f.status === 'error' && (
+                                {(f.status === 'error' || f.status === 'upload_failed') && (
                                     <span className="text-xs text-orange-500">
                                         {f.compressedSize > 0 && <>{formatSize(f.compressedSize)} — </>}{f.error}
                                     </span>
@@ -148,8 +204,8 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                 {/* Size summary — only show when there was actual reduction */}
                 {showSummary && reduction > 0 && (
                     <p className="text-sm text-gray-600 text-center">
-                        Original: <strong>{formatSize(state.originalZipSize)}</strong> &rarr; {state.hasImages ? 'Otimizado' : 'Processado'}: <strong>{formatSize(state.optimizedZipSize)}</strong>
-                        {' '}<span className={`font-medium ${isTooLarge ? 'text-orange-500' : 'text-green-600'}`}>(-{reduction}%)</span>
+                        Original: <strong>{formatSize(totalOriginal)}</strong> &rarr; Otimizado: <strong>{formatSize(totalCompressed)}</strong>
+                        {' '}<span className="font-medium text-green-600">(-{reduction}%)</span>
                     </p>
                 )}
 

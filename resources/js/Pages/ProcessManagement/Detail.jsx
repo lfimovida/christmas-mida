@@ -11,6 +11,7 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { processZipFile } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
+import axios from "axios";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
@@ -223,6 +224,8 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
 function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false, canDelete = true }) {
     const fileInputRef = useRef(null);
     const [localIsUploading, setLocalIsUploading] = useState(false);
+    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const handleFileSelect = async (e) => {
         const file = e.target.files?.[0];
@@ -231,7 +234,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         // Validate file type
         const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
         if (!allowedTypes.includes(file.type)) {
-            alert('Tipo de ficheiro inválido. Apenas PDF, JPG e PNG são permitidos.');
+            handleToast({ type: 'error', message: 'Tipo de ficheiro inválido', description: 'Apenas PDF, JPG e PNG são permitidos.' });
             return;
         }
 
@@ -240,7 +243,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         if (!file.type.startsWith('image/')) {
             const maxSize = 16 * 1024 * 1024; // 16MB
             if (file.size > maxSize) {
-                alert('O ficheiro é demasiado grande. O tamanho máximo é 16MB.');
+                handleToast({ type: 'error', message: 'Ficheiro demasiado grande', description: 'O tamanho máximo é 16MB.' });
                 return;
             }
         }
@@ -251,7 +254,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 await onUpload(file);
             } catch (error) {
                 console.error('Error uploading file:', error);
-                alert('Erro ao fazer upload do ficheiro. Tente novamente.');
+                handleToast({ type: 'error', message: 'Erro ao fazer upload', description: 'Tente novamente.' });
             } finally {
                 setLocalIsUploading(false);
                 // Reset input
@@ -262,15 +265,22 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         }
     };
 
-    const handleDelete = async (e) => {
+    const handleDeleteClick = (e) => {
         e.stopPropagation();
-        if (document && onDelete && confirm('Tem a certeza que deseja eliminar este documento?')) {
-            try {
-                await onDelete(document.id);
-            } catch (error) {
-                console.error('Error deleting document:', error);
-                alert('Erro ao eliminar o documento. Tente novamente.');
-            }
+        setShowDeleteDialog(true);
+    };
+
+    const handleDeleteConfirm = async () => {
+        if (!document || !onDelete) return;
+        setIsDeleting(true);
+        try {
+            await onDelete(document.id);
+            setShowDeleteDialog(false);
+        } catch (error) {
+            console.error('Error deleting document:', error);
+            handleToast({ type: 'error', message: 'Erro ao eliminar', description: 'Tente novamente.' });
+        } finally {
+            setIsDeleting(false);
         }
     };
 
@@ -312,7 +322,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
             </a>
             {canDelete && (
                 <button
-                    onClick={handleDelete}
+                    onClick={handleDeleteClick}
                     className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
                     title="Eliminar documento"
                 >
@@ -327,6 +337,16 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                     {document.name.split('.').pop().toUpperCase()}
                 </p>
             </div>
+
+            <DeleteConfirmationDialog
+                isOpen={showDeleteDialog}
+                onClose={() => setShowDeleteDialog(false)}
+                onConfirm={handleDeleteConfirm}
+                title="Eliminar Documento"
+                description={`Tem a certeza que deseja eliminar "${document.name}"? Esta ação não pode ser desfeita.`}
+                confirmText="Eliminar"
+                loading={isDeleting}
+            />
         </div>
     );
 }
@@ -340,7 +360,6 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
     const [isSaving, setIsSaving] = useState(false);
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
-    const [isUploadingZip, setIsUploadingZip] = useState(false);
     const [zipProcessingState, setZipProcessingState] = useState(null);
     const [isProcessingZip, setIsProcessingZip] = useState(false);
     const abortControllerRef = useRef(null);
@@ -446,18 +465,14 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
 
-        let fileToUpload = file;
+        let result;
         try {
-            const result = await processZipFile(file, setZipProcessingState, abortController.signal);
+            result = await processZipFile(file, setZipProcessingState, abortController.signal);
 
-            // If the optimized ZIP still exceeds the server limit, keep the
-            // modal open so the user can see the error — don't attempt upload.
             if (result.tooLarge) {
                 // Modal stays open with the too_large state; user closes it.
                 return;
             }
-
-            fileToUpload = result.optimizedFile;
         } catch (err) {
             if (err.name === 'AbortError') {
                 setIsProcessingZip(false);
@@ -465,54 +480,140 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 handleToast({ type: 'info', message: 'Upload cancelado' });
                 return;
             }
-            // On processing error, fall back to original file
-            handleToast({ type: 'warning', message: 'Otimização falhou', description: 'A enviar ZIP original.' });
+            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
+            return;
         }
 
-        setIsProcessingZip(false);
-        setZipProcessingState(null);
-        setIsUploadingZip(true);
+        const { processedFiles, files: filesMeta } = result;
 
-        const sizeMB = (fileToUpload.size / (1024 * 1024)).toFixed(1);
+        // Filter out excluded files — only upload images and PDFs
+        const uploadableFiles = processedFiles.filter(pf => {
+            const meta = filesMeta.find(f => f.name === pf.path);
+            return meta && meta.status !== 'excluded';
+        });
 
-        try {
-            const formData = new FormData();
-            formData.append('file', fileToUpload);
-            if (holderId) {
-                formData.append('holder_id', holderId);
+        if (uploadableFiles.length === 0) {
+            setZipProcessingState(prev => ({ ...prev, stage: 'done', overallProgress: 100 }));
+            return;
+        }
+
+        // --- Stage: Upload files individually ---
+        const cancelledRef = { current: false };
+        abortControllerRef.current = { abort: () => { cancelledRef.current = true; } };
+
+        const createdIds = [];
+        const failedFiles = [];
+
+        for (let i = 0; i < uploadableFiles.length; i++) {
+            if (cancelledRef.current) break;
+
+            const pf = uploadableFiles[i];
+            const fileInfo = filesMeta.find(f => f.name === pf.path);
+
+            // Mark file as uploading
+            if (fileInfo) fileInfo.status = 'uploading';
+            setZipProcessingState(prev => ({
+                ...prev,
+                stage: 'uploading',
+                files: [...filesMeta],
+                overallProgress: 80 + Math.round((i / uploadableFiles.length) * 20),
+                currentUpload: i + 1,
+                totalUploads: uploadableFiles.length,
+            }));
+
+            try {
+                const uploadFile = new File([pf.blob], pf.filename, { type: pf.blob.type || 'application/octet-stream' });
+                const formData = new FormData();
+                formData.append('file', uploadFile);
+                if (holderId) formData.append('holder_id', holderId);
+
+                const response = await axios.post(route('process.upload-document', { proposalId }), formData);
+                const data = response.data;
+
+                createdIds.push(data.document?.id);
+
+                // Update file info with server response
+                if (fileInfo) {
+                    if (data.pdfCompression) {
+                        fileInfo.originalSize = data.pdfCompression.originalSize;
+                        fileInfo.compressedSize = data.pdfCompression.compressedSize;
+                    }
+                    fileInfo.status = 'uploaded';
+                }
+
+                // Release blob to free memory
+                pf.blob = null;
+
+                setZipProcessingState(prev => ({
+                    ...prev,
+                    files: [...filesMeta],
+                    overallProgress: 80 + Math.round(((i + 1) / uploadableFiles.length) * 20),
+                }));
+            } catch (err) {
+                const responseData = err?.response?.data;
+                const errors = responseData?.errors;
+                let reason;
+
+                if (errors?.file) {
+                    reason = Array.isArray(errors.file) ? errors.file[0] : errors.file;
+                } else if (err?.response?.status === 413) {
+                    reason = 'Ficheiro demasiado grande';
+                } else {
+                    reason = responseData?.message || 'Erro no envio';
+                }
+
+                if (fileInfo) {
+                    fileInfo.status = 'upload_failed';
+                    fileInfo.error = reason;
+                }
+                failedFiles.push({ name: pf.filename, reason });
+
+                // Atomic rollback: delete all previously created documents
+                for (const id of createdIds) {
+                    try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
+                }
+
+                setZipProcessingState(prev => ({
+                    ...prev,
+                    stage: 'upload_error',
+                    overallProgress: 100,
+                    files: [...filesMeta],
+                    uploadError: 'Não foi possível importar todos os ficheiros.',
+                    failedFiles,
+                }));
+                router.reload({ preserveScroll: true });
+                return;
             }
-
-            await router.post(route('process.upload-zip', { proposalId }), formData, {
-                forceFormData: true,
-                preserveScroll: true,
-                preserveState: false,
-                onSuccess: () => {
-                    handleToast({ type: 'success', message: 'ZIP importado com sucesso!' });
-                },
-                onError: (errors) => {
-                    // Inertia validation errors
-                    const msg = errors?.file || 'Verifique o ficheiro e tente novamente.';
-                    handleToast({ type: 'error', message: 'Erro ao processar ZIP', description: msg });
-                },
-                onFinish: () => {
-                    setIsUploadingZip(false);
-                },
-            });
-        } catch (err) {
-            setIsUploadingZip(false);
-            // Network / 413 errors land here
-            handleToast({
-                type: 'error',
-                message: `Ficheiro demasiado grande (${sizeMB} MB)`,
-                description: 'O servidor rejeitou o upload. Reduza o tamanho do ZIP ou o número de ficheiros.',
-            });
         }
+
+        // If user cancelled mid-loop, silently clean up created documents.
+        // UI reset and toast are already handled by handleCancelZipProcessing.
+        if (cancelledRef.current) {
+            for (const id of createdIds) {
+                try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
+            }
+            router.reload({ preserveScroll: true });
+            return;
+        }
+
+        // All files uploaded successfully
+        setZipProcessingState(prev => ({
+            ...prev,
+            stage: 'done',
+            overallProgress: 100,
+            files: [...filesMeta],
+        }));
+        router.reload({ preserveScroll: true });
     };
 
     const handleCancelZipProcessing = () => {
+        const isFinished = ['done', 'too_large', 'error', 'upload_error'].includes(zipProcessingState?.stage);
         abortControllerRef.current?.abort();
         setIsProcessingZip(false);
         setZipProcessingState(null);
+        if (!isFinished) {
+            handleToast({ type: 'info', message: 'Upload cancelado' });
+        }
     };
 
     const handleSave = async () => {
@@ -642,17 +743,16 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
                     <div className="flex gap-2">
                         {/* ZIP Upload */}
-                        <label className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${isUploadingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}>
+                        <label className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}>
                             <input
                                 ref={zipInputRef}
                                 type="file"
                                 accept=".zip"
                                 className="hidden"
                                 onChange={handleZipUpload}
-                                disabled={isUploadingZip}
+                                disabled={isProcessingZip}
                             />
-                            {isUploadingZip ? <FaSpinner className="animate-spin w-3 h-3" /> : null}
-                            {isUploadingZip ? 'A importar...' : 'Upload ZIP'}
+                            Upload ZIP
                         </label>
                         {/* Download All */}
                         {holderDocuments.length > 0 && (
