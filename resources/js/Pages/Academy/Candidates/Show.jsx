@@ -259,7 +259,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
         const maxSizeInBytes = 16 * 1024 * 1024;
         if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
             handleToast({
-                message: 'O ficheiro excede 16MB.',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
             });
             e.target.value = ''; // Reset input

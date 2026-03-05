@@ -585,7 +585,7 @@ class AcademyCandidatesController extends Controller
         // Check if file was actually uploaded (PHP upload limits)
         if (!$request->hasFile('file')) {
             return redirect()->back()->withErrors([
-                'file' => 'O ficheiro não foi recebido. Por favor, verifique se o tamanho não excede 16MB e tente novamente.'
+                'file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.'
             ]);
         }
 

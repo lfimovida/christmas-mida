@@ -121,7 +121,7 @@ export default function HomepageContent({ auth, settings }) {
             // Validate file size (16MB = 16 * 1024 * 1024 bytes)
             const maxSize = 16 * 1024 * 1024; // 16MB
             if (file.size > maxSize) {
-                handleToast({ message: 'O PDF não pode ter mais de 16MB.', type: 'error' });
+                handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                 e.target.value = ''; // Clear the input
                 return;
             }
