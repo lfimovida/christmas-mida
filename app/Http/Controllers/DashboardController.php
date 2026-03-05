@@ -2132,7 +2132,8 @@ class DashboardController extends Controller
 
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
-                $requiredAPI = CommissionSetting::getWalletUnlockThreshold($userRole);
+                $walletSupported = \App\Services\WalletUnlock\WalletUnlockVerifier::supportsRole($userRole);
+                $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole) : 0;
 
                 $registerDate = $user->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
 
@@ -2148,6 +2149,7 @@ class DashboardController extends Controller
                         'policy_count' => $policyCount,
                         'avatar' => null, // Hide avatar
                         'wallet_unlocked' => $walletUnlocked,
+                        'wallet_supported' => $walletSupported,
                         'register_date' => $registerDate,
                         'unlock_start_date' => $unlockStartDate,
                         'current_api' => round($currentAPI, 2),
@@ -2164,6 +2166,7 @@ class DashboardController extends Controller
                     'policy_count' => $policyCount,
                     'avatar' => $user->photo ?? null,
                     'wallet_unlocked' => $walletUnlocked,
+                    'wallet_supported' => $walletSupported,
                     'register_date' => $registerDate,
                     'unlock_start_date' => $unlockStartDate,
                     'current_api' => round($currentAPI, 2),

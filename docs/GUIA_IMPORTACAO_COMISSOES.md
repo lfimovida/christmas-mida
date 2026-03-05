@@ -75,6 +75,15 @@ Após a importação, o sistema gera comissões para:
 
 Quando o total de reembolsos de comissão de cancelamentos supera a comissão bruta de um agente, o valor negativo é registado como **dívida de cancelados** (não é permitido um valor líquido negativo). Este saldo fica registado no histórico de movimentos do agente e poderá ser abatido manualmente em meses futuros.
 
+### Desbloqueio de carteira
+
+O desbloqueio de carteira aplica-se apenas aos seguintes cargos:
+
+- **Consultor** — necessita de acumular 20.000€ em API no prazo de 1 ano
+- **Diretor de Equipa** — a equipa necessita de acumular 55.000€ em API no prazo de 1 ano
+
+Para todos os outros cargos (Diretor de Distrito Júnior, Coordenador, etc.), a carteira **não é aplicável** — o sistema indicará "Carteira não aplicável" na página de carteiras.
+
 ### Fundo de retenção
 
 5% da comissão bruta é retido automaticamente. O total acumulado é visível na página de gestão de dívida de cada agente.
