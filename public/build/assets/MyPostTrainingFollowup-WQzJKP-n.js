@@ -1,5 +1,0 @@
-<<<<<<< HEAD:public/build/assets/MyPostTrainingFollowup-WQzJKP-n.js
-import{j as i}from"./app-Cd8v3HGO.js";import{J as n,s as r}from"./AuthenticatedLayout-CiUPSbha.js";import{R as t}from"./ResponsibilityCard-COvjo5Yb.js";function c({...o}){return i.jsx(t,{Icon:n,title:"Comissões",onClick:o.specificRoute?route(o.specificRoute):route("comissoes"),...o})}function m({...o}){return i.jsx(t,{Icon:r,title:"Acompanhamento Pós-Formação",onClick:route("my-post-training-followup.index"),...o})}export{c as C,m as M};
-=======
-import{j as i}from"./app-CnNhmgku.js";import{J as n,s as r}from"./AuthenticatedLayout-DzSR4ojg.js";import{R as t}from"./ResponsibilityCard-D2Tka6WA.js";function c({...o}){return i.jsx(t,{Icon:n,title:"Comissões",onClick:o.specificRoute?route(o.specificRoute):route("comissoes"),...o})}function m({...o}){return i.jsx(t,{Icon:r,title:"Acompanhamento Pós-Formação",onClick:route("my-post-training-followup.index"),...o})}export{c as C,m as M};
->>>>>>> origin/main:public/build/assets/MyPostTrainingFollowup-C4e2Qd5A.js

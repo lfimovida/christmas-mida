@@ -11,6 +11,9 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasColumn('performance_analyses', 'submitted_at')) {
+            return;
+        }
         Schema::table('performance_analyses', function (Blueprint $table) {
             $table->timestamp('submitted_at')->nullable()->after('team');
         });

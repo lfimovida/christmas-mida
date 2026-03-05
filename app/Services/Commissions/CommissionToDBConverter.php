@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionFunding;
 use App\Models\CommissionInsuranceTotal;
@@ -28,7 +29,21 @@ class CommissionToDBConverter
                 $count = $existingCommissions->count();
                 $ids = $existingCommissions->pluck('id')->toArray();
                 Log::info("Deleting {$count} existing commission(s) for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - IDs: " . implode(', ', $ids));
-                
+
+                // Delete associated debt_created ledger entries BEFORE deleting commissions.
+                // Without this, the FK nullOnDelete would orphan these entries and they would
+                // accumulate as phantom debt every time commissions are regenerated.
+                $deletedDebt = CancellationDebtBalance::whereIn('commission_id', $ids)
+                    ->where('entry_type', 'debt_created')
+                    ->delete();
+                if ($deletedDebt > 0) {
+                    Log::info("Deleted {$deletedDebt} debt_created ledger entry(ies) for user {$userId} (commission regeneration)");
+                    // Recompute balance_after for all remaining entries so the running chain
+                    // stays correct before we potentially insert a new debt_created entry below.
+                    CancellationDebtBalance::recalculateBalancesFor($userId);
+                    Log::info("Recalculated running balances for user {$userId} after debt_created deletion");
+                }
+
                 // Delete all existing commissions
                 // The cascade delete on the database will handle related records
                 // (commission_policies, commission_insurance_totals, commission_funding_totals)
@@ -36,10 +51,11 @@ class CommissionToDBConverter
             }
 
             // Check if commission summary has any meaningful data
-            $hasData = $commissionSummary->total_api > 0 
-                || $commissionSummary->gross_commission > 0 
+            $hasData = $commissionSummary->total_api > 0
+                || $commissionSummary->gross_commission > 0
                 || $commissionSummary->net_amount > 0
-                || $commissionSummary->commission_refund_total > 0;
+                || $commissionSummary->commission_refund_total > 0
+                || $commissionSummary->cancellation_debt_created > 0;
 
             if (!$hasData) {
                 Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
@@ -63,13 +79,38 @@ class CommissionToDBConverter
                 'net_amount' => $commissionSummary->net_amount,
                 'commission_refund_total' => $commissionSummary->commission_refund_total,
                 'total_charged' => $commissionSummary->total_charged,
+                'cancellation_debt_created' => $commissionSummary->cancellation_debt_created,
             ]);
+
+            // Create ledger entry if new cancellation debt was generated this month
+            if ($commissionSummary->cancellation_debt_created > 0) {
+                // lockForUpdate() prevents a concurrent regeneration for the same user from
+                // reading a stale balance and producing an incorrect running total.
+                $latestEntry = CancellationDebtBalance::where('user_id', $userId)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->first();
+                $currentDebt = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
+                $newBalance = $currentDebt + $commissionSummary->cancellation_debt_created;
+                CancellationDebtBalance::create([
+                    'user_id' => $userId,
+                    'entry_type' => 'debt_created',
+                    'amount' => $commissionSummary->cancellation_debt_created,
+                    'balance_after' => $newBalance,
+                    'description' => "Dívida de cancelados gerada em {$commissionSummary->month}/{$commissionSummary->year}",
+                    'commission_id' => $commission->id,
+                    'performed_by' => null,
+                ]);
+                Log::info("Cancellation debt ledger entry created for user {$userId}: +{$commissionSummary->cancellation_debt_created}€, balance now {$newBalance}€");
+            }
             
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
+            $user = User::where('id', $userId)->first();
+            $role = $user->getRoleNames()->first();
+
             // Send commission generated notification
             try {
-                $user = User::where('id', $userId)->first();
                 \App\Services\EmailNotificationService::send('commission_generated', [
                     'commission_id' => $commission->id,
                     'month' => $commissionSummary->month,
@@ -81,9 +122,6 @@ class CommissionToDBConverter
             } catch (\Exception $e) {
                 Log::warning('Failed to send commission generated notification: ' . $e->getMessage());
             }
-
-            $user = User::where('id', $userId)->first();
-            $role = $user->getRoleNames()->first();
 
             foreach (['P', 'T', 'WP', 'WT'] as $type) {
 

@@ -109,6 +109,16 @@ export default function CEODebugCommissionList({
 
     return (
         <div className="space-y-6">
+            {/* Quick Actions */}
+            <div className="flex justify-end">
+                <a href={route('cancellation-debt.import')}>
+                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                        <AlertCircle size={14} className="mr-1" />
+                        Importar Dívida de Cancelados
+                    </Button>
+                </a>
+            </div>
+
             {/* Summary Cards */}
             {aggregatedTotals && Object.keys(aggregatedTotals).length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -354,6 +364,12 @@ export default function CEODebugCommissionList({
                                                     Ver Detalhes Completos
                                                 </Button>
                                             </ViewMoreCommission>
+                                            <a href={route('cancellation-debt.page', commission.user_id)}>
+                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                                                    <AlertCircle size={14} className="mr-1" />
+                                                    Dívida Cancelados
+                                                </Button>
+                                            </a>
                                         </div>
                                     </div>
                                 </div>

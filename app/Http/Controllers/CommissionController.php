@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CancellationDebtBalance;
+use App\Models\Commission;
 use App\Models\User;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
@@ -40,6 +42,7 @@ class CommissionController extends Controller
     }
 
     public function generateCommissionsPost(Request $request) {
+        set_time_limit(300); // 5 minutes for large XLS files + commission generation
         Log::info("Commission generation request received", $request->all());
 
         $request->validate([
@@ -55,30 +58,46 @@ class CommissionController extends Controller
         ]);
 
         $importResults = [];
+        $allUnmatched = [];
         $hasConflicts = false;
+
+        $month = $request->input('month');
+        $year  = $request->input('year');
 
         // Process Real Vida Seguros files
         $realVidaFiles = [
-            'paid_receipts_file' => new PaidReceiptsImport(),
-            'overdue_file' => new OverduePaymentsImport(),
-            'in_collection_file' => new InCollectionPaymentsImport(),
-            'cancellation_process_file' => new CancellationProcessImport(),
-            'cancelled_receipts_file' => new CancelledReceiptsImport(),
+            'paid_receipts_file'       => new PaidReceiptsImport(),
+            'overdue_file'             => new OverduePaymentsImport(),
+            'in_collection_file'       => new InCollectionPaymentsImport(),
+            'cancellation_process_file'=> new CancellationProcessImport(),
+            'cancelled_receipts_file'  => new CancelledReceiptsImport(),
         ];
 
         foreach ($realVidaFiles as $fileKey => $importer) {
             if ($request->hasFile($fileKey)) {
                 try {
+                    $importer->setTargetMonth((int) $month, (int) $year);
+
                     Log::info("Processing Real Vida file: {$fileKey}");
-                    Excel::import($importer, $request->file($fileKey));
-                    
+                    // Suppress E_WARNING from PhpSpreadsheet's XLS reader (binary format quirks)
+                    set_error_handler(function ($errno, $errstr) {
+                        if ($errno === E_WARNING || $errno === E_NOTICE) return true;
+                        return false;
+                    });
+                    try {
+                        Excel::import($importer, $request->file($fileKey));
+                    } finally {
+                        restore_error_handler();
+                    }
+
                     $stats = $importer->getStats();
                     $importResults[$fileKey] = $stats;
-                    
+                    $allUnmatched = array_merge($allUnmatched, $importer->getUnmatched());
+
                     if ($importer->hasConflicts()) {
                         $hasConflicts = true;
                     }
-                    
+
                     Log::info("Completed processing {$fileKey}", $stats);
                 } catch (\Exception $e) {
                     Log::error("Error processing {$fileKey}: " . $e->getMessage());
@@ -98,8 +117,6 @@ class CommissionController extends Controller
         }
 
         // Generate commissions for all users
-        $month = $request->input('month');
-        $year = $request->input('year');
         
         Log::info("Generating commissions for month: $month, year: $year");
         
@@ -145,6 +162,7 @@ class CommissionController extends Controller
                 'message' => $message,
                 'importStats' => $importResults,
                 'commissionsGenerated' => $generatedCount,
+                'unmatched' => $allUnmatched,
                 'errors' => $errors
             ]);
         }
@@ -282,14 +300,15 @@ class CommissionController extends Controller
     public function getCommissionSummary(Request $request, $commissionId)
     {
         $user = Auth::guard('web')->user();
-        $user_role = $user->getRoleNames()->first();
-        
+
         if (!$user) {
             return response()->json([
                 'success' => false,
                 'error' => 'User not authenticated',
             ], 401);
         }
+
+        $user_role = $user->getRoleNames()->first();
 
         // Check if this is a mock commission (for Trainee users)
         if (is_string($commissionId) && str_starts_with($commissionId, 'mock_commission_') && MockModeService::isMockModeEnabled() && $user_role == 'Trainee') {
@@ -558,8 +577,8 @@ class CommissionController extends Controller
             'user' // Add user relationship to get consultant name
         ]);
 
-        // Financial users can view any commission, others only their own
-        if (!$user->hasRole('FinancialDirector')) {
+        // Financial/CEO users can view any commission, others only their own
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             $query->where('user_id', $user->id);
         }
 
@@ -635,6 +654,10 @@ class CommissionController extends Controller
         
         Log::info("Commission {$commissionId}: Returning response with " . count($policiesArray) . " policies");
         
+        $commissionUserId = $commission->user_id;
+        $debtBalance = CancellationDebtBalance::latestBalanceFor($commissionUserId);
+        $retentionFundTotal = Commission::where('user_id', $commissionUserId)->sum('retention_fund');
+
         return response()->json([
             'id' => $commission->id,
             'month' => $commission->month,
@@ -655,6 +678,9 @@ class CommissionController extends Controller
             'net_amount' => (float) $commission->net_amount,
             'commission_refund_total' => (float) $commission->commission_refund_total,
             'total_charged' => (float) $commission->total_charged,
+            'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
+            'debt_balance' => round((float) $debtBalance, 2),
+            'retention_fund_total' => round((float) $retentionFundTotal, 2),
             'insurance_totals' => $insuranceTotals,
             'policies' => $policiesArray,
             'has_receipt' => $commission->hasReceipt(),

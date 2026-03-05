@@ -24,7 +24,7 @@ class CancelledReceiptsImport extends RealVidaBaseImport
     /**
      * Override to also update the policy's cancel_date
      */
-    protected function processPayment(Policy $policy, $row)
+    protected function processPayment(Policy $policy, $row): void
     {
         // First, process the payment as usual
         parent::processPayment($policy, $row);

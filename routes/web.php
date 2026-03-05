@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\CalendarController;
+use App\Http\Controllers\CancellationDebtController;
 use App\Http\Controllers\ComissoesController;
 use App\Http\Controllers\CommissionController;
 use App\Http\Controllers\ContactController;
@@ -290,6 +291,15 @@ Route::middleware('auth')->group(function () {
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
+
+    // Cancellation debt management (CEO and FinancialDirector only)
+    Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
+        Route::get('/importar', [CancellationDebtController::class, 'importPage'])->name('cancellation-debt.import');
+        Route::post('/importar', [CancellationDebtController::class, 'importCsv'])->name('cancellation-debt.import-csv');
+        Route::get('/{user}', [CancellationDebtController::class, 'summary'])->name('cancellation-debt.summary');
+        Route::get('/{user}/page', [CancellationDebtController::class, 'page'])->name('cancellation-debt.page');
+        Route::post('/{user}/recovery', [CancellationDebtController::class, 'recover'])->name('cancellation-debt.recover');
+    });
 
     // Financial Escriturados Routes (Financial only)
     Route::middleware(['role:FinancialDirector'])->group(function () {
@@ -593,3 +603,12 @@ Route::middleware(['auth'])->get('/debug/proposal/{id}/cc-documents', function (
 
 
 
+
+// TEMP: dev login bypass — remove before merge
+Route::get('/dev-login/{id}', function ($id) {
+    if (app()->environment('local')) {
+        auth()->loginUsingId($id);
+        return redirect()->intended('/pagina-inicial');
+    }
+    abort(404);
+})->name('dev.login');
