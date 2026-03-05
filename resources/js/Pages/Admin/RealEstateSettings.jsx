@@ -330,7 +330,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
                                             <p className="text-sm text-gray-600 mt-1">
-                                                Formatos: JPG, PNG, GIF (máx. 16MB)
+                                                Formatos: JPG, PNG, GIF
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -423,7 +423,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
                                                     <p className="text-sm text-gray-600 mt-1">
-                                                        Formatos: JPG, PNG, GIF (máx. 16MB)
+                                                        Formatos: JPG, PNG, GIF
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">

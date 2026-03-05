@@ -240,7 +240,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                                 <p className="text-sm text-gray-600">
                                                     Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                 </p>
-                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 16MB</p>
+                                                <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG</p>
                                             </>
                                         )}
                                         <input
@@ -260,11 +260,6 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
                                     </div>
                                 )}
                                     <InputError message={errors.file} />
-                                    {!errors.file && (
-                                        <p className="mt-1 text-xs text-gray-500">
-                                            Tamanho máximo: 16MB
-                                        </p>
-                                    )}
                                 </div>
                             )}
 

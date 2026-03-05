@@ -1006,9 +1006,6 @@ export default function HousesEdit({ auth, house, agents }) {
                                         }}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 16MB.
-                                    </p>
                                     {errors.agent_photo && (
                                         <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
                                     )}
@@ -1119,9 +1116,6 @@ export default function HousesEdit({ auth, house, agents }) {
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 16MB por imagem.
-                                    </p>
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
@@ -1223,7 +1217,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 16MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
+                                        Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
                                     </p>
                                     {errors.documents && (
                                         <span className="text-red-500 text-xs mt-1">{errors.documents}</span>

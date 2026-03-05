@@ -152,12 +152,13 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 return;
             }
 
-            setData("file", compressed);
-            // Auto-fill name if empty (without extension)
-            if (!data.name) {
-                const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
-                setData("name", fileNameWithoutExtension);
-            }
+            // Set both file and name together to avoid race condition
+            const newName = !data.name ? file.name.replace(/\.[^/.]+$/, "") : data.name;
+            setData(prevData => ({
+                ...prevData,
+                file: compressed,
+                name: newName,
+            }));
 
             // Create preview for images
             if (compressed.type.startsWith('image/')) {
@@ -213,11 +214,6 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                     message={fileError || (errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null)}
                                     className="mt-2"
                                 />
-                                {!fileError && !errors.file && (
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 16MB
-                                    </p>
-                                )}
                                 {data.file && (
                                     <div className="mt-2">
                                         <p className="text-sm text-gray-600">

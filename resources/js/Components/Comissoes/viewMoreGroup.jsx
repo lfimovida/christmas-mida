@@ -412,7 +412,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
                       </div>
                       <p className="text-base font-medium text-primary mb-1">Clique para selecionar</p>
                       <p className="text-sm text-slate-500 text-center">ou arraste e solte aqui</p>
-                      <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG (max. 16MB)</p>
+                      <p className="text-xs text-slate-400 mt-2">PDF, JPEG ou PNG</p>
                     </div>
                   )}
                 </div>

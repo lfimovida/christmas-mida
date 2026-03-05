@@ -146,11 +146,6 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                     message={errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null}
                                     className="mt-2"
                                 />
-                                {!errors.file && (
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 16MB
-                                    </p>
-                                )}
                                 {data.file && (
                                     <div className="mt-2">
                                         <p className="text-sm text-gray-600">

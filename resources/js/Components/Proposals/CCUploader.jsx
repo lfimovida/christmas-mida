@@ -572,7 +572,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 16MB)
+                                        JPG, PNG ou PDF
                                     </p>
                                 </div>
                             </div>
@@ -702,7 +702,7 @@ export default function CCUploader({
                                             : 'Clique ou arraste para carregar'}
                                     </p>
                                     <p className="text-xs text-gray-400">
-                                        JPG, PNG ou PDF (máx. 16MB)
+                                        JPG, PNG ou PDF
                                     </p>
                                 </div>
                             </div>
@@ -782,7 +782,7 @@ export default function CCUploader({
                                         : 'Clique ou arraste para carregar'}
                                 </p>
                                 <p className="text-xs text-gray-400">
-                                    JPG, PNG ou PDF (máx. 16MB)
+                                    JPG, PNG ou PDF
                                 </p>
                             </div>
                         </div>

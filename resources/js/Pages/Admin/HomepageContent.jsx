@@ -330,7 +330,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_welcome_image?.description ||
-                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF - máx. 16MB). A imagem será guardada em /storage/.'}
+                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF). A imagem será guardada em /storage/.'}
                                                 </p>
                                             </div>
                                         </div>
@@ -448,7 +448,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_button_pdf?.description ||
-                                                     'PDF para download no botão (máx. 16MB)' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
+                                                     'PDF para download no botão' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
                                                 </p>
                                             </div>
                                         </div>
@@ -480,7 +480,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_image?.description ||
-                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF - máx. 16MB)'}
+                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF)'}
                                                 </p>
                                             </div>
                                         </div>

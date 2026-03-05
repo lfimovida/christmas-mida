@@ -497,7 +497,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
                         </p>
                         <p className="text-xs text-gray-500">
-                          PDF, JPG ou PNG (máx. 16MB)
+                          PDF, JPG ou PNG
                         </p>
                       </div>
                     </div>
