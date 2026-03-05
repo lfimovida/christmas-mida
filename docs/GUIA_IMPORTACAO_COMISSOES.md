@@ -91,6 +91,8 @@ Após a geração, o sistema apresenta:
 
 ### Apólices não encontradas
 
+As apólices não encontradas **não geram qualquer registo de pagamento nem comissão** — são ignoradas para efeitos de cálculo. Se uma apólice do RVS não existir no sistema, o agente correspondente não terá essa produção contabilizada nas suas comissões desse mês.
+
 Se existirem apólices não encontradas, é necessário verificar se as apólices foram registadas no sistema com o número correcto. As apólices podem ser criadas/actualizadas na secção de gestão de apólices antes de repetir a importação.
 
 ---

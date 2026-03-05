@@ -92,8 +92,16 @@ Five optional Excel files from RVS:
 
 These files are imported via `RealVidaBaseImport` subclasses and update `PolicyPayment` records.
 
-### Step 2: Commission generation for all users
-For each user with a commission-generating role:
+### Step 2: Commission generation (scoped to RVS activity)
+When RVS files are uploaded, commissions are only generated for:
+1. **Users whose policies appear in the RVS files** — `RealVidaBaseImport` tracks `matchedUserIds[]` for each matched policy row, exposed via `getMatchedUserIds()`.
+2. **Their supervisors up the hierarchy** — after collecting all matched user IDs across all importers, the controller walks `supervisor_id` up to **5 levels**, adding each supervisor to the target set.
+
+If **no RVS files** are uploaded, commissions fall back to all eligible users (existing behaviour).
+
+Eligible roles: `Consultant`, `TeamDirector`, `JuniorDistrictDirector`, `Coordinator`, `NationalCoordinator`, `OperationsDirector`.
+
+For each targeted user:
 
 ```
 CommissionGenerator::generateCommission(user, month, year)
@@ -197,6 +205,10 @@ The RVS files only contain L&F's global agent code (28269), NOT individual consu
 2. Policy matching is done by `Modalidade/Apolice` combined key → matches `Policy.number`
 3. Payment status is set based on import type
 4. Conflicts are tracked via `ImportConflict` model
+5. Each matched policy's `user_id` is recorded in `$matchedUserIds[]` — retrieved after import via `getMatchedUserIds()` and used to scope commission generation (see Step 2 above)
+
+### Unmatched policies
+If a policy number from the RVS file has no match in the `policies` table, it is recorded in `$unmatched[]` and surfaced in the import report modal. **No `PolicyPayment` record is created and no commission is calculated for that policy.** The agent's production for that policy is excluded from that month's commission entirely. The operator must register the missing policy in the system and re-run the import to include it.
 
 ---
 
