@@ -45,12 +45,11 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
         const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
         if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
             const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-            const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`;
+            const errorMsg = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
             setFileError(errorMsg);
             handleToast({
                 type: 'error',
-                message: 'Ficheiro demasiado grande',
-                description: errorMsg,
+                message: errorMsg,
             });
             return;
         }
@@ -91,7 +90,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 console.error("Form errors:", errors);
 
                 // Extract error message - handle both string and array formats
-                let errorMessage = 'Ocorreu um erro ao carregar o ficheiro. Por favor, tente novamente.';
+                let errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 if (errors.file) {
                     if (Array.isArray(errors.file)) {
                         errorMessage = errors.file[0];
@@ -122,8 +121,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
             // Images are compressed before upload so any size is acceptable here.
             const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
             if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
-                const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`;
+                const errorMsg = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 setFileError(errorMsg);
                 e.target.value = ''; // Reset input
                 setData("file", null);
@@ -131,8 +129,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 setIsPdf(false);
                 handleToast({
                     type: 'error',
-                    message: 'Ficheiro demasiado grande',
-                    description: errorMsg,
+                    message: errorMsg,
                 });
                 return;
             }

@@ -243,7 +243,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         if (!file.type.startsWith('image/')) {
             const maxSize = 16 * 1024 * 1024; // 16MB
             if (file.size > maxSize) {
-                handleToast({ type: 'error', message: 'Ficheiro demasiado grande', description: 'O tamanho máximo é 16MB.' });
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
                 return;
             }
         }
@@ -254,7 +254,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 await onUpload(file);
             } catch (error) {
                 console.error('Error uploading file:', error);
-                handleToast({ type: 'error', message: 'Erro ao fazer upload', description: 'Tente novamente.' });
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
             } finally {
                 setLocalIsUploading(false);
                 // Reset input
@@ -557,9 +557,9 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 if (errors?.file) {
                     reason = Array.isArray(errors.file) ? errors.file[0] : errors.file;
                 } else if (err?.response?.status === 413) {
-                    reason = 'Ficheiro demasiado grande';
+                    reason = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 } else {
-                    reason = responseData?.message || 'Erro no envio';
+                    reason = responseData?.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 }
 
                 if (fileInfo) {
@@ -1782,7 +1782,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         )}
 
                         {/* CC Documents Section */}
-                        {ccDocuments && ccDocuments.length > 0 && (
+                        {ccDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
                                     <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
@@ -1795,7 +1795,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 documents={ccDocGroup.documents}
                                                 titularName={ccDocGroup.titular_name}
                                                 titularType={ccDocGroup.titular_type}
+                                                titularId={ccDocGroup.titular_id}
                                                 canDelete={effectivePermissions.canDeleteDocuments}
+                                                canUpload={effectivePermissions.canEditAccountHolder}
                                                 proposalId={proposal?.id}
                                             />
                                         ))}

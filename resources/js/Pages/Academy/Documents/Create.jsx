@@ -41,8 +41,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
         if (uploadFile && data.file) {
             const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
             if (!data.file.type.startsWith('image/') && data.file.size > maxSizeInBytes) {
-                const fileSizeMB = (data.file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`);
+                handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                 return;
             }
         }
@@ -74,8 +73,7 @@ export default function Create({ auth, categories, academyUsers, isTrainer = fal
             // Images are compressed before upload so any size is acceptable here.
             const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
             if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
-                const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                alert(`O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 16MB.`);
+                handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                 e.target.value = ''; // Reset input
                 setData('file', null);
                 setFilePreview(null);

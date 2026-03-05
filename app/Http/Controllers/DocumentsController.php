@@ -232,10 +232,10 @@ class DocumentsController extends Controller
             $uploadError = $request->file('file')->getError();
             if ($uploadError !== UPLOAD_ERR_OK) {
                 $errorMessages = [
-                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 16MB.',
-                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 16MB.',
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
-                    UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
+                    UPLOAD_ERR_NO_FILE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
                     UPLOAD_ERR_CANT_WRITE => 'Ocorreu um erro ao guardar o ficheiro. Por favor, tente novamente.',
                     UPLOAD_ERR_EXTENSION => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
@@ -255,9 +255,9 @@ class DocumentsController extends Controller
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 16MB e tente novamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'name.max' => 'O nome do documento não pode exceder 255 caracteres.',
             'assigned_user_ids.array' => 'Os utilizadores atribuídos devem ser uma lista válida.',
             'assigned_user_ids.*.exists' => 'Um ou mais utilizadores selecionados são inválidos.',

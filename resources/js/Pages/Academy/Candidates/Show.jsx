@@ -317,8 +317,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 console.error('Upload error:', errors);
 
                 // Extract error message
-                let errorMessage = 'Erro ao carregar o documento.';
-                let errorDescription = 'Por favor, tente novamente.';
+                let errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
 
                 if (errors.file) {
                     errorMessage = Array.isArray(errors.file) ? errors.file[0] : errors.file;
@@ -331,7 +330,6 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 handleToast({
                     message: errorMessage,
                     type: 'error',
-                    description: errorDescription,
                 });
                 e.target.value = ''; // Reset input
             },

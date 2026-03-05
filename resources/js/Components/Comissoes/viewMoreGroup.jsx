@@ -73,7 +73,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
         const file = acceptedFiles[0];
         if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
           handleToast({
-            message: 'Ficheiro muito grande. Tamanho máximo: 16MB',
+            message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             type: 'error',
           });
           return;

@@ -51,11 +51,11 @@ export default function SalaryReceiptUploader({
                     onUploadSuccess();
                 }
             } else {
-                throw new Error(result.message || 'Erro ao carregar recibo');
+                throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao carregar recibo',
+                message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
             });
         } finally {
@@ -130,7 +130,7 @@ export default function SalaryReceiptUploader({
             // Images are compressed before upload so any size is acceptable here.
             if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
                 handleToast({
-                    message: 'Ficheiro muito grande. Tamanho máximo: 16MB',
+                    message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     type: 'error',
                 });
                 return;

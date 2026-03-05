@@ -841,14 +841,12 @@ class ProcessManagementController extends Controller
                         ];
                     });
 
-                if ($holderCCs->isNotEmpty()) {
-                    $ccDocuments[] = [
-                        'titular_name' => $holder->name,
-                        'titular_type' => 'account_holder',
-                        'titular_id' => $holder->id,
-                        'documents' => $holderCCs,
-                    ];
-                }
+                $ccDocuments[] = [
+                    'titular_name' => $holder->name,
+                    'titular_type' => 'account_holder',
+                    'titular_id' => $holder->id,
+                    'documents' => $holderCCs,
+                ];
             }
         }
 
@@ -1342,10 +1340,10 @@ class ProcessManagementController extends Controller
             'holder_id' => 'nullable',
             'document_type' => 'nullable|string|max:255',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         // Check if this is a mock process

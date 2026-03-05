@@ -72,7 +72,7 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
         if (file) {
             // Reject non-image files larger than 16MB
             if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-                handleToast({ type: 'error', message: 'Ficheiro demasiado grande', description: 'O tamanho máximo é 16MB.' });
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
                 e.target.value = '';
                 return;
             }

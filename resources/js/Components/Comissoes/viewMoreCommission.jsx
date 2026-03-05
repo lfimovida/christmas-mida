@@ -71,10 +71,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         router.reload({ only: ['monthlySummaries'] });
         setPreviewFile(null);
       } else {
-        throw new Error(result.message || 'Erro ao carregar recibo');
+        throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
       }
     } catch (error) {
-      handleToast({ message: error.message || 'Erro ao carregar recibo', type: 'error' });
+      handleToast({ message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
     } finally {
       setIsUploading(false);
     }
@@ -97,7 +97,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       // Validate file size (16MB max) for non-image files only.
       // Images are compressed before upload so any size is acceptable here.
       if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-        handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+        handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
         return;
       }
       try {
@@ -447,7 +447,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 // Validate file size (16MB max) for non-image files only.
                                 // Images are compressed before upload so any size is acceptable here.
                                 if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-                                  handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+                                  handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                                   return;
                                 }
                                 try {

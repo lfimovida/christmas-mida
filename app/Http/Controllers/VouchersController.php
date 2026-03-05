@@ -154,9 +154,9 @@ class VouchersController extends Controller
             'name' => 'nullable|string|max:255',
             'user_id' => 'required|exists:users,id',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         $file = $request->file('file');
@@ -220,8 +220,8 @@ class VouchersController extends Controller
             'user_id' => 'required|exists:users,id',
             'file' => 'nullable|file|max:16384', // 16MB max
         ], [
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         // Update file if provided

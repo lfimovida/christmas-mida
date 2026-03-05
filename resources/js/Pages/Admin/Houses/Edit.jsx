@@ -259,9 +259,8 @@ export default function HousesEdit({ auth, house, agents }) {
         if (invalidFiles.length > 0) {
             const fileNames = invalidFiles.map(f => f.name).join(', ');
             handleToast({
-                message: 'Ficheiros demasiado grandes',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
-                description: `Os seguintes ficheiros excedem 16MB: ${fileNames}. Por favor, selecione ficheiros menores.`
             });
             // Only process valid non-image files + all images
             newFiles = newFiles.filter(file => file.type.startsWith('image/') || file.size <= maxSize);

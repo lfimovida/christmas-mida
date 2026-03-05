@@ -195,9 +195,9 @@ class AcademyDocumentsController extends Controller
                 'assigned_user_ids.*' => 'exists:users,id',
                 'document_type' => 'nullable|string',
             ], [
-                'file.required' => 'Por favor, selecione um ficheiro.',
-                'file.file' => 'O ficheiro não foi carregado corretamente.',
-                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 16MB.',
+                'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 'category.required' => 'Por favor, selecione uma categoria.',
             ]);
 

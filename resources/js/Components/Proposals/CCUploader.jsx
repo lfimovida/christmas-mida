@@ -120,13 +120,10 @@ export default function CCUploader({
                         }
                     });
                 },
-                onError: (errors) => {
-                    const sideLabel = side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'documento';
-                    const docTypeLabel = documentTypes.find(dt => dt.value === documentType)?.label || 'Documento';
+                onError: () => {
                     handleToast({
-                        message: `Erro ao carregar ${docTypeLabel} ${sideLabel}`,
+                        message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                         type: 'error',
-                        description: errors.file || errors.message || 'Tente novamente',
                     });
                 },
             });
@@ -148,13 +145,10 @@ export default function CCUploader({
                         onUploadSuccess(side, { name: file.name, size: file.size });
                     }
                 },
-                onError: (errors) => {
-                    const sideLabel = side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'documento';
-                    const docTypeLabel = documentTypes.find(dt => dt.value === documentType)?.label || 'Documento';
+                onError: () => {
                     handleToast({
-                        message: `Erro ao carregar ${docTypeLabel} ${sideLabel}`,
+                        message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                         type: 'error',
-                        description: errors.file || errors.message || 'Tente novamente',
                     });
                 },
             });
@@ -166,7 +160,7 @@ export default function CCUploader({
         if (!file) return;
 
         if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
             return;
         }
 
@@ -198,9 +192,8 @@ export default function CCUploader({
         } catch (error) {
             console.error('Upload error:', error);
             handleToast({
-                message: 'Erro ao carregar ficheiro',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
-                description: error.message || 'Ocorreu um erro inesperado. Por favor, tente novamente.',
             });
         } finally {
             setIsUploadingFront(false);
@@ -212,7 +205,7 @@ export default function CCUploader({
         if (!file) return;
 
         if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
             return;
         }
 
@@ -244,9 +237,8 @@ export default function CCUploader({
         } catch (error) {
             console.error('Upload error:', error);
             handleToast({
-                message: 'Erro ao carregar ficheiro',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
-                description: error.message || 'Ocorreu um erro inesperado. Por favor, tente novamente.',
             });
         } finally {
             setIsUploadingBack(false);
@@ -258,7 +250,7 @@ export default function CCUploader({
         if (!file) return;
 
         if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-            handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 16MB', type: 'error' });
+            handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
             return;
         }
 
@@ -290,9 +282,8 @@ export default function CCUploader({
         } catch (error) {
             console.error('Upload error:', error);
             handleToast({
-                message: 'Erro ao carregar ficheiro',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
-                description: error.message || 'Ocorreu um erro inesperado. Por favor, tente novamente.',
             });
         } finally {
             setIsUploadingSingle(false);
