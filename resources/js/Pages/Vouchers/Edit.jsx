@@ -8,7 +8,7 @@ import { handleToast } from "@/Components/toast";
 import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function VouchersEdit({ auth, voucher, users }) {
-    const { data, setData, patch, processing, errors } = useForm({
+    const { data, setData, processing, errors } = useForm({
         name: voucher.name || "",
         user_id: voucher.user_id || "",
         file: null,
@@ -16,8 +16,33 @@ export default function VouchersEdit({ auth, voucher, users }) {
 
     const submit = (e) => {
         e.preventDefault();
-        patch(route("vouchers.update", voucher.id), {
+
+        const formData = new FormData();
+        formData.append('_method', 'PATCH');
+        formData.append('name', data.name);
+        formData.append('user_id', data.user_id);
+        if (data.file) {
+            formData.append('file', data.file);
+        }
+
+        router.post(route("vouchers.update", voucher.id), formData, {
             forceFormData: true,
+            onSuccess: () => {
+                handleToast({
+                    type: 'success',
+                    message: 'Voucher atualizado com sucesso!',
+                });
+                setTimeout(() => {
+                    router.visit(route("vouchers.manage"));
+                }, 1500);
+            },
+            onError: (errors) => {
+                handleToast({
+                    type: 'error',
+                    message: 'Erro ao atualizar voucher',
+                    description: errors.file || errors.user_id || errors.name || 'Ocorreu um erro. Por favor, tente novamente.',
+                });
+            },
         });
     };
 

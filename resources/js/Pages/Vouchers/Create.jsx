@@ -73,12 +73,13 @@ export default function VouchersCreate({ auth, users }) {
             }
             try {
                 const compressed = await maybeCompressImage(file);
-                setData("file", compressed);
-                // Auto-fill name if empty (without extension)
+                // Use single setData call to avoid race condition where sequential
+                // setData calls cause the file to be reset to null
+                const updates = { file: compressed };
                 if (!data.name) {
-                    const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
-                    setData("name", fileNameWithoutExtension);
+                    updates.name = file.name.replace(/\.[^/.]+$/, "");
                 }
+                setData(currentData => ({ ...currentData, ...updates }));
             } catch (err) {
                 if (err?.imageTooLarge) {
                     handleToast({
