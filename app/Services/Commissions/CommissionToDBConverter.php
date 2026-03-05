@@ -106,9 +106,11 @@ class CommissionToDBConverter
             
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
+            $user = User::where('id', $userId)->first();
+            $role = $user->getRoleNames()->first();
+
             // Send commission generated notification
             try {
-                $user = User::where('id', $userId)->first();
                 \App\Services\EmailNotificationService::send('commission_generated', [
                     'commission_id' => $commission->id,
                     'month' => $commissionSummary->month,
@@ -120,9 +122,6 @@ class CommissionToDBConverter
             } catch (\Exception $e) {
                 Log::warning('Failed to send commission generated notification: ' . $e->getMessage());
             }
-
-            $user = User::where('id', $userId)->first();
-            $role = $user->getRoleNames()->first();
 
             foreach (['P', 'T', 'WP', 'WT'] as $type) {
 

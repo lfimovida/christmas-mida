@@ -152,22 +152,14 @@ abstract class RealVidaBaseImport implements ToCollection
         $monthStart = Carbon::create($this->targetYear, $this->targetMonth, 1)->startOfMonth();
         $monthEnd   = $monthStart->copy()->endOfMonth();
 
-        if ($periodFrom) {
-            $from = Carbon::parse($periodFrom);
-            if ($from->between($monthStart, $monthEnd)) return true;
-        }
+        $from = $periodFrom ? Carbon::parse($periodFrom) : null;
+        $to   = $periodTo   ? Carbon::parse($periodTo)   : null;
 
-        if ($periodTo) {
-            $to = Carbon::parse($periodTo);
-            if ($to->between($monthStart, $monthEnd)) return true;
-        }
+        if ($from && $from->between($monthStart, $monthEnd)) return true;
+        if ($to   && $to->between($monthStart, $monthEnd))   return true;
 
         // period spans the entire month
-        if ($periodFrom && $periodTo) {
-            $from = Carbon::parse($periodFrom);
-            $to   = Carbon::parse($periodTo);
-            if ($from->lte($monthStart) && $to->gte($monthEnd)) return true;
-        }
+        if ($from && $to && $from->lte($monthStart) && $to->gte($monthEnd)) return true;
 
         return false;
     }
