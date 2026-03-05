@@ -116,21 +116,54 @@ class CommissionController extends Controller
                 ->withInput();
         }
 
-        // Generate commissions for all users
-        
+        // Collect matched policy user IDs across all importers
+        $matchedPolicyUserIds = [];
+        foreach ($realVidaFiles as $importer) {
+            $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $importer->getMatchedUserIds());
+        }
+        $matchedPolicyUserIds = array_unique($matchedPolicyUserIds);
+
         Log::info("Generating commissions for month: $month, year: $year");
-        
-        // Get all users with commission-generating roles
-        $users = User::whereHas('roles', function($query) {
-            $query->whereIn('name', [
-                'Consultant', 
-                'TeamDirector', 
-                'JuniorDistrictDirector', 
-                'Coordinator', 
-                'NationalCoordinator', 
-                'OperationsDirector'
-            ]);
-        })->get();
+
+        $commissionRoles = [
+            'Consultant',
+            'TeamDirector',
+            'JuniorDistrictDirector',
+            'Coordinator',
+            'NationalCoordinator',
+            'OperationsDirector',
+        ];
+
+        if (!empty($matchedPolicyUserIds)) {
+            // Only generate for users who had activity in the RVS files plus their supervisors
+            // (supervisors earn team commissions from their subordinates' production)
+            $affectedUserIds = $matchedPolicyUserIds;
+            $currentIds = $matchedPolicyUserIds;
+            for ($depth = 0; $depth < 5; $depth++) {
+                $supervisorIds = User::whereIn('id', $currentIds)
+                    ->whereNotNull('supervisor_id')
+                    ->pluck('supervisor_id')
+                    ->toArray();
+                $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
+                if (empty($newIds)) break;
+                $affectedUserIds = array_merge($affectedUserIds, $newIds);
+                $currentIds = $newIds;
+            }
+
+            $users = User::whereIn('id', $affectedUserIds)
+                ->whereHas('roles', function($query) use ($commissionRoles) {
+                    $query->whereIn('name', $commissionRoles);
+                })->get();
+
+            Log::info("RVS import matched " . count($matchedPolicyUserIds) . " policy owner(s). Generating commissions for " . $users->count() . " users (including supervisors).");
+        } else {
+            // No RVS files uploaded — generate for all eligible users
+            $users = User::whereHas('roles', function($query) use ($commissionRoles) {
+                $query->whereIn('name', $commissionRoles);
+            })->get();
+
+            Log::info("No RVS files provided. Generating commissions for all " . $users->count() . " eligible users.");
+        }
 
         Log::info("Found " . $users->count() . " users for commission generation");
 

@@ -29,6 +29,9 @@ abstract class RealVidaBaseImport implements ToCollection
     // Unmatched rows: [['number' => ..., 'tomador' => ..., 'produto' => ..., 'premio' => ..., 'source' => ...], ...]
     protected array $unmatched = [];
 
+    // User IDs whose policies were matched during this import
+    protected array $matchedUserIds = [];
+
     abstract protected function getPaymentStatus(): string;
     abstract protected function getSourceFileName(): string;
 
@@ -93,6 +96,7 @@ abstract class RealVidaBaseImport implements ToCollection
         }
 
         $this->stats['policies_matched']++;
+        $this->matchedUserIds[] = $policy->user_id;
         $this->updatePolicyData($policy, $row);
         $this->processPayment($policy, $row);
     }
@@ -283,6 +287,11 @@ abstract class RealVidaBaseImport implements ToCollection
     public function getUnmatched(): array
     {
         return $this->unmatched;
+    }
+
+    public function getMatchedUserIds(): array
+    {
+        return array_unique($this->matchedUserIds);
     }
 
     protected function logStats(): void
