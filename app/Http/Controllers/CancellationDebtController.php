@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Inertia\Inertia;
 
 class CancellationDebtController extends Controller
 {
@@ -92,5 +93,124 @@ class CancellationDebtController extends Controller
                 'debt_balance' => $newBalance,
             ]);
         });
+    }
+
+    /**
+     * Inertia page for viewing and managing a user's cancellation debt.
+     */
+    public function page(User $user)
+    {
+        $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
+        $retentionFund = Commission::where('user_id', $user->id)->sum('retention_fund');
+        $ledger = CancellationDebtBalance::where('user_id', $user->id)
+            ->with('performedBy:id,name')
+            ->orderByDesc('id')
+            ->limit(50)
+            ->get();
+
+        return Inertia::render('Comissoes/CancellationDebt', [
+            'agent' => ['id' => $user->id, 'name' => $user->name],
+            'debt_balance' => round((float) $debtBalance, 2),
+            'retention_fund' => round((float) $retentionFund, 2),
+            'ledger' => $ledger,
+        ]);
+    }
+
+    /**
+     * Inertia page for uploading a cancellation debt CSV from Real Vida Seguros.
+     */
+    public function importPage()
+    {
+        return Inertia::render('Comissoes/CancellationDebtImport', [
+            'result' => session('import_result'),
+        ]);
+    }
+
+    /**
+     * Process an uploaded cancellation debt CSV.
+     */
+    public function importCsv(Request $request)
+    {
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:csv,txt'],
+            'force' => ['nullable', 'boolean'],
+        ]);
+
+        $force = (bool) $request->input('force', false);
+        $path = $request->file('file')->getRealPath();
+
+        $rows = array_map('str_getcsv', file($path));
+        $headers = array_shift($rows);
+
+        $imported = 0;
+        $skipped = 0;
+        $duplicates = 0;
+        $warnings = [];
+
+        DB::transaction(function () use ($rows, $headers, $force, &$imported, &$skipped, &$duplicates, &$warnings) {
+            foreach ($rows as $index => $row) {
+                $lineNumber = $index + 2;
+
+                if (count($row) !== count($headers)) {
+                    $warnings[] = "Linha {$lineNumber}: número de colunas incorreto — ignorada";
+                    $skipped++;
+                    continue;
+                }
+
+                $data = array_combine($headers, $row);
+
+                $agentCode = trim($data['agent_code'] ?? $data['codigo_agente'] ?? '');
+                $amount = (float) str_replace(',', '.', trim($data['amount'] ?? $data['valor'] ?? 0));
+                $description = trim($data['description'] ?? $data['descricao'] ?? 'Dívida histórica importada');
+
+                if (empty($agentCode) || $amount <= 0) {
+                    $warnings[] = "Linha {$lineNumber}: agent_code ou valor inválido — ignorada";
+                    $skipped++;
+                    continue;
+                }
+
+                $user = User::where('agent_code', $agentCode)->first();
+                if (!$user) {
+                    $warnings[] = "Linha {$lineNumber}: agente '{$agentCode}' não encontrado — ignorado";
+                    $skipped++;
+                    continue;
+                }
+
+                $alreadyExists = CancellationDebtBalance::where('user_id', $user->id)
+                    ->where('entry_type', 'imported')
+                    ->where('amount', $amount)
+                    ->where('description', $description)
+                    ->exists();
+
+                if ($alreadyExists && !$force) {
+                    $warnings[] = "Linha {$lineNumber}: entrada duplicada para {$user->name} — ignorada";
+                    $duplicates++;
+                    continue;
+                }
+
+                $latestEntry = CancellationDebtBalance::where('user_id', $user->id)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->first();
+                $currentBalance = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
+                $newBalance = $currentBalance + $amount;
+
+                CancellationDebtBalance::create([
+                    'user_id' => $user->id,
+                    'entry_type' => 'imported',
+                    'amount' => $amount,
+                    'balance_after' => $newBalance,
+                    'description' => $description,
+                    'commission_id' => null,
+                    'performed_by' => Auth::id(),
+                ]);
+
+                Log::info("Web import cancellation debt: {$amount}€ for {$user->name} (ID: {$user->id}), balance now {$newBalance}€");
+                $imported++;
+            }
+        });
+
+        return redirect()->route('cancellation-debt.import')
+            ->with('import_result', compact('imported', 'skipped', 'duplicates', 'warnings'));
     }
 }

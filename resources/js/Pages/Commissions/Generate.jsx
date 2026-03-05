@@ -202,69 +202,96 @@ export default function GenerateCommissions({ auth }) {
                         <div className="space-y-6">
                             {/* Overall Success */}
                             <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                                <p className="text-green-800 font-medium">✅ Importação concluída com sucesso!</p>
+                                <p className="text-green-800 font-medium">Importação concluída com sucesso!</p>
                                 <p className="text-green-700 text-sm mt-1">
                                     Comissões calculadas para {importStats.commissionsGenerated} utilizadores no sistema
                                 </p>
-                                {Object.keys(importStats.importStats).length > 0 && (
-                                    <p className="text-green-600 text-xs mt-2">
-                                        💡 Novos dados importados dos ficheiros Real Vida (ver detalhes abaixo)
-                                    </p>
-                                )}
                             </div>
 
                             {/* Import Statistics by File */}
                             {Object.keys(importStats.importStats).length > 0 && (
                                 <div>
-                                    <h3 className="text-lg font-bold text-gray-800 mb-3">📁 Dados Importados dos Ficheiros Real Vida:</h3>
+                                    <h3 className="text-lg font-bold text-gray-800 mb-3">Dados importados dos ficheiros Real Vida:</h3>
                                     <div className="space-y-4">
-                                        {Object.entries(importStats.importStats).map(([fileName, stats]) => {
-                                            const totalNew = stats.policies_created + stats.payments_created;
-                                            const totalUpdated = stats.policies_updated + stats.payments_updated;
-
-                                            return (
-                                                <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                                                    <div className="flex justify-between items-start mb-3">
-                                                        <h4 className="font-semibold text-gray-800 capitalize">
-                                                            {fileName.replace(/_/g, ' ').replace('file', '')}
-                                                        </h4>
-                                                        <span className="text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded">
-                                                            {totalNew} novos | {totalUpdated} atualizados
-                                                        </span>
-                                                    </div>
-                                                    <div className="grid grid-cols-2 gap-3 text-sm">
-                                                        <div className="flex justify-between">
-                                                            <span className="text-gray-600">🆕 Apólices criadas:</span>
-                                                            <span className="font-semibold text-green-600">{stats.policies_created}</span>
-                                                        </div>
-                                                        <div className="flex justify-between">
-                                                            <span className="text-gray-600">♻️ Apólices atualizadas:</span>
-                                                            <span className="font-semibold text-blue-600">{stats.policies_updated}</span>
-                                                        </div>
-                                                        <div className="flex justify-between">
-                                                            <span className="text-gray-600">🆕 Pagamentos criados:</span>
-                                                            <span className="font-semibold text-green-600">{stats.payments_created}</span>
-                                                        </div>
-                                                        <div className="flex justify-between">
-                                                            <span className="text-gray-600">♻️ Pagamentos atualizados:</span>
-                                                            <span className="font-semibold text-blue-600">{stats.payments_updated}</span>
-                                                        </div>
-                                                        {stats.conflicts > 0 && (
-                                                            <div className="flex justify-between col-span-2 bg-orange-100 -mx-2 px-2 py-1 rounded">
-                                                                <span className="text-orange-800">⚠️ Conflitos detectados:</span>
-                                                                <span className="font-semibold text-orange-600">{stats.conflicts}</span>
-                                                            </div>
-                                                        )}
-                                                        {stats.skipped > 0 && (
-                                                            <div className="flex justify-between col-span-2 bg-red-100 -mx-2 px-2 py-1 rounded">
-                                                                <span className="text-red-800">❌ Registos ignorados:</span>
-                                                                <span className="font-semibold text-red-600">{stats.skipped}</span>
-                                                            </div>
-                                                        )}
-                                                    </div>
+                                        {Object.entries(importStats.importStats).map(([fileName, stats]) => (
+                                            <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                                <div className="flex justify-between items-start mb-3">
+                                                    <h4 className="font-semibold text-gray-800 capitalize">
+                                                        {fileName.replace(/_/g, ' ').replace('file', '')}
+                                                    </h4>
+                                                    <span className="text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded">
+                                                        {stats.policies_matched ?? 0} apólices encontradas
+                                                    </span>
                                                 </div>
-                                            );
-                                        })}
+                                                <div className="grid grid-cols-2 gap-3 text-sm">
+                                                    <div className="flex justify-between">
+                                                        <span className="text-gray-600">Apólices identificadas:</span>
+                                                        <span className="font-semibold text-blue-600">{stats.policies_matched ?? 0}</span>
+                                                    </div>
+                                                    <div className="flex justify-between">
+                                                        <span className="text-gray-600">Pagamentos criados:</span>
+                                                        <span className="font-semibold text-green-600">{stats.payments_created ?? 0}</span>
+                                                    </div>
+                                                    <div className="flex justify-between">
+                                                        <span className="text-gray-600">Pagamentos atualizados:</span>
+                                                        <span className="font-semibold text-blue-600">{stats.payments_updated ?? 0}</span>
+                                                    </div>
+                                                    <div className="flex justify-between">
+                                                        <span className="text-gray-600">Registos fora do mês:</span>
+                                                        <span className="font-semibold text-gray-500">{stats.skipped ?? 0}</span>
+                                                    </div>
+                                                    {(stats.unmatched ?? 0) > 0 && (
+                                                        <div className="flex justify-between col-span-2 bg-orange-100 -mx-2 px-2 py-1 rounded">
+                                                            <span className="text-orange-800">Apólices não identificadas:</span>
+                                                            <span className="font-semibold text-orange-600">{stats.unmatched}</span>
+                                                        </div>
+                                                    )}
+                                                    {(stats.conflicts ?? 0) > 0 && (
+                                                        <div className="flex justify-between col-span-2 bg-red-100 -mx-2 px-2 py-1 rounded">
+                                                            <span className="text-red-800">Conflitos detectados:</span>
+                                                            <span className="font-semibold text-red-600">{stats.conflicts}</span>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Unmatched Policies */}
+                            {importStats.unmatched && importStats.unmatched.length > 0 && (
+                                <div className="bg-amber-50 border border-amber-300 rounded-lg p-4">
+                                    <h3 className="text-base font-bold text-amber-900 mb-1">
+                                        Apólices não identificadas no sistema ({importStats.unmatched.length})
+                                    </h3>
+                                    <p className="text-sm text-amber-800 mb-3">
+                                        As seguintes apólices existem nos ficheiros da Real Vida Seguros mas não estão registadas
+                                        no sistema interno. Verifique se devem ser registadas manualmente ou se podem ser ignoradas.
+                                    </p>
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-xs border-collapse">
+                                            <thead>
+                                                <tr className="bg-amber-100 text-amber-900">
+                                                    <th className="text-left p-2 border border-amber-200">Nº Apólice</th>
+                                                    <th className="text-left p-2 border border-amber-200">Tomador</th>
+                                                    <th className="text-left p-2 border border-amber-200">Produto</th>
+                                                    <th className="text-right p-2 border border-amber-200">Prémio Comercial</th>
+                                                    <th className="text-left p-2 border border-amber-200">Ficheiro</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {importStats.unmatched.map((row, idx) => (
+                                                    <tr key={idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-amber-50'}>
+                                                        <td className="p-2 border border-amber-200 font-mono font-semibold">{row.number}</td>
+                                                        <td className="p-2 border border-amber-200">{row.tomador ?? '—'}</td>
+                                                        <td className="p-2 border border-amber-200">{row.produto ?? '—'}</td>
+                                                        <td className="p-2 border border-amber-200 text-right">{row.premio ?? '—'}</td>
+                                                        <td className="p-2 border border-amber-200 text-gray-500">{row.source ?? '—'}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
                                     </div>
                                 </div>
                             )}
@@ -272,7 +299,7 @@ export default function GenerateCommissions({ auth }) {
                             {/* Errors if any */}
                             {importStats.errors && importStats.errors.length > 0 && (
                                 <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                                    <h4 className="font-semibold text-red-800 mb-2">⚠️ Erros:</h4>
+                                    <h4 className="font-semibold text-red-800 mb-2">Erros:</h4>
                                     <ul className="list-disc list-inside text-red-700 text-sm space-y-1">
                                         {importStats.errors.map((error, idx) => (
                                             <li key={idx}>{error}</li>

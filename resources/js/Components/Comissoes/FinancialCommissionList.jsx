@@ -217,6 +217,16 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
 
     return (
         <div className="space-y-6">
+            {/* Quick Actions */}
+            <div className="flex justify-end">
+                <a href={route('cancellation-debt.import')}>
+                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                        <AlertCircle size={14} className="mr-1" />
+                        Importar Dívida de Cancelados
+                    </Button>
+                </a>
+            </div>
+
             {/* Filters */}
             <Card className="border-0 shadow-xl rounded-3xl">
                 <CardContent className="p-6">
@@ -466,6 +476,12 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                     Resumo
                                                 </Button>
                                             </ViewMoreCommission>
+                                            <a href={route('cancellation-debt.page', commission.user_id)}>
+                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50">
+                                                    <AlertCircle size={14} className="mr-1" />
+                                                    Dívida Cancelados
+                                                </Button>
+                                            </a>
                                             
                                             {commission.has_receipt && (
                                                 <>

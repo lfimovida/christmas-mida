@@ -294,7 +294,10 @@ Route::middleware('auth')->group(function () {
 
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
+        Route::get('/importar', [CancellationDebtController::class, 'importPage'])->name('cancellation-debt.import');
+        Route::post('/importar', [CancellationDebtController::class, 'importCsv'])->name('cancellation-debt.import-csv');
         Route::get('/{user}', [CancellationDebtController::class, 'summary'])->name('cancellation-debt.summary');
+        Route::get('/{user}/page', [CancellationDebtController::class, 'page'])->name('cancellation-debt.page');
         Route::post('/{user}/recovery', [CancellationDebtController::class, 'recover'])->name('cancellation-debt.recover');
     });
 
@@ -600,3 +603,12 @@ Route::middleware(['auth'])->get('/debug/proposal/{id}/cc-documents', function (
 
 
 
+
+// TEMP: dev login bypass — remove before merge
+Route::get('/dev-login/{id}', function ($id) {
+    if (app()->environment('local')) {
+        auth()->loginUsingId($id);
+        return redirect()->intended('/pagina-inicial');
+    }
+    abort(404);
+})->name('dev.login');
