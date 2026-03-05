@@ -10,7 +10,7 @@ import { handleToast } from "@/Components/toast";
 import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function NewsEdit({ auth, news, categories }) {
-    const { data, setData, patch, processing, errors } = useForm({
+    const { data, setData, processing, errors } = useForm({
         title: news?.title ?? "",
         content: news?.content ?? "",
         excerpt: news?.excerpt ?? "",
@@ -22,14 +22,12 @@ export default function NewsEdit({ auth, news, categories }) {
 
     const submit = (e) => {
         e.preventDefault();
-        // Only use FormData if there's an image file
-        if (data.image) {
-            patch(route("news.update", news.id), {
-                forceFormData: true,
-            });
-        } else {
-            patch(route("news.update", news.id));
-        }
+        router.post(route("news.update", news.id), {
+            _method: "PATCH",
+            ...data,
+        }, {
+            forceFormData: !!data.image,
+        });
     };
 
     const handleImageChange = async (e) => {
