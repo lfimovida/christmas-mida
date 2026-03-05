@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -263,13 +264,26 @@ class DocumentsController extends Controller
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => $validated['is_public'] ?? false,
             'assigned_role' => $validated['assigned_role'] ?? null,
@@ -342,12 +356,25 @@ class DocumentsController extends Controller
             }
 
             $file = $request->file('file');
+            $fileSize = $file->getSize();
+
+            // Compress PDF server-side if applicable
+            if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                $pdfService = app(PdfCompressionService::class);
+                if ($pdfService->isAvailable()) {
+                    $result = $pdfService->compress($file->getRealPath());
+                    if ($result['compressed']) {
+                        $fileSize = $result['compressedSize'];
+                    }
+                }
+            }
+
             $path = $file->store('documents', 'public');
             $url = asset('storage/' . $path);
 
             $document->path = $path;
             $document->url = $url;
-            $document->size = $file->getSize();
+            $document->size = $fileSize;
         }
 
         // Update other fields

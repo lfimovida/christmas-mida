@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -145,7 +146,15 @@ class HomepageContentController extends Controller
             if ($oldPdf && Storage::disk('public')->exists($oldPdf)) {
                 Storage::disk('public')->delete($oldPdf);
             }
-            $pdfPath = $request->file('homepage_news_button_pdf')->store('homepage', 'public');
+
+            // Compress PDF server-side if applicable
+            $pdfFile = $request->file('homepage_news_button_pdf');
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $pdfService->compress($pdfFile->getRealPath());
+            }
+
+            $pdfPath = $pdfFile->store('homepage', 'public');
             GeneralSetting::setValue('homepage_news_button_pdf', $pdfPath);
         }
         if ($request->hasFile('homepage_news_image')) {

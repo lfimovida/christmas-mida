@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Voucher;
 use App\Models\User;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -159,13 +160,26 @@ class VouchersController extends Controller
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('vouchers', 'public');
         $url = asset('storage/' . $path);
 
         Voucher::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'user_id' => $validated['user_id'],
             'created_by' => Auth::id(),
@@ -218,12 +232,25 @@ class VouchersController extends Controller
             }
 
             $file = $request->file('file');
+            $fileSize = $file->getSize();
+
+            // Compress PDF server-side if applicable
+            if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                $pdfService = app(PdfCompressionService::class);
+                if ($pdfService->isAvailable()) {
+                    $result = $pdfService->compress($file->getRealPath());
+                    if ($result['compressed']) {
+                        $fileSize = $result['compressedSize'];
+                    }
+                }
+            }
+
             $path = $file->store('vouchers', 'public');
             $url = asset('storage/' . $path);
 
             $voucher->path = $path;
             $voucher->url = $url;
-            $voucher->size = $file->getSize();
+            $voucher->size = $fileSize;
         }
 
         // Update other fields

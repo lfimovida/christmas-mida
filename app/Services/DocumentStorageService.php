@@ -8,6 +8,7 @@ use App\Models\Proposal;
 use App\Models\SalaryPayment;
 use App\Models\User;
 use App\Enums\IdentityDocumentTypeEnum;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Crypt;
@@ -16,6 +17,26 @@ use Exception;
 
 class DocumentStorageService
 {
+    /**
+     * Compress a PDF file before encryption if applicable.
+     *
+     * @param UploadedFile $file
+     * @return int|null Compressed file size, or null if not a PDF / not compressed
+     */
+    private static function compressPdfIfApplicable(UploadedFile $file): ?int
+    {
+        if (strtolower($file->getClientOriginalExtension()) !== 'pdf') {
+            return null;
+        }
+
+        $pdfService = app(PdfCompressionService::class);
+        if (!$pdfService->isAvailable()) {
+            return null;
+        }
+
+        $result = $pdfService->compress($file->getRealPath());
+        return $result['compressed'] ? $result['compressedSize'] : null;
+    }
     /**
      * Store a CC document with encryption
      *
@@ -42,7 +63,10 @@ class DocumentStorageService
         // Generate file path
         $path = self::generateCCDocumentPath($proposal, $titular, $titularType, $side, $file->getClientOriginalExtension());
 
-        // Read file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($file);
+
+        // Read file contents (compressed version if applicable)
         $fileContents = file_get_contents($file->getRealPath());
 
         // Encrypt the file contents
@@ -59,7 +83,7 @@ class DocumentStorageService
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $compressedSize ?? $file->getSize(),
             'url' => null, // Private documents don't have public URLs
             'proposal_id' => $proposal->id,
             'account_holder_id' => $titularType === 'account_holder' ? $titular->id : null,
@@ -203,7 +227,10 @@ class DocumentStorageService
             throw new Exception('Cannot replace document: missing proposal or titular information');
         }
 
-        // Read and encrypt new file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($newFile);
+
+        // Read and encrypt new file contents (compressed version if applicable)
         $fileContents = file_get_contents($newFile->getRealPath());
         $encryptedContents = Crypt::encrypt($fileContents);
 
@@ -224,7 +251,7 @@ class DocumentStorageService
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
-            'size' => $newFile->getSize(),
+            'size' => $compressedSize ?? $newFile->getSize(),
         ]);
 
         return $existingDocument->fresh();
@@ -297,7 +324,10 @@ class DocumentStorageService
         // Generate file path
         $path = self::generateIdentityDocumentPath($proposal, $titular, $titularType, $documentType, $side, $file->getClientOriginalExtension());
 
-        // Read file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($file);
+
+        // Read file contents (compressed version if applicable)
         $fileContents = file_get_contents($file->getRealPath());
 
         // Encrypt the file contents
@@ -314,7 +344,7 @@ class DocumentStorageService
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $compressedSize ?? $file->getSize(),
             'url' => null, // Private documents don't have public URLs
             'proposal_id' => $proposal->id,
             'account_holder_id' => $titularType === 'account_holder' ? $titular->id : null,
@@ -434,7 +464,10 @@ class DocumentStorageService
         $documentType = $existingDocument->identity_document_type ?? 'cc';
         $side = $existingDocument->document_side ?? $existingDocument->cc_side ?? 'single';
 
-        // Read and encrypt new file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($newFile);
+
+        // Read and encrypt new file contents (compressed version if applicable)
         $fileContents = file_get_contents($newFile->getRealPath());
         $encryptedContents = Crypt::encrypt($fileContents);
 
@@ -456,7 +489,7 @@ class DocumentStorageService
         $existingDocument->update([
             'name' => $newFile->getClientOriginalName(),
             'path' => $newPath,
-            'size' => $newFile->getSize(),
+            'size' => $compressedSize ?? $newFile->getSize(),
         ]);
 
         return $existingDocument->fresh();
@@ -477,7 +510,10 @@ class DocumentStorageService
         // Generate file path
         $path = self::generateCommissionReceiptPath($commission, $file->getClientOriginalExtension());
 
-        // Read file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($file);
+
+        // Read file contents (compressed version if applicable)
         $fileContents = file_get_contents($file->getRealPath());
 
         // Encrypt the file contents
@@ -494,7 +530,7 @@ class DocumentStorageService
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $compressedSize ?? $file->getSize(),
             'url' => null, // Private documents don't have public URLs
             'commission_id' => $commission->id,
             'document_type' => 'commission_receipt',
@@ -538,7 +574,10 @@ class DocumentStorageService
         // Generate file path
         $path = self::generateSalaryReceiptPath($salaryPayment, $file->getClientOriginalExtension());
 
-        // Read file contents
+        // Compress PDF before encryption if applicable
+        $compressedSize = self::compressPdfIfApplicable($file);
+
+        // Read file contents (compressed version if applicable)
         $fileContents = file_get_contents($file->getRealPath());
 
         // Encrypt the file contents
@@ -555,7 +594,7 @@ class DocumentStorageService
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $compressedSize ?? $file->getSize(),
             'url' => null, // Private documents don't have public URLs
             'salary_payment_id' => $salaryPayment->id,
             'document_type' => 'salary_receipt',

@@ -7,6 +7,7 @@ use App\Models\House;
 use App\Models\HouseImage;
 use App\Models\User;
 use App\Models\Document;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
@@ -175,13 +176,26 @@ class HouseController extends Controller
             $documentPublic = $request->input('document_public', []);
 
             foreach ($request->file('documents') as $index => $file) {
+                $fileSize = $file->getSize();
+
+                // Compress PDF server-side if applicable
+                if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                    $pdfService = app(PdfCompressionService::class);
+                    if ($pdfService->isAvailable()) {
+                        $result = $pdfService->compress($file->getRealPath());
+                        if ($result['compressed']) {
+                            $fileSize = $result['compressedSize'];
+                        }
+                    }
+                }
+
                 $path = $file->store('houses/' . $house->id . '/documents', 'public');
                 $url = asset('storage/' . $path);
 
                 Document::create([
                     'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
                     'path' => $path,
-                    'size' => $file->getSize(),
+                    'size' => $fileSize,
                     'url' => $url,
                     'is_public' => isset($documentPublic[$index]) ? (bool)$documentPublic[$index] : false,
                     'house_id' => $house->id,
@@ -406,6 +420,19 @@ class HouseController extends Controller
 
             foreach ($documentFiles as $index => $file) {
                 if ($file && $file->isValid()) {
+                    $fileSize = $file->getSize();
+
+                    // Compress PDF server-side if applicable
+                    if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                        $pdfService = app(PdfCompressionService::class);
+                        if ($pdfService->isAvailable()) {
+                            $result = $pdfService->compress($file->getRealPath());
+                            if ($result['compressed']) {
+                                $fileSize = $result['compressedSize'];
+                            }
+                        }
+                    }
+
                     $path = $file->store('houses/' . $house->id . '/documents', 'public');
                     $url = asset('storage/' . $path);
 
@@ -422,7 +449,7 @@ class HouseController extends Controller
                     Document::create([
                         'name' => $docName,
                         'path' => $path,
-                        'size' => $file->getSize(),
+                        'size' => $fileSize,
                         'url' => $url,
                         'is_public' => $isPublic,
                         'house_id' => $house->id,
@@ -585,13 +612,26 @@ class HouseController extends Controller
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('houses/' . $house->id . '/documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => $validated['is_public'] ?? false,
             'house_id' => $house->id,

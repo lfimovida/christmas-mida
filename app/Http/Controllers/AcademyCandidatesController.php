@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -589,6 +590,19 @@ class AcademyCandidatesController extends Controller
         }
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('academy/candidates/' . $candidate->id, 'public');
         $url = asset('storage/' . $path);
 
@@ -600,7 +614,7 @@ class AcademyCandidatesController extends Controller
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => false,
             'academy_specific' => true,

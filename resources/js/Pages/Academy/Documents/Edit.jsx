@@ -75,6 +75,12 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
     const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'Ficheiro demasiado grande', description: 'O tamanho máximo é 16MB.' });
+                e.target.value = '';
+                return;
+            }
             let compressed;
             try {
                 compressed = await maybeCompressImage(file);

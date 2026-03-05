@@ -24,6 +24,12 @@ export default function VouchersEdit({ auth, voucher, users }) {
     const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'Ficheiro demasiado grande', description: 'O tamanho máximo é 16MB.' });
+                e.target.value = '';
+                return;
+            }
             try {
                 const compressed = await maybeCompressImage(file);
                 setData("file", compressed);
