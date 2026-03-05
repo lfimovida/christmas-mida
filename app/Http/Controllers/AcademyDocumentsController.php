@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyClass;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -186,7 +187,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'required|file|max:8192',
+                'file' => 'required|file|max:16384',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -194,20 +195,33 @@ class AcademyDocumentsController extends Controller
                 'assigned_user_ids.*' => 'exists:users,id',
                 'document_type' => 'nullable|string',
             ], [
-                'file.required' => 'Por favor, selecione um ficheiro.',
-                'file.file' => 'O ficheiro não foi carregado corretamente.',
-                'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+                'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 'category.required' => 'Por favor, selecione uma categoria.',
             ]);
 
             $file = $request->file('file');
+            $fileSize = $file->getSize();
+
+            // Compress PDF server-side if applicable
+            if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                $pdfService = app(PdfCompressionService::class);
+                if ($pdfService->isAvailable()) {
+                    $result = $pdfService->compress($file->getRealPath());
+                    if ($result['compressed']) {
+                        $fileSize = $result['compressedSize'];
+                    }
+                }
+            }
+
             $path = $file->store('academy/documents', 'public');
             $url = asset('storage/' . $path);
 
             $document = Document::create([
                 'name' => $validated['name'] ?? $file->getClientOriginalName(),
                 'path' => $path,
-                'size' => $file->getSize(),
+                'size' => $fileSize,
                 'url' => $url,
                 'is_public' => false,
                 'academy_specific' => true,
@@ -277,7 +291,7 @@ class AcademyDocumentsController extends Controller
         if ($uploadFile) {
             // Validate file upload
             $validated = $request->validate([
-                'file' => 'nullable|file|max:8192',
+                'file' => 'nullable|file|max:16384',
                 'name' => 'nullable|string|max:255',
                 'category' => 'required|in:Formações,Acompanhamento,Diverso,Campanhas Ativas,Formulários,Documento Orientador,Diplomas',
                 'assigned_role' => 'nullable|string',
@@ -294,13 +308,26 @@ class AcademyDocumentsController extends Controller
                 }
 
                 $file = $request->file('file');
+                $fileSize = $file->getSize();
+
+                // Compress PDF server-side if applicable
+                if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                    $pdfService = app(PdfCompressionService::class);
+                    if ($pdfService->isAvailable()) {
+                        $result = $pdfService->compress($file->getRealPath());
+                        if ($result['compressed']) {
+                            $fileSize = $result['compressedSize'];
+                        }
+                    }
+                }
+
                 $path = $file->store('academy/documents', 'public');
                 $url = asset('storage/' . $path);
 
                 $document->update([
                     'name' => $validated['name'] ?? $document->name ?? $file->getClientOriginalName(),
                     'path' => $path,
-                    'size' => $file->getSize(),
+                    'size' => $fileSize,
                     'url' => $url,
                 ]);
             } else {

@@ -47,11 +47,11 @@ class CommissionController extends Controller
 
         $request->validate([
             // Real Vida Seguros files (all optional)
-            'paid_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
-            'overdue_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
-            'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
-            'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
-            'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:4096',
+            'paid_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
+            'overdue_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
+            'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
+            'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
+            'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2030'

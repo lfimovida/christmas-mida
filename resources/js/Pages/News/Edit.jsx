@@ -6,9 +6,11 @@ import RichTextEditor from "@/Components/RichTextEditor";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function NewsEdit({ auth, news, categories }) {
-    const { data, setData, patch, processing, errors } = useForm({
+    const { data, setData, processing, errors } = useForm({
         title: news?.title ?? "",
         content: news?.content ?? "",
         excerpt: news?.excerpt ?? "",
@@ -20,20 +22,30 @@ export default function NewsEdit({ auth, news, categories }) {
 
     const submit = (e) => {
         e.preventDefault();
-        // Only use FormData if there's an image file
-        if (data.image) {
-            patch(route("news.update", news.id), {
-                forceFormData: true,
-            });
-        } else {
-            patch(route("news.update", news.id));
-        }
+        router.post(route("news.update", news.id), {
+            _method: "PATCH",
+            ...data,
+        }, {
+            forceFormData: !!data.image,
+        });
     };
 
-    const handleImageChange = (e) => {
+    const handleImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("image", file);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("image", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 

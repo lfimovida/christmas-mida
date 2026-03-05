@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Voucher;
 use App\Models\User;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -149,23 +150,36 @@ class VouchersController extends Controller
     public function store(Request $request)
     {
         $validated = $request->validate([
-            'file' => 'required|file|max:8192', // 8MB max
+            'file' => 'required|file|max:16384', // 16MB max
             'name' => 'nullable|string|max:255',
             'user_id' => 'required|exists:users,id',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('vouchers', 'public');
         $url = asset('storage/' . $path);
 
         Voucher::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'user_id' => $validated['user_id'],
             'created_by' => Auth::id(),
@@ -204,10 +218,10 @@ class VouchersController extends Controller
         $validated = $request->validate([
             'name' => 'nullable|string|max:255',
             'user_id' => 'required|exists:users,id',
-            'file' => 'nullable|file|max:8192', // 8MB max
+            'file' => 'nullable|file|max:16384', // 16MB max
         ], [
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         // Update file if provided
@@ -218,12 +232,25 @@ class VouchersController extends Controller
             }
 
             $file = $request->file('file');
+            $fileSize = $file->getSize();
+
+            // Compress PDF server-side if applicable
+            if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                $pdfService = app(PdfCompressionService::class);
+                if ($pdfService->isAvailable()) {
+                    $result = $pdfService->compress($file->getRealPath());
+                    if ($result['compressed']) {
+                        $fileSize = $result['compressedSize'];
+                    }
+                }
+            }
+
             $path = $file->store('vouchers', 'public');
             $url = asset('storage/' . $path);
 
             $voucher->path = $path;
             $voucher->url = $url;
-            $voucher->size = $file->getSize();
+            $voucher->size = $fileSize;
         }
 
         // Update other fields

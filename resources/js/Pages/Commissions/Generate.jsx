@@ -64,6 +64,11 @@ export default function GenerateCommissions({ auth }) {
     const handleFileChange = (event, fieldName) => {
         const file = event.target.files[0];
         if (file) {
+            if (file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                event.target.value = '';
+                return;
+            }
             setData(fieldName, file);
         }
     };

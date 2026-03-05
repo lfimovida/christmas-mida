@@ -9,6 +9,7 @@ import SelectInput from "@/Components/SelectInput";
 import InputError from "@/Components/InputError";
 import { handleToast } from "@/Components/toast";
 import { useState } from "react";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function DocumentsCreate({ auth, users, roles = [] }) {
     const [filePreview, setFilePreview] = useState(null);
@@ -27,10 +28,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
         e.preventDefault();
         setFileError(null);
 
-        // Get file from the form input directly (more reliable than state)
-        const form = e.target;
-        const fileInput = form.querySelector('input[type="file"]');
-        const file = fileInput?.files?.[0];
+        const file = data.file;
 
         if (!file) {
             setFileError("Por favor, selecione um ficheiro.");
@@ -42,16 +40,16 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
             return;
         }
 
-        // Validate file size (8MB max - matches backend validation)
-        const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
-        if (file.size > maxSizeInBytes) {
+        // Validate file size (16MB max) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
+        const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
+        if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
             const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-            const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`;
+            const errorMsg = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
             setFileError(errorMsg);
             handleToast({
                 type: 'error',
-                message: 'Ficheiro demasiado grande',
-                description: errorMsg,
+                message: errorMsg,
             });
             return;
         }
@@ -92,7 +90,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 console.error("Form errors:", errors);
 
                 // Extract error message - handle both string and array formats
-                let errorMessage = 'Ocorreu um erro ao carregar o ficheiro. Por favor, tente novamente.';
+                let errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 if (errors.file) {
                     if (Array.isArray(errors.file)) {
                         errorMessage = errors.file[0];
@@ -114,16 +112,16 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files?.[0];
         setFileError(null); // Clear any previous errors
 
         if (file) {
-            // Validate file size (8MB max)
-            const maxSizeInBytes = 8 * 1024 * 1024; // 8MB
-            if (file.size > maxSizeInBytes) {
-                const fileSizeMB = (file.size / (1024 * 1024)).toFixed(2);
-                const errorMsg = `O ficheiro é demasiado grande (${fileSizeMB}MB). O tamanho máximo permitido é 8MB.`;
+            // Validate file size (16MB max) for non-image files only.
+            // Images are compressed before upload so any size is acceptable here.
+            const maxSizeInBytes = 16 * 1024 * 1024; // 16MB
+            if (!file.type.startsWith('image/') && file.size > maxSizeInBytes) {
+                const errorMsg = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
                 setFileError(errorMsg);
                 e.target.value = ''; // Reset input
                 setData("file", null);
@@ -131,24 +129,42 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 setIsPdf(false);
                 handleToast({
                     type: 'error',
-                    message: 'Ficheiro demasiado grande',
-                    description: errorMsg,
+                    message: errorMsg,
                 });
                 return;
             }
 
-            setData("file", file);
-            // Auto-fill name if empty (without extension)
-            if (!data.name) {
-                const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
-                setData("name", fileNameWithoutExtension);
+            let compressed;
+            try {
+                compressed = await maybeCompressImage(file);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        type: 'error',
+                        message: 'Imagem demasiado grande',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                    setData("file", null);
+                    setFilePreview(null);
+                    setIsPdf(false);
+                }
+                return;
             }
 
+            // Set both file and name together to avoid race condition
+            const newName = !data.name ? file.name.replace(/\.[^/.]+$/, "") : data.name;
+            setData(prevData => ({
+                ...prevData,
+                file: compressed,
+                name: newName,
+            }));
+
             // Create preview for images
-            if (file.type.startsWith('image/')) {
-                setFilePreview(URL.createObjectURL(file));
+            if (compressed.type.startsWith('image/')) {
+                setFilePreview(URL.createObjectURL(compressed));
                 setIsPdf(false);
-            } else if (file.type === 'application/pdf') {
+            } else if (compressed.type === 'application/pdf') {
                 setFilePreview(null);
                 setIsPdf(true);
             } else {
@@ -198,11 +214,6 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                     message={fileError || (errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null)}
                                     className="mt-2"
                                 />
-                                {!fileError && !errors.file && (
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 8MB
-                                    </p>
-                                )}
                                 {data.file && (
                                     <div className="mt-2">
                                         <p className="text-sm text-gray-600">

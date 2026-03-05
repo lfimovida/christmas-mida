@@ -116,7 +116,7 @@ return [
     'string' => 'O campo ":attribute" deve ser uma string.',
     'timezone' => 'O campo ":attribute" deve ser uma zona válida.',
     'unique' => 'O campo ":attribute" já está sendo utilizado.',
-    'uploaded' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 8MB e tente novamente.',
+    'uploaded' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
     'url' => 'O campo ":attribute" tem um formato inválido.',
     'uuid' => 'O campo ":attribute" deve ser um UUID válido.',
 

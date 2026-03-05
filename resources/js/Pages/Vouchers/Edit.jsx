@@ -4,9 +4,11 @@ import TextInput from "@/Components/TextInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function VouchersEdit({ auth, voucher, users }) {
-    const { data, setData, patch, processing, errors } = useForm({
+    const { data, setData, processing, errors } = useForm({
         name: voucher.name || "",
         user_id: voucher.user_id || "",
         file: null,
@@ -14,15 +16,58 @@ export default function VouchersEdit({ auth, voucher, users }) {
 
     const submit = (e) => {
         e.preventDefault();
-        patch(route("vouchers.update", voucher.id), {
+
+        const formData = new FormData();
+        formData.append('_method', 'PATCH');
+        formData.append('name', data.name);
+        formData.append('user_id', data.user_id);
+        if (data.file) {
+            formData.append('file', data.file);
+        }
+
+        router.post(route("vouchers.update", voucher.id), formData, {
             forceFormData: true,
+            onSuccess: () => {
+                handleToast({
+                    type: 'success',
+                    message: 'Voucher atualizado com sucesso!',
+                });
+                setTimeout(() => {
+                    router.visit(route("vouchers.manage"));
+                }, 1500);
+            },
+            onError: (errors) => {
+                handleToast({
+                    type: 'error',
+                    message: 'Erro ao atualizar voucher',
+                    description: errors.file || errors.user_id || errors.name || 'Ocorreu um erro. Por favor, tente novamente.',
+                });
+            },
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("file", file);
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                e.target.value = '';
+                return;
+            }
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("file", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 

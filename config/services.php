@@ -35,4 +35,10 @@ return [
         ],
     ],
 
+    'pdf_compression' => [
+        'enabled' => env('PDF_COMPRESSION_ENABLED', true),
+        'gs_binary' => env('GS_BINARY', '/bin/gs'),
+        'gs_preset' => env('GS_PRESET', '/ebook'),
+    ],
+
 ];

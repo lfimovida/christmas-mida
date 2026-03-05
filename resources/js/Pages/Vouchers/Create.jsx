@@ -5,6 +5,7 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function VouchersCreate({ auth, users }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -16,11 +17,8 @@ export default function VouchersCreate({ auth, users }) {
     const submit = (e) => {
         e.preventDefault();
         
-        // Get file from the form input directly (more reliable than state)
-        const form = e.target;
-        const fileInput = form.querySelector('input[type="file"]');
-        const file = fileInput?.files?.[0];
-        
+        const file = data.file;
+
         if (!file) {
             alert("Por favor, selecione um ficheiro.");
             return;
@@ -64,14 +62,33 @@ export default function VouchersCreate({ auth, users }) {
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files?.[0];
         if (file) {
-            setData("file", file);
-            // Auto-fill name if empty (without extension)
-            if (!data.name) {
-                const fileNameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
-                setData("name", fileNameWithoutExtension);
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                e.target.value = '';
+                return;
+            }
+            try {
+                const compressed = await maybeCompressImage(file);
+                // Use single setData call to avoid race condition where sequential
+                // setData calls cause the file to be reset to null
+                const updates = { file: compressed };
+                if (!data.name) {
+                    updates.name = file.name.replace(/\.[^/.]+$/, "");
+                }
+                setData(currentData => ({ ...currentData, ...updates }));
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
             }
         } else {
             // Clear file if removed

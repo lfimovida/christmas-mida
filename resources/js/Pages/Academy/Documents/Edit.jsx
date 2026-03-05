@@ -5,6 +5,8 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
+import { handleToast } from '@/Components/toast';
+import { maybeCompressImage } from '@/lib/compressImage';
 
 export default function Edit({ auth, document, categories, academyUsers, isTrainer = false }) {
     const isExternalLink = !document.path && document.url && (document.url.startsWith('http://') || document.url.startsWith('https://'));
@@ -70,22 +72,46 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                e.target.value = '';
+                return;
+            }
+            let compressed;
+            try {
+                compressed = await maybeCompressImage(file);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                    setData('file', null);
+                    setFilePreview(null);
+                    setIsPdf(false);
+                }
+                return;
+            }
+
             // Set both file and name together to avoid race condition
             const newName = !data.name ? file.name.replace(/\.[^/.]+$/, '') : data.name;
             setData(prevData => ({
                 ...prevData,
-                file: file,
+                file: compressed,
                 name: newName,
             }));
 
             // Create preview for images
-            if (file.type.startsWith('image/')) {
-                setFilePreview(URL.createObjectURL(file));
+            if (compressed.type.startsWith('image/')) {
+                setFilePreview(URL.createObjectURL(compressed));
                 setIsPdf(false);
-            } else if (file.type === 'application/pdf') {
+            } else if (compressed.type === 'application/pdf') {
                 setFilePreview(null);
                 setIsPdf(true);
             } else {
@@ -224,7 +250,7 @@ export default function Edit({ auth, document, categories, academyUsers, isTrain
                                                     <p className="text-sm text-gray-600">
                                                         Arraste e solte ou <span className="text-blue-600">selecione um ficheiro</span>
                                                     </p>
-                                                    <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG até 8MB</p>
+                                                    <p className="text-xs text-gray-500">PDF, DOC, XLS, PNG, JPG</p>
                                                 </>
                                             )}
                                             <input

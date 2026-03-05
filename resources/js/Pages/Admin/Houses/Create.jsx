@@ -9,6 +9,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState, useEffect } from "react";
+import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
 
 export default function HousesCreate({ auth, agents }) {
     const { errors: pageErrors } = usePage().props;
@@ -99,12 +100,8 @@ export default function HousesCreate({ auth, agents }) {
         if (data.latitude) formData.append('latitude', data.latitude);
         if (data.longitude) formData.append('longitude', data.longitude);
 
-        // Get agent photo from input element directly (more reliable than state)
-        const form = e.target;
-        const agentPhotoInput = form.querySelector('input[type="file"][name="agent_photo"]');
-        const agentPhotoFile = agentPhotoInput?.files?.[0];
-        if (agentPhotoFile) {
-            formData.append('agent_photo', agentPhotoFile);
+        if (data.agent_photo) {
+            formData.append('agent_photo', data.agent_photo);
         }
 
         // Append images array
@@ -154,38 +151,34 @@ export default function HousesCreate({ auth, agents }) {
         });
     };
 
-    const handleImageChange = (e) => {
+    const handleImageChange = async (e) => {
         let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
 
-        // Validate file sizes (8MB = 8 * 1024 * 1024 bytes)
-        const maxSize = 8 * 1024 * 1024; // 8MB in bytes
-        const invalidFiles = newFiles.filter(file => file.size > maxSize);
-
-        if (invalidFiles.length > 0) {
-            const fileNames = invalidFiles.map(f => f.name).join(', ');
-            handleToast({
-                message: 'Ficheiros demasiado grandes',
-                type: 'error',
-                description: `Os seguintes ficheiros excedem 8MB: ${fileNames}. Por favor, selecione ficheiros menores.`
-            });
-            // Only process valid files
-            const validFiles = newFiles.filter(file => file.size <= maxSize);
-            if (validFiles.length === 0) {
+        let compressedFiles;
+        try {
+            compressedFiles = await maybeCompressImages(newFiles);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
                 e.target.value = '';
                 return;
             }
-            newFiles = validFiles;
+            compressedFiles = newFiles;
         }
 
         // Append new files to existing ones
         const currentFiles = data.images || [];
-        const allFiles = [...currentFiles, ...newFiles];
+        const allFiles = [...currentFiles, ...compressedFiles];
         setData("images", allFiles);
 
         // Create previews for new files and append to existing previews
         const currentPreviews = imagePreviews || [];
-        const newPreviews = newFiles.map(file => URL.createObjectURL(file));
+        const newPreviews = compressedFiles.map(file => URL.createObjectURL(file));
         const allPreviews = [...currentPreviews, ...newPreviews];
         setImagePreviews(allPreviews);
 
@@ -248,47 +241,62 @@ export default function HousesCreate({ auth, agents }) {
         setImagePreviews(newPreviews);
     };
 
-    const handleDocumentChange = (e) => {
+    const handleDocumentChange = async (e) => {
         let newFiles = Array.from(e.target.files || []);
         if (newFiles.length === 0) return;
 
-        // Validate file sizes (8MB = 8 * 1024 * 1024 bytes)
-        const maxSize = 8 * 1024 * 1024; // 8MB in bytes
-        const invalidFiles = newFiles.filter(file => file.size > maxSize);
+        // Validate file sizes (16MB max) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
+        const maxSize = 16 * 1024 * 1024; // 16MB in bytes
+        const invalidFiles = newFiles.filter(file => !file.type.startsWith('image/') && file.size > maxSize);
 
         if (invalidFiles.length > 0) {
             const fileNames = invalidFiles.map(f => f.name).join(', ');
             handleToast({
-                message: 'Ficheiros demasiado grandes',
+                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
-                description: `Os seguintes ficheiros excedem 8MB: ${fileNames}. Por favor, selecione ficheiros menores.`
             });
-            // Only process valid files
-            const validFiles = newFiles.filter(file => file.size <= maxSize);
-            if (validFiles.length === 0) {
+            // Only process valid non-image files + all images
+            newFiles = newFiles.filter(file => file.type.startsWith('image/') || file.size <= maxSize);
+            if (newFiles.length === 0) {
                 e.target.value = '';
                 return;
             }
-            newFiles = validFiles;
+        }
+
+        let processedFiles;
+        try {
+            processedFiles = await maybeCompressImages(newFiles);
+        } catch (err) {
+            if (err?.imageTooLarge) {
+                handleToast({
+                    message: 'Imagem demasiado grande',
+                    type: 'error',
+                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                });
+                e.target.value = '';
+                return;
+            }
+            processedFiles = newFiles;
         }
 
         // Store files in separate state
         const currentFiles = documentFiles || [];
-        const allFiles = [...currentFiles, ...newFiles];
+        const allFiles = [...currentFiles, ...processedFiles];
         setDocumentFiles(allFiles);
 
         const currentNames = data.document_names || [];
-        const newNames = newFiles.map(file => file.name);
+        const newNames = processedFiles.map(file => file.name);
         const allNames = [...currentNames, ...newNames];
         setData("document_names", allNames);
 
         const currentPublic = data.document_public || [];
-        const newPublic = newFiles.map(() => false);
+        const newPublic = processedFiles.map(() => false);
         const allPublic = [...currentPublic, ...newPublic];
         setData("document_public", allPublic);
 
         const currentPreviews = documentPreviews || [];
-        const newPreviews = newFiles.map(file => ({
+        const newPreviews = processedFiles.map(file => ({
             name: file.name,
             size: file.size,
         }));
@@ -616,20 +624,30 @@ export default function HousesCreate({ auth, agents }) {
                                         type="file"
                                         name="agent_photo"
                                         accept="image/*"
-                                        onChange={(e) => {
+                                        onChange={async (e) => {
                                             const file = e.target.files[0] || null;
-                                            setData("agent_photo", file);
                                             if (file) {
-                                                setAgentPhotoPreview(URL.createObjectURL(file));
+                                                try {
+                                                    const compressed = await maybeCompressImage(file);
+                                                    setData("agent_photo", compressed);
+                                                    setAgentPhotoPreview(URL.createObjectURL(compressed));
+                                                } catch (err) {
+                                                    if (err?.imageTooLarge) {
+                                                        handleToast({
+                                                            message: 'Imagem demasiado grande',
+                                                            type: 'error',
+                                                            description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                                                        });
+                                                        e.target.value = '';
+                                                    }
+                                                }
                                             } else {
+                                                setData("agent_photo", null);
                                                 setAgentPhotoPreview(null);
                                             }
                                         }}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 8MB.
-                                    </p>
                                     {errors.agent_photo && (
                                         <span className="text-red-500 text-xs mt-1">{errors.agent_photo}</span>
                                     )}
@@ -702,9 +720,6 @@ export default function HousesCreate({ auth, agents }) {
                                         onChange={handleImageChange}
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
-                                    <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 8MB por imagem.
-                                    </p>
                                     {errors.images && (
                                         <span className="text-red-500 text-xs mt-1">{errors.images}</span>
                                     )}
@@ -762,7 +777,7 @@ export default function HousesCreate({ auth, agents }) {
                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                     />
                                     <p className="text-xs text-gray-600 mt-2">
-                                        Tamanho máximo: 8MB por ficheiro. Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
+                                        Formatos aceites: PDF, DOC, DOCX, JPG, JPEG, PNG
                                     </p>
                                     {errors.documents && (
                                         <span className="text-red-500 text-xs mt-1">{errors.documents}</span>

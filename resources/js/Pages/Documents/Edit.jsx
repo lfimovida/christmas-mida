@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { maybeCompressImage } from "@/lib/compressImage";
+import { handleToast } from "@/Components/toast";
 import { Head, useForm, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
@@ -34,16 +36,11 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
     const submit = (e) => {
         e.preventDefault();
 
-        // Get file from the form input directly if provided
-        const form = e.target;
-        const fileInput = form.querySelector('input[type="file"]');
-        const file = fileInput?.files?.[0];
-
         // Create FormData manually to ensure boolean values are sent correctly
         const formData = new FormData();
 
-        if (file) {
-            formData.append('file', file);
+        if (data.file) {
+            formData.append('file', data.file);
         }
 
         formData.append('name', data.name || '');
@@ -70,10 +67,28 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
         });
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            setData("file", file);
+            // Reject non-image files larger than 16MB
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                e.target.value = '';
+                return;
+            }
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("file", compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        type: 'error',
+                        message: 'Imagem demasiado grande',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
+            }
         }
     };
 
@@ -131,11 +146,6 @@ export default function DocumentsEdit({ auth, document, users, roles = [] }) {
                                     message={errors.file ? (Array.isArray(errors.file) ? errors.file[0] : errors.file) : null}
                                     className="mt-2"
                                 />
-                                {!errors.file && (
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Tamanho máximo: 8MB
-                                    </p>
-                                )}
                                 {data.file && (
                                     <div className="mt-2">
                                         <p className="text-sm text-gray-600">

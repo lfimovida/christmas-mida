@@ -12,6 +12,7 @@ import { FaSpinner } from "react-icons/fa";
 import { MdOutlineFileUpload, MdCheckCircle, MdDelete, MdClose } from 'react-icons/md';
 import { useDropzone } from 'react-dropzone';
 import { useState, useCallback } from 'react';
+import { maybeCompressImage } from '@/lib/compressImage';
 import ComissionPdfGenerator from "./pdfGenerator";
 import { router } from "@inertiajs/react";
 import { apiUrl } from '@/utils/apiUrl';
@@ -66,10 +67,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         router.reload({ only: ['monthlySummaries'] });
         setPreviewFile(null);
       } else {
-        throw new Error(result.message || 'Erro ao carregar recibo');
+        throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
       }
     } catch (error) {
-      handleToast({ message: error.message || 'Erro ao carregar recibo', type: 'error' });
+      handleToast({ message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
     } finally {
       setIsUploading(false);
     }
@@ -81,7 +82,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     }
   };
 
-  const onDrop = useCallback((acceptedFiles) => {
+  const onDrop = useCallback(async (acceptedFiles) => {
     const file = acceptedFiles[0];
     if (file) {
       const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
@@ -89,11 +90,24 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
         return;
       }
-      if (file.size > 8 * 1024 * 1024) {
-        handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 8MB', type: 'error' });
+      // Validate file size (16MB max) for non-image files only.
+      // Images are compressed before upload so any size is acceptable here.
+      if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+        handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
         return;
       }
-      setPreviewFile(file);
+      try {
+        const compressed = await maybeCompressImage(file);
+        setPreviewFile(compressed);
+      } catch (err) {
+        if (err?.imageTooLarge) {
+          handleToast({
+            message: 'Imagem demasiado grande',
+            type: 'error',
+            description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+          });
+        }
+      }
     }
   }, []);
 
@@ -104,7 +118,6 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       'image/jpeg': ['.jpg', '.jpeg'],
       'image/png': ['.png'],
     },
-    maxSize: 8 * 1024 * 1024, // 8MB
     multiple: false,
   });
 
@@ -456,7 +469,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                             const input = document.createElement('input');
                             input.type = 'file';
                             input.accept = '.pdf,.jpg,.jpeg,.png';
-                            input.onchange = (e) => {
+                            input.onchange = async (e) => {
                               const file = e.target.files[0];
                               if (file) {
                                 const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
@@ -464,11 +477,24 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                   handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
                                   return;
                                 }
-                                if (file.size > 8 * 1024 * 1024) {
-                                  handleToast({ message: 'Ficheiro muito grande. Tamanho máximo: 8MB', type: 'error' });
+                                // Validate file size (16MB max) for non-image files only.
+                                // Images are compressed before upload so any size is acceptable here.
+                                if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
+                                  handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                                   return;
                                 }
-                                setPreviewFile(file);
+                                try {
+                                  const compressed = await maybeCompressImage(file);
+                                  setPreviewFile(compressed);
+                                } catch (err) {
+                                  if (err?.imageTooLarge) {
+                                    handleToast({
+                                      message: 'Imagem demasiado grande',
+                                      type: 'error',
+                                      description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                                    });
+                                  }
+                                }
                               }
                             };
                             input.click();
@@ -504,7 +530,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           {isDragActive ? 'Solte o ficheiro aqui' : 'Clique ou arraste o recibo aqui'}
                         </p>
                         <p className="text-xs text-gray-500">
-                          PDF, JPG ou PNG (máx. 8MB)
+                          PDF, JPG ou PNG
                         </p>
                       </div>
                     </div>
