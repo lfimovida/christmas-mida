@@ -64,7 +64,7 @@ class PdfCompressionService
                 $inputPath,
             ]);
 
-            $process->setTimeout(60);
+            $process->setTimeout(300);
             $process->run();
 
             if (!$process->isSuccessful() || !file_exists($outputPath)) {
@@ -158,7 +158,7 @@ class PdfCompressionService
                 $inputPath,
             ]);
 
-            $process->setTimeout(60);
+            $process->setTimeout(300);
             $process->run();
 
             if (!$process->isSuccessful() || !file_exists($outputPath)) {
