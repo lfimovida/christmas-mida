@@ -11,6 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // On a fresh install the create migration (2025_02_24) already includes these
+        // columns, so this update migration is a no-op in that scenario.
+        if (!Schema::hasTable('performance_analyses') || !Schema::hasColumn('performance_analyses', 'created_date')) {
+            return;
+        }
+
         Schema::table('performance_analyses', function (Blueprint $table) {
             // Add missing fields
             $table->text('challenges')->nullable()->after('rgpds');

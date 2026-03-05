@@ -71,9 +71,10 @@ class CancellationDebtBalance extends Model
             }
         }
 
-        if (!empty($dirty)) {
-            // Single bulk UPDATE instead of one save() per row.
-            DB::table('cancellation_debt_balances')->upsert($dirty, ['id'], ['balance_after']);
+        foreach ($dirty as $item) {
+            DB::table('cancellation_debt_balances')
+                ->where('id', $item['id'])
+                ->update(['balance_after' => $item['balance_after']]);
         }
     }
 }

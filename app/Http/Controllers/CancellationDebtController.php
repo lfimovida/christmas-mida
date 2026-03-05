@@ -12,12 +12,6 @@ use Illuminate\Support\Facades\Log;
 
 class CancellationDebtController extends Controller
 {
-    public function __construct()
-    {
-        // Defense-in-depth: enforce role check inside the controller in addition to route middleware.
-        $this->middleware('role:CEO|FinancialDirector');
-    }
-
     /**
      * Return the current debt and retention fund summary for an agent.
      */
