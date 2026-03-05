@@ -244,6 +244,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // If net_amount is provided, use it; otherwise calculate: gross - retention - refund
   // Note: bonus_refund is already subtracted from gross_commission in backend, so we don't subtract it again here
   const netAmount = groupData?.net_amount ?? (grossCommission - retentionFund - commissionRefundTotal);
+  const cancellationDebtCreated = groupData?.cancellation_debt_created || 0;
 
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
   const bonusReceivable = insuranceTotals?.P?.bonus_receivable || insuranceTotals?.T?.bonus_receivable || 0;
@@ -655,6 +656,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalLabel}>Comissão a devolver:</Text>
               {bonusRefund > 0 && <Text style={styles.totalLabel}>Rappel a devolver:</Text>}
               <Text style={styles.totalLabel}>Fundo de retenção:</Text>
+              {cancellationDebtCreated > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Dívida de cancelados:</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(grandTotalApi)}</Text>
@@ -662,6 +664,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalValue}>{formatarCurrency(commissionRefundTotal)}</Text>
               {bonusRefund > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>}
               <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
+              {cancellationDebtCreated > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>}
             </View>
           </View>
 

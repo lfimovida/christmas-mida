@@ -90,8 +90,9 @@ class TeamDirectorWalletUnlock implements WalletUnlockInterface
                 } else {
                     Log::info("Team director unlocked the wallet with API " . $totalAPIForUnlock);
                     $this->teamDirector->team_wallet_unlocked = true;
+                    $this->teamDirector->save();
                     return [
-                        'initialUnlockStatus'   => false,
+                        'initialUnlockStatus'   => true,
                         'initialUnlockStartDate' => $initialUnlockStartDate
                     ];
                 }

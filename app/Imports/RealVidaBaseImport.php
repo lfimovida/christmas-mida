@@ -5,10 +5,6 @@ namespace App\Imports;
 use App\Models\Policy;
 use App\Models\PolicyPayment;
 use App\Models\PolicyPriceHistory;
-use App\Models\User;
-use App\Models\InsuranceType;
-use App\Models\PaymentSplitting;
-use App\Models\PolicyStatus;
 use App\Models\ImportConflict;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Illuminate\Support\Collection;
@@ -19,18 +15,31 @@ use Carbon\Carbon;
 abstract class RealVidaBaseImport implements ToCollection
 {
     protected $headers = [];
-    protected $conflicts = [];
+    protected int $targetMonth;
+    protected int $targetYear;
+
     protected $stats = [
-        'policies_created' => 0,
-        'policies_updated' => 0,
+        'policies_matched' => 0,
         'payments_created' => 0,
         'payments_updated' => 0,
-        'conflicts' => 0,
-        'skipped' => 0,
+        'unmatched'        => 0,
+        'skipped'          => 0,
     ];
+
+    // Unmatched rows: [['number' => ..., 'tomador' => ..., 'produto' => ..., 'premio' => ..., 'source' => ...], ...]
+    protected array $unmatched = [];
+
+    // User IDs whose policies were matched during this import
+    protected array $matchedUserIds = [];
 
     abstract protected function getPaymentStatus(): string;
     abstract protected function getSourceFileName(): string;
+
+    public function setTargetMonth(int $month, int $year): void
+    {
+        $this->targetMonth = $month;
+        $this->targetYear  = $year;
+    }
 
     public function collection(Collection $rows)
     {
@@ -39,20 +48,16 @@ abstract class RealVidaBaseImport implements ToCollection
             return;
         }
 
-        Log::info("Processing Real Vida file: " . $this->getSourceFileName());
+        Log::info("Processing Real Vida file: " . $this->getSourceFileName() . " for {$this->targetMonth}/{$this->targetYear}");
 
-        // Map headers
         $this->mapHeaders($rows->first());
 
-        // Process remaining rows
         foreach ($rows->skip(1) as $index => $row) {
             try {
-                // Skip empty rows
                 $situacao = $this->getValue($row, 'Situacao');
                 if (empty($situacao)) {
                     continue;
                 }
-
                 $this->processRow($row, $index);
             } catch (\Exception $e) {
                 Log::error("Error processing row {$index}: " . $e->getMessage());
@@ -63,319 +68,215 @@ abstract class RealVidaBaseImport implements ToCollection
         $this->logStats();
     }
 
-    protected function processRow($row, $index)
+    protected function processRow($row, $index): void
     {
-        // Extract policy data
         $modalidade = $this->getValue($row, 'Modalidade');
-        $apolice = $this->getValue($row, 'Apolice');
-        // Prevent double-prefixing if apolice already contains the modalidade prefix
-        if (str_starts_with((string)$apolice, "{$modalidade}/")) {
+        $apolice    = $this->getValue($row, 'Apolice');
+
+        // Build policy number, avoid double-prefix
+        if (str_starts_with((string) $apolice, "{$modalidade}/")) {
             $policyNumber = $apolice;
         } else {
             $policyNumber = "{$modalidade}/{$apolice}";
         }
-        $agentCode = $this->getValue($row, 'Cod. Agente');
-        
-        Log::info("Processing row {$index}: Policy {$policyNumber}, Agent Code: '{$agentCode}'");
 
-        // Find or create policy
-        $policy = $this->findOrCreatePolicy($row, $policyNumber, $agentCode);
-
-        if (!$policy) {
-            Log::warning("Could not find or create policy: {$policyNumber}");
+        // Only process payments that fall within the target commission month
+        $periodFrom = $this->getFormattedDate($row, 'Data Periodo De');
+        $periodTo   = $this->getFormattedDate($row, 'Data Periodo Ate');
+        if (!$this->isInTargetMonth($periodFrom, $periodTo)) {
             $this->stats['skipped']++;
             return;
         }
 
-        // Process payment
+        $policy = $this->findPolicy($policyNumber);
+
+        if (!$policy) {
+            $this->recordUnmatched($row, $policyNumber);
+            return;
+        }
+
+        $this->stats['policies_matched']++;
+        $this->matchedUserIds[] = $policy->user_id;
+        $this->updatePolicyData($policy, $row);
         $this->processPayment($policy, $row);
     }
 
-    protected function findOrCreatePolicy($row, string $policyNumber, ?string $agentCode): ?Policy
+    /**
+     * Find an existing system policy by number, trying zero-padded variants.
+     * Never creates new policies — only matches what already exists.
+     */
+    protected function findPolicy(string $policyNumber): ?Policy
     {
-        // Try to find existing policy
         $policy = Policy::where('number', $policyNumber)->first();
+        if ($policy) return $policy;
 
-        if ($policy) {
-            $changed = false;
-
-            // Track price changes
-            $newBaseApi = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
-            if ($newBaseApi !== null && (float) $policy->base_api !== (float) $newBaseApi) {
-                $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
-                PolicyPriceHistory::recordIfChanged(
-                    $policy, $newBaseApi, (float) $policy->complementary_api, 'rvs_import',
-                    $emissionDate ? Carbon::parse($emissionDate) : now()
-                );
-                $policy->base_api = $newBaseApi;
-                $changed = true;
-            }
-
-            // Update agent code if missing
-            if (empty($policy->real_vida_agent_code) && !empty($agentCode)) {
-                $policy->real_vida_agent_code = $agentCode;
-                $changed = true;
-            }
-
-            if ($changed) {
-                $policy->save();
-            }
-
-            return $policy;
-        }
-
-        // Policy doesn't exist - create it
-        Log::info("Creating new policy from Real Vida data: {$policyNumber}");
-
-        // Find user by agent code (can be null)
-        $user = $this->findOrCreateUser($agentCode);
-
-        // Extract policy data
-        $nif = $this->getValue($row, 'NIF');
-        $produto = $this->getValue($row, 'Produto');
-        $premioComercial = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
-        $startDate = $this->getFormattedDate($row, 'Data Emissao');
-
-        // Try to determine insurance type from product name
-        $insuranceType = $this->findInsuranceTypeFromProduct($produto);
-        if (!$insuranceType) {
-            Log::warning("Could not determine insurance type for product: {$produto}");
-            return null;
-        }
-
-        // Get default policy status
-        $policyStatus = PolicyStatus::first();
-        if (!$policyStatus) {
-            Log::error("No policy status found in database");
-            return null;
-        }
-
-        // Create the policy
-        $policy = Policy::create([
-            'number' => $policyNumber,
-            'start_date' => $startDate ?: now(),
-            'cancel_date' => null,
-            'base_api' => $premioComercial, // Using commercial premium as API for now
-            'complementary_api' => 0,
-            'taxpayer_number' => $nif,
-            'insurance_type_id' => $insuranceType->id,
-            'policy_status_id' => $policyStatus->id,
-            'payment_splitting_id' => null,
-            'user_id' => $user?->id,
-            'proposal_id' => null,
-            'real_vida_agent_code' => $agentCode,
-        ]);
-
-        $this->stats['policies_created']++;
-        Log::info("Created policy {$policyNumber}" . ($user ? " for user {$user->name}" : " without user assignment (agent code: {$agentCode})"));
-
-        return $policy;
-    }
-
-    protected function findOrCreateUser(?string $agentCode): ?User
-    {
-        if (empty($agentCode)) {
-            return null;
-        }
-
-        // Try to find user by agent code
-        $user = User::where('agent_code', $agentCode)->first();
-
-        if (!$user) {
-            Log::warning("No user found with agent code: {$agentCode}");
-            // Don't auto-create users - this should be done manually
-            return null;
-        }
-
-        return $user;
-    }
-
-    protected function findInsuranceTypeFromProduct(string $produto): ?InsuranceType
-    {
-        // Map product names to insurance type slugs
-        $productMapping = [
-            'VIDA HABITAÇÃO' => 'home-life',
-            'VIDA PLENO' => 'full-life',
-            'SAÚDE' => 'health-hospitalization',
-            'ACIDENTES PESSOAIS' => 'personal-accidents',
-            'INCAPACIDADE POR ACIDENTE' => 'personal-accidents', // Map disability by accident to personal accidents
-            'INCAPACIDADE POR DOENÇA' => 'health-hospitalization', // Map disability by illness to health
-        ];
-
-        foreach ($productMapping as $keyword => $slug) {
-            if (stripos($produto, $keyword) !== false) {
-                return InsuranceType::where('slug', $slug)->first();
+        // Try zero-padding the modalidade prefix (e.g. "7/xxx" -> "07/xxx")
+        if (preg_match('/^(\d+)\/(.+)$/', $policyNumber, $m)) {
+            $padded = str_pad($m[1], 2, '0', STR_PAD_LEFT) . '/' . $m[2];
+            if ($padded !== $policyNumber) {
+                $policy = Policy::where('number', $padded)->first();
+                if ($policy) return $policy;
             }
         }
 
-        Log::warning("Could not find insurance type mapping for product: {$produto}");
         return null;
     }
 
-    protected function processPayment(Policy $policy, $row)
+    protected function updatePolicyData(Policy $policy, $row): void
     {
-        $receiptNumber = $this->getValue($row, 'Recibo');
+        $newBaseApi = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
+        if ($newBaseApi !== null && (float) $policy->base_api !== (float) $newBaseApi) {
+            $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
+            PolicyPriceHistory::recordIfChanged(
+                $policy, $newBaseApi, (float) $policy->complementary_api, 'rvs_import',
+                $emissionDate ? Carbon::parse($emissionDate) : now()
+            );
+            $policy->base_api = $newBaseApi;
+            $policy->save();
+        }
+    }
 
-        // Check if payment already exists
+    protected function recordUnmatched($row, string $policyNumber): void
+    {
+        $this->stats['unmatched']++;
+        $this->unmatched[] = [
+            'number'  => $policyNumber,
+            'tomador' => $this->getValue($row, 'Tomador'),
+            'produto' => $this->getValue($row, 'Produto'),
+            'premio'  => $this->getValue($row, 'Premio Comercial'),
+            'source'  => $this->getSourceFileName(),
+        ];
+    }
+
+    /**
+     * Check whether the payment period overlaps with the target commission month.
+     */
+    protected function isInTargetMonth(?string $periodFrom, ?string $periodTo): bool
+    {
+        $monthStart = Carbon::create($this->targetYear, $this->targetMonth, 1)->startOfMonth();
+        $monthEnd   = $monthStart->copy()->endOfMonth();
+
+        $from = $periodFrom ? Carbon::parse($periodFrom) : null;
+        $to   = $periodTo   ? Carbon::parse($periodTo)   : null;
+
+        if ($from && $from->between($monthStart, $monthEnd)) return true;
+        if ($to   && $to->between($monthStart, $monthEnd))   return true;
+
+        // period spans the entire month
+        if ($from && $to && $from->lte($monthStart) && $to->gte($monthEnd)) return true;
+
+        return false;
+    }
+
+    protected function processPayment(Policy $policy, $row): void
+    {
+        $receiptNumber   = $this->getValue($row, 'Recibo');
         $existingPayment = PolicyPayment::where('receipt_number', $receiptNumber)->first();
-
-        $paymentData = $this->extractPaymentData($row, $policy);
+        $paymentData     = $this->extractPaymentData($row, $policy);
 
         if ($existingPayment) {
-            // Check for conflicts
             if ($this->detectConflicts($existingPayment, $paymentData)) {
-                $this->stats['conflicts']++;
+                $this->stats['conflicts'] = ($this->stats['conflicts'] ?? 0) + 1;
                 return;
             }
-
-            // Update existing payment
             $existingPayment->update($paymentData);
             $this->stats['payments_updated']++;
-            Log::info("Updated payment {$receiptNumber}");
         } else {
-            // Create new payment
             PolicyPayment::create($paymentData);
             $this->stats['payments_created']++;
-            Log::info("Created payment {$receiptNumber}");
         }
 
-        // Update policy payment status
         $policy->updatePaymentStatus();
     }
 
     protected function extractPaymentData($row, Policy $policy): array
     {
-        $receiptNumber = $this->getValue($row, 'Recibo');
-        $premiumTotal = $this->parseDecimal($this->getValue($row, 'Prémio Total'));
-        $premiumCommercial = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
-        $commission = $this->parseDecimal($this->getValue($row, 'Comissao'));
-        $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
-        $periodFrom = $this->getFormattedDate($row, 'Data Periodo De');
-        $periodTo = $this->getFormattedDate($row, 'Data Periodo Ate');
-        $dueDate = $this->getFormattedDate($row, 'Data Vencimento');
-        $daysOverdue = intval($this->getValue($row, 'Dias Em Atraso') ?? 0);
-        $situacao = $this->getValue($row, 'Situacao');
-        $cobranca = $this->getValue($row, 'Cobrança');
-        $posicaoSDD = $this->getValue($row, 'Posicao SDD');
-        $policyType = $this->getValue($row, 'Espécie');
-
         return [
-            'policy_id' => $policy->id,
-            'receipt_number' => $receiptNumber,
-            'premium_total' => $premiumTotal,
-            'premium_commercial' => $premiumCommercial,
-            'commission_amount' => $commission,
-            'emission_date' => $emissionDate,
-            'period_from' => $periodFrom,
-            'period_to' => $periodTo,
-            'due_date' => $dueDate,
-            'payment_date' => $this->getPaymentStatus() === 'paid' ? now() : null,
-            'payment_status' => $this->getPaymentStatus(),
-            'collection_status' => $situacao,
-            'cobranca_type' => $cobranca,
-            'posicao_sdd' => $posicaoSDD,
-            'days_overdue' => $daysOverdue,
-            'policy_type' => $policyType,
-            'source_file' => $this->getSourceFileName(),
-            'import_date' => now(),
+            'policy_id'          => $policy->id,
+            'receipt_number'     => $this->getValue($row, 'Recibo'),
+            'premium_total'      => $this->parseDecimal($this->getValue($row, 'Prémio Total')),
+            'premium_commercial' => $this->parseDecimal($this->getValue($row, 'Premio Comercial')),
+            'commission_amount'  => $this->parseDecimal($this->getValue($row, 'Comissao')),
+            'emission_date'      => $this->getFormattedDate($row, 'Data Emissao'),
+            'period_from'        => $this->getFormattedDate($row, 'Data Periodo De'),
+            'period_to'          => $this->getFormattedDate($row, 'Data Periodo Ate'),
+            'due_date'           => $this->getFormattedDate($row, 'Data Vencimento'),
+            'payment_date'       => $this->getPaymentStatus() === 'paid' ? now() : null,
+            'payment_status'     => $this->getPaymentStatus(),
+            'collection_status'  => $this->getValue($row, 'Situacao'),
+            'cobranca_type'      => $this->getValue($row, 'Cobrança'),
+            'posicao_sdd'        => $this->getValue($row, 'Posicao SDD'),
+            'days_overdue'       => intval($this->getValue($row, 'Dias Em Atraso') ?? 0),
+            'policy_type'        => $this->getValue($row, 'Espécie'),
+            'source_file'        => $this->getSourceFileName(),
+            'import_date'        => now(),
         ];
     }
 
     protected function detectConflicts(PolicyPayment $existingPayment, array $newData): bool
     {
-        // Check if important fields differ
         $importantFields = ['payment_status', 'premium_commercial', 'commission_amount'];
-        $hasConflict = false;
-
         foreach ($importantFields as $field) {
-            if (isset($newData[$field]) && 
-                $existingPayment->$field != $newData[$field]) {
-                
-                // Only consider it a conflict if the existing data is newer
+            if (isset($newData[$field]) && $existingPayment->$field != $newData[$field]) {
                 if ($existingPayment->import_date > now()->subMinutes(5)) {
-                    $hasConflict = true;
-                    break;
+                    ImportConflict::createConflict(
+                        'payment_data_mismatch',
+                        $existingPayment->policy->number,
+                        $existingPayment->receipt_number,
+                        $existingPayment->only($importantFields),
+                        array_intersect_key($newData, array_flip($importantFields)),
+                        $this->getSourceFileName()
+                    );
+                    Log::warning("Conflict detected for payment {$existingPayment->receipt_number}");
+                    return true;
                 }
             }
         }
-
-        if ($hasConflict) {
-            ImportConflict::createConflict(
-                'payment_data_mismatch',
-                $existingPayment->policy->number,
-                $existingPayment->receipt_number,
-                $existingPayment->only($importantFields),
-                array_intersect_key($newData, array_flip($importantFields)),
-                $this->getSourceFileName()
-            );
-
-            Log::warning("Conflict detected for payment {$existingPayment->receipt_number}");
-            return true;
-        }
-
         return false;
     }
 
-    protected function mapHeaders($headerRow)
+    protected function mapHeaders($headerRow): void
     {
         foreach ($headerRow as $index => $columnName) {
-            $columnName = strtolower(trim($columnName));
-            $this->headers[$columnName] = $index;
+            $this->headers[strtolower(trim((string) $columnName))] = $index;
         }
     }
 
-    protected function getValue($row, $columnName)
+    protected function getValue($row, string $columnName)
     {
-        $columnName = strtolower(trim($columnName));
-        $index = $this->headers[$columnName] ?? null;
+        $index = $this->headers[strtolower(trim($columnName))] ?? null;
         return $index !== null ? ($row[$index] ?? null) : null;
     }
 
-    protected function getFormattedDate($row, $columnName)
+    protected function getFormattedDate($row, string $columnName): ?string
     {
         $value = $this->getValue($row, $columnName);
+        if (empty($value)) return null;
 
-        if (empty($value)) {
-            return null;
-        }
-
-        // Check if value is a number (Excel date format)
         if (is_numeric($value)) {
             try {
                 return Date::excelToDateTimeObject($value)->format('Y-m-d');
             } catch (\Exception $e) {
-                Log::warning("Could not parse date: {$value}");
                 return null;
             }
         }
 
-        // Try to parse as date string
         try {
             return Carbon::parse($value)->format('Y-m-d');
         } catch (\Exception $e) {
-            Log::warning("Could not parse date string: {$value}");
             return null;
         }
     }
 
     protected function parseDecimal($value): ?float
     {
-        if (empty($value)) {
-            return null;
-        }
-
-        // Remove any spaces
-        $value = str_replace(' ', '', $value);
-        
-        // Replace comma with dot for decimal parsing
-        $value = str_replace(',', '.', $value);
-
-        return floatval($value);
+        if (empty($value)) return null;
+        return floatval(str_replace([' ', ','], ['', '.'], $value));
     }
 
     public function hasConflicts(): bool
     {
-        return count($this->conflicts) > 0 || $this->stats['conflicts'] > 0;
+        return ($this->stats['conflicts'] ?? 0) > 0;
     }
 
     public function getStats(): array
@@ -383,15 +284,21 @@ abstract class RealVidaBaseImport implements ToCollection
         return $this->stats;
     }
 
-    protected function logStats()
+    public function getUnmatched(): array
     {
-        Log::info("Import completed for {$this->getSourceFileName()}:");
-        Log::info("  Policies created: {$this->stats['policies_created']}");
-        Log::info("  Policies updated: {$this->stats['policies_updated']}");
-        Log::info("  Payments created: {$this->stats['payments_created']}");
-        Log::info("  Payments updated: {$this->stats['payments_updated']}");
-        Log::info("  Conflicts: {$this->stats['conflicts']}");
-        Log::info("  Skipped: {$this->stats['skipped']}");
+        return $this->unmatched;
+    }
+
+    public function getMatchedUserIds(): array
+    {
+        return array_unique($this->matchedUserIds);
+    }
+
+    protected function logStats(): void
+    {
+        Log::info("Import completed for {$this->getSourceFileName()}:", $this->stats);
+        if (!empty($this->unmatched)) {
+            Log::info("  Unmatched policies: " . count($this->unmatched));
+        }
     }
 }
-

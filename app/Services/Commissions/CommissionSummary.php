@@ -15,6 +15,7 @@ class CommissionSummary
         public float $net_amount = 0.0,
         public float $commission_refund_total = 0.0,
         public float $total_charged = 0.0,
+        public float $cancellation_debt_created = 0.0,
         protected InsuranceCommissionDetail $personal = new InsuranceCommissionDetail(),
         protected InsuranceCommissionDetail $team = new InsuranceCommissionDetail(),
         protected InsuranceCommissionDetail $personalWallet = new InsuranceCommissionDetail(),

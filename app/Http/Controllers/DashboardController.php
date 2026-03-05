@@ -50,7 +50,9 @@ class DashboardController extends Controller
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
 
-        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
+        // For TeamDirector, personal wallet unlock uses Consultant threshold (20 000), not TeamDirector threshold (55 000)
+        $personalWalletThresholdRole = $user_role === 'TeamDirector' ? 'Consultant' : $user_role;
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($personalWalletThresholdRole);
 
         // Get Funding values
         $currentValueFunding = $user->fundings()->sum('deed_amount');
@@ -237,7 +239,9 @@ class DashboardController extends Controller
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
-                'max' => $maxValueAPI
+                'max' => $maxValueAPI,
+                'wallet_unlocked' => $user->wallet_unlocked ?? false,
+                'team_wallet_unlocked' => $user->team_wallet_unlocked ?? false,
             ],
             'funding' => [
                 'current' => round($currentValueFunding, 2),
@@ -622,7 +626,7 @@ class DashboardController extends Controller
             ->get()
             ->sum(fn($policy) => $policy->totalApi());
 
-        $maxValueAPI = 32000; // Team target
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
 
         // Get Funding values for team
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
@@ -748,7 +752,8 @@ class DashboardController extends Controller
         $resultados = [
             'api' => [
                 'current' => $currentValueAPI,
-                'max' => $maxValueAPI
+                'max' => $maxValueAPI,
+                'team_wallet_unlocked' => $user->team_wallet_unlocked ?? false,
             ],
             'funding' => [
                 'current' => $currentValueFunding,
@@ -2127,7 +2132,10 @@ class DashboardController extends Controller
 
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
-                $requiredAPI = CommissionSetting::getWalletUnlockThreshold($userRole);
+                $walletSupported = \App\Services\WalletUnlock\WalletUnlockVerifier::supportsRole($userRole);
+                $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole) : 0;
+
+                $registerDate = $user->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
 
                 // Anonymize data for Coordinator
                 if ($isCoordinator) {
@@ -2141,6 +2149,8 @@ class DashboardController extends Controller
                         'policy_count' => $policyCount,
                         'avatar' => null, // Hide avatar
                         'wallet_unlocked' => $walletUnlocked,
+                        'wallet_supported' => $walletSupported,
+                        'register_date' => $registerDate,
                         'unlock_start_date' => $unlockStartDate,
                         'current_api' => round($currentAPI, 2),
                         'required_api' => $requiredAPI,
@@ -2156,6 +2166,8 @@ class DashboardController extends Controller
                     'policy_count' => $policyCount,
                     'avatar' => $user->photo ?? null,
                     'wallet_unlocked' => $walletUnlocked,
+                    'wallet_supported' => $walletSupported,
+                    'register_date' => $registerDate,
                     'unlock_start_date' => $unlockStartDate,
                     'current_api' => round($currentAPI, 2),
                     'required_api' => $requiredAPI,

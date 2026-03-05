@@ -37,6 +37,15 @@ class CommissionGenerator
         Log::info("Compute comission for " . $monthYearName);
         // Calculate commission
         $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
+
+        // If net_amount is negative, the difference represents a cancellation debt
+        if ($commissionSummary->net_amount < 0) {
+            $debtAmount = abs($commissionSummary->net_amount);
+            $commissionSummary->cancellation_debt_created = $debtAmount;
+            $commissionSummary->net_amount = 0.0; // Never pay negative to the agent
+            Log::info("Cancellation debt created for user {$user->name}: {$debtAmount}€ for {$monthYearName}");
+        }
+
         CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);
 
     }

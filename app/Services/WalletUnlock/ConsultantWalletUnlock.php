@@ -82,8 +82,9 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
                 } else {
                     Log::info("Agent unlocked the wallet");
                     $this->consultant->wallet_unlocked = true;
+                    $this->consultant->save();
                     return [
-                        'initialUnlockStatus'   => false,
+                        'initialUnlockStatus'   => true,
                         'initialUnlockStartDate' => $initialUnlockStartDate
                     ];
                 }

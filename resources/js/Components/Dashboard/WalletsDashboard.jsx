@@ -93,14 +93,28 @@ export default function WalletsDashboard({ resultados }) {
                             <p className="text-primary font-bold text-lg sm:text-xl mb-2">
                                 Estado do Desbloqueio da Carteira
                             </p>
-                            {selectedUser.wallet_unlocked ? (
+                            {selectedUser.wallet_supported === false ? (
+                                <div>
+                                    <p className="text-gray-500 font-bold text-lg sm:text-xl mb-2">
+                                        Carteira não aplicável
+                                    </p>
+                                    <p className="text-sm text-gray-500">
+                                        O desbloqueio de carteira não se aplica a este cargo. Apenas Consultores e Diretores de Equipa têm acesso à carteira desbloqueada.
+                                    </p>
+                                </div>
+                            ) : selectedUser.wallet_unlocked ? (
                                 <div>
                                     <p className="text-green-600 font-bold text-lg sm:text-xl mb-2">
                                         ✓ Carteira Desbloqueada
                                     </p>
-                                    {selectedUser.unlock_start_date && (
+                                    {selectedUser.register_date && (
                                         <p className="text-sm text-gray-600">
-                                            Data de início: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
+                                            Data de início: {new Date(selectedUser.register_date).toLocaleDateString('pt-PT')}
+                                        </p>
+                                    )}
+                                    {selectedUser.unlock_start_date && (
+                                        <p className="text-sm text-gray-500 mt-1">
+                                            Período de avaliação atual: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
                                         </p>
                                     )}
                                 </div>
@@ -112,7 +126,7 @@ export default function WalletsDashboard({ resultados }) {
                                     {selectedUser.current_api !== undefined && selectedUser.required_api !== undefined && (
                                         <div className="mt-3">
                                             <div className="w-full bg-gray-200 rounded-full h-4 mb-2">
-                                                <div 
+                                                <div
                                                     className="bg-primary h-4 rounded-full transition-all"
                                                     style={{ width: `${Math.min(selectedUser.api_percentage, 100)}%` }}
                                                 ></div>
@@ -125,9 +139,14 @@ export default function WalletsDashboard({ resultados }) {
                                             </p>
                                         </div>
                                     )}
-                                    {selectedUser.unlock_start_date && (
+                                    {selectedUser.register_date && (
                                         <p className="text-sm text-gray-600 mt-2">
-                                            Data de início: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
+                                            Data de início: {new Date(selectedUser.register_date).toLocaleDateString('pt-PT')}
+                                        </p>
+                                    )}
+                                    {selectedUser.unlock_start_date && (
+                                        <p className="text-sm text-gray-500 mt-1">
+                                            Período de avaliação atual: {new Date(selectedUser.unlock_start_date).toLocaleDateString('pt-PT')}
                                         </p>
                                     )}
                                 </div>

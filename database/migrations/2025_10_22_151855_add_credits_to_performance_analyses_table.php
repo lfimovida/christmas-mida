@@ -11,6 +11,9 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasColumn('performance_analyses', 'credits')) {
+            return;
+        }
         Schema::table('performance_analyses', function (Blueprint $table) {
             $table->decimal('credits', 10, 2)->default(0)->after('api');
         });

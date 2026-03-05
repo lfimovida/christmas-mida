@@ -11,6 +11,9 @@ return new class extends Migration
      */
     public function up(): void
     {
+        if (Schema::hasColumn('performance_analyses', 'recruitment')) {
+            return;
+        }
         Schema::table('performance_analyses', function (Blueprint $table) {
             $table->integer('recruitment')->default(0)->after('rgpds');
         });
