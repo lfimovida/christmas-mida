@@ -45,9 +45,9 @@ function stageLabel(state) {
             return img ? 'A comprimir imagens...' : 'A processar ficheiros...';
         case 'uploading':
             if (state.currentUpload && state.totalUploads) {
-                return `A enviar ficheiros... (${state.currentUpload}/${state.totalUploads})`;
+                return `Ficheiro ${state.currentUpload} de ${state.totalUploads}`;
             }
-            return 'A enviar ficheiros...';
+            return 'A preparar envio...';
         case 'done':
             return 'Concluído!';
         case 'too_large':
@@ -66,7 +66,7 @@ function stageTitle(state) {
     const img = state.hasImages;
     switch (state.stage) {
         case 'uploading':
-            return 'A enviar ficheiros...';
+            return 'A enviar ficheiros';
         case 'done':
             return img ? 'ZIP otimizado e enviado' : 'ZIP processado e enviado';
         case 'too_large':
