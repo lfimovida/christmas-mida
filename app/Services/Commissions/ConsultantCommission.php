@@ -787,11 +787,6 @@ class ConsultantCommission implements CommissionInterface
             $this->commissionsSummary->net_amount = $grossCommission;
         }
 
-        /// Temporary
-        // $this->consultant->wallet_unlocked = $unlockResult['initialUnlockStatus'];
-        // $this->consultant->unlock_start_date = $unlockResult['initialUnlockStartDate'];
-        // $this->consultant->save();
-
         return $this->commissionsSummary;
     }
 }

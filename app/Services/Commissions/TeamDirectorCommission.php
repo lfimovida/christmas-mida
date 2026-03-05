@@ -732,10 +732,6 @@ class TeamDirectorCommission implements CommissionInterface
 
         Log::info("Total comissão a receber da carteira da equipa: {$teamWallet->commission_receivable}");
 
-        // /// Temporary
-        // $this->teamDirector->team_wallet_unlocked = $unlockResult['initialUnlockStatus'];
-        // $this->teamDirector->team_unlock_start_date = $unlockResult['initialUnlockStartDate'];
-        // $this->teamDirector->save();
     }
 
     public function computeTotalComission()
