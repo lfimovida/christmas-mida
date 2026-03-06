@@ -84,11 +84,14 @@ class FinancialEscrituradosController extends Controller
         }
 
         $validated = $request->validate([
-            'proposal_ids' => 'required|array',
-            'proposal_ids.*' => 'required|integer|exists:proposals,id',
+            'proposals' => 'required|array',
+            'proposals.*.proposal_id' => 'required|integer|exists:proposals,id',
+            'proposals.*.requested_capital' => 'nullable|numeric|min:0',
+            'proposals.*.loan_capital' => 'nullable|numeric|min:0',
+            'proposals.*.deed_date' => 'nullable|date',
         ]);
 
-        $proposalIds = $validated['proposal_ids'];
+        $proposalEntries = $validated['proposals'];
 
         // Get the funding-deeded status
         $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
@@ -111,7 +114,12 @@ class FinancialEscrituradosController extends Controller
         DB::beginTransaction();
         
         try {
-            foreach ($proposalIds as $proposalId) {
+            foreach ($proposalEntries as $entry) {
+                $proposalId = $entry['proposal_id'];
+                $overrideLoanCapital = isset($entry['loan_capital']) ? (float) $entry['loan_capital'] : null;
+                $overrideRequestedCapital = isset($entry['requested_capital']) ? (float) $entry['requested_capital'] : null;
+                $overrideDeedDate = $entry['deed_date'] ?? null;
+
                 try {
                     $proposal = Proposal::where('business_sector_id', 2)
                         ->where('stage', 'Escriturado')
@@ -129,16 +137,27 @@ class FinancialEscrituradosController extends Controller
                         $proposal->number = $this->generateProposalNumber();
                     }
 
-                    // Use loan_capital as deed_amount if available, otherwise use requested_capital
                     $proposal->loadProposalDetails();
-                    $deedAmount = $proposal->proposalDetails?->loan_capital 
-                        ?? $proposal->proposalDetails?->requested_capital 
+
+                    // Apply requested_capital override if provided
+                    if ($overrideRequestedCapital !== null && $proposal->proposalDetails) {
+                        $proposal->proposalDetails->requested_capital = $overrideRequestedCapital;
+                        $proposal->proposalDetails->save();
+                    }
+
+                    // Determine deed_amount: override loan_capital > existing loan_capital > override requested_capital > existing requested_capital
+                    $deedAmount = $overrideLoanCapital
+                        ?? $proposal->proposalDetails?->loan_capital
+                        ?? $overrideRequestedCapital
+                        ?? $proposal->proposalDetails?->requested_capital
                         ?? 0;
 
                     if ($deedAmount <= 0) {
                         $errors[] = "Proposal #{$proposal->number} has no valid capital amount";
                         continue;
                     }
+
+                    $deedDate = $overrideDeedDate ? Carbon::parse($overrideDeedDate) : Carbon::now();
 
                     // Update proposal status to funding-deeded
                     $proposal->proposal_status_id = $deededStatus->id;
@@ -156,7 +175,7 @@ class FinancialEscrituradosController extends Controller
                     $funding = Funding::create([
                         'number' => $proposal->number,
                         'user_id' => $proposal->creator_id,
-                        'deed_date' => Carbon::now(), // Use current date as default
+                        'deed_date' => $deedDate,
                         'deed_amount' => $deedAmount,
                         'proposal_id' => $proposal->id,
                     ]);

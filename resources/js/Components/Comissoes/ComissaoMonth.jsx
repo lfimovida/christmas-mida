@@ -19,7 +19,7 @@ import { handleToast } from "../toast";
 
 
 
-export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [], monthlySummaries = [] }) {
+export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt = [], pendingPayment = [], paid = [], monthlySummaries = [], debtBalance = 0, retentionFundTotal = 0 }) {
     const queryClient = useQueryClient();
     const [activeTab, setActiveTab] = useState('my-receipt');
     const [searchPolicy, setSearchPolicy] = useState('');
@@ -193,6 +193,22 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
 
     return (
         <>
+            <div className="flex flex-col gap-3 mb-6">
+                {debtBalance > 0 && (
+                    <Card className="border-red-200 bg-red-50">
+                        <CardContent className="py-3 px-4 flex justify-between items-center">
+                            <span className="text-sm font-medium text-red-700">Saldo de dívida de cancelados</span>
+                            <span className="text-base font-bold text-red-700">{formatarCurrency(debtBalance)}</span>
+                        </CardContent>
+                    </Card>
+                )}
+                <Card className="border-slate-200 bg-slate-50">
+                    <CardContent className="py-3 px-4 flex justify-between items-center">
+                        <span className="text-sm font-medium text-slate-700">Fundo de retenção acumulado</span>
+                        <span className="text-base font-bold text-slate-700">{formatarCurrency(retentionFundTotal)}</span>
+                    </CardContent>
+                </Card>
+            </div>
             <section className="w-full">
                 <div className="relative w-full">
                     <input

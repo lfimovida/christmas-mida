@@ -1,28 +1,24 @@
 import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router, useForm, usePage } from "@inertiajs/react";
+import { Head, router, usePage } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
-import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
 
 export default function Escriturados({ auth, proposals = [] }) {
     const { flash } = usePage().props;
     const [selectedIds, setSelectedIds] = useState(new Set());
+    const [rowOverrides, setRowOverrides] = useState({});
     const [isProcessing, setIsProcessing] = useState(false);
+
+    const todayIso = new Date().toISOString().split('T')[0];
 
     // Handle flash messages
     useEffect(() => {
         if (flash?.success) {
-            handleToast({
-                message: flash.success,
-                type: 'success',
-            });
+            handleToast({ message: flash.success, type: 'success' });
         }
         if (flash?.error) {
-            handleToast({
-                message: flash.error,
-                type: 'error',
-            });
+            handleToast({ message: flash.error, type: 'error' });
         }
     }, [flash]);
 
@@ -30,18 +26,47 @@ export default function Escriturados({ auth, proposals = [] }) {
         if (selectedIds.size === proposals.length) {
             setSelectedIds(new Set());
         } else {
-            setSelectedIds(new Set(proposals.map(p => p.id)));
+            const newSelected = new Set(proposals.map(p => p.id));
+            const newOverrides = { ...rowOverrides };
+            proposals.forEach(p => {
+                if (!newOverrides[p.id]) {
+                    newOverrides[p.id] = {
+                        requested_capital: p.proposal_details?.requested_capital ?? '',
+                        loan_capital: p.proposal_details?.loan_capital ?? '',
+                        deed_date: todayIso,
+                    };
+                }
+            });
+            setRowOverrides(newOverrides);
+            setSelectedIds(newSelected);
         }
     };
 
-    const handleSelectOne = (id) => {
+    const handleSelectOne = (id, proposal) => {
         const newSelected = new Set(selectedIds);
         if (newSelected.has(id)) {
             newSelected.delete(id);
         } else {
             newSelected.add(id);
+            if (!rowOverrides[id]) {
+                setRowOverrides(prev => ({
+                    ...prev,
+                    [id]: {
+                        requested_capital: proposal.proposal_details?.requested_capital ?? '',
+                        loan_capital: proposal.proposal_details?.loan_capital ?? '',
+                        deed_date: todayIso,
+                    },
+                }));
+            }
         }
         setSelectedIds(newSelected);
+    };
+
+    const handleOverrideChange = (id, field, value) => {
+        setRowOverrides(prev => ({
+            ...prev,
+            [id]: { ...prev[id], [field]: value },
+        }));
     };
 
     const handleBulkUpdate = () => {
@@ -56,14 +81,21 @@ export default function Escriturados({ auth, proposals = [] }) {
 
         setIsProcessing(true);
 
+        const proposals_payload = Array.from(selectedIds).map(id => ({
+            proposal_id: id,
+            requested_capital: rowOverrides[id]?.requested_capital !== '' ? rowOverrides[id]?.requested_capital : undefined,
+            loan_capital: rowOverrides[id]?.loan_capital !== '' ? rowOverrides[id]?.loan_capital : undefined,
+            deed_date: rowOverrides[id]?.deed_date || undefined,
+        }));
+
         router.post(route('financial.escriturados.bulk-update'), {
-            proposal_ids: Array.from(selectedIds)
+            proposals: proposals_payload,
         }, {
             preserveScroll: true,
             onSuccess: () => {
                 setSelectedIds(new Set());
+                setRowOverrides({});
                 setIsProcessing(false);
-                // The redirect will automatically reload the proposals
             },
             onError: (errors) => {
                 setIsProcessing(false);
@@ -77,7 +109,7 @@ export default function Escriturados({ auth, proposals = [] }) {
     };
 
     const formatCurrency = (value) => {
-        if (!value) return 'N/A';
+        if (!value && value !== 0) return 'N/A';
         return new Intl.NumberFormat('pt-PT', {
             style: 'currency',
             currency: 'EUR'
@@ -106,10 +138,10 @@ export default function Escriturados({ auth, proposals = [] }) {
                         <div className="p-6 text-gray-900">
                             <div className="mb-6">
                                 <p className="text-sm text-gray-600 mb-4">
-                                    Selecione as propostas que foram escrituradas e que devem ser marcadas como prontas para comissões 
-                                    para ficarem disponíveis para cálculo de comissões.
+                                    Selecione as propostas que foram escrituradas e que devem ser marcadas como prontas para comissões.
+                                    Os valores de capital e a data de escritura podem ser ajustados antes de confirmar.
                                 </p>
-                                
+
                                 {proposals.length === 0 ? (
                                     <div className="text-center py-8 text-gray-500">
                                         Não existem propostas com estágio "Escriturado" à espera de processamento.
@@ -129,7 +161,7 @@ export default function Escriturados({ auth, proposals = [] }) {
                                                         Selecionar todas ({proposals.length})
                                                     </span>
                                                 </label>
-                                                
+
                                                 {selectedIds.size > 0 && (
                                                     <span className="text-sm text-gray-600">
                                                         {selectedIds.size} selecionada(s)
@@ -150,65 +182,87 @@ export default function Escriturados({ auth, proposals = [] }) {
                                             <table className="min-w-full divide-y divide-gray-200">
                                                 <thead className="bg-gray-50">
                                                     <tr>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={selectedIds.size === proposals.length && proposals.length > 0}
-                                                                onChange={handleSelectAll}
-                                                                className="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded"
-                                                            />
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Número
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Consultor
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Estado Atual
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Capital Solicitado
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Capital Empréstimo
-                                                        </th>
-                                                        <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                                                            Data Criação
-                                                        </th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"></th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Atual</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Solicitado</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Empréstimo</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Criação</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="bg-white divide-y divide-gray-200">
-                                                    {proposals.map((proposal) => (
-                                                        <tr key={proposal.id} className="hover:bg-gray-50">
-                                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={selectedIds.has(proposal.id)}
-                                                                    onChange={() => handleSelectOne(proposal.id)}
-                                                                    className="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded"
-                                                                />
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
-                                                                {proposal.number || 'N/A'}
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                                {proposal.creator?.name || 'N/A'}
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                                {proposal.status?.name || 'N/A'}
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                                {formatCurrency(proposal.proposal_details?.requested_capital)}
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                                {formatCurrency(proposal.proposal_details?.loan_capital)}
-                                                            </td>
-                                                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                                                                {formatDate(proposal.created_at)}
-                                                            </td>
-                                                        </tr>
-                                                    ))}
+                                                    {proposals.map((proposal) => {
+                                                        const isSelected = selectedIds.has(proposal.id);
+                                                        const overrides = rowOverrides[proposal.id] || {};
+                                                        return (
+                                                            <tr key={proposal.id} className={isSelected ? 'bg-blue-50' : 'hover:bg-gray-50'}>
+                                                                <td className="px-4 py-3 whitespace-nowrap">
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={isSelected}
+                                                                        onChange={() => handleSelectOne(proposal.id, proposal)}
+                                                                        className="h-4 w-4 text-primary focus:ring-primary border-gray-300 rounded"
+                                                                    />
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
+                                                                    {proposal.number || 'N/A'}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {proposal.creator?.name || 'N/A'}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {proposal.status?.name || 'N/A'}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {isSelected ? (
+                                                                        <input
+                                                                            type="number"
+                                                                            min="0"
+                                                                            step="0.01"
+                                                                            value={overrides.requested_capital ?? ''}
+                                                                            onChange={e => handleOverrideChange(proposal.id, 'requested_capital', e.target.value)}
+                                                                            className="w-32 border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            placeholder="Capital"
+                                                                        />
+                                                                    ) : (
+                                                                        formatCurrency(proposal.proposal_details?.requested_capital)
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {isSelected ? (
+                                                                        <input
+                                                                            type="number"
+                                                                            min="0"
+                                                                            step="0.01"
+                                                                            value={overrides.loan_capital ?? ''}
+                                                                            onChange={e => handleOverrideChange(proposal.id, 'loan_capital', e.target.value)}
+                                                                            className="w-32 border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            placeholder="Empréstimo"
+                                                                        />
+                                                                    ) : (
+                                                                        formatCurrency(proposal.proposal_details?.loan_capital)
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {isSelected ? (
+                                                                        <input
+                                                                            type="date"
+                                                                            value={overrides.deed_date || todayIso}
+                                                                            onChange={e => handleOverrideChange(proposal.id, 'deed_date', e.target.value)}
+                                                                            className="border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                        />
+                                                                    ) : (
+                                                                        <span className="text-gray-400">—</span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {formatDate(proposal.created_at)}
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
                                                 </tbody>
                                             </table>
                                         </div>
@@ -222,4 +276,3 @@ export default function Escriturados({ auth, proposals = [] }) {
         </AuthenticatedLayout>
     );
 }
-

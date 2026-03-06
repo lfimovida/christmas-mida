@@ -405,7 +405,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 disabled={readOnly}
             />
 
-            {canOverrideWallet && !readOnly && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
                 <div className="border-t pt-4">
                     <CheckboxInput
                         id="wallet_force_unlocked"
@@ -805,9 +805,9 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     readOnly={readOnly}
                 />
 
-                {!readOnly && (
+                {(!readOnly || canOverrideWallet) && (
                     <div className="flex justify-between items-center">
-                        {isCEO && (
+                        {isCEO && !readOnly && (
                             <SecondaryButton
                                 type="button"
                                 onClick={handleArchive}
@@ -816,9 +816,9 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                                 Arquivar Utilizador
                             </SecondaryButton>
                         )}
-                        <div className={isCEO ? "ml-auto" : ""}>
+                        <div className={(isCEO && !readOnly) ? "ml-auto" : ""}>
                             <PrimaryButton disabled={processing}>
-                                {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
+                                {processing ? 'A atualizar...' : (readOnly ? 'Guardar Alterações de Carteira' : 'Atualizar Utilizador')}
                             </PrimaryButton>
                         </div>
                     </div>
