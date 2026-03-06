@@ -6,6 +6,7 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
 import { useEffect, useState } from "react";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function HomepageContent({ auth, settings }) {
     const { flash } = usePage().props;
@@ -66,51 +67,61 @@ export default function HomepageContent({ auth, settings }) {
         }
     }, [flash]);
 
-    const handleWelcomeImageChange = (e) => {
+    const handleWelcomeImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (8MB = 8 * 1024 * 1024 bytes)
-            const maxSize = 8 * 1024 * 1024; // 8MB
-            if (file.size > maxSize) {
-                handleToast({ message: 'A imagem não pode ter mais de 8MB.', type: 'error' });
-                e.target.value = ''; // Clear the input
-                return;
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("homepage_welcome_image", compressed);
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    setWelcomeImagePreview(reader.result);
+                };
+                reader.readAsDataURL(compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
             }
-            setData("homepage_welcome_image", file);
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                setWelcomeImagePreview(reader.result);
-            };
-            reader.readAsDataURL(file);
         }
     };
 
-    const handleNewsImageChange = (e) => {
+    const handleNewsImageChange = async (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (8MB = 8 * 1024 * 1024 bytes)
-            const maxSize = 8 * 1024 * 1024; // 8MB
-            if (file.size > maxSize) {
-                handleToast({ message: 'A imagem não pode ter mais de 8MB.', type: 'error' });
-                e.target.value = ''; // Clear the input
-                return;
+            try {
+                const compressed = await maybeCompressImage(file);
+                setData("homepage_news_image", compressed);
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    setNewsImagePreview(reader.result);
+                };
+                reader.readAsDataURL(compressed);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                    e.target.value = '';
+                }
             }
-            setData("homepage_news_image", file);
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                setNewsImagePreview(reader.result);
-            };
-            reader.readAsDataURL(file);
         }
     };
 
     const handleNewsPdfChange = (e) => {
         const file = e.target.files[0];
         if (file) {
-            // Validate file size (8MB = 8 * 1024 * 1024 bytes)
-            const maxSize = 8 * 1024 * 1024; // 8MB
+            // Validate file size (16MB = 16 * 1024 * 1024 bytes)
+            const maxSize = 16 * 1024 * 1024; // 16MB
             if (file.size > maxSize) {
-                handleToast({ message: 'O PDF não pode ter mais de 8MB.', type: 'error' });
+                handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
                 e.target.value = ''; // Clear the input
                 return;
             }
@@ -319,7 +330,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_welcome_image?.description ||
-                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF - máx. 8MB). A imagem será guardada em /storage/.'}
+                                                     'Imagem para a secção de boas-vindas (JPG, PNG, GIF). A imagem será guardada em /storage/.'}
                                                 </p>
                                             </div>
                                         </div>
@@ -437,7 +448,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_button_pdf?.description ||
-                                                     'PDF para download no botão (máx. 8MB)' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
+                                                     'PDF para download no botão' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
                                                 </p>
                                             </div>
                                         </div>
@@ -469,7 +480,7 @@ export default function HomepageContent({ auth, settings }) {
                                                 )}
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.homepage_news_image?.description ||
-                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF - máx. 8MB)'}
+                                                     'Imagem para a secção de newsletter (JPG, PNG, GIF)'}
                                                 </p>
                                             </div>
                                         </div>

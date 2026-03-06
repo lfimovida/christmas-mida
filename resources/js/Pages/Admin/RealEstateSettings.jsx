@@ -8,6 +8,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { useState } from "react";
 import { handleToast } from "@/Components/toast";
+import { maybeCompressImage } from "@/lib/compressImage";
 
 export default function RealEstateSettings({ auth, settings, statistics }) {
     const { data, setData, put, processing, errors } = useForm({
@@ -20,22 +21,10 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
     const [draggedIndex, setDraggedIndex] = useState(null);
     const [dragOverIndex, setDragOverIndex] = useState(null);
 
-    // File size limit: 8MB
-    const MAX_FILE_SIZE = 8 * 1024 * 1024; // 8MB in bytes
-
-    // Validate file size
+    // Validate file type
     const validateImageFile = (file) => {
         if (!file) return true; // No file is valid (optional field)
-        
-        if (file.size > MAX_FILE_SIZE) {
-            handleToast({
-                message: 'Ficheiro muito grande',
-                type: 'error',
-                description: 'O tamanho máximo permitido é 8MB. Por favor, escolha uma imagem menor.',
-            });
-            return false;
-        }
-        
+
         // Validate file type
         const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
         if (!validTypes.includes(file.type)) {
@@ -317,10 +306,22 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                             <input
                                                 type="file"
                                                 accept="image/*"
-                                                onChange={(e) => {
+                                                onChange={async (e) => {
                                                     const file = e.target.files?.[0];
                                                     if (file && validateImageFile(file)) {
-                                                        setNewStatistic({ ...newStatistic, image: file });
+                                                        try {
+                                                            const compressed = await maybeCompressImage(file);
+                                                            setNewStatistic({ ...newStatistic, image: compressed });
+                                                        } catch (err) {
+                                                            if (err?.imageTooLarge) {
+                                                                handleToast({
+                                                                    message: 'Imagem demasiado grande',
+                                                                    type: 'error',
+                                                                    description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                                                                });
+                                                                e.target.value = '';
+                                                            }
+                                                        }
                                                     } else if (file) {
                                                         // Reset file input if validation failed
                                                         e.target.value = '';
@@ -329,7 +330,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
                                             <p className="text-sm text-gray-600 mt-1">
-                                                Formatos: JPG, PNG, GIF (máx. 8MB)
+                                                Formatos: JPG, PNG, GIF
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -398,10 +399,22 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                     <input
                                                         type="file"
                                                         accept="image/*"
-                                                        onChange={(e) => {
+                                                        onChange={async (e) => {
                                                             const file = e.target.files?.[0];
                                                             if (file && validateImageFile(file)) {
-                                                                setEditingStatistic({ ...editingStatistic, image: file });
+                                                                try {
+                                                                    const compressed = await maybeCompressImage(file);
+                                                                    setEditingStatistic({ ...editingStatistic, image: compressed });
+                                                                } catch (err) {
+                                                                    if (err?.imageTooLarge) {
+                                                                        handleToast({
+                                                                            message: 'Imagem demasiado grande',
+                                                                            type: 'error',
+                                                                            description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                                                                        });
+                                                                        e.target.value = '';
+                                                                    }
+                                                                }
                                                             } else if (file) {
                                                                 // Reset file input if validation failed
                                                                 e.target.value = '';
@@ -410,7 +423,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         className="rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
                                                     <p className="text-sm text-gray-600 mt-1">
-                                                        Formatos: JPG, PNG, GIF (máx. 8MB)
+                                                        Formatos: JPG, PNG, GIF
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">

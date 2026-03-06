@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -553,10 +554,10 @@ class AcademyCandidatesController extends Controller
             $uploadError = $request->file('file')->getError();
             if ($uploadError !== UPLOAD_ERR_OK) {
                 $errorMessages = [
-                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
-                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
-                    UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
+                    UPLOAD_ERR_NO_FILE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
                     UPLOAD_ERR_CANT_WRITE => 'Ocorreu um erro ao guardar o ficheiro. Por favor, tente novamente.',
                     UPLOAD_ERR_EXTENSION => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
@@ -569,14 +570,14 @@ class AcademyCandidatesController extends Controller
         }
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:8192',
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png,gif|max:16384',
             'document_type' => 'required|in:cc_frente,cc_verso,certidao_criminal,certidao_habilitacoes,foto_3x4,comprovativo_iban,contrato,comprovativo_pagamento,other',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro enviado não é válido.',
-            'file.uploaded' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 8MB e tente novamente.',
-            'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG, PNG ou GIF.',
-            'file.max' => 'O tamanho máximo do ficheiro é 8MB. Por favor, reduza o tamanho do ficheiro e tente novamente.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.uploaded' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'document_type.required' => 'Tipo de documento é obrigatório.',
             'document_type.in' => 'Tipo de documento inválido.',
         ]);
@@ -584,11 +585,24 @@ class AcademyCandidatesController extends Controller
         // Check if file was actually uploaded (PHP upload limits)
         if (!$request->hasFile('file')) {
             return redirect()->back()->withErrors([
-                'file' => 'O ficheiro não foi recebido. Por favor, verifique se o tamanho não excede 8MB e tente novamente.'
+                'file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.'
             ]);
         }
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('academy/candidates/' . $candidate->id, 'public');
         $url = asset('storage/' . $path);
 
@@ -600,7 +614,7 @@ class AcademyCandidatesController extends Controller
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => false,
             'academy_specific' => true,

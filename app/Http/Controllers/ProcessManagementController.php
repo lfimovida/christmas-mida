@@ -14,6 +14,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
+use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -840,14 +841,12 @@ class ProcessManagementController extends Controller
                         ];
                     });
 
-                if ($holderCCs->isNotEmpty()) {
-                    $ccDocuments[] = [
-                        'titular_name' => $holder->name,
-                        'titular_type' => 'account_holder',
-                        'titular_id' => $holder->id,
-                        'documents' => $holderCCs,
-                    ];
-                }
+                $ccDocuments[] = [
+                    'titular_name' => $holder->name,
+                    'titular_type' => 'account_holder',
+                    'titular_id' => $holder->id,
+                    'documents' => $holderCCs,
+                ];
             }
         }
 
@@ -1337,14 +1336,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:8192', // 8MB max
+            'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB max
             'holder_id' => 'nullable',
             'document_type' => 'nullable|string|max:255',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         // Check if this is a mock process
@@ -1423,13 +1422,33 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         $file = $request->file('file');
+        $originalFileSize = $file->getSize();
+        $fileSize = $originalFileSize;
+        $pdfCompression = null;
+
+        // Compress PDF server-side with Ghostscript (silent — no user-facing errors)
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+                $pdfCompression = [
+                    'originalSize' => $originalFileSize,
+                    'compressedSize' => $fileSize,
+                    'compressed' => $result['compressed'],
+                ];
+            }
+        }
+
         $path = $file->store('documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
@@ -1442,7 +1461,7 @@ class ProcessManagementController extends Controller
         }
 
         // Otherwise return JSON (for API calls)
-        return response()->json([
+        $response = [
             'success' => true,
             'message' => 'Document uploaded successfully',
             'document' => [
@@ -1450,7 +1469,13 @@ class ProcessManagementController extends Controller
                 'name' => $document->name,
                 'url' => $document->url,
             ],
-        ]);
+        ];
+
+        if ($pdfCompression) {
+            $response['pdfCompression'] = $pdfCompression;
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -1547,6 +1572,115 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Document deleted successfully',
         ]);
+    }
+
+    /**
+     * Download all documents for a proposal as a ZIP file
+     */
+    public function downloadAllDocuments(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        // Mock mode not supported for download
+        MockModeService::ensureNotMockMode();
+
+        set_time_limit(300); // Allow up to 5 minutes for large downloads
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        $documents = Document::where('proposal_id', $proposal->id)->get();
+
+        if ($documents->isEmpty()) {
+            abort(404, 'Sem documentos para descarregar.');
+        }
+
+        $zipFileName = 'documentos-processo-' . $proposalId . '.zip';
+        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
+
+        if (!$zipTempPath) {
+            abort(500, 'Não foi possível criar ficheiro temporário.');
+        }
+
+        try {
+            $zip = new \ZipArchive();
+            if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+                abort(500, 'Não foi possível criar o ficheiro ZIP.');
+            }
+
+            $addedNames = [];
+            $skipped = 0;
+            $tempFiles = []; // Track temp files for remote downloads
+
+            foreach ($documents as $document) {
+                // Resolve unique name first
+                $name = $document->name;
+                if (in_array($name, $addedNames)) {
+                    $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
+                }
+
+                // Try local storage first — use addFile() to avoid loading into memory
+                if ($document->path && Storage::disk('public')->exists($document->path)) {
+                    $localPath = Storage::disk('public')->path($document->path);
+                    $zip->addFile($localPath, $name);
+                    $addedNames[] = $name;
+                    continue;
+                }
+
+                // Fallback: fetch from URL (e.g., production DB with remote files)
+                if ($document->url) {
+                    try {
+                        $content = @file_get_contents($document->url);
+                        if ($content !== false) {
+                            // Save to temp file to use addFile() instead of addFromString()
+                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
+                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
+                                unset($content);
+                                $zip->addFile($tempFile, $name);
+                                $tempFiles[] = $tempFile;
+                                $addedNames[] = $name;
+                                continue;
+                            }
+                            unset($content);
+                            if ($tempFile) @unlink($tempFile);
+                        }
+                    } catch (\Throwable $e) {
+                        // Fall through to skipped
+                    }
+                }
+
+                $skipped++;
+                \Log::warning('Download ZIP: ficheiro não encontrado', [
+                    'document_id' => $document->id,
+                    'path' => $document->path,
+                    'url' => $document->url,
+                ]);
+            }
+
+            if (empty($addedNames)) {
+                $zip->close();
+                unlink($zipTempPath);
+                foreach ($tempFiles as $tf) { @unlink($tf); }
+                abort(404, 'Nenhum ficheiro disponível para descarregar.');
+            }
+
+            $zip->close();
+
+            // Clean up remote temp files after ZIP is built
+            foreach ($tempFiles as $tf) { @unlink($tf); }
+
+            return response()->download($zipTempPath, $zipFileName, [
+                'Content-Type' => 'application/zip',
+            ])->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            foreach ($tempFiles ?? [] as $tf) { @unlink($tf); }
+            if (file_exists($zipTempPath)) {
+                unlink($zipTempPath);
+            }
+            \Log::error('Download ZIP falhou', [
+                'proposal_id' => $proposalId,
+                'error' => $e->getMessage(),
+            ]);
+            throw $e;
+        }
     }
 
     /**
@@ -2143,9 +2277,9 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Only CEO can delete
-        if ($user_role !== 'CEO') {
-            abort(403, 'Only CEO can delete credit processes');
+        // Only CEO and CreditManager can delete
+        if (!in_array($user_role, ['CEO', 'CreditManager'])) {
+            abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 
         try {
@@ -2176,28 +2310,10 @@ class ProcessManagementController extends Controller
 
             // Delete funding proposal details and related data
             if ($fundingProposal) {
-                // #region agent log
-                file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1374','message'=>'Before accountHolders access','data'=>['funding_proposal_id'=>$fundingProposal->id,'has_method'=>method_exists($fundingProposal, 'accountHolders')],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                // #endregion
-                // Delete account holders using relationship method
-                try {
-                    $accountHoldersRelation = $fundingProposal->accountHolders();
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1377','message'=>'accountHolders relation result','data'=>['is_null'=>is_null($accountHoldersRelation),'type'=>gettype($accountHoldersRelation)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
-                    if ($accountHoldersRelation !== null) {
-                        $accountHolders = $accountHoldersRelation->get();
-                        if ($accountHolders && $accountHolders->count() > 0) {
-                            foreach ($accountHolders as $accountHolder) {
-                                $accountHolder->delete();
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // #region agent log
-                    file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'D','location'=>'ProcessManagementController.php:1385','message'=>'accountHolders error','data'=>['error'=>$e->getMessage(),'trace'=>$e->getTraceAsString()],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-                    // #endregion
-                    // Ignore if relationship doesn't exist
+                // Delete account holders
+                $accountHolders = $fundingProposal->accountHolders()->get();
+                foreach ($accountHolders as $accountHolder) {
+                    $accountHolder->delete();
                 }
 
                 // Delete funding proposal

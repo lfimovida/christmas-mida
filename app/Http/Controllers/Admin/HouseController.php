@@ -7,6 +7,7 @@ use App\Models\House;
 use App\Models\HouseImage;
 use App\Models\User;
 use App\Models\Document;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
@@ -112,16 +113,16 @@ class HouseController extends Controller
             'is_highlighted' => 'boolean',
             'highlight_message' => 'nullable|string|max:255',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:8192',
+            'agent_photo' => 'nullable|image|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:8192', // 8MB max
+            'images.*' => 'image|max:16384', // 16MB max
             'documents' => 'nullable|array',
-            'documents.*' => 'file|max:8192', // 8MB max
+            'documents.*' => 'file|max:16384', // 16MB max
             'document_names' => 'nullable|array',
             'document_names.*' => 'nullable|string|max:255',
             'document_public' => 'nullable|array',
@@ -175,13 +176,26 @@ class HouseController extends Controller
             $documentPublic = $request->input('document_public', []);
 
             foreach ($request->file('documents') as $index => $file) {
+                $fileSize = $file->getSize();
+
+                // Compress PDF server-side if applicable
+                if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                    $pdfService = app(PdfCompressionService::class);
+                    if ($pdfService->isAvailable()) {
+                        $result = $pdfService->compress($file->getRealPath());
+                        if ($result['compressed']) {
+                            $fileSize = $result['compressedSize'];
+                        }
+                    }
+                }
+
                 $path = $file->store('houses/' . $house->id . '/documents', 'public');
                 $url = asset('storage/' . $path);
 
                 Document::create([
                     'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
                     'path' => $path,
-                    'size' => $file->getSize(),
+                    'size' => $fileSize,
                     'url' => $url,
                     'is_public' => isset($documentPublic[$index]) ? (bool)$documentPublic[$index] : false,
                     'house_id' => $house->id,
@@ -294,21 +308,21 @@ class HouseController extends Controller
             'highlight_message' => 'nullable|string|max:255',
             'is_active' => 'boolean',
             'agent_id' => 'nullable|exists:users,id',
-            'agent_photo' => 'nullable|image|max:8192',
+            'agent_photo' => 'nullable|image|max:16384',
             'agent_name' => 'nullable|string|max:255',
             'agent_rating' => 'nullable|numeric|min:0|max:10',
             'agent_max_rating' => 'nullable|integer|min:1|max:10',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'images' => 'nullable|array',
-            'images.*' => 'image|max:8192', // 8MB max
+            'images.*' => 'image|max:16384', // 16MB max
             'deleted_images' => 'nullable|array',
             'deleted_images.*' => 'integer|exists:house_images,id',
             'image_orders' => 'nullable|array',
             'image_orders.*.id' => 'required|integer|exists:house_images,id',
             'image_orders.*.order' => 'required|integer|min:0',
             'documents' => 'nullable|array',
-            'documents.*' => 'file|max:8192', // 8MB max
+            'documents.*' => 'file|max:16384', // 16MB max
             'document_names' => 'nullable|array',
             'document_names.*' => 'nullable|string|max:255',
             'document_public' => 'nullable|array',
@@ -406,6 +420,19 @@ class HouseController extends Controller
 
             foreach ($documentFiles as $index => $file) {
                 if ($file && $file->isValid()) {
+                    $fileSize = $file->getSize();
+
+                    // Compress PDF server-side if applicable
+                    if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                        $pdfService = app(PdfCompressionService::class);
+                        if ($pdfService->isAvailable()) {
+                            $result = $pdfService->compress($file->getRealPath());
+                            if ($result['compressed']) {
+                                $fileSize = $result['compressedSize'];
+                            }
+                        }
+                    }
+
                     $path = $file->store('houses/' . $house->id . '/documents', 'public');
                     $url = asset('storage/' . $path);
 
@@ -422,7 +449,7 @@ class HouseController extends Controller
                     Document::create([
                         'name' => $docName,
                         'path' => $path,
-                        'size' => $file->getSize(),
+                        'size' => $fileSize,
                         'url' => $url,
                         'is_public' => $isPublic,
                         'house_id' => $house->id,
@@ -575,23 +602,36 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
 
         $validated = $request->validate([
-            'file' => 'required|file|max:8192', // 8MB max
+            'file' => 'required|file|max:16384', // 16MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('houses/' . $house->id . '/documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => $validated['is_public'] ?? false,
             'house_id' => $house->id,

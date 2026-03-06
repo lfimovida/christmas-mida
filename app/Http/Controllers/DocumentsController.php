@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -231,10 +232,10 @@ class DocumentsController extends Controller
             $uploadError = $request->file('file')->getError();
             if ($uploadError !== UPLOAD_ERR_OK) {
                 $errorMessages = [
-                    UPLOAD_ERR_INI_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
-                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro é demasiado grande. Por favor, reduza o tamanho do ficheiro e tente novamente. O tamanho máximo permitido é 8MB.',
+                    UPLOAD_ERR_INI_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                    UPLOAD_ERR_FORM_SIZE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_PARTIAL => 'O ficheiro foi apenas parcialmente carregado. Por favor, tente novamente.',
-                    UPLOAD_ERR_NO_FILE => 'Nenhum ficheiro foi selecionado. Por favor, selecione um ficheiro e tente novamente.',
+                    UPLOAD_ERR_NO_FILE => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     UPLOAD_ERR_NO_TMP_DIR => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
                     UPLOAD_ERR_CANT_WRITE => 'Ocorreu um erro ao guardar o ficheiro. Por favor, tente novamente.',
                     UPLOAD_ERR_EXTENSION => 'Ocorreu um erro no servidor. Por favor, tente novamente mais tarde ou contacte o suporte.',
@@ -247,29 +248,42 @@ class DocumentsController extends Controller
         }
 
         $validated = $request->validate([
-            'file' => 'required|file|max:8192', // 8MB max
+            'file' => 'required|file|max:16384', // 16MB max
             'name' => 'nullable|string|max:255',
             'is_public' => 'boolean',
             'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro não foi carregado corretamente. Por favor, verifique se o tamanho não excede 8MB e tente novamente.',
-            'file.max' => 'O ficheiro é demasiado grande. O tamanho máximo permitido é 8MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'name.max' => 'O nome do documento não pode exceder 255 caracteres.',
             'assigned_user_ids.array' => 'Os utilizadores atribuídos devem ser uma lista válida.',
             'assigned_user_ids.*.exists' => 'Um ou mais utilizadores selecionados são inválidos.',
         ]);
 
         $file = $request->file('file');
+        $fileSize = $file->getSize();
+
+        // Compress PDF server-side if applicable
+        if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+            $pdfService = app(PdfCompressionService::class);
+            if ($pdfService->isAvailable()) {
+                $result = $pdfService->compress($file->getRealPath());
+                if ($result['compressed']) {
+                    $fileSize = $result['compressedSize'];
+                }
+            }
+        }
+
         $path = $file->store('documents', 'public');
         $url = asset('storage/' . $path);
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
-            'size' => $file->getSize(),
+            'size' => $fileSize,
             'url' => $url,
             'is_public' => $validated['is_public'] ?? false,
             'assigned_role' => $validated['assigned_role'] ?? null,
@@ -331,7 +345,7 @@ class DocumentsController extends Controller
             'assigned_role' => 'nullable|string',
             'assigned_user_ids' => 'nullable|array',
             'assigned_user_ids.*' => 'exists:users,id',
-            'file' => 'nullable|file|max:8192',
+            'file' => 'nullable|file|max:16384',
         ]);
 
         // Update file if provided
@@ -342,12 +356,25 @@ class DocumentsController extends Controller
             }
 
             $file = $request->file('file');
+            $fileSize = $file->getSize();
+
+            // Compress PDF server-side if applicable
+            if (strtolower($file->getClientOriginalExtension()) === 'pdf') {
+                $pdfService = app(PdfCompressionService::class);
+                if ($pdfService->isAvailable()) {
+                    $result = $pdfService->compress($file->getRealPath());
+                    if ($result['compressed']) {
+                        $fileSize = $result['compressedSize'];
+                    }
+                }
+            }
+
             $path = $file->store('documents', 'public');
             $url = asset('storage/' . $path);
 
             $document->path = $path;
             $document->url = $url;
-            $document->size = $file->getSize();
+            $document->size = $fileSize;
         }
 
         // Update other fields

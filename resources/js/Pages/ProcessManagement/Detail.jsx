@@ -8,6 +8,10 @@ import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessMan
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import { maybeCompressImage } from "@/lib/compressImage";
+import { processZipFile } from "@/lib/zipProcessor";
+import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
+import axios from "axios";
 
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
@@ -220,6 +224,8 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
 function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false, canDelete = true }) {
     const fileInputRef = useRef(null);
     const [localIsUploading, setLocalIsUploading] = useState(false);
+    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const handleFileSelect = async (e) => {
         const file = e.target.files?.[0];
@@ -228,15 +234,18 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         // Validate file type
         const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
         if (!allowedTypes.includes(file.type)) {
-            alert('Tipo de ficheiro inválido. Apenas PDF, JPG e PNG são permitidos.');
+            handleToast({ type: 'error', message: 'Tipo de ficheiro inválido', description: 'Apenas PDF, JPG e PNG são permitidos.' });
             return;
         }
 
-        // Validate file size (8MB max)
-        const maxSize = 8 * 1024 * 1024; // 8MB
-        if (file.size > maxSize) {
-            alert('O ficheiro é demasiado grande. O tamanho máximo é 8MB.');
-            return;
+        // Validate file size (16MB max) for non-image files only.
+        // Images are compressed before upload so any size is acceptable here.
+        if (!file.type.startsWith('image/')) {
+            const maxSize = 16 * 1024 * 1024; // 16MB
+            if (file.size > maxSize) {
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
+                return;
+            }
         }
 
         if (onUpload) {
@@ -245,7 +254,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                 await onUpload(file);
             } catch (error) {
                 console.error('Error uploading file:', error);
-                alert('Erro ao fazer upload do ficheiro. Tente novamente.');
+                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
             } finally {
                 setLocalIsUploading(false);
                 // Reset input
@@ -256,15 +265,22 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         }
     };
 
-    const handleDelete = async (e) => {
+    const handleDeleteClick = (e) => {
         e.stopPropagation();
-        if (document && onDelete && confirm('Tem a certeza que deseja eliminar este documento?')) {
-            try {
-                await onDelete(document.id);
-            } catch (error) {
-                console.error('Error deleting document:', error);
-                alert('Erro ao eliminar o documento. Tente novamente.');
-            }
+        setShowDeleteDialog(true);
+    };
+
+    const handleDeleteConfirm = async () => {
+        if (!document || !onDelete) return;
+        setIsDeleting(true);
+        try {
+            await onDelete(document.id);
+            setShowDeleteDialog(false);
+        } catch (error) {
+            console.error('Error deleting document:', error);
+            handleToast({ type: 'error', message: 'Erro ao eliminar', description: 'Tente novamente.' });
+        } finally {
+            setIsDeleting(false);
         }
     };
 
@@ -306,7 +322,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
             </a>
             {canDelete && (
                 <button
-                    onClick={handleDelete}
+                    onClick={handleDeleteClick}
                     className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
                     title="Eliminar documento"
                 >
@@ -321,6 +337,16 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                     {document.name.split('.').pop().toUpperCase()}
                 </p>
             </div>
+
+            <DeleteConfirmationDialog
+                isOpen={showDeleteDialog}
+                onClose={() => setShowDeleteDialog(false)}
+                onConfirm={handleDeleteConfirm}
+                title="Eliminar Documento"
+                description={`Tem a certeza que deseja eliminar "${document.name}"? Esta ação não pode ser desfeita.`}
+                confirmText="Eliminar"
+                loading={isDeleting}
+            />
         </div>
     );
 }
@@ -334,6 +360,10 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
     const [isSaving, setIsSaving] = useState(false);
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
+    const [zipProcessingState, setZipProcessingState] = useState(null);
+    const [isProcessingZip, setIsProcessingZip] = useState(false);
+    const abortControllerRef = useRef(null);
+    const zipInputRef = useRef(null);
 
     // Fetch documents on mount and when holderId changes
     useEffect(() => {
@@ -355,8 +385,27 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
 
         setIsUploading(true);
         try {
+            // Compress images client-side before upload
+            let fileToUpload;
+            try {
+                fileToUpload = await maybeCompressImage(file);
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    // Image exceeds browser decode limits (e.g. ultra-high-res panoramas).
+                    // Uploading the original would be rejected by the server anyway.
+                    handleToast({
+                        type: 'error',
+                        message: 'Imagem demasiado grande',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a para menos de 25 megapixéis antes de carregar.',
+                    });
+                    setIsUploading(false);
+                    return;
+                }
+                fileToUpload = file;
+            }
+
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append('file', fileToUpload);
             if (holderId) {
                 formData.append('holder_id', holderId);
             }
@@ -400,6 +449,170 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
             });
         } catch (error) {
             throw error;
+        }
+    };
+
+    const handleZipUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !proposalId) return;
+
+        // Reset input immediately so the same file can be re-selected
+        if (e.target) e.target.value = '';
+
+        setIsProcessingZip(true);
+        setZipProcessingState(null);
+
+        const abortController = new AbortController();
+        abortControllerRef.current = abortController;
+
+        let result;
+        try {
+            result = await processZipFile(file, setZipProcessingState, abortController.signal);
+
+            if (result.tooLarge) {
+                // Modal stays open with the too_large state; user closes it.
+                return;
+            }
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                setIsProcessingZip(false);
+                setZipProcessingState(null);
+                handleToast({ type: 'info', message: 'Upload cancelado' });
+                return;
+            }
+            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
+            return;
+        }
+
+        const { processedFiles, files: filesMeta } = result;
+
+        // Filter out excluded files — only upload images and PDFs
+        const uploadableFiles = processedFiles.filter(pf => {
+            const meta = filesMeta.find(f => f.name === pf.path);
+            return meta && meta.status !== 'excluded';
+        });
+
+        if (uploadableFiles.length === 0) {
+            setZipProcessingState(prev => ({ ...prev, stage: 'done', overallProgress: 100 }));
+            return;
+        }
+
+        // --- Stage: Upload files individually ---
+        const cancelledRef = { current: false };
+        abortControllerRef.current = { abort: () => { cancelledRef.current = true; } };
+
+        const createdIds = [];
+        const failedFiles = [];
+
+        for (let i = 0; i < uploadableFiles.length; i++) {
+            if (cancelledRef.current) break;
+
+            const pf = uploadableFiles[i];
+            const fileInfo = filesMeta.find(f => f.name === pf.path);
+
+            // Mark file as uploading
+            if (fileInfo) fileInfo.status = 'uploading';
+            setZipProcessingState(prev => ({
+                ...prev,
+                stage: 'uploading',
+                files: [...filesMeta],
+                overallProgress: 80 + Math.round((i / uploadableFiles.length) * 20),
+                currentUpload: i + 1,
+                totalUploads: uploadableFiles.length,
+            }));
+
+            try {
+                const uploadFile = new File([pf.blob], pf.filename, { type: pf.blob.type || 'application/octet-stream' });
+                const formData = new FormData();
+                formData.append('file', uploadFile);
+                if (holderId) formData.append('holder_id', holderId);
+
+                const response = await axios.post(route('process.upload-document', { proposalId }), formData);
+                const data = response.data;
+
+                createdIds.push(data.document?.id);
+
+                // Update file info with server response
+                if (fileInfo) {
+                    if (data.pdfCompression) {
+                        fileInfo.originalSize = data.pdfCompression.originalSize;
+                        fileInfo.compressedSize = data.pdfCompression.compressedSize;
+                    }
+                    fileInfo.status = 'uploaded';
+                }
+
+                // Release blob to free memory
+                pf.blob = null;
+
+                setZipProcessingState(prev => ({
+                    ...prev,
+                    files: [...filesMeta],
+                    overallProgress: 80 + Math.round(((i + 1) / uploadableFiles.length) * 20),
+                }));
+            } catch (err) {
+                const responseData = err?.response?.data;
+                const errors = responseData?.errors;
+                let reason;
+
+                if (errors?.file) {
+                    reason = Array.isArray(errors.file) ? errors.file[0] : errors.file;
+                } else if (err?.response?.status === 413) {
+                    reason = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
+                } else {
+                    reason = responseData?.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
+                }
+
+                if (fileInfo) {
+                    fileInfo.status = 'upload_failed';
+                    fileInfo.error = reason;
+                }
+                failedFiles.push({ name: pf.filename, reason });
+
+                // Atomic rollback: delete all previously created documents
+                for (const id of createdIds) {
+                    try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
+                }
+
+                setZipProcessingState(prev => ({
+                    ...prev,
+                    stage: 'upload_error',
+                    overallProgress: 100,
+                    files: [...filesMeta],
+                    uploadError: 'Não foi possível importar todos os ficheiros.',
+                    failedFiles,
+                }));
+                router.reload({ preserveScroll: true });
+                return;
+            }
+        }
+
+        // If user cancelled mid-loop, silently clean up created documents.
+        // UI reset and toast are already handled by handleCancelZipProcessing.
+        if (cancelledRef.current) {
+            for (const id of createdIds) {
+                try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
+            }
+            router.reload({ preserveScroll: true });
+            return;
+        }
+
+        // All files uploaded successfully
+        setZipProcessingState(prev => ({
+            ...prev,
+            stage: 'done',
+            overallProgress: 100,
+            files: [...filesMeta],
+        }));
+        router.reload({ preserveScroll: true });
+    };
+
+    const handleCancelZipProcessing = () => {
+        const isFinished = ['done', 'too_large', 'error', 'upload_error'].includes(zipProcessingState?.stage);
+        abortControllerRef.current?.abort();
+        setIsProcessingZip(false);
+        setZipProcessingState(null);
+        if (!isFinished) {
+            handleToast({ type: 'info', message: 'Upload cancelado' });
         }
     };
 
@@ -526,7 +739,33 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
 
             {/* Documents Section */}
             <div>
-                <h4 className="text-primary font-extrabold text-base sm:text-lg mb-4">Documentos</h4>
+                <div className="flex items-center justify-between mb-4">
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
+                    <div className="flex gap-2">
+                        {/* ZIP Upload */}
+                        <label className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}>
+                            <input
+                                ref={zipInputRef}
+                                type="file"
+                                accept=".zip"
+                                className="hidden"
+                                onChange={handleZipUpload}
+                                disabled={isProcessingZip}
+                            />
+                            Upload ZIP
+                        </label>
+                        {/* Download All */}
+                        {holderDocuments.length > 0 && (
+                            <a
+                                href={route('process.download-all', { proposalId })}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
+                                download
+                            >
+                                Descarregar todos
+                            </a>
+                        )}
+                    </div>
+                </div>
                 <div className="flex flex-wrap gap-3 sm:gap-4 p-2">
                     {holderDocuments.map((doc) => (
                         <DocumentItem
@@ -544,6 +783,12 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     />
                 </div>
             </div>
+
+            <ZipProcessingModal
+                isOpen={isProcessingZip}
+                onClose={handleCancelZipProcessing}
+                processingState={zipProcessingState}
+            />
         </div>
     );
 }
@@ -1113,20 +1358,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // Check if user is CEO
-    // Handle both array of strings and array of objects
-    const checkCEO = () => {
-        if (auth?.user?.roles) {
-            if (Array.isArray(auth.user.roles)) {
-                return auth.user.roles.some(role =>
-                    (typeof role === 'string' && role === 'CEO') ||
-                    (typeof role === 'object' && role?.name === 'CEO')
-                );
-            }
+    // Check if user can delete processes (CEO or CreditManager)
+    const canDeleteProcess = (() => {
+        if (auth?.user?.roles && Array.isArray(auth.user.roles)) {
+            return auth.user.roles.some(role => {
+                const name = typeof role === 'string' ? role : role?.name;
+                return name === 'CEO' || name === 'CreditManager';
+            });
         }
         return false;
-    };
-    const isCEO = checkCEO();
+    })();
 
     // Default permissions if not provided
     const defaultPermissions = {
@@ -1305,24 +1546,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
-            header={
-                <div className="flex justify-between items-center w-full">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                        Detalhes do Processo
-                    </h2>
-                    {/* Delete Button - CEO Only */}
-                    {isCEO && proposal?.id && (
-                        <button
-                            type="button"
-                            onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
-                        >
-                            <Trash2 size={18} />
-                            Eliminar Processo
-                        </button>
-                    )}
-                </div>
-            }
         >
             <Head title={`Processo N° GC ${processId}`} />
 
@@ -1337,6 +1560,19 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
+                {/* Delete Button - CEO & CreditManager */}
+                {canDeleteProcess && proposal?.id && (
+                    <div className="flex justify-end px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12 mb-4">
+                        <button
+                            type="button"
+                            onClick={() => setIsDeleteDialogOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                        >
+                            <Trash2 size={18} />
+                            Eliminar Processo
+                        </button>
+                    </div>
+                )}
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
@@ -1546,7 +1782,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         )}
 
                         {/* CC Documents Section */}
-                        {ccDocuments && ccDocuments.length > 0 && (
+                        {ccDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
                                     <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
@@ -1559,7 +1795,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 documents={ccDocGroup.documents}
                                                 titularName={ccDocGroup.titular_name}
                                                 titularType={ccDocGroup.titular_type}
+                                                titularId={ccDocGroup.titular_id}
                                                 canDelete={effectivePermissions.canDeleteDocuments}
+                                                canUpload={effectivePermissions.canEditAccountHolder}
                                                 proposalId={proposal?.id}
                                             />
                                         ))}

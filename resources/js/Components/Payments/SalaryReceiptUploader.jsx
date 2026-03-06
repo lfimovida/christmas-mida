@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
+import { maybeCompressImage } from '@/lib/compressImage';
 import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
@@ -50,11 +51,11 @@ export default function SalaryReceiptUploader({
                     onUploadSuccess();
                 }
             } else {
-                throw new Error(result.message || 'Erro ao carregar recibo');
+                throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao carregar recibo',
+                message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
             });
         } finally {
@@ -112,7 +113,7 @@ export default function SalaryReceiptUploader({
         window.open(apiUrl(`/api/salaries/${salaryPaymentId}/receipt/download`), '_blank');
     };
 
-    const onDrop = useCallback((acceptedFiles) => {
+    const onDrop = useCallback(async (acceptedFiles) => {
         const file = acceptedFiles[0];
         if (file) {
             // Validate file type
@@ -125,19 +126,31 @@ export default function SalaryReceiptUploader({
                 return;
             }
 
-            // Validate file size (8MB max)
-            if (file.size > 8 * 1024 * 1024) {
+            // Validate file size (16MB max) for non-image files only.
+            // Images are compressed before upload so any size is acceptable here.
+            if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
                 handleToast({
-                    message: 'Ficheiro muito grande. Tamanho máximo: 8MB',
+                    message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                     type: 'error',
                 });
                 return;
             }
 
-            setPreviewFile(file);
-            // Show amount dialog if amount is not set
-            if (!amount && !receiptAmount) {
-                setShowAmountDialog(true);
+            try {
+                const compressed = await maybeCompressImage(file);
+                setPreviewFile(compressed);
+                // Show amount dialog if amount is not set
+                if (!amount && !receiptAmount) {
+                    setShowAmountDialog(true);
+                }
+            } catch (err) {
+                if (err?.imageTooLarge) {
+                    handleToast({
+                        message: 'Imagem demasiado grande',
+                        type: 'error',
+                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
+                    });
+                }
             }
         }
     }, [amount, receiptAmount]);
@@ -149,7 +162,6 @@ export default function SalaryReceiptUploader({
             'image/jpeg': ['.jpg', '.jpeg'],
             'image/png': ['.png'],
         },
-        maxSize: 8 * 1024 * 1024, // 8MB
         multiple: false,
     });
 
@@ -272,7 +284,7 @@ export default function SalaryReceiptUploader({
                                 : 'Clique ou arraste o recibo aqui'}
                         </p>
                         <p className="text-xs text-gray-500">
-                            PDF, JPG ou PNG (máx. 8MB)
+                            PDF, JPG ou PNG
                         </p>
                     </div>
                 </div>

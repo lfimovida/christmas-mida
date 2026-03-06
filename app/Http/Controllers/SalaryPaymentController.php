@@ -191,14 +191,14 @@ class SalaryPaymentController extends Controller
                 'required',
                 'file',
                 'mimes:pdf,jpg,jpeg,png',
-                'max:8192', // 8MB max
+                'max:16384', // 16MB max
             ],
             'amount' => 'required|numeric|min:0.01', // Amount is REQUIRED when uploading receipt
         ], [
-            'file.required' => 'Por favor, selecione um ficheiro.',
-            'file.file' => 'O ficheiro enviado não é válido.',
-            'file.mimes' => 'O ficheiro deve ser do tipo PDF, JPG, JPEG ou PNG.',
-            'file.max' => 'O tamanho máximo do ficheiro é 8MB.',
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'amount.required' => 'Valor é obrigatório ao carregar recibo',
             'amount.numeric' => 'Valor deve ser um número',
             'amount.min' => 'Valor deve ser maior que zero',
