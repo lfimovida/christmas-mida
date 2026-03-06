@@ -2060,6 +2060,11 @@ class DashboardController extends Controller
             ->get()
             ->sum(fn($policy) => $policy->getValorCarteira());
 
+        // Total portfolio value - all active policies regardless of payment status
+        $globalPortfolioValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
+
         // Get wallet value per user with unlock information
         $walletByUser = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
@@ -2222,6 +2227,7 @@ class DashboardController extends Controller
         $resultados = [
             'global' => [
                 'wallet_value' => round($globalWalletValue, 2),
+                'portfolio_value' => round($globalPortfolioValue, 2),
                 'total_expected_payments' => round($totalExpectedWalletPayments, 2)
             ],
             'by_user' => [
