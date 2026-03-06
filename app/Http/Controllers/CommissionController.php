@@ -43,7 +43,7 @@ class CommissionController extends Controller
 
     public function generateCommissionsPost(Request $request) {
         set_time_limit(300); // 5 minutes for large XLS files + commission generation
-        Log::info("Commission generation request received", $request->all());
+        Log::info("Commission generation request received", ['month' => $request->input('month'), 'year' => $request->input('year')]);
 
         $request->validate([
             // Real Vida Seguros files (all optional)
@@ -100,9 +100,9 @@ class CommissionController extends Controller
 
                     Log::info("Completed processing {$fileKey}", $stats);
                 } catch (\Exception $e) {
-                    Log::error("Error processing {$fileKey}: " . $e->getMessage());
+                    Log::error("Error processing {$fileKey}: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
                     return redirect()->back()
-                        ->withErrors(['error' => "Erro ao processar {$fileKey}: " . $e->getMessage()])
+                        ->withErrors(['error' => "Erro ao processar o ficheiro '{$fileKey}'. Verifique o formato e tente novamente."])
                         ->withInput();
                 }
             }
@@ -226,9 +226,10 @@ class CommissionController extends Controller
                 'message' => "Comissão gerada com sucesso para {$user->name}",
             ]);
         } catch (\Exception $e) {
+            Log::error("Error generating commission for user {$user->id}: " . $e->getMessage());
             return response()->json([
                 'success' => false,
-                'error' => $e->getMessage(),
+                'error' => 'Erro ao gerar comissão. Verifique os logs para mais detalhes.',
             ], 500);
         }
     }
@@ -248,7 +249,11 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
-        $this->wallet_unlock_verifier->verifyWalletUnlock($user, $request->month, $request->year);
+        $result = $this->wallet_unlock_verifier->verifyWalletUnlock($user, $request->month, $request->year);
+        return response()->json([
+            'success' => true,
+            'wallet_unlocked' => $result['initialUnlockStatus'] ?? false,
+        ]);
     }
 
     public function getCommissionPolicies(Request $request)
@@ -277,11 +282,12 @@ class CommissionController extends Controller
         }
 
         if ($request->has('policy_number') && $request->policy_number !== '') {
-            $query->where('policy_number', 'like', '%' . $request->policy_number . '%');
+            $escaped = str_replace(['%', '_'], ['\%', '\_'], $request->policy_number);
+            $query->where('policy_number', 'like', '%' . $escaped . '%');
         }
 
         $page = $request->get('page', 1);
-        $limit = $request->get('limit', 10);
+        $limit = min(max((int) $request->get('limit', 10), 1), 100);
         $offset = ($page - 1) * $limit;
 
         $total = $query->count();
@@ -589,10 +595,10 @@ class CommissionController extends Controller
                     'is_calculated' => true,
                 ]);
             } catch (\Exception $e) {
-                Log::error("Error calculating commission summary: " . $e->getMessage());
+                Log::error("Error calculating commission summary: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
                 return response()->json([
                     'success' => false,
-                    'error' => 'Error calculating commission: ' . $e->getMessage(),
+                    'error' => 'Erro ao calcular o resumo da comissão. Verifique os logs para mais detalhes.',
                 ], 500);
             }
         }
@@ -638,23 +644,27 @@ class CommissionController extends Controller
             ]];
         });
 
-        // Transform policies - add debug logging
+        // Batch-load original policies to resolve creators without N+1 queries
+        $policyNumbers = $commission->policies->pluck('policy_number')->filter()->unique()->values();
+        $originalPoliciesMap = \App\Models\Policy::with('user')
+            ->whereIn('number', $policyNumbers)
+            ->get()
+            ->keyBy('number');
+
         $policiesCount = $commission->policies->count();
         Log::info("Commission {$commissionId}: Found {$policiesCount} policies for user {$user->id}");
-        
-        $policies = $commission->policies->map(function ($policy) use ($user) {
-            // Lookup the original Policy to get the creator
-            $originalPolicy = \App\Models\Policy::with('user')->where('number', $policy->policy_number)->first();
+
+        $policies = $commission->policies->map(function ($policy) use ($user, $originalPoliciesMap) {
+            $originalPolicy = $originalPoliciesMap->get($policy->policy_number);
             $policyCreator = null;
-            
-            // If original policy exists and creator is different from commission receiver, include creator info
+
             if ($originalPolicy && $originalPolicy->user_id != $user->id) {
                 $policyCreator = [
                     'id' => $originalPolicy->user_id,
                     'name' => $originalPolicy->user->name ?? null,
                 ];
             }
-            
+
             return [
                 'id' => $policy->id,
                 'status' => $policy->status,

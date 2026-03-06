@@ -1,7 +1,7 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
 import ComissaoMonth from "@/Components/Comissoes/ComissaoMonth";
 
-export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries }) {
+export default function ComissoesConsultor({ auth, role, reference, resultados, commissionPolicies, pendingReceipt, pendingPayment, paid, monthlySummaries, debtBalance = 0, retentionFundTotal = 0 }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     
     return (
@@ -21,12 +21,14 @@ export default function ComissoesConsultor({ auth, role, reference, resultados, 
                 </div>
             )}
             
-            <ComissaoMonth 
+            <ComissaoMonth
                 commissionPolicies={commissionPolicies}
                 pendingReceipt={pendingReceipt}
                 pendingPayment={pendingPayment}
                 paid={paid}
                 monthlySummaries={monthlySummaries}
+                debtBalance={debtBalance}
+                retentionFundTotal={retentionFundTotal}
             />
         </ComissoesLayout>
     );

@@ -448,6 +448,30 @@ class StaffController extends Controller
     public function update(Request $request, string $id)
     {
         $user = User::findOrFail($id);
+
+        // FinancialDirector can only update wallet_force_unlocked — bypass full validation
+        if (Auth::user()->hasRole('FinancialDirector') && !Auth::user()->hasRole('CEO')) {
+            if ($request->has('wallet_force_unlocked')) {
+                $newForceUnlocked = (bool) $request->wallet_force_unlocked;
+                if ($user->wallet_force_unlocked !== $newForceUnlocked) {
+                    $note = $newForceUnlocked
+                        ? 'Override manual: carteira desbloqueada pela Diretora Financeira'
+                        : 'Override manual removido: desbloqueio automático restaurado';
+                    WalletThresholdHistory::create([
+                        'user_id' => $user->id,
+                        'old_value' => $user->wallet_force_unlocked ? 'force_unlocked' : 'auto',
+                        'new_value' => $newForceUnlocked ? 'force_unlocked' : 'auto',
+                        'changed_by_user_id' => Auth::id(),
+                        'notes' => $note,
+                        'created_at' => Carbon::now(),
+                    ]);
+                    $user->wallet_force_unlocked = $newForceUnlocked;
+                }
+                $user->save();
+            }
+            return redirect()->route('staff.edit', $user->id)->with('success', 'Carteira atualizada!');
+        }
+
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
         // Debug logging

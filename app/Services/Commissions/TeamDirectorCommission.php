@@ -73,7 +73,6 @@ class TeamDirectorCommission implements CommissionInterface
     public function calculateGlobalWalletAPI()
     {
         $policies = $this->teamPolicies()
-            ->whereNull('cancel_date')
             ->where('is_reactivated', false)
             ->where(function ($query) {
                 $query->whereNull('cancel_date')

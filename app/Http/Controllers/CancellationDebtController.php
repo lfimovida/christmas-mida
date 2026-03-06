@@ -132,7 +132,7 @@ class CancellationDebtController extends Controller
     public function importCsv(Request $request)
     {
         $request->validate([
-            'file' => ['required', 'file', 'mimes:csv,txt'],
+            'file' => ['required', 'file', 'mimes:csv,txt', 'max:4096'],
             'force' => ['nullable', 'boolean'],
         ]);
 
@@ -141,6 +141,10 @@ class CancellationDebtController extends Controller
 
         $rows = array_map('str_getcsv', file($path));
         $headers = array_shift($rows);
+        // Strip UTF-8 BOM from first header column (Excel exports)
+        if (!empty($headers)) {
+            $headers[0] = ltrim($headers[0], "\xEF\xBB\xBF");
+        }
 
         $imported = 0;
         $skipped = 0;

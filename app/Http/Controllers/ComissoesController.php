@@ -115,12 +115,17 @@ class ComissoesController extends Controller
                 });
         }
 
+        $debtBalance = \App\Models\CancellationDebtBalance::latestBalanceFor($user->id);
+        $retentionFundTotal = Commission::where('user_id', $user->id)->sum('retention_fund');
+
         return Inertia::render('Comissoes/Consultor', [
             'commissionPolicies' => $transformedData,
             'pendingReceipt' => $pendingReceipt,
             'pendingPayment' => $pendingPayment,
             'paid' => $paid,
             'monthlySummaries' => $monthlySummaries,
+            'debtBalance' => round((float) $debtBalance, 2),
+            'retentionFundTotal' => round((float) $retentionFundTotal, 2),
         ]);
     }
 

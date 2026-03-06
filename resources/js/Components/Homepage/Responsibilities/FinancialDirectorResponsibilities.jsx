@@ -15,6 +15,7 @@ import GenerateCommissionsCard from "../ResponsibilityCards/GenerateCommissions"
 import CommissionSettingsCard from "../ResponsibilityCards/CommissionSettings";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -82,10 +83,11 @@ export default function FinancialDirectorResponsibilities() {
                 onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers e Prémios")}`}
             />}
             {<CalendarCard invertColors />}
-            {<WalletsCard 
-                invertColors 
+            {<WalletsCard
+                invertColors
                 specificRoute="dashboard.wallets"
             />}
+            <StaffRegistrationsCard invertColors />
             <GenerateCommissionsCard invertColors />
             <CommissionSettingsCard invertColors />
             <PdeadsEligibleCard invertColors />
