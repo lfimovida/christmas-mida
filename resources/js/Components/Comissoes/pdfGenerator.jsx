@@ -1,6 +1,6 @@
 // PdfGenerator.jsx
 // InvoicePdfGenerator.jsx - PARTE 1 DE 2
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Document, Page, Text, View, StyleSheet, pdf, Image } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
 import { formatarCurrency } from '@/lib/format-currency';
@@ -690,6 +690,15 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfUrl, setPdfUrl] = useState(null);
+
+  // Revoke object URL when it changes or on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      if (pdfUrl) {
+        URL.revokeObjectURL(pdfUrl);
+      }
+    };
+  }, [pdfUrl]);
 
   // Gerar nome do arquivo baseado nos dados do grupo
   const getFilename = () => {

@@ -79,7 +79,7 @@ export default function WalletsDashboard({ resultados }) {
                                 Valor em Carteira
                             </p>
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
-                                {selectedUser.wallet_value.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <Link
                                 href={route('dashboard.production', { user_id: selectedUser.id })}
@@ -158,10 +158,10 @@ export default function WalletsDashboard({ resultados }) {
                                 Pagamentos Esperados (Total)
                             </p>
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
-                                {selectedUser.total_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {(selectedUser.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <p className="text-sm text-gray-600 mt-2">
-                                Este mês: {selectedUser.current_month_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                Este mês: {(selectedUser.current_month_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                         </div>
                     </div>
@@ -282,13 +282,13 @@ export default function WalletsDashboard({ resultados }) {
                                 <div>
                                     <p className="text-sm text-gray-600">Valor em Carteira</p>
                                     <p className="font-black text-lg sm:text-xl text-accent">
-                                        {user.wallet_value.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                        {(user.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                                     </p>
                                 </div>
                                 <div>
                                     <p className="text-sm text-gray-600">Pagamentos Esperados</p>
                                     <p className="font-black text-lg sm:text-xl text-accent">
-                                        {user.total_expected.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                        {(user.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                                     </p>
                                 </div>
                                 <p className="text-xs text-gray-500 mt-2">

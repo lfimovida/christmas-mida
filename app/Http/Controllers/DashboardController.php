@@ -47,8 +47,7 @@ class DashboardController extends Controller
         // Get API values
         $currentValueAPI = $user->visiblePolicies()
             ->whereNull('cancel_date')
-            ->get()
-            ->sum(fn($policy) => $policy->totalApi());
+            ->sum(DB::raw('base_api + complementary_api'));
 
         // For TeamDirector, personal wallet unlock uses Consultant threshold (20 000), not TeamDirector threshold (55 000)
         $personalWalletThresholdRole = $user_role === 'TeamDirector' ? 'Consultant' : $user_role;
@@ -123,42 +122,26 @@ class DashboardController extends Controller
             ->count();
 
         // Get top workers for Seguros (Insurance) - by API value
-        $topWorkersSeguros = User::whereHas('policies', function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            })
-            ->with(['policies' => function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            }])
+        $topWorkersSeguros = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit(3)
             ->get()
-            ->map(function($user) {
-                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
-                return [
-                    'name' => $user->name,
-                    'value' => round($apiValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(3)
+            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
             ->values()
             ->toArray();
 
         // Get top workers for Financiamentos (Funding) - by deed_amount
-        $topWorkersFinanciamentos = User::whereHas('fundings')
-            ->with('fundings')
+        $topWorkersFinanciamentos = User::select('users.name', 'users.photo', DB::raw('SUM(fundings.deed_amount) as total_amount'))
+            ->join('fundings', 'users.id', '=', 'fundings.user_id')
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_amount')
+            ->limit(3)
             ->get()
-            ->map(function($user) {
-                $fundingValue = $user->fundings->sum('deed_amount');
-                return [
-                    'name' => $user->name,
-                    'value' => round($fundingValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(3)
+            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_amount, 2), 'avatar' => $u->photo])
             ->values()
             ->toArray();
 
@@ -327,21 +310,21 @@ class DashboardController extends Controller
         // Get proposal statistics
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
         $approvedStatus = ProposalStatus::where('slug', 'insurance-approved')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id)
+        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
             ->where('slug', 'like', 'insurance-pending%')
             ->pluck('id');
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
 
-        $emissoesAceitas = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->where('proposal_status_id', $approvedStatus->id)
+        $emissoesAceitas = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $approvedStatus->id ?? 0)
             ->count();
 
-        $emissoesPendentes = Proposal::where('business_sector_id', $insuranceSector->id)
+        $emissoesPendentes = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
 
-        $emissoesNaoAceites = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->where('proposal_status_id', $refusedStatus->id)
+        $emissoesNaoAceites = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+            ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
 
         // Get weekly data for current month
@@ -623,8 +606,7 @@ class DashboardController extends Controller
 
         // Get API values for team (all users)
         $currentValueAPI = Policy::whereNull('cancel_date')
-            ->get()
-            ->sum(fn($policy) => $policy->totalApi());
+            ->sum(DB::raw('base_api + complementary_api'));
 
         $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
 
@@ -655,25 +637,15 @@ class DashboardController extends Controller
             ->count();
 
         // Get team ranking - top users by API value
-        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            })
-            ->with(['policies' => function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            }])
+        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit(10)
             ->get()
-            ->map(function($user) {
-                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
-                return [
-                    'name' => $user->name,
-                    'value' => round($apiValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(10)
+            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
             ->values()
             ->toArray();
 
@@ -802,10 +774,9 @@ class DashboardController extends Controller
 
         // Get same data as team() but with ddjs reference
         $currentValueAPI = Policy::whereNull('cancel_date')
-            ->get()
-            ->sum(fn($policy) => $policy->totalApi());
+            ->sum(DB::raw('base_api + complementary_api'));
 
-        $maxValueAPI = 32000;
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
         $maxValueFunding = 375000;
 
@@ -828,25 +799,15 @@ class DashboardController extends Controller
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
 
-        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            })
-            ->with(['policies' => function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            }])
+        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit(10)
             ->get()
-            ->map(function($user) {
-                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
-                return [
-                    'name' => $user->name,
-                    'value' => round($apiValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(10)
+            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
             ->values()
             ->toArray();
 
@@ -959,10 +920,9 @@ class DashboardController extends Controller
 
         // Get same data as team() but with des reference
         $currentValueAPI = Policy::whereNull('cancel_date')
-            ->get()
-            ->sum(fn($policy) => $policy->totalApi());
+            ->sum(DB::raw('base_api + complementary_api'));
 
-        $maxValueAPI = 32000;
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
         $maxValueFunding = 375000;
 
@@ -985,25 +945,15 @@ class DashboardController extends Controller
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
 
-        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            })
-            ->with(['policies' => function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            }])
+        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+            ->join('policies', 'users.id', '=', 'policies.user_id')
+            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('policies.cancel_date')
+            ->groupBy('users.id', 'users.name', 'users.photo')
+            ->orderByDesc('total_api')
+            ->limit(10)
             ->get()
-            ->map(function($user) {
-                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
-                return [
-                    'name' => $user->name,
-                    'value' => round($apiValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(10)
+            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
             ->values()
             ->toArray();
 

@@ -74,9 +74,7 @@ class ConsultantWalletUnlock implements WalletUnlockInterface
                     Log::info("Agent did not meet the wallet unlock requirements: " . $totalAPIForUnlock);
                     Log::info("Old unlock start date: " . $this->consultant->unlock_start_date);
 
-                    $this->consultant->unlock_start_date =
-                        $newUnlockData = $unlockStartDate->copy()->addYear();
-                    $this->consultant->unlock_start_date = $newUnlockData;
+                    $this->consultant->unlock_start_date = $unlockStartDate->copy()->addYear();
 
                     Log::info("New unlock start date: " . $this->consultant->unlock_start_date);
                 } else {

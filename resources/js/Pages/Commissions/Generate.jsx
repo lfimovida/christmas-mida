@@ -70,7 +70,6 @@ export default function GenerateCommissions({ auth }) {
 
     const handleSubmit = async (event) => {
         event.preventDefault();
-        console.log("Form submit triggered!");
 
         setIsProcessing(true);
 
@@ -100,13 +99,8 @@ export default function GenerateCommissions({ auth }) {
             formData.append('cancelled_receipts_file', data.cancelled_receipts_file);
         }
 
-        console.log("Form data prepared:", {
-            month: parseInt(monthValue),
-            year: parseInt(yearValue)
-        });
 
         try {
-            console.log("Sending request to:", route("commissions.generate-post"));
 
             // Get fresh CSRF token
             const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
@@ -130,7 +124,6 @@ export default function GenerateCommissions({ auth }) {
 
             if (response.status === 419) {
                 // CSRF token expired - reload page to get fresh token
-                console.log("CSRF token expired - reloading page");
                 handleToast({
                     message: 'Sessão expirada',
                     type: 'warning',
@@ -141,11 +134,9 @@ export default function GenerateCommissions({ auth }) {
             }
 
             if (response.ok) {
-                console.log("Request successful");
 
                 // Try to get response data with statistics
                 const responseData = await response.json().catch(() => ({}));
-                console.log("Response data:", responseData);
 
                 setIsProcessing(false);
 
@@ -162,7 +153,6 @@ export default function GenerateCommissions({ auth }) {
                 }
             } else {
                 const errorData = await response.json().catch(() => ({}));
-                console.log("Request failed", errorData);
 
                 const errorMessage = errorData.message || 'Ocorreu um erro durante o processamento.';
 
@@ -174,7 +164,6 @@ export default function GenerateCommissions({ auth }) {
                 setIsProcessing(false);
             }
         } catch (error) {
-            console.log("Request error", error);
             handleToast({
                 message: 'Erro ao gerar comissões',
                 type: 'error',

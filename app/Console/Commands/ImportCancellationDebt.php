@@ -28,6 +28,10 @@ class ImportCancellationDebt extends Command
 
         $rows = array_map('str_getcsv', file($path));
         $headers = array_shift($rows);
+        // Strip UTF-8 BOM from first header column (Excel exports)
+        if (!empty($headers)) {
+            $headers[0] = ltrim($headers[0], "\xEF\xBB\xBF");
+        }
 
         if (empty($rows)) {
             $this->warn('No data rows found in the CSV.');
