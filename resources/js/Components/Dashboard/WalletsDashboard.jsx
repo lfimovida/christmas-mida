@@ -30,6 +30,7 @@ export default function WalletsDashboard({ resultados }) {
     }, [selectedUserIdFromUrl, walletByUser]);
 
     const globalWalletValue = resultados?.global?.wallet_value ?? 0;
+    const globalPortfolioValue = resultados?.global?.portfolio_value ?? 0;
     const totalExpectedPayments = resultados?.global?.total_expected_payments ?? 0;
     
     const expectedPaymentsByUser = resultados?.by_user?.expected_payments || [];
@@ -232,11 +233,24 @@ export default function WalletsDashboard({ resultados }) {
                     </div>
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
-                            <p className="font-black text-lg sm:text-xl pb-2 text-primary">
-                                Valor Global em Carteira
+                            <p className="font-black text-lg sm:text-xl pb-1 text-primary">
+                                Valor Total em Carteira
                             </p>
-                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
+                            <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-1 text-accent break-words">
+                                {globalPortfolioValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                            <p className="text-xs text-gray-500 pb-3">
+                                Soma do prémio anual de todas as apólices ativas
+                            </p>
+                            <div className="border-t border-gray-200 my-2"></div>
+                            <p className="font-bold text-sm sm:text-base pb-1 text-primary">
+                                Valor em Carteira (em dia)
+                            </p>
+                            <p className="font-bold text-lg sm:text-xl pb-1 text-accent break-words">
                                 {globalWalletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                            </p>
+                            <p className="text-xs text-gray-500">
+                                Apenas apólices com todos os pagamentos em dia
                             </p>
                         </div>
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
