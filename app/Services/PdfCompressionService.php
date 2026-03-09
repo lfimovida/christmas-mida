@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Log;
-use Symfony\Component\Process\Process;
 
 class PdfCompressionService
 {
@@ -27,11 +26,39 @@ class PdfCompressionService
             return false;
         }
 
-        if (!function_exists('proc_open')) {
+        if (!function_exists('exec')) {
             return false;
         }
 
         return file_exists($this->gsBinary) && is_executable($this->gsBinary);
+    }
+
+    /**
+     * Run Ghostscript via exec() to compress a PDF.
+     *
+     * @return bool True if the command succeeded
+     */
+    protected function runGhostscript(string $inputPath, string $outputPath): bool
+    {
+        $command = sprintf(
+            '%s -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=%s -dNOPAUSE -dBATCH -dQUIET -sOutputFile=%s %s 2>&1',
+            escapeshellarg($this->gsBinary),
+            escapeshellarg($this->gsPreset),
+            escapeshellarg($outputPath),
+            escapeshellarg($inputPath)
+        );
+
+        exec($command, $output, $exitCode);
+
+        if ($exitCode !== 0) {
+            Log::warning('Ghostscript exec failed', [
+                'exitCode' => $exitCode,
+                'output' => implode("\n", $output),
+            ]);
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -56,27 +83,7 @@ class PdfCompressionService
         $outputPath = tempnam(sys_get_temp_dir(), 'lf_pdf_');
 
         try {
-            $process = new Process([
-                $this->gsBinary,
-                '-sDEVICE=pdfwrite',
-                '-dCompatibilityLevel=1.4',
-                '-dPDFSETTINGS=' . $this->gsPreset,
-                '-dNOPAUSE',
-                '-dBATCH',
-                '-dQUIET',
-                '-sOutputFile=' . $outputPath,
-                $inputPath,
-            ]);
-
-            $process->setTimeout(300);
-            $process->run();
-
-            if (!$process->isSuccessful() || !file_exists($outputPath)) {
-                Log::warning('PDF compression failed via Ghostscript', [
-                    'input' => basename($inputPath),
-                    'exitCode' => $process->getExitCode(),
-                    'error' => $process->getErrorOutput(),
-                ]);
+            if (!$this->runGhostscript($inputPath, $outputPath) || !file_exists($outputPath)) {
                 return [
                     'compressed' => false,
                     'path' => $inputPath,
@@ -150,26 +157,7 @@ class PdfCompressionService
         try {
             file_put_contents($inputPath, $pdfContent);
 
-            $process = new Process([
-                $this->gsBinary,
-                '-sDEVICE=pdfwrite',
-                '-dCompatibilityLevel=1.4',
-                '-dPDFSETTINGS=' . $this->gsPreset,
-                '-dNOPAUSE',
-                '-dBATCH',
-                '-dQUIET',
-                '-sOutputFile=' . $outputPath,
-                $inputPath,
-            ]);
-
-            $process->setTimeout(300);
-            $process->run();
-
-            if (!$process->isSuccessful() || !file_exists($outputPath)) {
-                Log::warning('PDF content compression failed via Ghostscript', [
-                    'exitCode' => $process->getExitCode(),
-                    'error' => $process->getErrorOutput(),
-                ]);
+            if (!$this->runGhostscript($inputPath, $outputPath) || !file_exists($outputPath)) {
                 return [
                     'compressed' => false,
                     'content' => $pdfContent,
