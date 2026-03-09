@@ -24,7 +24,7 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                 <div className="space-y-6">
                     <InputReadOnly
                         title="NOME DE AGENTE"
-                        value={proposal.creator?.name || 'N/A'}
+                        value={proposal.assignee?.name || proposal.creator?.name || 'N/A'}
                     />
                     {proposal.created_at && (
                         <InputReadOnly

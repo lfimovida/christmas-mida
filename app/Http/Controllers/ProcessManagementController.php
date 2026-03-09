@@ -43,6 +43,7 @@ class ProcessManagementController extends Controller
             'Coordinator',
             'NationalCoordinator',
             'AdministrativeCoordinator',
+            'OperationsDirector',
         ];
 
         // Allow Trainee users - they're always in mock mode
@@ -71,8 +72,8 @@ class ProcessManagementController extends Controller
             return $baseQuery->whereRaw('1 = 0'); // Return empty result set
         }
 
-        // CreditManager and CEO see everything
-        if (in_array($user_role, ['CreditManager', 'CEO'])) {
+        // CreditManager, CEO and OperationsDirector see everything
+        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
             return $baseQuery;
         }
 
@@ -103,8 +104,8 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // CreditManager and CEO can edit everything
-        if (in_array($user_role, ['CreditManager', 'CEO'])) {
+        // CreditManager, CEO and OperationsDirector can edit everything
+        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
             return true;
         }
 
@@ -155,16 +156,16 @@ class ProcessManagementController extends Controller
     private function canSetFinalStage(): bool
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        return in_array($user_role, ['CreditManager', 'CEO']);
+        return in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector']);
     }
 
     /**
-     * Check if user can use drag and drop (only CreditManager and CEO)
+     * Check if user can use drag and drop (only CreditManager, CEO and OperationsDirector)
      */
     private function canUseDragAndDrop(): bool
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        return in_array($user_role, ['CreditManager', 'CEO']);
+        return in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector']);
     }
 
     /**
@@ -307,7 +308,7 @@ class ProcessManagementController extends Controller
             'issuers' => $issuers,
             'completed' => $completed,
             'userRole' => $user_role,
-            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']),
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'mockProcesses' => $mockProcesses,
         ]);
@@ -608,7 +609,7 @@ class ProcessManagementController extends Controller
         }
 
         // Verify the issuer is in the user's team (for team roles)
-        if (!in_array($user_role, ['CreditManager', 'CEO'])) {
+        if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
@@ -977,12 +978,12 @@ class ProcessManagementController extends Controller
         $sideMenuData = $this->getSideMenuData();
 
         // Check if user can reassign processes
-        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
         if ($canReassign) {
-            if (in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $assignableUsers = User::role(['CEO', 'CreditManager', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->orderBy('name')
@@ -1913,12 +1914,12 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
         if ($canCreateProcesso) {
-            if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->where('id', '!=', $user->id)
@@ -1963,7 +1964,7 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
         $request->merge([
             'client_email' => $request->client_email ? Str::lower($request->client_email) : '',
@@ -2040,7 +2041,7 @@ class ProcessManagementController extends Controller
 
                 if ($selectedUser) {
                     // Validate based on user role hierarchy
-                    if (in_array($userRole, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+                    if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
                         // Top roles can assign to all eligible roles
                         $isValidCreator = $selectedUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
                     } elseif ($userRole === 'JuniorDistrictDirector') {
@@ -2277,8 +2278,8 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Only CEO and CreditManager can delete
-        if (!in_array($user_role, ['CEO', 'CreditManager'])) {
+        // Only CEO, CreditManager and OperationsDirector can delete
+        if (!in_array($user_role, ['CEO', 'CreditManager', 'OperationsDirector'])) {
             abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 

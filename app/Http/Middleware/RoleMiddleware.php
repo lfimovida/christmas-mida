@@ -14,17 +14,14 @@ class RoleMiddleware
      * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
      * @param  string  $role
      */
-    public function handle(Request $request, Closure $next, string $role): Response
+    public function handle(Request $request, Closure $next, string ...$roles): Response
     {
         $user = $request->user();
-        
+
         if (!$user) {
             return redirect()->route('login');
         }
 
-        // Handle comma-separated roles (check if user has ANY of the roles)
-        $roles = array_map('trim', explode(',', $role));
-        
         // Check if user has any of the required roles using Spatie's hasAnyRole method
         if (!$user->hasAnyRole($roles)) {
             // Redirect unauthorized users to homepage with error message

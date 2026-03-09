@@ -32,7 +32,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
     // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
     const canApproveReject = auth.user?.roles?.some(role => {
         const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager'].includes(roleName);
+        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
     });
 
     const [searchTerm, setSearchTerm] = useState("");

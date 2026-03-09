@@ -29,6 +29,7 @@ class HousingManagementAccess
             'SuperAdmin',
             'AdministrativeCoordinator',
             'MarketingDirector',
+            'OperationsDirector',
         ];
 
         // Check if user has any of the allowed roles

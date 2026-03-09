@@ -16,6 +16,7 @@ use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
+use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
@@ -121,18 +122,30 @@ class ProposalsController extends Controller
                 if ($request->has('user_id') && $request->user_id) {
                     // Verify the selected user is in their team
                     if (in_array($request->user_id, $teamMemberIds)) {
-                        $proposalsQuery->where('creator_id', $request->user_id);
+                        $proposalsQuery->where(function ($q) use ($request) {
+                            $q->where('creator_id', $request->user_id)
+                              ->orWhere('assigned_id', $request->user_id);
+                        });
                     } else {
                         // If invalid user selected, show all team members' proposals
-                        $proposalsQuery->whereIn('creator_id', $teamMemberIds);
+                        $proposalsQuery->where(function ($q) use ($teamMemberIds) {
+                            $q->whereIn('creator_id', $teamMemberIds)
+                              ->orWhereIn('assigned_id', $teamMemberIds);
+                        });
                     }
                 } else {
                     // Show all team members' proposals by default
-                    $proposalsQuery->whereIn('creator_id', $teamMemberIds);
+                    $proposalsQuery->where(function ($q) use ($teamMemberIds) {
+                        $q->whereIn('creator_id', $teamMemberIds)
+                          ->orWhereIn('assigned_id', $teamMemberIds);
+                    });
                 }
             } else if ($user_role == 'Consultant') {
-                // Consultants only see their own proposals
-                $proposalsQuery->where('creator_id', $user->id);
+                // Consultants see proposals they created or are assigned to
+                $proposalsQuery->where(function ($q) use ($user) {
+                    $q->where('creator_id', $user->id)
+                      ->orWhere('assigned_id', $user->id);
+                });
             }
 
             // Filter by status
@@ -179,18 +192,38 @@ class ProposalsController extends Controller
                 if ($request->has('user_id') && $request->user_id) {
                     // Verify the selected user is in their team
                     if (in_array($request->user_id, $teamMemberIds)) {
-                        $policiesQuery->where('user_id', $request->user_id);
+                        $policiesQuery->where(function ($q) use ($request) {
+                            $q->where('user_id', $request->user_id)
+                              ->orWhereHas('proposal', function ($pq) use ($request) {
+                                  $pq->where('assigned_id', $request->user_id);
+                              });
+                        });
                     } else {
                         // If invalid user selected, show all team members' policies
-                        $policiesQuery->whereIn('user_id', $teamMemberIds);
+                        $policiesQuery->where(function ($q) use ($teamMemberIds) {
+                            $q->whereIn('user_id', $teamMemberIds)
+                              ->orWhereHas('proposal', function ($pq) use ($teamMemberIds) {
+                                  $pq->whereIn('assigned_id', $teamMemberIds);
+                              });
+                        });
                     }
                 } else {
                     // Show all team members' policies by default
-                    $policiesQuery->whereIn('user_id', $teamMemberIds);
+                    $policiesQuery->where(function ($q) use ($teamMemberIds) {
+                        $q->whereIn('user_id', $teamMemberIds)
+                          ->orWhereHas('proposal', function ($pq) use ($teamMemberIds) {
+                              $pq->whereIn('assigned_id', $teamMemberIds);
+                          });
+                    });
                 }
             } else if ($user_role == 'Consultant') {
-                // Consultants only see their own policies
-                $policiesQuery->where('user_id', $user->id);
+                // Consultants see policies they own or where the proposal is assigned to them
+                $policiesQuery->where(function ($q) use ($user) {
+                    $q->where('user_id', $user->id)
+                      ->orWhereHas('proposal', function ($pq) use ($user) {
+                          $pq->where('assigned_id', $user->id);
+                      });
+                });
             }
 
             // Use the same date range for policies
@@ -409,6 +442,7 @@ class ProposalsController extends Controller
             'businessSector',
             'status',
             'creator',
+            'assignee',
         ])->findOrFail($id);
 
         // Validate that the proposal is actually an insurance proposal
@@ -421,18 +455,18 @@ class ProposalsController extends Controller
         }
 
         // CEO and Coordinator can view all proposals (no restrictions)
-        // Consultant can only view their own proposals
-        if ($user_role == 'Consultant' && $proposal->creator_id != $user->id) {
+        // Consultant can only view proposals they created or are assigned to
+        if ($user_role == 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
             abort(403, 'You can only view your own proposals');
         }
 
-        // DE and DDJ can view their own and team's proposals
+        // DE and DDJ can view their own and team's proposals (created or assigned)
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
             $teamMembers = $user->getTeamMembers();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
 
-            if (!in_array($proposal->creator_id, $teamMemberIds)) {
+            if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
                 abort(403, 'You can only view proposals from your team');
             }
         }
@@ -536,8 +570,16 @@ class ProposalsController extends Controller
         // Insured people CC documents
         if ($insuranceProposal) {
             $insuranceProposal->load('insuredPeople.gender');
+            $isPolicyholderFirstInsured = $insuranceProposal->policyholder_first_insured ?? false;
+            $policyholderId = $insuranceProposal->policyHolder?->id;
+
             if ($insuranceProposal->insuredPeople) {
-                foreach ($insuranceProposal->insuredPeople as $insuredPerson) {
+                foreach ($insuranceProposal->insuredPeople as $index => $insuredPerson) {
+                    // Skip first insured person if they are the policyholder (already covered above)
+                    if ($isPolicyholderFirstInsured && $index === 0 && $policyholderId) {
+                        continue;
+                    }
+
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
                         ->where(function($q) {
@@ -646,7 +688,11 @@ class ProposalsController extends Controller
             if ($insuranceProposal->insuredPeople) {
                 $insuredPeople = $insuranceProposal->insuredPeople;
 
-                foreach ($insuredPeople as $insuredPerson) {
+                foreach ($insuredPeople as $idx => $insuredPerson) {
+                    // Skip first insured person if they are the policyholder (already covered above)
+                    if ($isPolicyholderFirstInsured && $idx === 0 && $insuranceProposal->policyHolder) {
+                        continue;
+                    }
                     $insuredCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('insured_person_id', $insuredPerson->id)
                         ->where(function($q) {
@@ -1759,6 +1805,18 @@ class ProposalsController extends Controller
         $proposal->assigned_id = $validated['assigned_id'];
         $proposal->assigned_at = now();
         $proposal->save();
+
+        // Log reassignment in status history
+        $previousName = $currentAssignedId
+            ? User::find($currentAssignedId)?->name
+            : $proposal->creator?->name;
+        $newName = User::find($validated['assigned_id'])?->name;
+
+        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+            'proposal_status_id' => $proposal->proposal_status_id,
+            'user_id' => $user->id,
+            'description' => "Proposta reatribuída de {$previousName} para {$newName}",
+        ]));
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {

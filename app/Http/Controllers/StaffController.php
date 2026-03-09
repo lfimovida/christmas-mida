@@ -595,8 +595,8 @@ class StaffController extends Controller
                     : 'Override manual removido: desbloqueio automático restaurado';
                 WalletThresholdHistory::create([
                     'user_id' => $user->id,
-                    'old_value' => $user->wallet_force_unlocked ? 'force_unlocked' : 'auto',
-                    'new_value' => $newForceUnlocked ? 'force_unlocked' : 'auto',
+                    'old_value' => $user->wallet_force_unlocked ? 1 : 0,
+                    'new_value' => $newForceUnlocked ? 1 : 0,
                     'changed_by_user_id' => Auth::id(),
                     'notes' => $note,
                     'created_at' => Carbon::now(),
@@ -729,6 +729,13 @@ class StaffController extends Controller
             'notes' => 'nullable|string|max:1000',
         ]);
 
+        // If new entry has no end_date, close the current open entry
+        if (!$request->end_date) {
+            RoleHistory::where('user_id', $user->id)
+                ->whereNull('end_date')
+                ->update(['end_date' => $request->start_date]);
+        }
+
         RoleHistory::create([
             'user_id' => $user->id,
             'role_name' => $request->role_name,
@@ -737,6 +744,9 @@ class StaffController extends Controller
             'changed_by_user_id' => Auth::id(),
             'notes' => $request->notes,
         ]);
+
+        // Sync user's actual role to the current active role history entry
+        $this->syncUserRoleFromHistory($user);
 
         return redirect()->back()->with('success', 'Histórico de cargo adicionado com sucesso!');
     }
@@ -764,6 +774,9 @@ class StaffController extends Controller
             'notes' => $request->notes,
         ]);
 
+        // Sync user's actual role to the current active role history entry
+        $this->syncUserRoleFromHistory($user);
+
         return redirect()->back()->with('success', 'Histórico de cargo atualizado com sucesso!');
     }
 
@@ -775,7 +788,14 @@ class StaffController extends Controller
         $user = User::findOrFail($id);
         $roleHistory = RoleHistory::where('user_id', $user->id)->findOrFail($historyId);
 
+        if (is_null($roleHistory->end_date)) {
+            return redirect()->back()->withErrors(['error' => 'Não é possível remover o cargo atual do utilizador.']);
+        }
+
         $roleHistory->delete();
+
+        // Sync user's actual role to the current active role history entry
+        $this->syncUserRoleFromHistory($user);
 
         return redirect()->back()->with('success', 'Histórico de cargo removido com sucesso!');
     }
@@ -812,5 +832,23 @@ class StaffController extends Controller
         $thresholdHistory->delete();
 
         return redirect()->back()->with('success', 'Histórico de limite removido com sucesso!');
+    }
+
+    /**
+     * Sync user's actual role based on the current active role history entry (no end_date).
+     */
+    private function syncUserRoleFromHistory(User $user): void
+    {
+        $currentRoleHistory = RoleHistory::where('user_id', $user->id)
+            ->whereNull('end_date')
+            ->orderByDesc('start_date')
+            ->first();
+
+        if ($currentRoleHistory) {
+            $currentRole = $user->getRoleNames()->first();
+            if ($currentRole !== $currentRoleHistory->role_name) {
+                $user->syncRoles([$currentRoleHistory->role_name]);
+            }
+        }
     }
 }

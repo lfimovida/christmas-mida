@@ -91,7 +91,8 @@ export function hasHousingManagementAccess(user) {
 		'AdministrativeCoordinator',
 		'MarketingDirector',
 		'Coordinator',
-		'NationalCoordinator'
+		'NationalCoordinator',
+		'OperationsDirector'
 	];
 
 	// Roles can come as an array of strings (via Inertia share) or array of objects with { name }

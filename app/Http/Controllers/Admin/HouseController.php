@@ -338,7 +338,7 @@ class HouseController extends Controller
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
         $isRealEstateAgent = $userRole === 'RealEstateAgent';
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
 
         $houseData = $validated;
         // Only managers and the agent who owns the house can update private_notes
@@ -686,7 +686,7 @@ class HouseController extends Controller
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
 
         if (!$isManager) {
             abort(403, 'Apenas gestores podem aprovar casas.');
@@ -725,7 +725,7 @@ class HouseController extends Controller
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
-        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator']);
+        $isManager = in_array($userRole, ['RealEstateManager', 'CEO', 'SuperAdmin', 'MarketingDirector', 'AdministrativeCoordinator', 'OperationsDirector']);
 
         if (!$isManager) {
             abort(403, 'Apenas gestores podem rejeitar casas.');

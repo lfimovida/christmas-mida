@@ -14,7 +14,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly }) => {
@@ -660,14 +660,16 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
                                                     >
                                                         <Pencil size={16} />
                                                     </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleDelete(entry.id)}
-                                                        className="text-red-600 hover:text-red-800"
-                                                        title="Remover"
-                                                    >
-                                                        <Trash2 size={16} />
-                                                    </button>
+                                                    {entry.end_date && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleDelete(entry.id)}
+                                                            className="text-red-600 hover:text-red-800"
+                                                            title="Remover"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    )}
                                                 </div>
                                             )}
                                         </td>
@@ -702,6 +704,14 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
         wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || "",
         wallet_force_unlocked: user.wallet_force_unlocked || false,
     });
+
+    // Sync role when it changes from server (e.g. after role history CRUD)
+    useEffect(() => {
+        const newRoleId = user.role ? String(roles.find(r => r.name === user.role)?.id) : "";
+        if (newRoleId && newRoleId !== data.role) {
+            setData("role", newRoleId);
+        }
+    }, [user.role]);
 
     const selectedRoleIsConsultant = () => {
         const selectedRole = roles.find(role => role.id === data.role);
