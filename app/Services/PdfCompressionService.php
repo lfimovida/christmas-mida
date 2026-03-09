@@ -27,6 +27,10 @@ class PdfCompressionService
             return false;
         }
 
+        if (!function_exists('proc_open')) {
+            return false;
+        }
+
         return file_exists($this->gsBinary) && is_executable($this->gsBinary);
     }
 
