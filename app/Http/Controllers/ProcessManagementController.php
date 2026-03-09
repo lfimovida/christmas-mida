@@ -1132,7 +1132,7 @@ class ProcessManagementController extends Controller
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
-            abort(403, 'Only Credit Manager and CEO can set final stages');
+            abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
         }
 
         // Auto-assign process number if leaving "Novo" stage and number is null
@@ -1218,7 +1218,7 @@ class ProcessManagementController extends Controller
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
-            abort(403, 'Only Credit Manager and CEO can set final stages');
+            abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
         }
 
         // Auto-assign process number if leaving "Novo" stage and number is null

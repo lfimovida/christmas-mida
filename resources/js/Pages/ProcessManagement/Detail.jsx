@@ -1358,12 +1358,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // Check if user can delete processes (CEO or CreditManager)
+    // Check if user can delete processes (CEO, CreditManager or OperationsDirector)
     const canDeleteProcess = (() => {
         if (auth?.user?.roles && Array.isArray(auth.user.roles)) {
             return auth.user.roles.some(role => {
                 const name = typeof role === 'string' ? role : role?.name;
-                return name === 'CEO' || name === 'CreditManager';
+                return name === 'CEO' || name === 'CreditManager' || name === 'OperationsDirector';
             });
         }
         return false;
@@ -1560,7 +1560,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
-                {/* Delete Button - CEO & CreditManager */}
+                {/* Delete Button - CEO, CreditManager & OperationsDirector */}
                 {canDeleteProcess && proposal?.id && (
                     <div className="flex justify-end px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12 mb-4">
                         <button
