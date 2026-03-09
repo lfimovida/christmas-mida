@@ -9,7 +9,7 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
-import { processZipFile } from "@/lib/zipProcessor";
+import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import axios from "axios";
 
@@ -364,6 +364,23 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
     const [isProcessingZip, setIsProcessingZip] = useState(false);
     const abortControllerRef = useRef(null);
     const zipInputRef = useRef(null);
+    const folderInputRef = useRef(null);
+    const filesInputRef = useRef(null);
+    const [showUploadMenu, setShowUploadMenu] = useState(false);
+    const uploadMenuRef = useRef(null);
+
+    // Close upload menu when clicking outside
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (uploadMenuRef.current && !uploadMenuRef.current.contains(e.target)) {
+                setShowUploadMenu(false);
+            }
+        };
+        if (showUploadMenu) {
+            document.addEventListener('mousedown', handleClickOutside);
+            return () => document.removeEventListener('mousedown', handleClickOutside);
+        }
+    }, [showUploadMenu]);
 
     // Fetch documents on mount and when holderId changes
     useEffect(() => {
@@ -452,40 +469,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         }
     };
 
-    const handleZipUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file || !proposalId) return;
-
-        // Reset input immediately so the same file can be re-selected
-        if (e.target) e.target.value = '';
-
-        setIsProcessingZip(true);
-        setZipProcessingState(null);
-
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-
-        let result;
-        try {
-            result = await processZipFile(file, setZipProcessingState, abortController.signal);
-
-            if (result.tooLarge) {
-                // Modal stays open with the too_large state; user closes it.
-                return;
-            }
-        } catch (err) {
-            if (err.name === 'AbortError') {
-                setIsProcessingZip(false);
-                setZipProcessingState(null);
-                handleToast({ type: 'info', message: 'Upload cancelado' });
-                return;
-            }
-            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
-            return;
-        }
-
-        const { processedFiles, files: filesMeta } = result;
-
+    const uploadProcessedFiles = async (processedFiles, filesMeta) => {
         // Filter out excluded files — only upload images and PDFs
         const uploadableFiles = processedFiles.filter(pf => {
             const meta = filesMeta.find(f => f.name === pf.path);
@@ -604,6 +588,77 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
             files: [...filesMeta],
         }));
         router.reload({ preserveScroll: true });
+    };
+
+    const handleZipUpload = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !proposalId) return;
+
+        // Reset input immediately so the same file can be re-selected
+        if (e.target) e.target.value = '';
+
+        setIsProcessingZip(true);
+        setZipProcessingState(null);
+
+        const abortController = new AbortController();
+        abortControllerRef.current = abortController;
+
+        let result;
+        try {
+            result = await processZipFile(file, setZipProcessingState, abortController.signal);
+
+            if (result.tooLarge) {
+                return;
+            }
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                setIsProcessingZip(false);
+                setZipProcessingState(null);
+                handleToast({ type: 'info', message: 'Upload cancelado' });
+                return;
+            }
+            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
+            return;
+        }
+
+        await uploadProcessedFiles(result.processedFiles, result.files);
+    };
+
+    const handleFolderUpload = async (e) => {
+        const files = e.target.files;
+        if (!files || files.length === 0 || !proposalId) return;
+
+        // Copy FileList to array BEFORE resetting input (resetting clears the live FileList)
+        const fileArray = Array.from(files);
+
+        // Reset input immediately so the same folder can be re-selected
+        if (e.target) e.target.value = '';
+
+        setIsProcessingZip(true);
+        setZipProcessingState(null);
+
+        const abortController = new AbortController();
+        abortControllerRef.current = abortController;
+
+        let result;
+        try {
+            result = await processFolderFiles(fileArray, setZipProcessingState, abortController.signal);
+
+            if (result.tooLarge) {
+                return;
+            }
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                setIsProcessingZip(false);
+                setZipProcessingState(null);
+                handleToast({ type: 'info', message: 'Upload cancelado' });
+                return;
+            }
+            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
+            return;
+        }
+
+        await uploadProcessedFiles(result.processedFiles, result.files);
     };
 
     const handleCancelZipProcessing = () => {
@@ -742,18 +797,57 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 <div className="flex items-center justify-between mb-4">
                     <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
                     <div className="flex gap-2">
-                        {/* ZIP Upload */}
-                        <label className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200'}`}>
-                            <input
-                                ref={zipInputRef}
-                                type="file"
-                                accept=".zip"
-                                className="hidden"
-                                onChange={handleZipUpload}
+                        {/* Upload Folder (ZIP or Folder) */}
+                        <div className="relative" ref={uploadMenuRef}>
+                            <button
+                                type="button"
+                                onClick={() => !isProcessingZip && setShowUploadMenu(!showUploadMenu)}
+                                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200 cursor-pointer'}`}
                                 disabled={isProcessingZip}
-                            />
-                            Upload ZIP
-                        </label>
+                            >
+                                Upload
+                                <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                            </button>
+                            {showUploadMenu && (
+                                <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 py-1">
+                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                        <input
+                                            ref={filesInputRef}
+                                            type="file"
+                                            className="hidden"
+                                            accept="image/*,.pdf"
+                                            multiple
+                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e); }}
+                                            disabled={isProcessingZip}
+                                        />
+                                        Selecionar Ficheiros
+                                    </label>
+                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                        <input
+                                            ref={folderInputRef}
+                                            type="file"
+                                            className="hidden"
+                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e); }}
+                                            disabled={isProcessingZip}
+                                            webkitdirectory=""
+                                            directory=""
+                                        />
+                                        Selecionar Pasta
+                                    </label>
+                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                        <input
+                                            ref={zipInputRef}
+                                            type="file"
+                                            accept=".zip"
+                                            className="hidden"
+                                            onChange={(e) => { setShowUploadMenu(false); handleZipUpload(e); }}
+                                            disabled={isProcessingZip}
+                                        />
+                                        Selecionar ZIP
+                                    </label>
+                                </div>
+                            )}
+                        </div>
                         {/* Download All */}
                         {holderDocuments.length > 0 && (
                             <a

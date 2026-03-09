@@ -150,3 +150,131 @@ export async function processZipFile(zipFile, onProgress, abortSignal) {
 
     return { processedFiles, files, originalSize, hasImages, tooLarge: false };
 }
+
+/**
+ * Process folder files: filter supported types → compress images → return individual blobs.
+ * Mirrors processZipFile but skips ZIP extraction since files come from folder input.
+ *
+ * @param {FileList} fileList
+ * @param {(state: object) => void} onProgress
+ * @param {AbortSignal} [abortSignal]
+ * @returns {Promise<{ processedFiles: Array<{path: string, blob: Blob, filename: string}>, files: object[], originalSize: number, hasImages: boolean, tooLarge: boolean }>}
+ */
+export async function processFolderFiles(fileList, onProgress, abortSignal) {
+    const allFiles = Array.from(fileList);
+    const originalSize = allFiles.reduce((sum, f) => sum + f.size, 0);
+    const files = [];
+
+    if (originalSize > MAX_ZIP_SIZE) {
+        const sizeMB = (originalSize / (1024 * 1024)).toFixed(0);
+        const limitMB = (MAX_ZIP_SIZE / (1024 * 1024)).toFixed(0);
+        onProgress({
+            stage: 'too_large',
+            files,
+            overallProgress: 100,
+            originalZipSize: originalSize,
+            sizeMB,
+            limitMB,
+            reason: `A pasta (${sizeMB} MB) é demasiado grande para ser processada pelo browser. O limite de processamento é ${limitMB} MB.`,
+        });
+        return { processedFiles: [], files, originalSize, hasImages: false, tooLarge: true };
+    }
+
+    // Filter valid entries
+    const entries = [];
+    for (const file of allFiles) {
+        const relativePath = file.webkitRelativePath || file.name;
+        if (SKIP_PATTERN.test(relativePath)) continue;
+
+        const type = IMAGE_EXTENSIONS.test(file.name)
+            ? 'image'
+            : PDF_EXTENSION.test(file.name)
+              ? 'pdf'
+              : 'unsupported';
+
+        entries.push({ relativePath, file, type });
+        files.push({
+            name: relativePath,
+            originalSize: file.size,
+            compressedSize: 0,
+            type,
+            status: 'pending',
+            error: null,
+        });
+    }
+
+    const imageCount = entries.filter(e => e.type === 'image').length;
+    const hasImages = imageCount > 0;
+
+    if (entries.length === 0) {
+        onProgress({ stage: 'done', files, overallProgress: 100, originalZipSize: originalSize, hasImages });
+        return { processedFiles: [], files, originalSize, hasImages, tooLarge: false };
+    }
+
+    onProgress({ stage: 'extracting', files, overallProgress: 5, originalZipSize: originalSize });
+
+    const processedFiles = [];
+    let imagesProcessed = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+        if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        const { relativePath, file, type } = entries[i];
+        const fileInfo = files[i];
+
+        if (type === 'image') {
+            fileInfo.status = 'compressing';
+            onProgress({
+                stage: 'compressing',
+                files: [...files],
+                overallProgress: 10 + Math.round((imagesProcessed / Math.max(imageCount, 1)) * 70),
+                originalZipSize: originalSize,
+                currentFile: imagesProcessed + 1,
+                totalImages: imageCount,
+                hasImages,
+            });
+
+            try {
+                const compressed = await compressImage(file);
+                processedFiles.push({ path: relativePath, blob: compressed, filename: file.name });
+                fileInfo.compressedSize = compressed.size;
+                fileInfo.status = 'compressed';
+            } catch (err) {
+                processedFiles.push({ path: relativePath, blob: file, filename: file.name });
+                fileInfo.compressedSize = file.size;
+                fileInfo.status = 'error';
+                fileInfo.error = err?.imageTooLarge
+                    ? 'Não processável pelo browser'
+                    : 'Falha na compressão';
+            }
+            imagesProcessed++;
+        } else if (type === 'pdf') {
+            processedFiles.push({ path: relativePath, blob: file, filename: file.name });
+            fileInfo.compressedSize = file.size;
+            fileInfo.status = 'passthrough';
+        } else {
+            fileInfo.compressedSize = 0;
+            fileInfo.status = 'excluded';
+        }
+
+        onProgress({
+            stage: 'compressing',
+            files: [...files],
+            overallProgress: 10 + Math.round(((i + 1) / entries.length) * 70),
+            originalZipSize: originalSize,
+            hasImages,
+        });
+    }
+
+    if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+    onProgress({
+        stage: 'processed',
+        files: [...files],
+        overallProgress: 80,
+        originalZipSize: originalSize,
+        hasImages,
+    });
+
+    return { processedFiles, files, originalSize, hasImages, tooLarge: false };
+}
