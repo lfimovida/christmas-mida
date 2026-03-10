@@ -598,14 +598,16 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         if (e.target) e.target.value = '';
 
         setIsProcessingZip(true);
-        setZipProcessingState(null);
+        setZipProcessingState({ uploadType: 'zip' });
+
+        const onProgress = (state) => setZipProcessingState(prev => ({ ...state, uploadType: prev?.uploadType ?? 'zip' }));
 
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
 
         let result;
         try {
-            result = await processZipFile(file, setZipProcessingState, abortController.signal);
+            result = await processZipFile(file, onProgress, abortController.signal);
 
             if (result.tooLarge) {
                 return;
@@ -624,7 +626,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         await uploadProcessedFiles(result.processedFiles, result.files);
     };
 
-    const handleFolderUpload = async (e) => {
+    const handleFolderUpload = async (e, uploadType = 'folder') => {
         const files = e.target.files;
         if (!files || files.length === 0 || !proposalId) return;
 
@@ -635,14 +637,16 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
         if (e.target) e.target.value = '';
 
         setIsProcessingZip(true);
-        setZipProcessingState(null);
+        setZipProcessingState({ uploadType });
+
+        const onProgress = (state) => setZipProcessingState(prev => ({ ...state, uploadType: prev?.uploadType ?? uploadType }));
 
         const abortController = new AbortController();
         abortControllerRef.current = abortController;
 
         let result;
         try {
-            result = await processFolderFiles(fileArray, setZipProcessingState, abortController.signal);
+            result = await processFolderFiles(fileArray, onProgress, abortController.signal);
 
             if (result.tooLarge) {
                 return;
@@ -817,7 +821,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                                             className="hidden"
                                             accept="image/*,.pdf"
                                             multiple
-                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e); }}
+                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'files'); }}
                                             disabled={isProcessingZip}
                                         />
                                         Selecionar Ficheiros
@@ -827,7 +831,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                                             ref={folderInputRef}
                                             type="file"
                                             className="hidden"
-                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e); }}
+                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'folder'); }}
                                             disabled={isProcessingZip}
                                             webkitdirectory=""
                                             directory=""

@@ -35,9 +35,10 @@ function FileStatusIcon({ status }) {
 function stageLabel(state) {
     if (!state) return '';
     const img = state.hasImages;
+    const isZip = state.uploadType === 'zip';
     switch (state.stage) {
         case 'extracting':
-            return 'A extrair ZIP...';
+            return isZip ? 'A extrair ZIP...' : 'A preparar ficheiros...';
         case 'compressing':
             if (img && state.currentFile && state.totalImages) {
                 return `A comprimir imagens... (${state.currentFile}/${state.totalImages})`;
@@ -51,32 +52,35 @@ function stageLabel(state) {
         case 'done':
             return 'Concluído!';
         case 'too_large':
-            return 'Não foi possível enviar o ZIP';
+            return isZip ? 'Não foi possível enviar o ZIP' : 'Não foi possível enviar os ficheiros';
         case 'upload_error':
             return 'Erro ao enviar ficheiros';
         case 'error':
-            return 'Erro ao processar ZIP';
+            return isZip ? 'Erro ao processar ZIP' : 'Erro ao processar ficheiros';
         default:
             return '';
     }
 }
 
 function stageTitle(state) {
-    if (!state) return 'A processar ZIP...';
+    if (!state) return 'A processar ficheiros...';
     const img = state.hasImages;
+    const isZip = state.uploadType === 'zip';
     switch (state.stage) {
         case 'uploading':
             return 'A enviar ficheiros';
         case 'done':
-            return img ? 'ZIP otimizado e enviado' : 'ZIP processado e enviado';
+            if (isZip) return img ? 'ZIP otimizado e enviado' : 'ZIP processado e enviado';
+            return img ? 'Ficheiros otimizados e enviados' : 'Ficheiros enviados';
         case 'too_large':
-            return 'ZIP demasiado grande';
+            return isZip ? 'ZIP demasiado grande' : 'Ficheiros demasiado grandes';
         case 'upload_error':
             return 'Erro no envio';
         case 'error':
             return 'Erro';
         default:
-            return img ? 'A otimizar ZIP...' : 'A processar ZIP...';
+            if (isZip) return img ? 'A otimizar ZIP...' : 'A processar ZIP...';
+            return img ? 'A otimizar ficheiros...' : 'A processar ficheiros...';
     }
 }
 
