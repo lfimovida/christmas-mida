@@ -20,7 +20,8 @@ class HomeLifeInsuranceCoverageSeeder extends Seeder
             'home-life' =>
             [
                 'Invalidez Absoluta E Definitiva (Seguro Base)',
-                'Invalidez Total E Permanente 60% (Seguro Completo)'
+                'Invalidez Total E Permanente 60% (Seguro Completo)',
+                'Doenças Graves',
             ],
 
         ]);

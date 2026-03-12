@@ -1213,7 +1213,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                 <div className="min-w-[600px] sm:min-w-full">
                     {[
                         { key: "spread", label: "Spread" },
-                        { key: "euribor", label: "Euribor" }
+                        { key: "euribor", label: "TAM" }
                     ].map((rate) => (
                         <div key={rate.key} className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-2">
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
