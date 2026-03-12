@@ -174,7 +174,16 @@ class InsuranceProposalEmissionController extends Controller
         ]);
 
         $proposal = session()->get('proposal');
-        $proposal['steps'][$proposal['current_route']] = $validated;
+
+        // Always store under the correct key regardless of current_route state
+        // (browser back button can leave current_route pointing to a later step)
+        $proposal['current_route'] = 'proposal.insurance-type';
+
+        // Clear all steps after this one since the insurance type may have changed
+        $stepsToKeep = ['proposal.business-sector'];
+        $proposal['steps'] = array_intersect_key($proposal['steps'] ?? [], array_flip($stepsToKeep));
+        $proposal['steps']['proposal.insurance-type'] = $validated;
+
         session()->put('proposal', $proposal);
 
         return redirect()->intended(route("proposal.policyholder-question"));

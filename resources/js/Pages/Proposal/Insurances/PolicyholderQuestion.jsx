@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useForm, router } from "@inertiajs/react";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
@@ -7,9 +8,24 @@ import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
 
+const boolToDisplayValue = (val) => {
+    if (val === true) return "Sim";
+    if (val === false) return "Não";
+    return "";
+};
+
 export default function PolicyholderQuestion({ auth, stepData, previousRoute }) {
+    useEffect(() => {
+        history.pushState(null, "", window.location.href);
+        const handlePopState = () => {
+            history.pushState(null, "", window.location.href);
+        };
+        window.addEventListener("popstate", handlePopState);
+        return () => window.removeEventListener("popstate", handlePopState);
+    }, []);
+
     const { data, setData, post, processing, errors } = useForm({
-        is_first_insured: stepData?.is_first_insured || "",
+        is_first_insured: stepData?.is_first_insured ?? "",
     });
 
     const handleChange = (data) => {
@@ -37,6 +53,7 @@ export default function PolicyholderQuestion({ auth, stepData, previousRoute }) 
                     options={["Sim", "Não"]}
                     title="O tomador é a primeira pessoa segura?"
                     onChange={handleChange}
+                    value={boolToDisplayValue(data.is_first_insured)}
                     errorMessage={
                         errors.is_first_insured && "Escolha uma das opções"
                     }
