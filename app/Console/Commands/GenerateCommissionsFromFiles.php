@@ -82,7 +82,7 @@ class GenerateCommissionsFromFiles extends Command
                 $hasConflicts = true;
             }
 
-            $this->info("  Matched: " . ($stats['matched'] ?? 0) . " | Updated: " . ($stats['updated'] ?? 0) . " | Unmatched: " . ($stats['unmatched'] ?? 0));
+            $this->info("  Matched: " . ($stats['policies_matched'] ?? 0) . " | Payments created: " . ($stats['payments_created'] ?? 0) . " | Updated: " . ($stats['payments_updated'] ?? 0) . " | Unmatched: " . ($stats['unmatched'] ?? 0) . " | Skipped: " . ($stats['skipped'] ?? 0));
         }
 
         if (empty($importers)) {
@@ -93,7 +93,7 @@ class GenerateCommissionsFromFiles extends Command
         if (!empty($allUnmatched)) {
             $this->warn(count($allUnmatched) . " unmatched policies:");
             foreach (array_slice($allUnmatched, 0, 20) as $u) {
-                $this->line("  {$u['policy_number']} - {$u['customer_name']} ({$u['source']})");
+                $this->line("  {$u['number']} - {$u['tomador']} ({$u['source']})");
             }
             if (count($allUnmatched) > 20) {
                 $this->line("  ... and " . (count($allUnmatched) - 20) . " more");

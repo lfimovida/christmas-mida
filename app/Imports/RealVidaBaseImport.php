@@ -201,7 +201,9 @@ abstract class RealVidaBaseImport implements ToCollection
             'period_from'        => $this->getFormattedDate($row, 'Data Periodo De'),
             'period_to'          => $this->getFormattedDate($row, 'Data Periodo Ate'),
             'due_date'           => $this->getFormattedDate($row, 'Data Vencimento'),
-            'payment_date'       => $this->getPaymentStatus() === 'paid' ? now() : null,
+            'payment_date'       => $this->getPaymentStatus() === 'paid'
+                ? ($this->getFormattedDate($row, 'Data Periodo De') ?? now())
+                : null,
             'payment_status'     => $this->getPaymentStatus(),
             'collection_status'  => $this->getValue($row, 'Situacao'),
             'cobranca_type'      => $this->getValue($row, 'Cobrança'),
