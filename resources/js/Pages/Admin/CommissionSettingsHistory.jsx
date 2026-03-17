@@ -1,7 +1,7 @@
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { useState } from "react";
-import { ROLE_LABELS } from "@/utils/roleLabels";
+import { ROLE_LABELS } from "@/Utils/roleLabels";
 
 // -------------------------------------------------------
 // Label maps

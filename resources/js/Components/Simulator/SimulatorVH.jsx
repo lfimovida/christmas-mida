@@ -5,7 +5,7 @@ import NumberInput from "@/Components/NumberInput";
 import DateInput from "@/Components/DateInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import NifInput from "@/Components/NifInput";
-import { validateNIF } from "@/utils/nifValidation";
+import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";

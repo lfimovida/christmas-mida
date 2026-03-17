@@ -7,7 +7,7 @@ import ReceiptUploader from '@/Components/Comissoes/ReceiptUploader';
 import { formatarCurrency } from '@/lib/format-currency';
 import { Calendar, Download, X } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
-import { apiUrl } from '@/utils/apiUrl';
+import { apiUrl } from '@/Utils/apiUrl';
 
 const getMonthName = (month) => {
     const months = [

@@ -7,7 +7,7 @@ import BackButton from "@/Components/BackButton";
 import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({

@@ -8,8 +8,8 @@ import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import DateInput from "@/Components/DateInput";
 import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
-import { fillFormWithTestData } from "@/utils/testDataFiller";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 export default function FirstHolder({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({

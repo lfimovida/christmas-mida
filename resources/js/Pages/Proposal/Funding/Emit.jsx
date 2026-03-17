@@ -4,7 +4,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useForm, router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
 export default function Emit({ auth, month, previousRoute }) {
     const { post, processing } = useForm({});

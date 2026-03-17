@@ -1,6 +1,6 @@
 // pdfGeneratorSingle.jsx
 import React, { useState } from 'react';
-import { ROLE_LABELS } from '@/utils/roleLabels';
+import { ROLE_LABELS } from '@/Utils/roleLabels';
 import { pdf } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
 import { formatarCurrency } from '@/lib/format-currency';

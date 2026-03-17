@@ -5,7 +5,7 @@ import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
 import NifInput from "../NifInput";
-import { validateNIF } from "@/utils/nifValidation";
+import { validateNIF } from "@/Utils/nifValidation";
 import SelectInput from "../SelectInput";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";

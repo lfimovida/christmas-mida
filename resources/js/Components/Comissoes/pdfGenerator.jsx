@@ -13,7 +13,7 @@ import { handleToast } from '@/Components/toast';
 // Logo will be referenced as a URL string
 import axios from 'axios';
 
-import { ROLE_LABELS } from '@/utils/roleLabels';
+import { ROLE_LABELS } from '@/Utils/roleLabels';
 
 // Definindo estilos para o PDF no estilo Liberty
 const styles = StyleSheet.create({

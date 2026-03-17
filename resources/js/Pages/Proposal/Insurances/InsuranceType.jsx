@@ -8,7 +8,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import BackButton from "@/Components/BackButton";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
 export default function InsuranceType({
     auth,
