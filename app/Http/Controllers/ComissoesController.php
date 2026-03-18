@@ -265,7 +265,7 @@ class ComissoesController extends Controller
     public function ceoDebug()
     {
         $user = Auth::user();
-        
+
         // Only CEO and Financial Director roles can access
         if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
             abort(403, 'Only CEO and Financial Director roles can access this page');
@@ -276,125 +276,65 @@ class ComissoesController extends Controller
         $startDate = request()->get('start_date');
         $endDate = request()->get('end_date');
 
-        // Parse date range to get months
-        $monthsToCalculate = [];
+        // Query saved commissions from DB (much faster than recalculating)
+        $query = Commission::with(['user:id,name,email', 'user.roles', 'commissionStatus']);
+
+        if ($userId) {
+            $query->where('user_id', $userId);
+        }
+
         if ($startDate && $endDate) {
             $start = \Carbon\Carbon::parse($startDate);
             $end = \Carbon\Carbon::parse($endDate);
-            
-            $current = $start->copy()->startOfMonth();
-            while ($current->lte($end->copy()->endOfMonth())) {
-                $monthsToCalculate[] = [
-                    'year' => $current->year,
-                    'month' => $current->month,
-                ];
-                $current->addMonth();
-            }
+            $query->where(function ($q) use ($start, $end) {
+                $current = $start->copy()->startOfMonth();
+                while ($current->lte($end->copy()->endOfMonth())) {
+                    $q->orWhere(function ($sq) use ($current) {
+                        $sq->where('year', $current->year)->where('month', $current->month);
+                    });
+                    $current->addMonth();
+                }
+            });
         } elseif ($startDate) {
             $start = \Carbon\Carbon::parse($startDate);
-            $monthsToCalculate[] = [
-                'year' => $start->year,
-                'month' => $start->month,
-            ];
+            $query->where('year', $start->year)->where('month', $start->month);
         } elseif ($endDate) {
             $end = \Carbon\Carbon::parse($endDate);
-            $monthsToCalculate[] = [
-                'year' => $end->year,
-                'month' => $end->month,
+            $query->where('year', $end->year)->where('month', $end->month);
+        }
+
+        $dbCommissions = $query->get();
+
+        $commissions = $dbCommissions->map(function ($c) {
+            $status = $c->commissionStatus;
+            return [
+                'id' => $c->id,
+                'user_id' => $c->user_id,
+                'user_name' => $c->user?->name ?? 'N/A',
+                'user_email' => $c->user?->email ?? 'N/A',
+                'month' => $c->month,
+                'year' => $c->year,
+                'status' => $status?->slug ?? 'pending-receipt',
+                'status_name' => $status?->name ?? 'Pendente de Recibo',
+                'total_api' => (float) $c->total_api,
+                'gross_commission' => (float) $c->gross_commission,
+                'net_amount' => (float) $c->net_amount,
+                'retention_fund' => (float) $c->retention_fund,
+                'commission_refund_total' => (float) $c->commission_refund_total,
+                'total_charged' => (float) $c->total_charged,
+                'bonus_receivable' => 0,
+                'bonus_refund' => 0,
+                'has_receipt' => false,
+                'is_paid' => $status?->slug === 'paid',
+                'receipt_file_name' => null,
+                'created_at' => $c->created_at?->toDateTimeString(),
+                'is_calculated' => false,
             ];
-        }
-
-        // Get users to calculate commissions for
-        $usersQuery = \App\Models\User::whereHas('roles', function($query) {
-            $query->whereIn('name', [
-                'Consultant', 
-                'TeamDirector', 
-                'JuniorDistrictDirector', 
-                'Coordinator', 
-                'NationalCoordinator', 
-                'OperationsDirector'
-            ]);
-        });
-
-        if ($userId) {
-            $usersQuery->where('id', $userId);
-        }
-
-        $users = $usersQuery->get();
-
-        $commissions = collect();
-        $commissionGenerator = new \App\Services\Commissions\CommissionGenerator();
-
-        // Calculate commissions for each user/month combination
-        foreach ($users as $userToCalculate) {
-            foreach ($monthsToCalculate as $monthData) {
-                try {
-                    $role = $userToCalculate->getRoleNames()->first();
-                    $commissionClasses = \App\Services\Commissions\GenericCommissionMethods::getCommissionClasses();
-
-                    if (!isset($commissionClasses[$role])) {
-                        continue; // Skip users without commission calculator
-                    }
-
-                    // Instantiate the calculator
-                    $commissionCalculator = new $commissionClasses[$role](
-                        $userToCalculate, 
-                        $monthData['month'], 
-                        $monthData['year']
-                    );
-
-                    // Calculate commission (without saving)
-                    $currentDate = \Carbon\Carbon::now();
-                    $commissionSummary = $commissionCalculator->calculate($userToCalculate, $currentDate);
-
-                    // Transform CommissionSummary to match database format
-                    $personalTotals = $commissionSummary->getPersonal();
-                    $teamTotals = $commissionSummary->getTeam();
-                    
-                    // Only include if there's meaningful data
-                    $hasData = $commissionSummary->total_api > 0 
-                        || $commissionSummary->gross_commission > 0 
-                        || $commissionSummary->net_amount > 0
-                        || $commissionSummary->commission_refund_total > 0;
-
-                    if ($hasData) {
-                        $commissions->push([
-                            'id' => 'calculated_' . $userToCalculate->id . '_' . $monthData['year'] . '_' . $monthData['month'],
-                            'user_id' => $userToCalculate->id,
-                            'user_name' => $userToCalculate->name,
-                            'user_email' => $userToCalculate->email,
-                            'month' => $monthData['month'],
-                            'year' => $monthData['year'],
-                            'status' => 'pending-receipt', // Calculated commissions are always pending
-                            'status_name' => 'Pendente de Recibo',
-                            'total_api' => (float) $commissionSummary->total_api,
-                            'gross_commission' => (float) $commissionSummary->gross_commission,
-                            'net_amount' => (float) $commissionSummary->net_amount,
-                            'retention_fund' => (float) $commissionSummary->retention_fund,
-                            'commission_refund_total' => (float) $commissionSummary->commission_refund_total,
-                            'total_charged' => (float) $commissionSummary->total_charged,
-                            'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
-                            'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
-                            'has_receipt' => false,
-                            'is_paid' => false,
-                            'receipt_file_name' => null,
-                            'created_at' => \Carbon\Carbon::create($monthData['year'], $monthData['month'], 1)->toDateTimeString(),
-                            'is_calculated' => true, // Flag to indicate this is a calculated (not saved) commission
-                        ]);
-                    }
-                } catch (\Exception $e) {
-                    \Illuminate\Support\Facades\Log::error("Error calculating commission for user {$userToCalculate->id}, month {$monthData['month']}/{$monthData['year']}: " . $e->getMessage());
-                    // Continue with other users/months
-                }
-            }
-        }
-
-        // Sort commissions
-        $commissions = $commissions->sortByDesc(function ($commission) {
+        })->sortByDesc(function ($commission) {
             return $commission['year'] . '-' . str_pad($commission['month'], 2, '0', STR_PAD_LEFT);
         })->values();
 
-        // Calculate aggregated totals for the date range
+        // Calculate aggregated totals
         $aggregatedTotals = [
             'total_commissions' => $commissions->count(),
             'total_api' => $commissions->sum('total_api'),
@@ -427,6 +367,77 @@ class ComissoesController extends Controller
             'aggregatedTotals' => $aggregatedTotals,
             'filters' => [
                 'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ],
+        ]);
+    }
+
+    public function overdueReport()
+    {
+        $user = Auth::user();
+
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            abort(403, 'Only CEO and Financial Director roles can access this page');
+        }
+
+        $startDate = request()->get('start_date');
+        $endDate = request()->get('end_date');
+
+        // Aggregate policy_payments by user for overdue/problematic statuses
+        $query = \App\Models\PolicyPayment::with(['policy.user:id,name,email,agent_code'])
+            ->whereIn('payment_status', ['overdue', 'in_collection', 'pending_cancellation', 'cancelled']);
+
+        if ($startDate) {
+            $query->where('period_from', '>=', $startDate);
+        }
+        if ($endDate) {
+            $query->where('period_from', '<=', $endDate);
+        }
+
+        $payments = $query->get();
+
+        // Group by user
+        $byUser = $payments->groupBy(function ($payment) {
+            return $payment->policy?->user_id;
+        })->filter(fn($group, $key) => $key !== null);
+
+        $report = $byUser->map(function ($userPayments, $userId) {
+            $user = $userPayments->first()->policy?->user;
+            $byStatus = $userPayments->groupBy('payment_status');
+
+            return [
+                'user_id' => $userId,
+                'user_name' => $user?->name ?? 'N/A',
+                'user_email' => $user?->email ?? 'N/A',
+                'agent_code' => $user?->agent_code ?? 'N/A',
+                'overdue_count' => ($byStatus->get('overdue') ?? collect())->count(),
+                'overdue_amount' => round(($byStatus->get('overdue') ?? collect())->sum('premium_commercial'), 2),
+                'in_collection_count' => ($byStatus->get('in_collection') ?? collect())->count(),
+                'in_collection_amount' => round(($byStatus->get('in_collection') ?? collect())->sum('premium_commercial'), 2),
+                'pending_cancellation_count' => ($byStatus->get('pending_cancellation') ?? collect())->count(),
+                'pending_cancellation_amount' => round(($byStatus->get('pending_cancellation') ?? collect())->sum('premium_commercial'), 2),
+                'cancelled_count' => ($byStatus->get('cancelled') ?? collect())->count(),
+                'cancelled_amount' => round(($byStatus->get('cancelled') ?? collect())->sum('premium_commercial'), 2),
+                'total_amount' => round($userPayments->sum('premium_commercial'), 2),
+                'total_count' => $userPayments->count(),
+            ];
+        })->sortByDesc('total_amount')->values();
+
+        // Totals
+        $totals = [
+            'overdue_amount' => $report->sum('overdue_amount'),
+            'in_collection_amount' => $report->sum('in_collection_amount'),
+            'pending_cancellation_amount' => $report->sum('pending_cancellation_amount'),
+            'cancelled_amount' => $report->sum('cancelled_amount'),
+            'total_amount' => $report->sum('total_amount'),
+            'agents_affected' => $report->count(),
+        ];
+
+        return Inertia::render('Comissoes/OverdueReport', [
+            'report' => $report,
+            'totals' => $totals,
+            'filters' => [
                 'start_date' => $startDate,
                 'end_date' => $endDate,
             ],
