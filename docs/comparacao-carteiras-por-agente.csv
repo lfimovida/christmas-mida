@@ -1,0 +1,190 @@
+Agente;Nome;Excel Apólices;Excel Carteira;BD Apólices;BD Carteira;Diferença;Diferença %;Estado
+1   ;Francisco José Meireles Barbosa;224;75.349,51;133;85.136,88;9.787,37;13%;BD acima
+2   ;Manuel Eduardo Tão Gomes da Silva;13;2.924,19;9;3.179,81;255,62;8.7%;BD acima
+3   ;Tiago João Ribeiro Teixeira;137;34.566,87;79;34.190,42;-376,45;-1.1%;Excel acima
+4   ;A/L- António Teixeira;0;0,00;0;0,00;0,00;0%;OK
+6   ;A/L- Inês Carvalho;3;288,72;2;288,72;0,00;0%;OK
+7   ;MK- OUTSMARTIS, Lda;6;1.295,15;3;1.295,15;0,00;0%;OK
+8   ;A/L- Andreia Alves;3;306,82;2;306,82;0,00;0%;OK
+9   ;A/L- Beatriz Gomes Nunes da Rosa;0;0,00;0;0,00;0,00;0%;OK
+12  ;Pedro Barbeiro;82;15.812,93;41;21.441,50;5.628,57;35.6%;BD acima
+17  ;DC- Eurico Manuel Canelas Fraga;4;363,88;2;363,88;0,00;0%;OK
+18  ;A/L- Clara Jesus Pinto Nóbrega;0;0,00;0;0,00;0,00;0%;OK
+20  ;A/L- Casa Capital;17;3.606,39;9;3.752,64;146,25;4.1%;BD acima
+21  ;A/L- Ana Sofia Ferreira Henriques;0;0,00;0;0,00;0,00;0%;OK
+22  ;Ana Vieira;68;18.783,40;36;21.025,93;2.242,53;11.9%;BD acima
+23  ;DC- Moisés Guerreiro de Oliveira;13;3.291,64;8;3.531,43;239,79;7.3%;BD acima
+25  ;A/L- RBIMOVEIS;9;2.587,79;5;2.629,48;41,69;1.6%;BD acima
+26  ;A/L- Anabela Maio Meireles;10;3.490,87;7;3.490,87;0,00;0%;OK
+27  ;Rui Lopes;38;14.215,93;22;18.764,31;4.548,38;32%;BD acima
+29  ;A/L- Paulo Sergio Campos Nogueira;2;167,77;1;167,77;0,00;0%;OK
+30  ;A/E- Celeste Maria Coelho Araujo;7;1.647,59;4;1.647,59;0,00;0%;OK
+31  ;A/L- Helder Carminé;0;0,00;0;0,00;0,00;0%;OK
+32  ;A/L- Triunfo Maximo;3;468,15;1;360,16;-107,99;-23.1%;Excel acima
+34  ;Hugo Vilhena;8;839,78;4;839,78;0,00;0%;OK
+35  ;A/L- Paula Cristina Martins Custodio;3;644,56;2;644,56;0,00;0%;OK
+36  ;Paulo Reis;10;6.420,57;5;6.420,57;0,00;0%;OK
+37  ;A/E- Olga Cristina Morgado Vieira;10;2.754,82;6;2.754,82;0,00;0%;OK
+38  ;A/E- Ricardo Miguel Teixeira Lopes Viega;3;432,97;2;432,97;0,00;0%;OK
+39  ;A/E- João Ricardo Soares Prima;2;437,13;1;437,13;0,00;0%;OK
+40  ;A/E- Liliana Maria Castro Moreira Batist;0;0,00;0;0,00;0,00;0%;OK
+41  ;A/E- Duarte Nuno Robalo de Jesus Tavares;6;546,45;3;546,45;0,00;0%;OK
+42  ;A/E- Sara Marisa Tuna Marinho;5;1.528,64;4;1.528,64;0,00;0%;OK
+44  ;A/E- Valter Peixoto;0;0,00;0;0,00;0,00;0%;OK
+45  ;A/E- Madeira Pinto;0;0,00;0;0,00;0,00;0%;OK
+46  ;A/E- Daniela Filipa Ferraz;5;967,98;3;993,93;25,95;2.7%;BD acima
+47  ;TÂNIA SANTOS;15;2.868,79;9;2.868,79;0,00;0%;OK
+49  ;Mario Mota;29;8.677,64;18;9.514,96;837,32;9.6%;BD acima
+50  ;A/L- HALL;37;7.541,85;21;10.658,01;3.116,16;41.3%;BD acima
+51  ;Hervé Mota;7;481,76;4;541,93;60,17;12.5%;BD acima
+54  ;DC- CLEIDE ORIANA GUIA DA SILVA;0;0,00;0;0,00;0,00;0%;OK
+55  ;Célia Elisabete Ribeiro;17;2.407,37;9;2.407,37;0,00;0%;OK
+57  ;DC- Carlos Guerreiro dos Santos Gonçalv;16;5.383,62;8;5.383,62;0,00;0%;OK
+60  ;DC- Élia Peraboa Velez;0;0,00;0;0,00;0,00;0%;OK
+62  ;Paulo Abrantes;11;2.256,56;6;2.886,54;629,98;27.9%;BD acima
+63  ;A/E- GONÇALO MENDES DA SILVA;4;281,42;2;345,88;64,46;22.9%;BD acima
+64  ;Fernando Boto;10;1.008,77;5;1.077,89;69,12;6.9%;BD acima
+65  ;A/E- Fernando Domingos Tempero Rodrigues;2;424,73;1;424,73;0,00;0%;OK
+67  ;A/E- Jaquimilde do Rosário Miranda;2;13,00;1;156,06;143,06;1100.5%;BD acima
+68  ;A/E-Susana dinis bento guerra dos santos;2;62,95;1;62,95;0,00;0%;OK
+70  ;A/E- Valter Pedro Gomes Agostinho;0;0,00;0;0,00;0,00;0%;OK
+72  ;A/E- Antonio Carlos Poço Godinho;1;181,84;1;205,80;23,96;13.2%;BD acima
+73  ;A/E- Henrique Abrantes Casanova Afonso;0;0,00;0;0,00;0,00;0%;OK
+74  ;João Marques;125;29.667,11;64;34.363,05;4.695,94;15.8%;BD acima
+75  ;A/E- JOÃO PAULO NEVES VIANA;2;327,10;1;327,10;0,00;0%;OK
+76  ;A/E- Arlindo Filipe Maia da Silva;2;175,43;1;175,43;0,00;0%;OK
+83  ;A/E- Sílvia Fernanda Soares Azinheira;2;231,53;1;231,53;0,00;0%;OK
+84  ;Fernando José Passinhas;2;419,56;1;419,56;0,00;0%;OK
+87  ;A/E- Daniel João Peraboa Chichorro Bago;0;0,00;0;0,00;0,00;0%;OK
+88  ;A/E- Ana Sofia dos S. Pereira de Bastos ;2;324,08;1;324,08;0,00;0%;OK
+92  ;A/E- Miguel Ângelo da Silva Estrela God;0;0,00;0;0,00;0,00;0%;OK
+95  ;DC/E- Lucinda da Conceição Miguel da S;1;543,85;1;543,85;0,00;0%;OK
+97  ;A/E- CARLA SOFIA FERNANDES FERREIRA;30;4.249,87;15;6.976,28;2.726,41;64.2%;BD acima
+99  ;Mário Rosa;26;4.178,59;12;5.462,76;1.284,17;30.7%;BD acima
+105 ;Edson Lázaro;32;9.707,82;18;27.727,38;18.019,56;185.6%;BD acima
+107 ;DC/E- NELSON FERNANDO LUÍS PIRES;22;3.152,72;11;4.253,81;1.101,09;34.9%;BD acima
+109 ;A/E- Ricardo Ferreira Filipe;4;249,61;2;327,04;77,43;31%;BD acima
+112 ;Teresa Guido;10;1.799,85;5;2.360,25;560,40;31.1%;BD acima
+113 ;DC/E- Hermano Gomes Nobre de Moura;2;455,91;1;654,84;198,93;43.6%;BD acima
+119 ;A/E- Diana Filipa Maia Jerónimo;24;2.584,29;13;4.296,26;1.711,97;66.2%;BD acima
+120 ;Martim Cavaca;6;764,90;3;1.015,43;250,53;32.8%;BD acima
+121 ;Cláudia Pinheiro;31;3.992,02;19;4.554,82;562,80;14.1%;BD acima
+122 ;Ana Batista Lourenço;2;181,64;1;284,46;102,82;56.6%;BD acima
+124 ;António Soares;0;0,00;2;669,78;669,78;100%;BD acima
+128 ;A/E-  Imaginário Maria;9;4.627,52;5;7.008,81;2.381,29;51.5%;BD acima
+130 ;Tânia Silva;2;405,16;1;532,67;127,51;31.5%;BD acima
+132 ;Liliana Maio Meireles;15;3.331,59;8;4.424,52;1.092,93;32.8%;BD acima
+133 ;AG- Sónia Cristina da Silva Félix;2;105,04;1;105,04;0,00;0%;OK
+134 ;AG- Teresa do Rosário Barroso Tapadas;2;35,84;1;107,51;71,67;200%;BD acima
+135 ;AG- Diogo Bernardo Prates de Oliveira;2;356,41;1;356,41;0,00;0%;OK
+137 ;Joana Sofia Alves;12;5.198,45;7;6.822,40;1.623,95;31.2%;BD acima
+140 ;AG- Ana Paula Lopes Dias Constantino;0;0,00;0;0,00;0,00;0%;OK
+141 ;Luísa Fonseca Barata;2;149,49;1;149,49;0,00;0%;OK
+142 ;Anabela Pinheiro;2;817,70;1;1.258,22;440,52;53.9%;BD acima
+144 ;AG- Gracinda Cardoso Batista;0;0,00;0;0,00;0,00;0%;OK
+149 ;DE- António Manuel Santos Nunes;3;830,88;3;875,98;45,10;5.4%;BD acima
+152 ;DE- Diana Maria Marreiros Fernandes Borb;10;1.370,98;5;1.978,23;607,25;44.3%;BD acima
+153 ;DE- Pedro Alexandre Ferrão Moroso Soare;39;8.164,46;20;11.626,75;3.462,29;42.4%;BD acima
+154 ;Ricardo Silva Gomes;8;1.658,01;4;2.463,84;805,83;48.6%;BD acima
+155 ;Paulo Reis;119;37.147,83;69;49.411,88;12.264,05;33%;BD acima
+156 ;João Inácio;20;3.127,28;10;4.683,16;1.555,88;49.8%;BD acima
+157 ;AG- Maria do Carmo da Silva;11;1.635,62;6;2.430,82;795,20;48.6%;BD acima
+158 ;Aníbal Conceição;4;271,50;1;162,62;-108,88;-40.1%;Excel acima
+162 ;Marta Lopes Bispo;8;1.295,69;4;2.045,47;749,78;57.9%;BD acima
+163 ;José Conceição;6;631,07;3;894,41;263,34;41.7%;BD acima
+167 ;D/E- Nuno Floriano Regueira Marques de M;0;0,00;0;0,00;0,00;0%;OK
+168 ;Domitila Martins Lima;4;759,85;2;1.162,21;402,36;53%;BD acima
+169 ;Ana Pereira Ferreira;6;1.794,55;3;2.529,95;735,40;41%;BD acima
+170 ;Fernando Silveiro;22;8.280,42;11;9.257,42;977,00;11.8%;BD acima
+173 ;AG- FILIPA ANDREIA DA SILVA LOPES FERREI;0;0,00;0;0,00;0,00;0%;OK
+174 ;Armando Costa;0;0,00;1;519,28;519,28;100%;BD acima
+179 ;Gonçalo Capeto Ramos;2;260,30;1;260,30;0,00;0%;OK
+182 ;Ana Cristina Marques;8;1.366,92;4;1.855,52;488,60;35.7%;BD acima
+185 ;A/E- Fábio André da Silva Baptista;8;388,85;4;501,83;112,98;29.1%;BD acima
+186 ;D/E- Pedro Miguel Jorge Mendes;4;407,49;2;473,47;65,98;16.2%;BD acima
+189 ;Ana Araújo;2;204,90;1;312,45;107,55;52.5%;BD acima
+190 ;A/E- Paula Rita Paiva de Carvalho;2;166,35;1;254,69;88,34;53.1%;BD acima
+192 ;Maria Filomena Pinho Silva;1;269,84;1;269,84;0,00;0%;OK
+194 ;Fabrice Capitão;2;177,97;1;177,97;0,00;0%;OK
+195 ;D/E- Anabela Sofia Antunes da Graça Rod;0;0,00;0;0,00;0,00;0%;OK
+196 ;A/E- Catarina Fernandes Marques de Matos;0;0,00;0;0,00;0,00;0%;OK
+203 ;A/E- Maria Miriam Carvalho Mateus;2;350,58;1;537,60;187,02;53.3%;BD acima
+204 ;Carlos Alberto da Silva;1;21,12;1;138,72;117,60;556.8%;BD acima
+210 ;A/E- Rute Alexandra da Silva Carrajola;0;0,00;0;0,00;0,00;0%;OK
+213 ;Paulo Andrade;84;19.624,30;45;26.708,45;7.084,15;36.1%;BD acima
+214 ;Edgar Jorge;6;442,20;3;802,01;359,81;81.4%;BD acima
+216 ;A/E- YULIYA MUNTYAN DOS SANTOS BERNARDO;4;1.255,66;3;1.481,79;226,13;18%;BD acima
+225 ;Daniela Machado;6;845,02;3;946,38;101,36;12%;BD acima
+226 ;DE-Marco André Clemente da Costa;0;0,00;0;0,00;0,00;0%;OK
+231 ;A/E-Cátia Alexandra Dos Anjos Rocha Cat;3;754,68;2;904,17;149,49;19.8%;BD acima
+232 ;Katia Carvalho;8;1.176,35;4;1.636,75;460,40;39.1%;BD acima
+233 ;Frederico Luis Mesquita;2;157,75;1;250,63;92,88;58.9%;BD acima
+238 ;A/E-Ana Margarida Marques Rufino;0;0,00;0;0,00;0,00;0%;OK
+239 ;Amilcar Pires;19;4.552,90;10;5.693,87;1.140,97;25.1%;BD acima
+241 ;D/E-Tiago Luís Cardoso Dias;2;142,77;1;142,77;0,00;0%;OK
+242 ;A/E-Liliana João Caldeira Lopes;0;0,00;0;0,00;0,00;0%;OK
+247 ;A/E-Carla Braizinha;22;6.849,62;12;8.167,08;1.317,46;19.2%;BD acima
+253 ;AG/E-CÁTIA ALEXANDRA MANGERONA DA SILVA;2;57,41;1;57,84;0,43;0.7%;OK
+254 ;A/E-EUNICE MARIA MARTINS FARINHA;4;256,16;2;439,78;183,62;71.7%;BD acima
+258 ;EMANUEL MARQUES;6;558,70;3;745,65;186,95;33.5%;BD acima
+259 ;RUI MIGUEL LOPES;10;1.733,00;5;2.417,50;684,50;39.5%;BD acima
+261 ;RUI FRANCISCO ARCÂNGELO;2;436,89;1;436,89;0,00;0%;OK
+264 ;RENATA ALBUQUERQUE;1;749,72;1;749,72;0,00;0%;OK
+269 ;PAULA BUCHO GARCIA;20;3.711,52;10;5.459,03;1.747,51;47.1%;BD acima
+272 ;Rui Enes;34;12.262,99;18;12.318,44;55,45;0.5%;BD acima
+273 ;MARCO FARIA;1;506,93;1;506,93;0,00;0%;OK
+274 ;SÉRGIO PINHEIRO MOURA;16;3.369,43;9;4.004,90;635,47;18.9%;BD acima
+275 ;Luís Bicho;178;39.597,20;91;51.094,37;11.497,17;29%;BD acima
+277 ;GILBERTO PIRES;2;357,57;1;517,89;160,32;44.8%;BD acima
+279 ;Lígia Reis Pires;2;108,06;1;149,46;41,40;38.3%;BD acima
+280 ;Cristina Maria Duque;2;448,63;1;652,67;204,04;45.5%;BD acima
+281 ;Eunice Manuela Vieira;12;4.169,08;6;5.817,36;1.648,28;39.5%;BD acima
+282 ;DE/E-Daniel Gonçalo Batalha Ramos;2;1.043,72;1;1.528,07;484,35;46.4%;BD acima
+286 ;ANA PARIS;24;5.687,28;13;7.294,75;1.607,47;28.3%;BD acima
+295 ;Miguel Soares;16;1.686,51;8;2.241,49;554,98;32.9%;BD acima
+298 ;AG/E-Lilian Barbosa Pereira dos Santos;1;1.388,14;1;1.388,14;0,00;0%;OK
+299 ;AG/E-MARINA CALADO GERALDO;0;0,00;0;0,00;0,00;0%;OK
+302 ;MARIA JOÃO COELHO;2;252,74;1;368,26;115,52;45.7%;BD acima
+308 ;Cátia Marisa Santos;7;396,93;4;654,34;257,41;64.9%;BD acima
+309 ;Elder Mendonça;2;297,01;1;297,01;0,00;0%;OK
+310 ;DE/E-PEDRO MATOS SANTOS;0;0,00;0;0,00;0,00;0%;OK
+314 ;AG/E-VANÍDIA LOPES MENDES;12;295,99;6;545,32;249,33;84.2%;BD acima
+315 ;PEDRO VALENTE SILVA;2;191,10;1;191,10;0,00;0%;OK
+316 ;RICARDO BRANCO;7;328,59;4;342,65;14,06;4.3%;BD acima
+317 ;AG/E-RUI ALBERTO DA SILVA MORAIS;22;2.434,78;11;3.443,41;1.008,63;41.4%;BD acima
+318 ;SARA SETOCA;4;198,01;2;280,81;82,80;41.8%;BD acima
+319 ;Marisa Pinho Leal;6;836,22;3;922,43;86,21;10.3%;BD acima
+323 ;Sandra Lopes Garcia;9;2.698,06;5;2.958,89;260,83;9.7%;BD acima
+324 ;TOMÁS PEREIRA;14;2.123,21;7;3.031,85;908,64;42.8%;BD acima
+325 ;DE/E-MÁRCIA FILIPA VIRTUOSO PAULO;2;290,81;1;405,88;115,07;39.6%;BD acima
+327 ;DE/E-LISANDRA ISABEL SOUSA SOARES;0;0,00;0;0,00;0,00;0%;OK
+328 ;DE/E-ANA RAQUEL BRANCO MENDES;0;0,00;0;0,00;0,00;0%;OK
+329 ;Dora Silveira;76;10.640,26;38;13.016,17;2.375,91;22.3%;BD acima
+330 ;MARCO AURÉLIO PINTO;6;741,61;3;998,39;256,78;34.6%;BD acima
+332 ;AG/E-ANA SOFIA CANELAS MOTA;0;0,00;0;0,00;0,00;0%;OK
+334 ;DE/E-JOSÉ MARCOS DE OLIVEIRA MARTINS;6;1.092,54;3;1.317,23;224,69;20.6%;BD acima
+338 ;DE/E-BRUNO ALEXANDRE DELL´ANNA SOBRAL D;5;1.487,18;3;1.698,33;211,15;14.2%;BD acima
+339 ;AG/E-LUÍS CARLOS DA PAIXÃO CABRAL LEAN;2;1.082,03;1;1.456,31;374,28;34.6%;BD acima
+341 ;ALDA BRITES;2;24,17;1;99,32;75,15;310.9%;BD acima
+342 ;AG/E-Rui Manuel de Almeida Brás;2;475,75;1;670,60;194,85;41%;BD acima
+344 ;JOÃO FILIPE RODRIGUES;18;3.317,25;11;3.721,61;404,36;12.2%;BD acima
+348 ;Andreia Garcia Rua;2;72,68;1;98,45;25,77;35.5%;BD acima
+352 ;DE/E-SANDRA ISABEL DA SILVA SANTOS GODIN;0;0,00;0;0,00;0,00;0%;OK
+357 ;CRISTINA MARGARIDA DOS SANTOS;2;173,79;1;233,48;59,69;34.3%;BD acima
+361 ;DE/E-JOÃO PEDRO DOS SANTOS MEDEIROS;2;23,40;1;70,21;46,81;200%;BD acima
+364 ;DE/E-CATARINA SOFIA SIMÕES OLIVEIRA;3;138,18;0;0,00;-138,18;-100%;Excel acima
+365 ;Arlindo Quitério;38;4.777,06;22;5.464,50;687,44;14.4%;BD acima
+368 ;DE/E-MARCELO JOSÉ DIAS AGUIAR;2;224,20;0;0,00;-224,20;-100%;Excel acima
+369 ;Ana Bicho;55;11.058,01;29;14.478,79;3.420,78;30.9%;BD acima
+373 ;A/E-QUEZIA CATARINA FINITO;4;726,61;2;726,61;0,00;0%;OK
+374 ;SUSANA MARIDALHO;2;462,75;1;619,84;157,09;33.9%;BD acima
+376 ;MARISA MAIO;3;553,72;2;588,92;35,20;6.4%;BD acima
+379 ;Alexandre Garganta;0;0,00;3;3.022,99;3.022,99;100%;BD acima
+381 ;Rui Pingo;12;1.829,99;6;2.468,78;638,79;34.9%;BD acima
+382 ;Marisa Correia;12;2.041,42;6;2.568,25;526,83;25.8%;BD acima
+385 ;Diogo Silva;2;390,11;1;528,23;138,12;35.4%;BD acima
+390 ;BRUNO DE JESUS BAPTISTA;4;287,57;2;287,57;0,00;0%;OK
+391 ;RAFAEL PINHEIRO MOURA;0;0,00;2;619,58;619,58;100%;BD acima
+
+TOTAIS;;;539.840,26;;676.014,82;136.174,56;;
+Matches (<1€): 72 | Mismatches: 114

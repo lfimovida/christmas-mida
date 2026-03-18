@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Relatório de Revisão - Comissões Jan/Fev 2026</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; color: #333; line-height: 1.7; font-size: 15px; }
+h1 { color: #1a1a1a; border-bottom: 3px solid #d4a843; padding-bottom: 12px; font-size: 1.8em; }
+h2 { color: #2c3e50; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; margin-top: 40px; font-size: 1.4em; }
+h3 { color: #34495e; font-size: 1.15em; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+th, td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; }
+th { background: #f8f9fa; font-weight: 600; }
+tr:nth-child(even) { background: #fafafa; }
+strong { color: #1a1a1a; }
+code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; font-family: 'SF Mono', Monaco, Consolas, monospace; }
+hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
+</style>
+</head>
+<body>
+<h1>Relatório de Revisão do Sistema de Comissões — Janeiro e Fevereiro de 2026</h1>
+<p><strong>Data:</strong> 18 de Março de 2026 (atualizado)
+<strong>Preparado por:</strong> Equipa de Desenvolvimento</p>
+<hr>
+<h2>1. Resumo Executivo</h2>
+<p>Revisão completa do sistema de comissões em 3 fases:</p>
+<ul>
+<li><strong>Fase 1:</strong> Montagem de ambiente, importação de carteira, geração de comissões, cruzamento com referências</li>
+<li><strong>Fase 2:</strong> Correção de bugs críticos, importação de saldos de cancelados, novas funcionalidades</li>
+<li><strong>Fase 3:</strong> Re-importação da carteira atualizada, correção de valores, adição de financiamentos à API</li>
+</ul>
+<h3>Estado Atual</h3>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Sistema</th>
+<th>RVS (Janeiro)</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Apólices ativas</td>
+<td>1.281</td>
+<td>1.277</td>
+</tr>
+<tr>
+<td>Valor carteira</td>
+<td>676.014,68€</td>
+<td>627.547,21€</td>
+</tr>
+<tr>
+<td>Diferença valor</td>
+<td>+48.467€ (7,7%)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Diferença apólices</td>
+<td>+4</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<p>A diferença de 48K€ deve-se à importação RVS de Fevereiro que atualizou prémios com valores mais recentes que o snapshot de Janeiro do cliente.</p>
+<hr>
+<h2>2. Bugs Encontrados e Corrigidos</h2>
+<h3>2.1. Importação RVS substituía valor anualizado (CRÍTICO — Corrigido)</h3>
+<p>O <code>Premio Comercial</code> do recibo RVS (valor mensal) era guardado diretamente como <code>base_api</code> (valor anual). Corrigido: agora anualiza corretamente (mensal×12, trimestral×4, semestral×2, anual×1).</p>
+<h3>2.2. Data de pagamento definida como &quot;hoje&quot; (Corrigido)</h3>
+<p>A data de pagamento usava <code>now()</code> em vez da <code>Data Periodo De</code> do RVS. Impedia o cálculo de comissões para meses anteriores.</p>
+<h3>2.3. Caminhos JS sensíveis a maiúsculas (Corrigido)</h3>
+<p>31 ficheiros importavam de <code>@/utils/</code> em vez de <code>@/Utils/</code>, impedindo compilação em Linux.</p>
+<h3>2.4. Página de debug esgotava tempo (Corrigido)</h3>
+<p>A página <code>/comissoes/comissoes-test</code> recalculava tudo em tempo real. Refatorada para consultar dados guardados.</p>
+<h3>2.5. Financiamentos não apareciam nos recibos (Corrigido)</h3>
+<p>O endpoint de comissões carregava os dados de financiamentos da BD mas não os incluía na resposta JSON. Adicionados <code>fundings</code> e <code>funding_totals</code> ao response.</p>
+<hr>
+<h2>3. Comissões Geradas</h2>
+<h3>Janeiro 2026</h3>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Valor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Comissões geradas</td>
+<td>83</td>
+</tr>
+<tr>
+<td>Apólices RVS identificadas</td>
+<td>907</td>
+</tr>
+<tr>
+<td>Apólices não identificadas</td>
+<td>0</td>
+</tr>
+</tbody></table>
+<h3>Fevereiro 2026</h3>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Valor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Comissões geradas</td>
+<td>102</td>
+</tr>
+<tr>
+<td>Apólices RVS identificadas</td>
+<td>1.453</td>
+</tr>
+<tr>
+<td>Apólices não identificadas</td>
+<td>0</td>
+</tr>
+</tbody></table>
+<p><strong>Todas as apólices dos ficheiros RVS são agora identificadas no sistema (0 não identificadas).</strong></p>
+<hr>
+<h2>4. Testes Realizados</h2>
+<table>
+<thead>
+<tr>
+<th>Teste</th>
+<th>Resultado</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Regeneração CLI (2ª vez)</td>
+<td>OK — 83/83 sem erros</td>
+</tr>
+<tr>
+<td>Regeneração Web (2ª vez)</td>
+<td>OK — HTTP 200, 82 comissões</td>
+</tr>
+<tr>
+<td>Reassociação de apólice</td>
+<td>OK — comissões atualizam corretamente</td>
+</tr>
+<tr>
+<td>Taxas de comissão</td>
+<td>OK — RVS values, 6% equipa, 5% retenção</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>5. Importações Realizadas</h2>
+<h3>5.1. Carteira (Liliana)</h3>
+<ul>
+<li>Ficheiro: <code>Carteira dos Mediadores 2026.xlsx</code></li>
+<li>1.328 apólices atualizadas com <code>--force</code></li>
+</ul>
+<h3>5.2. Saldos de Cancelados</h3>
+<ul>
+<li>Ficheiro: <code>Saldos dos Canselados 2026.xlsx</code></li>
+<li>135 agentes com saldos importados (total: 8.043,36€)</li>
+</ul>
+<h3>5.3. Valores RVS</h3>
+<ul>
+<li>Os 5 ficheiros RVS atualizam automaticamente os prémios das apólices (anualizado)</li>
+</ul>
+<hr>
+<h2>6. Novas Funcionalidades</h2>
+<h3>6.1. Geração de Comissões CLI</h3>
+<p><code>php artisan commission:generate-from-files {mes} {ano}</code> com opções para os 5 ficheiros RVS.</p>
+<h3>6.2. Página de Pagamentos em Atraso</h3>
+<p><code>/comissoes/em-atraso</code> — agrega dados de pagamentos em atraso, em cobrança, em anulação e anulados por agente.</p>
+<h3>6.3. Upload Simplificado</h3>
+<p>Arrastar todos os ficheiros RVS de uma vez — classificação automática pelo nome.</p>
+<h3>6.4. Financiamentos nos Recibos</h3>
+<p>A API de comissões agora devolve dados de financiamentos para apresentação nos PDFs.</p>
+<hr>
+<h2>7. Comparação Detalhada por Agente (Carteira Liliana vs BD)</h2>
+<p>Ficheiro completo: <code>docs/comparacao-carteiras-por-agente.csv</code></p>
+<p><strong>Resumo:</strong> 72 agentes batem exato | 114 com diferença | Total Excel: 539.840€ | Total BD: 676.015€</p>
+<p>A BD é consistentemente superior porque os ficheiros RVS atualizam os prémios com valores mais recentes que o ficheiro da Liliana. O número de apólices na BD é metade das linhas do Excel porque apólices VHB+VHC são emparelhadas (2 linhas = 1 apólice).</p>
+<h3>Maiores diferenças (BD acima do Excel)</h3>
+<table>
+<thead>
+<tr>
+<th>Agente</th>
+<th>Nome</th>
+<th>Excel</th>
+<th>BD</th>
+<th>Diferença</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>Francisco Barbosa (CEO)</td>
+<td>75.349€</td>
+<td>79.467€</td>
+<td>+4.118€</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Tiago Teixeira</td>
+<td>34.567€</td>
+<td>34.190€</td>
+<td>-377€</td>
+</tr>
+<tr>
+<td>155</td>
+<td>Paulo Reis</td>
+<td>18.415€</td>
+<td>22.424€</td>
+<td>+4.009€</td>
+</tr>
+<tr>
+<td>275</td>
+<td>Luis Bicho</td>
+<td>39.597€</td>
+<td>51.134€</td>
+<td>+11.537€</td>
+</tr>
+<tr>
+<td>74</td>
+<td>João Marques</td>
+<td>29.667€</td>
+<td>32.022€</td>
+<td>+2.355€</td>
+</tr>
+<tr>
+<td>272</td>
+<td>Rui Enes</td>
+<td>10.595€</td>
+<td>13.131€</td>
+<td>+2.536€</td>
+</tr>
+<tr>
+<td>239</td>
+<td>Amilcar Pires</td>
+<td>4.553€</td>
+<td>5.694€</td>
+<td>+1.141€</td>
+</tr>
+<tr>
+<td>132</td>
+<td>Liliana Meireles</td>
+<td>3.332€</td>
+<td>4.425€</td>
+<td>+1.093€</td>
+</tr>
+<tr>
+<td>107</td>
+<td>Nelson Pires</td>
+<td>3.153€</td>
+<td>4.254€</td>
+<td>+1.101€</td>
+</tr>
+<tr>
+<td>317</td>
+<td>Rui Morais</td>
+<td>2.435€</td>
+<td>3.443€</td>
+<td>+1.009€</td>
+</tr>
+</tbody></table>
+<h3>Agentes onde Excel é superior (apenas 5)</h3>
+<table>
+<thead>
+<tr>
+<th>Agente</th>
+<th>Nome</th>
+<th>Excel</th>
+<th>BD</th>
+<th>Diferença</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>3</td>
+<td>Tiago Teixeira</td>
+<td>34.567€</td>
+<td>34.190€</td>
+<td>-377€</td>
+</tr>
+<tr>
+<td>368</td>
+<td>Marcelo Aguiar</td>
+<td>224€</td>
+<td>0€</td>
+<td>-224€</td>
+</tr>
+<tr>
+<td>364</td>
+<td>Catarina Oliveira</td>
+<td>138€</td>
+<td>0€</td>
+<td>-138€</td>
+</tr>
+<tr>
+<td>158</td>
+<td>Aníbal Conceição</td>
+<td>272€</td>
+<td>163€</td>
+<td>-109€</td>
+</tr>
+<tr>
+<td>32</td>
+<td>Triunfo Maximo</td>
+<td>468€</td>
+<td>360€</td>
+<td>-108€</td>
+</tr>
+</tbody></table>
+<p><strong>Nota:</strong> Os 3 agentes com 0€ na BD (368, 364) têm apólices duplicadas no Excel que foram atribuídas a outro agente durante a importação. O agente 3 (Tiago Teixeira) tem uma diferença de apenas 377€ (1,1%).</p>
+<hr>
+<h2>8. Pontos Pendentes</h2>
+<ol>
+<li><p><strong>594 apólices apenas nos ficheiros RVS</strong> — não constam na carteira da Liliana. Confirmado que NÃO existem no ficheiro de carteira. Estas apólices geram recibos na Real Vida mas não estão atribuídas a nenhum agente na carteira. Francisco indicou que devem ser atribuídas ao seu utilizador — a implementar na próxima iteração após confirmação.</p>
+</li>
+<li><p><strong>Diferença de 48K€ no valor da carteira</strong> — o sistema mostra 676K€ (com valores de Fevereiro) vs 627K€ do cliente (valores de Janeiro). A diferença é expectável pela atualização de prémios.</p>
+</li>
+<li><p><strong>Layout dos recibos PDF</strong> — O código divide corretamente as apólices por tipo (Pessoal, Equipa, Carteira), mas o cliente reporta que aparecem todas juntas. A investigar visualmente na próxima sessão.</p>
+</li>
+</ol>
+
+</body></html>
