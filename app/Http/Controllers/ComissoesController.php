@@ -395,7 +395,12 @@ class ComissoesController extends Controller
             $query->where('period_from', '<=', $endDate);
         }
 
-        $payments = $query->get();
+        try {
+            $payments = $query->get();
+        } catch (\Exception $e) {
+            $payments = collect();
+            \Illuminate\Support\Facades\Log::error("Overdue report query failed: " . $e->getMessage());
+        }
 
         // Group by user
         $byUser = $payments->groupBy(function ($payment) {
