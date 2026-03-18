@@ -124,10 +124,29 @@ abstract class RealVidaBaseImport implements ToCollection
 
     protected function updatePolicyData(Policy $policy, $row): void
     {
-        // NOTE: Do NOT overwrite base_api with Premio Comercial from RVS receipts.
-        // Premio Comercial is a per-receipt charge (monthly/quarterly/etc.), while
-        // base_api stores the annualized premium from the carteira import.
-        // Per-receipt amounts are already stored in policy_payments.premium_commercial.
+        $premioComercial = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
+        if ($premioComercial === null || $premioComercial <= 0) return;
+
+        // Annualize the per-receipt premium based on the policy's payment splitting
+        $multiplier = match ($policy->paymentSplitting?->name) {
+            'Mensal' => 12,
+            'Trimestral' => 4,
+            'Semestral' => 2,
+            'Anual' => 1,
+            default => 12, // default to monthly if unknown
+        };
+
+        $annualizedApi = round($premioComercial * $multiplier, 2);
+
+        if ((float) $policy->base_api !== $annualizedApi) {
+            $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
+            PolicyPriceHistory::recordIfChanged(
+                $policy, $annualizedApi, (float) $policy->complementary_api, 'rvs_import',
+                $emissionDate ? Carbon::parse($emissionDate) : now()
+            );
+            $policy->base_api = $annualizedApi;
+            $policy->save();
+        }
     }
 
     protected function recordUnmatched($row, string $policyNumber): void
