@@ -608,9 +608,10 @@ class CommissionController extends Controller
 
         // Build query - financial users can view any commission, others only their own
         $query = \App\Models\Commission::with([
-            'commissionInsuranceTotals', 
+            'commissionInsuranceTotals',
             'commissionFundingTotals',
-            'policies', 
+            'commissionFundings',
+            'policies',
             'commissionStatus',
             'receipt.document',
             'user' // Add user relationship to get consultant name
@@ -726,6 +727,21 @@ class CommissionController extends Controller
             'retention_fund_total' => round((float) $retentionFundTotal, 2),
             'insurance_totals' => $insuranceTotals,
             'policies' => $policiesArray,
+            'fundings' => $commission->commissionFundings->map(fn($f) => [
+                'type' => $this->mapTypeToFrontend($f->type),
+                'number' => $f->number,
+                'deed_date' => $f->deed_date,
+                'deed_amount' => (float) $f->deed_amount,
+                'commission_rate' => (float) $f->commission_rate,
+                'commission' => (float) $f->commission,
+            ])->toArray(),
+            'funding_totals' => $commission->commissionFundingTotals->mapWithKeys(function ($total) {
+                return [$this->mapTypeToFrontend($total->type) => [
+                    'total_deed_amount' => (float) $total->total_deed_amount,
+                    'commission_receivable' => (float) $total->commission_receivable,
+                    'royal_receivable' => (float) $total->royal_receivable,
+                ]];
+            })->toArray(),
             'has_receipt' => $commission->hasReceipt(),
             'receipt_file_name' => $commission->receipt->file_name ?? null,
             'created_at' => $commission->created_at,
