@@ -124,16 +124,10 @@ abstract class RealVidaBaseImport implements ToCollection
 
     protected function updatePolicyData(Policy $policy, $row): void
     {
-        $newBaseApi = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
-        if ($newBaseApi !== null && (float) $policy->base_api !== (float) $newBaseApi) {
-            $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
-            PolicyPriceHistory::recordIfChanged(
-                $policy, $newBaseApi, (float) $policy->complementary_api, 'rvs_import',
-                $emissionDate ? Carbon::parse($emissionDate) : now()
-            );
-            $policy->base_api = $newBaseApi;
-            $policy->save();
-        }
+        // NOTE: Do NOT overwrite base_api with Premio Comercial from RVS receipts.
+        // Premio Comercial is a per-receipt charge (monthly/quarterly/etc.), while
+        // base_api stores the annualized premium from the carteira import.
+        // Per-receipt amounts are already stored in policy_payments.premium_commercial.
     }
 
     protected function recordUnmatched($row, string $policyNumber): void
@@ -201,7 +195,9 @@ abstract class RealVidaBaseImport implements ToCollection
             'period_from'        => $this->getFormattedDate($row, 'Data Periodo De'),
             'period_to'          => $this->getFormattedDate($row, 'Data Periodo Ate'),
             'due_date'           => $this->getFormattedDate($row, 'Data Vencimento'),
-            'payment_date'       => $this->getPaymentStatus() === 'paid' ? now() : null,
+            'payment_date'       => $this->getPaymentStatus() === 'paid'
+                ? ($this->getFormattedDate($row, 'Data Periodo De') ?? now())
+                : null,
             'payment_status'     => $this->getPaymentStatus(),
             'collection_status'  => $this->getValue($row, 'Situacao'),
             'cobranca_type'      => $this->getValue($row, 'Cobrança'),

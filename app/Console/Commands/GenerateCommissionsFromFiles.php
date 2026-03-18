@@ -1,0 +1,190 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Imports\PaidReceiptsImport;
+use App\Imports\OverduePaymentsImport;
+use App\Imports\InCollectionPaymentsImport;
+use App\Imports\CancellationProcessImport;
+use App\Imports\CancelledReceiptsImport;
+use App\Models\ImportConflict;
+use App\Models\User;
+use App\Services\Commissions\CommissionGenerator;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+use Maatwebsite\Excel\Facades\Excel;
+
+class GenerateCommissionsFromFiles extends Command
+{
+    protected $signature = 'commission:generate-from-files {month} {year}
+        {--paid-receipts= : Path to Recibos cobrados file}
+        {--overdue= : Path to Apólices com atraso file}
+        {--in-collection= : Path to Apólices em cobrança file}
+        {--cancellation-process= : Path to Apólices em anulação file}
+        {--cancelled-receipts= : Path to Recibos anulados file}
+        {--dry-run : Import files but skip commission generation}';
+
+    protected $description = 'Generate commissions from RVS Excel files (CLI equivalent of the web form)';
+
+    public function handle(CommissionGenerator $commissionGenerator): int
+    {
+        set_time_limit(600);
+
+        $month = (int) $this->argument('month');
+        $year  = (int) $this->argument('year');
+        $dryRun = $this->option('dry-run');
+
+        $this->info("Commission generation for {$month}/{$year}" . ($dryRun ? ' [DRY RUN]' : ''));
+
+        // Map options to importer instances
+        $fileMap = [
+            'paid-receipts'       => ['class' => PaidReceiptsImport::class,       'label' => 'Recibos cobrados'],
+            'overdue'             => ['class' => OverduePaymentsImport::class,    'label' => 'Apólices com atraso'],
+            'in-collection'       => ['class' => InCollectionPaymentsImport::class,'label' => 'Apólices em cobrança'],
+            'cancellation-process'=> ['class' => CancellationProcessImport::class, 'label' => 'Apólices em anulação'],
+            'cancelled-receipts'  => ['class' => CancelledReceiptsImport::class,   'label' => 'Recibos anulados'],
+        ];
+
+        $importers = [];
+        $allUnmatched = [];
+        $hasConflicts = false;
+
+        foreach ($fileMap as $optionKey => $config) {
+            $path = $this->option($optionKey);
+            if (!$path) continue;
+
+            if (!file_exists($path)) {
+                $this->error("File not found: {$path}");
+                return 1;
+            }
+
+            $this->info("Importing: {$config['label']} ({$path})");
+
+            $importer = new $config['class']();
+            $importer->setTargetMonth($month, $year);
+
+            // Suppress PhpSpreadsheet warnings (binary XLS format quirks)
+            set_error_handler(function ($errno, $errstr) {
+                if ($errno === E_WARNING || $errno === E_NOTICE || $errno === E_DEPRECATED) return true;
+                return false;
+            });
+            try {
+                Excel::import($importer, $path);
+            } finally {
+                restore_error_handler();
+            }
+
+            $stats = $importer->getStats();
+            $importers[] = $importer;
+            $allUnmatched = array_merge($allUnmatched, $importer->getUnmatched());
+
+            if ($importer->hasConflicts()) {
+                $hasConflicts = true;
+            }
+
+            $this->info("  Matched: " . ($stats['policies_matched'] ?? 0) . " | Payments created: " . ($stats['payments_created'] ?? 0) . " | Updated: " . ($stats['payments_updated'] ?? 0) . " | Unmatched: " . ($stats['unmatched'] ?? 0) . " | Skipped: " . ($stats['skipped'] ?? 0));
+        }
+
+        if (empty($importers)) {
+            $this->warn("No RVS files provided. Will generate for all eligible users.");
+        }
+
+        // Report unmatched policies
+        if (!empty($allUnmatched)) {
+            $this->warn(count($allUnmatched) . " unmatched policies:");
+            foreach (array_slice($allUnmatched, 0, 20) as $u) {
+                $this->line("  {$u['number']} - {$u['tomador']} ({$u['source']})");
+            }
+            if (count($allUnmatched) > 20) {
+                $this->line("  ... and " . (count($allUnmatched) - 20) . " more");
+            }
+        }
+
+        if ($hasConflicts) {
+            $conflictCount = ImportConflict::where('resolved', false)->count();
+            $this->error("{$conflictCount} unresolved import conflicts detected. Review before continuing.");
+            return 1;
+        }
+
+        if ($dryRun) {
+            $this->info("Dry run complete. No commissions generated.");
+            return 0;
+        }
+
+        // Collect matched user IDs
+        $matchedPolicyUserIds = [];
+        foreach ($importers as $importer) {
+            $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $importer->getMatchedUserIds());
+        }
+        $matchedPolicyUserIds = array_unique($matchedPolicyUserIds);
+
+        $commissionRoles = [
+            'Consultant',
+            'TeamDirector',
+            'JuniorDistrictDirector',
+            'Coordinator',
+            'NationalCoordinator',
+            'OperationsDirector',
+        ];
+
+        if (!empty($matchedPolicyUserIds)) {
+            // Expand to supervisors (up to 5 levels)
+            $affectedUserIds = $matchedPolicyUserIds;
+            $currentIds = $matchedPolicyUserIds;
+            for ($depth = 0; $depth < 5; $depth++) {
+                $supervisorIds = User::whereIn('id', $currentIds)
+                    ->whereNotNull('supervisor_id')
+                    ->pluck('supervisor_id')
+                    ->toArray();
+                $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
+                if (empty($newIds)) break;
+                $affectedUserIds = array_merge($affectedUserIds, $newIds);
+                $currentIds = $newIds;
+            }
+
+            $users = User::whereIn('id', $affectedUserIds)
+                ->whereHas('roles', function ($query) use ($commissionRoles) {
+                    $query->whereIn('name', $commissionRoles);
+                })->get();
+
+            $this->info("RVS matched " . count($matchedPolicyUserIds) . " policy owners → generating for {$users->count()} users (incl. supervisors)");
+        } else {
+            $users = User::whereHas('roles', function ($query) use ($commissionRoles) {
+                $query->whereIn('name', $commissionRoles);
+            })->get();
+
+            $this->info("No RVS files → generating for all {$users->count()} eligible users");
+        }
+
+        $generatedCount = 0;
+        $errors = [];
+        $bar = $this->output->createProgressBar($users->count());
+
+        foreach ($users as $user) {
+            try {
+                $commissionGenerator->generateCommission($user, $month, $year);
+                $generatedCount++;
+            } catch (\Exception $e) {
+                $errors[] = "{$user->name} (ID:{$user->id}): {$e->getMessage()}";
+                Log::error("Commission generation error for user {$user->id}: " . $e->getMessage(), [
+                    'trace' => $e->getTraceAsString()
+                ]);
+            }
+            $bar->advance();
+        }
+
+        $bar->finish();
+        $this->newLine(2);
+
+        $this->info("Commissions generated: {$generatedCount}/{$users->count()}");
+
+        if (!empty($errors)) {
+            $this->error(count($errors) . " errors:");
+            foreach ($errors as $err) {
+                $this->line("  ✗ {$err}");
+            }
+        }
+
+        return empty($errors) ? 0 : 1;
+    }
+}

@@ -6,7 +6,7 @@ import BackButton from "@/Components/BackButton";
 import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
-import { saveDraft, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
     const [uploadedFiles, setUploadedFiles] = useState({});

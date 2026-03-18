@@ -10,7 +10,7 @@ import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import CheckboxInput from "../CheckboxInput";
 import NifInput from "../NifInput";
-import { validateNIF } from "@/utils/nifValidation";
+import { validateNIF } from "@/Utils/nifValidation";
 import { useReactToPrint } from "react-to-print";
 import Loader from "../Loader";
 import PrintableVPResult from "./PrintableVPResult";

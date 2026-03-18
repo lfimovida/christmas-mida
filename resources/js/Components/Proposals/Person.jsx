@@ -11,9 +11,9 @@ import NifInput from "@/Components/NifInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraft, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import TestFillButton from "@/Components/TestFillButton";
-import { fillFormWithTestData } from "@/utils/testDataFiller";
+import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 const Person = forwardRef(function Person({
     genders,

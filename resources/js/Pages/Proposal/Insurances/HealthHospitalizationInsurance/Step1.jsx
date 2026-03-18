@@ -7,8 +7,8 @@ import DateInput from "@/Components/DateInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
-import { fillFormWithTestData } from "@/utils/testDataFiller";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 export default function HealthHospitalizationInsuranceStep1Form({
     auth,

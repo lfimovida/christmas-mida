@@ -3,14 +3,14 @@ import { useForm, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import NotesInput from "@/Components/Proposals/NotesInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
-import { fillFormWithTestData } from "@/utils/testDataFiller";
+import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 export default function FullLifeInsuranceStep1Form({
     auth,

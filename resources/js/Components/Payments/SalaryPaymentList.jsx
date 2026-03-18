@@ -7,7 +7,7 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { Calendar, Download, CheckCircle2, AlertCircle, Plus } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
-import { apiUrl } from '@/utils/apiUrl';
+import { apiUrl } from '@/Utils/apiUrl';
 
 const getMonthName = (month) => {
     const months = [

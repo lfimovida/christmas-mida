@@ -6,7 +6,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
 const boolToDisplayValue = (val) => {
     if (val === true) return "Sim";

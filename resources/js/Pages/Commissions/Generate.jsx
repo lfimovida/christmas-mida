@@ -61,6 +61,46 @@ export default function GenerateCommissions({ auth }) {
         }
     });
 
+    const classifyAndSetFiles = (files) => {
+        const patterns = [
+            { pattern: /recibos?\s*cobrad/i, field: 'paid_receipts_file' },
+            { pattern: /atraso/i, field: 'overdue_file' },
+            { pattern: /cobran[çc]a/i, field: 'in_collection_file' },
+            { pattern: /anula[çc][ãa]o/i, field: 'cancellation_process_file' },
+            { pattern: /anulados/i, field: 'cancelled_receipts_file' },
+        ];
+
+        const updates = {};
+        const unclassified = [];
+
+        files.forEach((file) => {
+            if (file.size > 16 * 1024 * 1024) {
+                handleToast({ type: 'error', message: `Ficheiro ${file.name} excede 16MB.` });
+                return;
+            }
+            const name = file.name;
+            let matched = false;
+            for (const { pattern, field } of patterns) {
+                if (pattern.test(name)) {
+                    updates[field] = file;
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) unclassified.push(file.name);
+        });
+
+        if (Object.keys(updates).length > 0) {
+            Object.entries(updates).forEach(([field, file]) => setData(field, file));
+        }
+        if (unclassified.length > 0) {
+            handleToast({ type: 'warning', message: `Ficheiros não classificados: ${unclassified.join(', ')}` });
+        }
+        if (Object.keys(updates).length > 0 && unclassified.length === 0) {
+            handleToast({ type: 'success', message: `${Object.keys(updates).length} ficheiros classificados automaticamente.` });
+        }
+    };
+
     const handleFileChange = (event, fieldName) => {
         const file = event.target.files[0];
         if (file) {
@@ -342,147 +382,59 @@ export default function GenerateCommissions({ auth }) {
                 )}
 
                 <div className="flex flex-col space-y-8">
-                    {/* Real Vida Seguros Files Section */}
+                    {/* Real Vida Seguros Files Section — Drag & Drop */}
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
                             <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
-                            <p className="text-sm text-gray-600 mt-1">Todos os ficheiros são opcionais. Carregue apenas os que tem disponíveis.</p>
+                            <p className="text-sm text-gray-600 mt-1">Arraste todos os ficheiros RVS para a zona abaixo. Os ficheiros serão classificados automaticamente pelo nome.</p>
                         </div>
 
-                        {/* File 1: In Collection */}
-                        <div className="flex flex-col space-y-2">
-                            <label className="font-medium text-gray-700">
-                                1. Apólices com Recibos em Cobrança
-                                <span className="text-xs text-gray-500 ml-2">(recibos ainda não pagos pelos clientes)</span>
-                            </label>
-                            <div className="flex items-center space-x-3">
-                                <input
-                                    type="file"
-                                    id="in_collection_file"
-                                    accept=".csv,.xls,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(e, 'in_collection_file')}
-                                />
-                                <label
-                                    htmlFor="in_collection_file"
-                                    className="flex items-center space-x-2 cursor-pointer px-4 py-2 bg-orange-50 hover:bg-orange-100 border border-orange-300 rounded-lg transition"
-                                >
-                                    <FiUploadCloud size={24} className="text-orange-600" />
-                                    <span className="text-orange-700 text-sm font-medium">Carregar ficheiro</span>
-                                </label>
-                                {data.in_collection_file && (
-                                    <p className="text-sm text-gray-700 font-medium">✓ {data.in_collection_file.name}</p>
-                                )}
-                            </div>
+                        {/* Drop Zone */}
+                        <div
+                            className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50 transition cursor-pointer"
+                            onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add('border-primary', 'bg-blue-50'); }}
+                            onDragLeave={(e) => { e.currentTarget.classList.remove('border-primary', 'bg-blue-50'); }}
+                            onDrop={(e) => {
+                                e.preventDefault();
+                                e.currentTarget.classList.remove('border-primary', 'bg-blue-50');
+                                const files = Array.from(e.dataTransfer.files);
+                                classifyAndSetFiles(files);
+                            }}
+                            onClick={() => document.getElementById('bulk_file_input').click()}
+                        >
+                            <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
+                            <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
+                            <p className="text-xs text-gray-400 mt-1">Aceita .xls, .xlsx, .csv (max. 16MB cada)</p>
                         </div>
+                        <input
+                            type="file"
+                            id="bulk_file_input"
+                            accept=".csv,.xls,.xlsx"
+                            multiple
+                            className="hidden"
+                            onChange={(e) => classifyAndSetFiles(Array.from(e.target.files))}
+                        />
 
-                        {/* File 2: Paid Receipts */}
-                        <div className="flex flex-col space-y-2">
-                            <label className="font-medium text-gray-700">
-                                2. Recibos Cobrados
-                                <span className="text-xs text-gray-500 ml-2">(confirmar pagamento de carteira e 1º ano)</span>
-                            </label>
-                            <div className="flex items-center space-x-3">
-                                <input
-                                    type="file"
-                                    id="paid_receipts_file"
-                                    accept=".csv,.xls,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(e, 'paid_receipts_file')}
-                                />
-                                <label
-                                    htmlFor="paid_receipts_file"
-                                    className="flex items-center space-x-2 cursor-pointer px-4 py-2 bg-green-50 hover:bg-green-100 border border-green-300 rounded-lg transition"
-                                >
-                                    <FiUploadCloud size={24} className="text-green-600" />
-                                    <span className="text-green-700 text-sm font-medium">Carregar ficheiro</span>
-                                </label>
-                                {data.paid_receipts_file && (
-                                    <p className="text-sm text-gray-700 font-medium">✓ {data.paid_receipts_file.name}</p>
-                                )}
+                        {/* Classified Files Preview */}
+                        {(data.paid_receipts_file || data.overdue_file || data.in_collection_file || data.cancellation_process_file || data.cancelled_receipts_file) && (
+                            <div className="space-y-2">
+                                {[
+                                    { key: 'in_collection_file', label: 'Apólices em Cobrança', color: 'orange' },
+                                    { key: 'paid_receipts_file', label: 'Recibos Cobrados', color: 'green' },
+                                    { key: 'overdue_file', label: 'Apólices com Atraso', color: 'yellow' },
+                                    { key: 'cancellation_process_file', label: 'Apólices em Anulação', color: 'red' },
+                                    { key: 'cancelled_receipts_file', label: 'Recibos Anulados', color: 'gray' },
+                                ].map(({ key, label, color }) => data[key] && (
+                                    <div key={key} className={`flex items-center justify-between px-4 py-2 bg-${color}-50 border border-${color}-200 rounded-lg`}>
+                                        <div className="flex items-center space-x-2">
+                                            <span className={`text-${color}-600 font-medium text-sm`}>{label}</span>
+                                            <span className="text-gray-500 text-xs">— {data[key].name}</span>
+                                        </div>
+                                        <button type="button" onClick={() => setData(key, null)} className="text-gray-400 hover:text-red-500 text-lg">&times;</button>
+                                    </div>
+                                ))}
                             </div>
-                        </div>
-
-                        {/* File 3: Overdue Payments */}
-                        <div className="flex flex-col space-y-2">
-                            <label className="font-medium text-gray-700">
-                                3. Apólices com Atraso de Pagamento
-                                <span className="text-xs text-gray-500 ml-2">(1ª Etapa)</span>
-                            </label>
-                            <div className="flex items-center space-x-3">
-                                <input
-                                    type="file"
-                                    id="overdue_file"
-                                    accept=".csv,.xls,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(e, 'overdue_file')}
-                                />
-                                <label
-                                    htmlFor="overdue_file"
-                                    className="flex items-center space-x-2 cursor-pointer px-4 py-2 bg-yellow-50 hover:bg-yellow-100 border border-yellow-300 rounded-lg transition"
-                                >
-                                    <FiUploadCloud size={24} className="text-yellow-600" />
-                                    <span className="text-yellow-700 text-sm font-medium">Carregar ficheiro</span>
-                                </label>
-                                {data.overdue_file && (
-                                    <p className="text-sm text-gray-700 font-medium">✓ {data.overdue_file.name}</p>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* File 4: Cancellation Process */}
-                        <div className="flex flex-col space-y-2">
-                            <label className="font-medium text-gray-700">
-                                4. Apólices em Processo de Anulação
-                                <span className="text-xs text-gray-500 ml-2">(2ª Etapa)</span>
-                            </label>
-                            <div className="flex items-center space-x-3">
-                                <input
-                                    type="file"
-                                    id="cancellation_process_file"
-                                    accept=".csv,.xls,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(e, 'cancellation_process_file')}
-                                />
-                                <label
-                                    htmlFor="cancellation_process_file"
-                                    className="flex items-center space-x-2 cursor-pointer px-4 py-2 bg-red-50 hover:bg-red-100 border border-red-300 rounded-lg transition"
-                                >
-                                    <FiUploadCloud size={24} className="text-red-600" />
-                                    <span className="text-red-700 text-sm font-medium">Carregar ficheiro</span>
-                                </label>
-                                {data.cancellation_process_file && (
-                                    <p className="text-sm text-gray-700 font-medium">✓ {data.cancellation_process_file.name}</p>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* File 5: Cancelled Receipts */}
-                    <div className="flex flex-col space-y-2">
-                            <label className="font-medium text-gray-700">
-                                5. Recibos Anulados
-                                <span className="text-xs text-gray-500 ml-2">(3ª Etapa)</span>
-                            </label>
-                            <div className="flex items-center space-x-3">
-                                <input
-                                    type="file"
-                                    id="cancelled_receipts_file"
-                                    accept=".csv,.xls,.xlsx"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(e, 'cancelled_receipts_file')}
-                                />
-                                <label
-                                    htmlFor="cancelled_receipts_file"
-                                    className="flex items-center space-x-2 cursor-pointer px-4 py-2 bg-gray-100 hover:bg-gray-200 border border-gray-300 rounded-lg transition"
-                                >
-                                    <FiUploadCloud size={24} className="text-gray-600" />
-                                    <span className="text-gray-700 text-sm font-medium">Carregar ficheiro</span>
-                                </label>
-                                {data.cancelled_receipts_file && (
-                                    <p className="text-sm text-gray-700 font-medium">✓ {data.cancelled_receipts_file.name}</p>
-                                )}
-                            </div>
-                        </div>
+                        )}
                     </div>
 
                     {/* Month & Year Selectors with Larger First Letter */}

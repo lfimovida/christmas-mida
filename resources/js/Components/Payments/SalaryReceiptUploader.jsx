@@ -5,7 +5,7 @@ import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
-import { apiUrl } from '@/utils/apiUrl';
+import { apiUrl } from '@/Utils/apiUrl';
 
 export default function SalaryReceiptUploader({
     salaryPaymentId,

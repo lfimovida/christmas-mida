@@ -4,7 +4,7 @@ import TextInput from "@/Components/TextInput";
 import NumberInput from "@/Components/NumberInput";
 import Checkbox from "@/Components/Checkbox";
 import NifInput from "@/Components/NifInput";
-import { validateNIF } from "@/utils/nifValidation";
+import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import HouseholdInput from "./HouseholdInput";

@@ -2,7 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { useState, useEffect } from "react";
-import { getAllDrafts, deleteDraft, isLocalStorageAvailable } from "@/utils/draftStorage";
+import { getAllDrafts, deleteDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import { handleToast } from "@/Components/toast";
 
 export default function Drafts({ auth }) {

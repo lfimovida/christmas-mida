@@ -295,6 +295,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
+    Route::get('/comissoes/em-atraso', [ComissoesController::class, 'overdueReport'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.overdue');
 
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {

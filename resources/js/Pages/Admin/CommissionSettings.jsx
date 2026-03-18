@@ -5,7 +5,7 @@ import SecondaryButton from "@/Components/SecondaryButton";
 import { handleToast } from "@/Components/toast";
 import { useEffect, useState, useCallback } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
-import { ROLE_LABELS } from "@/utils/roleLabels";
+import { ROLE_LABELS } from "@/Utils/roleLabels";
 
 // -------------------------------------------------------
 // Helpers

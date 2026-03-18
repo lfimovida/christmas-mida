@@ -6,8 +6,8 @@ import NotesInput from "@/Components/Proposals/NotesInput";
 import MultipleSelectionInput from "@/Components/MultipleSelectionInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/utils/draftStorage";
-import { fillFormWithTestData } from "@/utils/testDataFiller";
+import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { fillFormWithTestData } from "@/Utils/testDataFiller";
 
 export default function HealthHospitalizationInsuranceStep2Form({
     auth,

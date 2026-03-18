@@ -1,4 +1,4 @@
-import { isLocalhost } from "@/utils/testDataFiller";
+import { isLocalhost } from "@/Utils/testDataFiller";
 import SecondaryButton from "@/Components/SecondaryButton";
 
 /**

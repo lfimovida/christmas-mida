@@ -15,7 +15,7 @@ import { useState, useCallback } from 'react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import ComissionPdfGenerator from "./pdfGenerator";
 import { router } from "@inertiajs/react";
-import { apiUrl } from '@/utils/apiUrl';
+import { apiUrl } from '@/Utils/apiUrl';
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
   const [previewFile, setPreviewFile] = useState(null);
