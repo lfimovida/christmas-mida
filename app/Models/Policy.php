@@ -106,13 +106,9 @@ class Policy extends Model
             return 0;
         }
 
-        if ($this->payments()->exists()) {
-            return $this->payments()
-                ->where('payment_status', 'paid')
-                ->sum('premium_commercial');
-        }
-
-        // Fallback for imported policies without payment records
+        // Always use annualized API value (base_api + complementary_api)
+        // Don't use per-receipt premium_commercial as it only reflects
+        // individual payment periods, not the annual portfolio value
         return $this->totalApi();
     }
 
