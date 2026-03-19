@@ -22,15 +22,28 @@ hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
 <h1>Update de Comissões — 19 de Março de 2026</h1>
 <p><strong>Complemento ao relatório de revisão de 18 de Março</strong></p>
 <hr>
-<h2>Correções Adicionais</h2>
+<h2>Correções e Novas Funcionalidades</h2>
 <h3>1. Valores de carteira atualizados pela Real Vida (Corrigido)</h3>
 <p>Os valores das apólices (<code>base_api</code>) são agora corretamente atualizados com os dados dos ficheiros RVS, anualizando o <code>Prémio Comercial</code> de acordo com o fracionamento da apólice (mensal×12, trimestral×4, semestral×2, anual×1).</p>
 <h3>2. &quot;Valor em Carteira (em dia)&quot; mostrava valor incorreto (Corrigido)</h3>
 <p>A função que calcula o valor em carteira &quot;em dia&quot; somava o valor dos recibos individuais pagos em vez de usar o valor anualizado. Uma apólice mensal de 50€/mês aparecia como 50€ em vez de 600€. Corrigido para usar sempre o valor anualizado.</p>
-<h3>3. Financiamentos nos recibos de comissão (Corrigido)</h3>
-<p>O endpoint de comissões carregava os dados de financiamentos mas não os devolvia na resposta. Adicionados <code>fundings</code> e <code>funding_totals</code> ao JSON. O PDF agora inclui a secção <strong>FINANCIAMENTOS</strong> com tabela de processos, data de escritura, valor, taxa e comissão.</p>
-<p><strong>Demo:</strong> O recibo do Luís Bicho (Janeiro 2026) inclui 2 financiamentos de demonstração (FC-2026-001: 150.000€ e FC-2026-002: 200.000€) para validação visual. Para ver: Debug Comissões → Luís Bicho → Ver Detalhes → Gerar resumo → Visualizar.</p>
-<h3>4. Re-importação da carteira atualizada (Liliana)</h3>
+<h3>3. Financiamentos nos recibos de comissão (Novo)</h3>
+<p>O PDF de comissões inclui agora a secção <strong>FINANCIAMENTOS</strong> com tabela de processos, data de escritura, valor, taxa e comissão, mais subtotal e linha no resumo final.</p>
+<p><strong>Dados de demonstração:</strong> O recibo do Luís Bicho (Janeiro 2026) inclui 2 financiamentos fictícios para validação visual (FC-2026-001: 150.000€ e FC-2026-002: 200.000€). Estes dados são apenas para demonstração e não representam financiamentos reais. Para ver: Debug Comissões → Luís Bicho → Ver Detalhes → Gerar resumo → Visualizar.</p>
+<h3>4. &quot;Saldo de Dívida&quot; renomeado para &quot;Saldo de Cancelados&quot; (Corrigido)</h3>
+<p>A etiqueta &quot;Saldo de Dívida&quot; a vermelho dava a entender que o agente deve dinheiro. Renomeado para &quot;Saldo de Cancelados&quot; com cor âmbar e texto explicativo: &quot;Valor acumulado de cancelamentos. Descontado ao recibo apenas quando existem novos cancelamentos.&quot;</p>
+<h3>5. Desconto automático do saldo de cancelados no recibo (Novo)</h3>
+<p>Quando um agente tem saldo de cancelados acumulado E recebe uma comissão positiva, o saldo é agora <strong>descontado automaticamente do valor líquido do recibo</strong>. O desconto é registado no histórico de movimentos e aparece no PDF como &quot;Desconto saldo de cancelados&quot;.</p>
+<p><strong>Exemplo real — Luís Bicho (Janeiro 2026):</strong></p>
+<ul>
+<li>Comissão bruta: 1.740,52€</li>
+<li>Fundo de retenção (5%): -87,03€</li>
+<li>Desconto saldo de cancelados: <strong>-378,60€</strong></li>
+<li><strong>Valor líquido: 1.274,89€</strong></li>
+<li>Saldo de cancelados após desconto: <strong>0,00€</strong></li>
+</ul>
+<p>No total, <strong>118 agentes</strong> tiveram saldo de cancelados descontado das comissões de Janeiro e Fevereiro. Agentes cujo saldo excedeu a comissão ficaram com valor líquido de 0€ e o saldo remanescente transitou para o mês seguinte.</p>
+<h3>6. Re-importação da carteira atualizada (Liliana)</h3>
 <p>Reimportámos todas as apólices a partir do ficheiro <code>Carteira dos Mediadores 2026.xlsx</code> com <code>--force</code>, atualizando 1.328 apólices com os valores mais recentes da Liliana.</p>
 <hr>
 <h2>Estado Atual</h2>
@@ -51,19 +64,7 @@ hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
 </tr>
 <tr>
 <td>Valor em carteira &quot;em dia&quot;</td>
-<td><strong>~446.547€</strong> (apólices com pagamentos em dia)</td>
-</tr>
-<tr>
-<td>Apólices com pagamentos em dia</td>
-<td>920</td>
-</tr>
-<tr>
-<td>Apólices em cobrança</td>
-<td>343</td>
-</tr>
-<tr>
-<td>Apólices com atraso</td>
-<td>18</td>
+<td><strong>~446.547€</strong></td>
 </tr>
 <tr>
 <td>Referência RVS (Janeiro)</td>
@@ -97,57 +98,9 @@ hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
 <td><strong>5</strong></td>
 </tr>
 </tbody></table>
-<p>A BD é superior na maioria dos casos porque os ficheiros RVS atualizam os prémios para valores correntes, mais recentes que o ficheiro da Liliana.</p>
-<h3>Top diferenças</h3>
-<table>
-<thead>
-<tr>
-<th>Agente</th>
-<th>Nome</th>
-<th>Excel Liliana</th>
-<th>BD</th>
-<th>Diferença</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>275</td>
-<td>Luis Bicho</td>
-<td>39.597€</td>
-<td>51.134€</td>
-<td>+11.537€</td>
-</tr>
-<tr>
-<td>1</td>
-<td>Francisco Barbosa</td>
-<td>75.349€</td>
-<td>79.467€</td>
-<td>+4.118€</td>
-</tr>
-<tr>
-<td>155</td>
-<td>Paulo Reis</td>
-<td>18.415€</td>
-<td>22.424€</td>
-<td>+4.009€</td>
-</tr>
-<tr>
-<td>272</td>
-<td>Rui Enes</td>
-<td>10.595€</td>
-<td>13.131€</td>
-<td>+2.536€</td>
-</tr>
-<tr>
-<td>74</td>
-<td>João Marques</td>
-<td>29.667€</td>
-<td>32.022€</td>
-<td>+2.355€</td>
-</tr>
-</tbody></table>
 <hr>
-<h2>Validação Visual (Chrome)</h2>
-<p>Todas as páginas testadas e a funcionar:</p>
+<h2>Validação Visual (Dev)</h2>
+<p>Todas as páginas testadas no ambiente de desenvolvimento:</p>
 <table>
 <thead>
 <tr>
@@ -156,30 +109,57 @@ hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
 </tr>
 </thead>
 <tbody><tr>
-<td>Upload drag-and-drop</td>
-<td>OK — zona única, classificação automática</td>
+<td>Carteiras</td>
+<td>OK — 676.014,68€ total, 446.547,45€ em dia</td>
 </tr>
 <tr>
 <td>Pagamentos em atraso</td>
 <td>OK — 30.559€ total, 70 agentes</td>
 </tr>
 <tr>
-<td>Página de debug</td>
+<td>Debug de comissões</td>
 <td>OK — carrega instantaneamente</td>
 </tr>
 <tr>
-<td>Detalhe de comissão</td>
-<td>OK — API, carteira, dívida, rappel corretos</td>
+<td>Gestão de cancelados (Luís Bicho)</td>
+<td>OK — saldo 0€, desconto de 378,60€ no histórico</td>
 </tr>
 <tr>
-<td>Geração de PDF</td>
-<td>OK — botões Visualizar e Download</td>
+<td>Luís Bicho comissão Jan</td>
+<td>OK — valor líquido 1.274,89€ (com desconto)</td>
 </tr>
 <tr>
-<td>Dashboard de carteiras</td>
-<td>OK — 676.014,68€ total</td>
+<td>Upload drag-and-drop</td>
+<td>OK</td>
+</tr>
+<tr>
+<td>PDF com financiamentos</td>
+<td>OK — secção FINANCIAMENTOS com demo data</td>
 </tr>
 </tbody></table>
+<hr>
+<h2>Dados de Demonstração</h2>
+<p>Os seguintes dados fictícios existem no ambiente de teste para fins de demonstração:</p>
+<table>
+<thead>
+<tr>
+<th>Dado</th>
+<th>Descrição</th>
+<th>Onde ver</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FC-2026-001</td>
+<td>Financiamento fictício 150.000€, taxa 0,5%, comissão 750€</td>
+<td>PDF do Luís Bicho (Jan 2026)</td>
+</tr>
+<tr>
+<td>FC-2026-002</td>
+<td>Financiamento fictício 200.000€, taxa 0,5%, comissão 1.000€</td>
+<td>PDF do Luís Bicho (Jan 2026)</td>
+</tr>
+</tbody></table>
+<p>Todos os restantes dados (comissões, carteiras, saldos de cancelados, descontos) são reais, calculados a partir dos ficheiros RVS e da carteira da Liliana.</p>
 <hr>
 <h2>Pontos Pendentes</h2>
 <ol>
