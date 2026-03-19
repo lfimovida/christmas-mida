@@ -110,11 +110,31 @@ abstract class RealVidaBaseImport implements ToCollection
         $policy = Policy::where('number', $policyNumber)->first();
         if ($policy) return $policy;
 
-        // Try zero-padding the modalidade prefix (e.g. "7/xxx" -> "07/xxx")
         if (preg_match('/^(\d+)\/(.+)$/', $policyNumber, $m)) {
-            $padded = str_pad($m[1], 2, '0', STR_PAD_LEFT) . '/' . $m[2];
+            $prefix = $m[1];
+            $apolice = $m[2];
+            $paddedPrefix = str_pad($prefix, 2, '0', STR_PAD_LEFT);
+
+            // Try zero-padding the modalidade prefix (e.g. "7/xxx" -> "07/xxx")
+            $padded = $paddedPrefix . '/' . $apolice;
             if ($padded !== $policyNumber) {
                 $policy = Policy::where('number', $padded)->first();
+                if ($policy) return $policy;
+            }
+
+            // Try zero-padding the apolice number (e.g. "07/93996" -> "07/093996")
+            $paddedApolice = str_pad($apolice, 6, '0', STR_PAD_LEFT);
+            $fullPadded = $paddedPrefix . '/' . $paddedApolice;
+            if ($fullPadded !== $policyNumber && $fullPadded !== $padded) {
+                $policy = Policy::where('number', $fullPadded)->first();
+                if ($policy) return $policy;
+            }
+
+            // Try stripping leading zeros from apolice (e.g. "07/093996" -> "07/93996")
+            $strippedApolice = ltrim($apolice, '0');
+            $stripped = $paddedPrefix . '/' . $strippedApolice;
+            if ($stripped !== $policyNumber && $stripped !== $padded) {
+                $policy = Policy::where('number', $stripped)->first();
                 if ($policy) return $policy;
             }
         }
