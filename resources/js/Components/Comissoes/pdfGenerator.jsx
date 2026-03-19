@@ -231,7 +231,7 @@ const styles = StyleSheet.create({
 });
 
 // Componente para o conteúdo do PDF
-const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null }) => {
+const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null, fundings = [], fundingTotals = {} }) => {
   // Calcular valores para o recibo
   const totalComissao = groupData?.gross_commission || commissions.reduce((sum, item) => sum + item.total_commission, 0);
 
@@ -622,6 +622,34 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
+          {/* FINANCIAMENTOS */}
+          {fundings.length > 0 && (
+            <View style={{ marginTop: 30 }}>
+              <Text style={styles.carteiraTitulo}>FINANCIAMENTOS</Text>
+              <View style={styles.tableHeader}>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Data Escritura</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Valor Escritura</Text>
+                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Taxa</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Comissão</Text>
+              </View>
+              {fundings.map((f, index) => (
+                <View key={index} style={styles.tableRow}>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{f.number || '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{f.deed_date ? formatDatePt(f.deed_date, 'dd/MM/yyyy') : '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{formatarCurrency(f.deed_amount || 0)}</Text>
+                  <Text style={[styles.tableRowText, { width: '15%' }]}>{((f.commission_rate || 0) * 100).toFixed(2)}%</Text>
+                  <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(f.commission || 0)}</Text>
+                </View>
+              ))}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financiamentos</Text>
+                <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
+                <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(fundings.reduce((sum, f) => sum + (f.commission || 0), 0))}</Text>
+              </View>
+            </View>
+          )}
+
           {/* Linha de Total de comissão bruta */}
           <View style={styles.summaryRow}>
             <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
@@ -643,6 +671,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               {teamProductionPolicies.length > 0 && <Text style={styles.totalLabel}>Equipa — Comissão:</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalLabel}>Carteira — API:</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalLabel}>Carteira — Comissão:</Text>}
+              {fundings.length > 0 && <Text style={styles.totalLabel}>Financiamentos — Comissão:</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(personalTotalApi)}</Text>
@@ -651,6 +680,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               {teamProductionPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamTotalCommission)}</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(walletTotalApi)}</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(walletTotalCommission)}</Text>}
+              {fundings.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(fundings.reduce((sum, f) => sum + (f.commission || 0), 0))}</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Total API:</Text>
@@ -692,7 +722,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   );
 };
 
-const ComissionPdfGenerator = ({ groupData, commissions }) => {
+const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingTotals = {} }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfUrl, setPdfUrl] = useState(null);
@@ -723,7 +753,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
     setIsGenerating(true);
     try {
       // Gerar o PDF - pass insurance_totals if available in groupData
-      const blob = await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} logoUrl="/img/logo.png" />).toBlob();
+      const blob = await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} fundings={fundings} fundingTotals={fundingTotals} logoUrl="/img/logo.png" />).toBlob();
 
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
@@ -752,7 +782,7 @@ const ComissionPdfGenerator = ({ groupData, commissions }) => {
     setIsGenerating(true);
     try {
 
-      const blob = pdfBlob || await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} logoUrl="/img/logo.png" />).toBlob();
+      const blob = pdfBlob || await pdf(<InvoiceDocument groupData={groupData} commissions={commissions} insuranceTotals={groupData?.insurance_totals} fundings={fundings} fundingTotals={fundingTotals} logoUrl="/img/logo.png" />).toBlob();
 
       if (!pdfBlob) {
         setPdfBlob(blob);

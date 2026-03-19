@@ -387,6 +387,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   user: commissionSummary.user,
                 }}
                 commissions={commissionSummary.policies || []}
+                fundings={commissionSummary.fundings || []}
+                fundingTotals={commissionSummary.funding_totals || {}}
               />
             ) : null}
           </TabsContent>
