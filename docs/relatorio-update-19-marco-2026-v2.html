@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Update Final Comissões - 19 Março 2026 v2</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; color: #333; line-height: 1.7; font-size: 15px; }
+h1 { color: #1a1a1a; border-bottom: 3px solid #d4a843; padding-bottom: 12px; font-size: 1.8em; }
+h2 { color: #2c3e50; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; margin-top: 40px; font-size: 1.4em; }
+h3 { color: #34495e; font-size: 1.15em; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+th, td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; }
+th { background: #f8f9fa; font-weight: 600; }
+tr:nth-child(even) { background: #fafafa; }
+strong { color: #1a1a1a; }
+code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
+</style>
+</head>
+<body>
+<h1>Update Final de Comissões — 19 de Março de 2026 (v2)</h1>
+<hr>
+<h2>Resumo</h2>
+<p>Neste update corrigimos um bug crítico no matching de apólices entre o sistema e os ficheiros RVS, cancelámos apólices inativas, e atribuímos ao Francisco as apólices que existem na Real Vida mas não constavam na carteira.</p>
+<p><strong>Resultado: 0 apólices não identificadas nos ficheiros RVS.</strong></p>
+<hr>
+<h2>1. Bug Crítico Corrigido: Matching de Apólices</h2>
+<h3>Problema</h3>
+<p>O sistema fazia match de apólices entre a base de dados e os ficheiros RVS apenas pelo número completo. Mas a carteira importa com zeros à esquerda no número de apólice (ex: <code>07/093996</code>) enquanto o RVS usa sem zeros (ex: <code>07/93996</code>). O sistema só tentava corrigir o prefixo da modalidade (7→07), mas <strong>não</strong> o número da apólice.</p>
+<h3>Impacto</h3>
+<p><strong>490 apólices</strong> apareciam como &quot;não identificadas&quot; quando na realidade existiam no sistema. Isto significava que:</p>
+<ul>
+<li>As comissões destas apólices não estavam a ser calculadas com dados RVS</li>
+<li>O relatório mostrava ~456 apólices não identificadas (falso alarme)</li>
+<li>Os valores de carteira pareciam corretos por coincidência (dois erros que se cancelavam)</li>
+</ul>
+<h3>Correção</h3>
+<p>O <code>findPolicy()</code> agora tenta todas as variantes de zero-padding:</p>
+<ul>
+<li><code>07/93996</code> → <code>07/093996</code> (adicionar zeros)</li>
+<li><code>07/093996</code> → <code>07/93996</code> (remover zeros)</li>
+</ul>
+<h3>Resultado</h3>
+<table>
+<thead>
+<tr>
+<th>Antes</th>
+<th>Depois</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>456 não identificadas (Jan)</td>
+<td><strong>0 não identificadas</strong></td>
+</tr>
+<tr>
+<td>83 comissões geradas (Jan)</td>
+<td><strong>120 comissões geradas</strong></td>
+</tr>
+<tr>
+<td>100 comissões geradas (Fev)</td>
+<td><strong>140 comissões geradas</strong></td>
+</tr>
+</tbody></table>
+<hr>
+<h2>2. Apólices Inativas Canceladas</h2>
+<h3>Análise</h3>
+<p>Após corrigir o matching, identificámos <strong>52 apólices mensais</strong> na carteira importada cujo NIF do titular <strong>não aparece em nenhum dos 5 ficheiros RVS</strong> (que cobrem de Outubro 2025 a Março 2026). Se uma apólice mensal não tem qualquer atividade em 5 meses de dados, é quase certo que foi cancelada na Real Vida.</p>
+<h3>Ação</h3>
+<p>Cancelámos automaticamente estas 52 apólices. Total de API removido: <strong>20.849,31€</strong>.</p>
+<h3>Lista completa</h3>
+<p>Ficheiro: <code>docs/apolices-canceladas-auto.csv</code></p>
+<p>Exemplos:</p>
+<table>
+<thead>
+<tr>
+<th>Nº Apólice</th>
+<th>NIF</th>
+<th>Agente</th>
+<th>API</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>07/082982</td>
+<td>304496197</td>
+<td>Francisco Barbosa</td>
+<td>378,55€</td>
+</tr>
+<tr>
+<td>91/012200</td>
+<td>120454491</td>
+<td>Francisco Barbosa</td>
+<td>1.100,40€</td>
+</tr>
+<tr>
+<td>07/054512</td>
+<td>203626206</td>
+<td>Eurico Fraga</td>
+<td>221,05€</td>
+</tr>
+<tr>
+<td>07/058099</td>
+<td>221235493</td>
+<td>Moisés Guerreiro</td>
+<td>429,69€</td>
+</tr>
+</tbody></table>
+<p><strong>Nota:</strong> Se alguma destas apólices estiver de facto ativa, basta informar-nos e reativamos no sistema. A lista completa está no CSV para revisão.</p>
+<hr>
+<h2>3. Apólices RVS Atribuídas ao Francisco</h2>
+<h3>Análise</h3>
+<p>Após o matching corrigido, restam <strong>116 apólices</strong> que existem nos ficheiros RVS mas não constam na carteira da Liliana nem foram criadas como proposta. Conforme indicação do Francisco, estas foram atribuídas ao seu utilizador.</p>
+<h3>Lista completa</h3>
+<p>Ficheiro: <code>docs/apolices-rvs-atribuidas-francisco.csv</code></p>
+<p>Exemplos:</p>
+<table>
+<thead>
+<tr>
+<th>Nº Apólice</th>
+<th>Tomador</th>
+<th>NIF</th>
+<th>Prémio mensal</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>93/58972</td>
+<td>JOSE AMARO PEREIRA CARVALHO</td>
+<td>—</td>
+<td>13,18€</td>
+</tr>
+<tr>
+<td>07/39585</td>
+<td>VANIA SOFIA CARVALHO SILVA</td>
+<td>—</td>
+<td>15,35€</td>
+</tr>
+<tr>
+<td>91/5249</td>
+<td>FILIPA ANDREIA TOMAS BARBOSA</td>
+<td>—</td>
+<td>18,26€</td>
+</tr>
+</tbody></table>
+<p><strong>Nota:</strong> Estas apólices podem pertencer a outros agentes. Se o Francisco ou a Liliana identificarem o agente correto, basta indicar e reassociamos.</p>
+<hr>
+<h2>4. Estado Final</h2>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Valor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Apólices ativas</td>
+<td><strong>1.327</strong></td>
+</tr>
+<tr>
+<td>Apólices canceladas</td>
+<td>119</td>
+</tr>
+<tr>
+<td>Valor total em carteira</td>
+<td><strong>805.114,79€</strong></td>
+</tr>
+<tr>
+<td>Referência RVS (Janeiro)</td>
+<td>627.547€ / 1.277 apólices</td>
+</tr>
+<tr>
+<td>Apólices não identificadas nos RVS</td>
+<td><strong>0</strong></td>
+</tr>
+<tr>
+<td>Comissões Janeiro</td>
+<td>120</td>
+</tr>
+<tr>
+<td>Comissões Fevereiro</td>
+<td>140</td>
+</tr>
+<tr>
+<td>Agentes com desconto de cancelados</td>
+<td>91</td>
+</tr>
+</tbody></table>
+<h3>Diferença de valor explicada</h3>
+<p>O valor de 805K€ vs 627K€ do cliente deve-se a:</p>
+<ol>
+<li><strong>Atualização de prémios de Fevereiro</strong> — os ficheiros RVS atualizam o API com valores correntes, mais recentes que o snapshot de Janeiro</li>
+<li><strong>116 novas apólices</strong> atribuídas ao Francisco (vindas dos ficheiros RVS)</li>
+<li><strong>Apólices de propostas de Março</strong> — 14 apólices novas que ainda não existiam em Janeiro</li>
+</ol>
+<hr>
+<h2>5. Todas as Correções Neste Update</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Correção</th>
+<th>Impacto</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>Matching de apólices com zero-padding</td>
+<td>490 apólices que não faziam match agora são identificadas</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Anualização do prémio RVS (×12/4/2/1)</td>
+<td>Valores de carteira corretos</td>
+</tr>
+<tr>
+<td>3</td>
+<td>payment_date usa data do período (não &quot;hoje&quot;)</td>
+<td>Comissões retroativas corretas</td>
+</tr>
+<tr>
+<td>4</td>
+<td>&quot;Saldo de Dívida&quot; → &quot;Saldo de Cancelados&quot;</td>
+<td>UX corrigida</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Desconto automático de cancelados no recibo</td>
+<td>91 agentes com desconto aplicado</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Financiamentos nos PDFs</td>
+<td>Secção FINANCIAMENTOS no recibo</td>
+</tr>
+<tr>
+<td>7</td>
+<td>&quot;Valor em Carteira (em dia)&quot; corrigido</td>
+<td>Usa valor anualizado (não por recibo)</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Upload drag-and-drop</td>
+<td>Arrastar ficheiros RVS de uma vez</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Debug comissões sem timeout</td>
+<td>Consulta dados guardados</td>
+</tr>
+<tr>
+<td>10</td>
+<td>52 apólices inativas canceladas</td>
+<td>Carteira mais precisa</td>
+</tr>
+<tr>
+<td>11</td>
+<td>116 apólices RVS atribuídas ao Francisco</td>
+<td>0 não identificadas</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>6. Dados de Demonstração</h2>
+<table>
+<thead>
+<tr>
+<th>Dado</th>
+<th>Descrição</th>
+<th>Onde ver</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FC-2026-001</td>
+<td>Financiamento fictício 150.000€</td>
+<td>PDF Luís Bicho (Jan 2026)</td>
+</tr>
+<tr>
+<td>FC-2026-002</td>
+<td>Financiamento fictício 200.000€</td>
+<td>PDF Luís Bicho (Jan 2026)</td>
+</tr>
+</tbody></table>
+<p>Todos os restantes dados são reais.</p>
+<hr>
+<h2>7. Ficheiros de Referência</h2>
+<table>
+<thead>
+<tr>
+<th>Ficheiro</th>
+<th>Conteúdo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>docs/apolices-canceladas-auto.csv</code></td>
+<td>52 apólices canceladas automaticamente</td>
+</tr>
+<tr>
+<td><code>docs/apolices-rvs-atribuidas-francisco.csv</code></td>
+<td>116 apólices RVS atribuídas ao Francisco</td>
+</tr>
+<tr>
+<td><code>docs/comparacao-carteiras-por-agente.csv</code></td>
+<td>Comparação carteira Liliana vs BD por agente</td>
+</tr>
+</tbody></table>
+
+</body></html>
