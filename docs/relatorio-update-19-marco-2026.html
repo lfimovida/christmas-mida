@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Update Comissões - 19 Março 2026</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; color: #333; line-height: 1.7; font-size: 15px; }
+h1 { color: #1a1a1a; border-bottom: 3px solid #d4a843; padding-bottom: 12px; font-size: 1.8em; }
+h2 { color: #2c3e50; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; margin-top: 40px; font-size: 1.4em; }
+h3 { color: #34495e; font-size: 1.15em; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+th, td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; }
+th { background: #f8f9fa; font-weight: 600; }
+tr:nth-child(even) { background: #fafafa; }
+strong { color: #1a1a1a; }
+code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
+</style>
+</head>
+<body>
+<h1>Update de Comissões — 19 de Março de 2026</h1>
+<p><strong>Complemento ao relatório de revisão de 18 de Março</strong></p>
+<hr>
+<h2>Correções Adicionais</h2>
+<h3>1. Valores de carteira atualizados pela Real Vida (Corrigido)</h3>
+<p>Os valores das apólices (<code>base_api</code>) são agora corretamente atualizados com os dados dos ficheiros RVS, anualizando o <code>Prémio Comercial</code> de acordo com o fracionamento da apólice (mensal×12, trimestral×4, semestral×2, anual×1).</p>
+<h3>2. &quot;Valor em Carteira (em dia)&quot; mostrava valor incorreto (Corrigido)</h3>
+<p>A função que calcula o valor em carteira &quot;em dia&quot; somava o valor dos recibos individuais pagos em vez de usar o valor anualizado. Uma apólice mensal de 50€/mês aparecia como 50€ em vez de 600€. Corrigido para usar sempre o valor anualizado.</p>
+<h3>3. Financiamentos nos recibos de comissão (Corrigido)</h3>
+<p>O endpoint de comissões carregava os dados de financiamentos mas não os devolvia na resposta. Adicionados <code>fundings</code> e <code>funding_totals</code> ao JSON.</p>
+<h3>4. Re-importação da carteira atualizada (Liliana)</h3>
+<p>Reimportámos todas as apólices a partir do ficheiro <code>Carteira dos Mediadores 2026.xlsx</code> com <code>--force</code>, atualizando 1.328 apólices com os valores mais recentes da Liliana.</p>
+<hr>
+<h2>Estado Atual</h2>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Valor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Apólices ativas</td>
+<td>1.281</td>
+</tr>
+<tr>
+<td>Valor total em carteira</td>
+<td><strong>676.014,68€</strong></td>
+</tr>
+<tr>
+<td>Valor em carteira &quot;em dia&quot;</td>
+<td><strong>~446.547€</strong> (apólices com pagamentos em dia)</td>
+</tr>
+<tr>
+<td>Apólices com pagamentos em dia</td>
+<td>920</td>
+</tr>
+<tr>
+<td>Apólices em cobrança</td>
+<td>343</td>
+</tr>
+<tr>
+<td>Apólices com atraso</td>
+<td>18</td>
+</tr>
+<tr>
+<td>Referência RVS (Janeiro)</td>
+<td>627.547€ / 1.277 apólices</td>
+</tr>
+<tr>
+<td>Diferença</td>
+<td>+48.467€ (valores de Fev mais recentes que Jan)</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>Comparação por Agente</h2>
+<p>Ficheiro completo: <code>docs/comparacao-carteiras-por-agente.csv</code></p>
+<table>
+<thead>
+<tr>
+<th>Resultado</th>
+<th>Agentes</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Valor exato (&lt; 1€ diferença)</td>
+<td><strong>72</strong></td>
+</tr>
+<tr>
+<td>BD acima (RVS atualizou prémios)</td>
+<td><strong>109</strong></td>
+</tr>
+<tr>
+<td>Excel acima</td>
+<td><strong>5</strong></td>
+</tr>
+</tbody></table>
+<p>A BD é superior na maioria dos casos porque os ficheiros RVS atualizam os prémios para valores correntes, mais recentes que o ficheiro da Liliana.</p>
+<h3>Top diferenças</h3>
+<table>
+<thead>
+<tr>
+<th>Agente</th>
+<th>Nome</th>
+<th>Excel Liliana</th>
+<th>BD</th>
+<th>Diferença</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>275</td>
+<td>Luis Bicho</td>
+<td>39.597€</td>
+<td>51.134€</td>
+<td>+11.537€</td>
+</tr>
+<tr>
+<td>1</td>
+<td>Francisco Barbosa</td>
+<td>75.349€</td>
+<td>79.467€</td>
+<td>+4.118€</td>
+</tr>
+<tr>
+<td>155</td>
+<td>Paulo Reis</td>
+<td>18.415€</td>
+<td>22.424€</td>
+<td>+4.009€</td>
+</tr>
+<tr>
+<td>272</td>
+<td>Rui Enes</td>
+<td>10.595€</td>
+<td>13.131€</td>
+<td>+2.536€</td>
+</tr>
+<tr>
+<td>74</td>
+<td>João Marques</td>
+<td>29.667€</td>
+<td>32.022€</td>
+<td>+2.355€</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>Validação Visual (Chrome)</h2>
+<p>Todas as páginas testadas e a funcionar:</p>
+<table>
+<thead>
+<tr>
+<th>Página</th>
+<th>Estado</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Upload drag-and-drop</td>
+<td>OK — zona única, classificação automática</td>
+</tr>
+<tr>
+<td>Pagamentos em atraso</td>
+<td>OK — 30.559€ total, 70 agentes</td>
+</tr>
+<tr>
+<td>Página de debug</td>
+<td>OK — carrega instantaneamente</td>
+</tr>
+<tr>
+<td>Detalhe de comissão</td>
+<td>OK — API, carteira, dívida, rappel corretos</td>
+</tr>
+<tr>
+<td>Geração de PDF</td>
+<td>OK — botões Visualizar e Download</td>
+</tr>
+<tr>
+<td>Dashboard de carteiras</td>
+<td>OK — 676.014,68€ total</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>Pontos Pendentes</h2>
+<ol>
+<li><p><strong>594 apólices só nos ficheiros RVS</strong> — não existem na carteira da Liliana. Francisco indicou que devem ser atribuídas ao seu utilizador. A implementar após confirmação final.</p>
+</li>
+<li><p><strong>Layout dos recibos PDF</strong> — Francisco reportou que as apólices não estão divididas por secção (Pessoal/Equipa/Carteira). O código faz a divisão corretamente — a validar em sessão conjunta.</p>
+</li>
+</ol>
+
+</body></html>
