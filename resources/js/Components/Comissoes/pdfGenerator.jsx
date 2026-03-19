@@ -690,7 +690,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalLabel}>Fundo de retenção (este mês):</Text>
               <Text style={styles.totalLabel}>Fundo de retenção acumulado:</Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Dívida de cancelados (este mês):</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Saldo total de dívida:</Text>}
+              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Saldo de cancelados:</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(grandTotalApi)}</Text>
@@ -700,7 +700,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
               <Text style={styles.totalValue}>{formatarCurrency(retentionFundTotal)}</Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(debtBalance)}</Text>}
+              {debtBalance > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>}
             </View>
           </View>
 

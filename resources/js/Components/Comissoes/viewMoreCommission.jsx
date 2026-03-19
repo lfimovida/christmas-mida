@@ -269,10 +269,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   <div className="px-4 mt-4">
                     <Card className="bg-orange-50 border-orange-200">
                       <CardContent className="p-4">
-                        <h3 className="font-bold text-orange-700 mb-2">⚠️ Saldo de Cancelados</h3>
+                        <h3 className="font-bold text-orange-700 mb-2">Saldo de Cancelados</h3>
                         <div className="space-y-1">
                           <div className="flex justify-between">
-                            <span className="text-sm">Saldo de dívida:</span>
+                            <span className="text-sm">Saldo acumulado de cancelamentos:</span>
                             <span className="font-bold text-orange-600">
                               {formatarCurrency(commissionSummary.debt_balance)}
                             </span>

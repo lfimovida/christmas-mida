@@ -70,22 +70,25 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                     </Button>
                     <div>
                         <h1 className="text-2xl font-bold text-primary">{agent.name}</h1>
-                        <p className="text-sm text-gray-500">Gestão de Dívida de Cancelados</p>
+                        <p className="text-sm text-gray-500">Gestão de Cancelados</p>
                     </div>
                 </div>
 
                 {/* Summary Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <Card className={`border-2 shadow-xl rounded-3xl ${debt_balance > 0 ? 'bg-gradient-to-br from-red-50 to-red-100 border-red-200' : 'bg-gradient-to-br from-gray-50 to-gray-100 border-gray-200'}`}>
+                    <Card className="border-2 shadow-xl rounded-3xl bg-gradient-to-br from-amber-50 to-orange-50 border-amber-200">
                         <CardContent className="p-6">
                             <div className="flex items-center gap-2 mb-1">
-                                {debt_balance > 0 && <AlertCircle size={18} className="text-red-500" />}
-                                <p className={`text-sm font-medium ${debt_balance > 0 ? 'text-red-600' : 'text-gray-600'}`}>
-                                    Saldo de Dívida
+                                <TrendingDown size={18} className="text-amber-600" />
+                                <p className="text-sm font-medium text-amber-700">
+                                    Saldo de Cancelados
                                 </p>
                             </div>
-                            <p className={`text-3xl font-bold mt-1 ${debt_balance > 0 ? 'text-red-800' : 'text-gray-700'}`}>
+                            <p className="text-3xl font-bold mt-1 text-amber-900">
                                 {formatarCurrency(debt_balance)}
+                            </p>
+                            <p className="text-xs text-amber-600 mt-2">
+                                Valor acumulado de cancelamentos. Descontado ao recibo apenas quando existem novos cancelamentos.
                             </p>
                         </CardContent>
                     </Card>
