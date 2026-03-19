@@ -380,6 +380,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   commission_refund_total: commissionSummary.commission_refund_total,
                   net_amount: commissionSummary.net_amount,
                   cancellation_debt_created: commissionSummary.cancellation_debt_created,
+                  cancellation_debt_deducted: commissionSummary.cancellation_debt_deducted,
                   debt_balance: commissionSummary.debt_balance,
                   retention_fund_total: commissionSummary.retention_fund_total,
                   publication_date: commissionSummary.created_at,

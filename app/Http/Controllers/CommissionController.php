@@ -723,6 +723,7 @@ class CommissionController extends Controller
             'commission_refund_total' => (float) $commission->commission_refund_total,
             'total_charged' => (float) $commission->total_charged,
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
+            'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund_total' => round((float) $retentionFundTotal, 2),
             'insurance_totals' => $insuranceTotals,

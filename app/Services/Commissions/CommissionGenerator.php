@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\CancellationDebtBalance;
 use App\Models\RoleHistory;
 use App\Models\User;
 use Carbon\Carbon;
@@ -44,6 +45,17 @@ class CommissionGenerator
             $commissionSummary->cancellation_debt_created = $debtAmount;
             $commissionSummary->net_amount = 0.0; // Never pay negative to the agent
             Log::info("Cancellation debt created for user {$user->name}: {$debtAmount}€ for {$monthYearName}");
+        }
+
+        // Deduct existing cancellation debt from positive net commission
+        if ($commissionSummary->net_amount > 0) {
+            $existingDebt = CancellationDebtBalance::latestBalanceFor($user->id);
+            if ($existingDebt > 0) {
+                $deduction = min($existingDebt, $commissionSummary->net_amount);
+                $commissionSummary->cancellation_debt_deducted = round($deduction, 2);
+                $commissionSummary->net_amount = round($commissionSummary->net_amount - $deduction, 2);
+                Log::info("Deducted {$deduction}€ from existing cancellation debt for user {$user->name} ({$monthYearName}). Remaining net: {$commissionSummary->net_amount}€");
+            }
         }
 
         CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);

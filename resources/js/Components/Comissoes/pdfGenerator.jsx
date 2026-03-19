@@ -245,6 +245,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Note: bonus_refund is already subtracted from gross_commission in backend, so we don't subtract it again here
   const netAmount = groupData?.net_amount ?? (grossCommission - retentionFund - commissionRefundTotal);
   const cancellationDebtCreated = groupData?.cancellation_debt_created || 0;
+  const cancellationDebtDeducted = groupData?.cancellation_debt_deducted || 0;
   const debtBalance = groupData?.debt_balance || 0;
   const retentionFundTotal = groupData?.retention_fund_total || 0;
 
@@ -690,7 +691,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalLabel}>Fundo de retenção (este mês):</Text>
               <Text style={styles.totalLabel}>Fundo de retenção acumulado:</Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Dívida de cancelados (este mês):</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Saldo de cancelados:</Text>}
+              {cancellationDebtDeducted > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Desconto saldo de cancelados:</Text>}
+              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Saldo de cancelados (após desconto):</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(grandTotalApi)}</Text>
@@ -700,6 +702,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
               <Text style={styles.totalValue}>{formatarCurrency(retentionFundTotal)}</Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>}
+              {cancellationDebtDeducted > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>}
               {debtBalance > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>}
             </View>
           </View>

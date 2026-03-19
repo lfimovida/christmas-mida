@@ -80,6 +80,7 @@ class CommissionToDBConverter
                 'commission_refund_total' => $commissionSummary->commission_refund_total,
                 'total_charged' => $commissionSummary->total_charged,
                 'cancellation_debt_created' => $commissionSummary->cancellation_debt_created,
+                'cancellation_debt_deducted' => $commissionSummary->cancellation_debt_deducted,
             ]);
 
             // Create ledger entry if new cancellation debt was generated this month
@@ -103,7 +104,27 @@ class CommissionToDBConverter
                 ]);
                 Log::info("Cancellation debt ledger entry created for user {$userId}: +{$commissionSummary->cancellation_debt_created}€, balance now {$newBalance}€");
             }
-            
+
+            // Record deduction from existing debt balance
+            if ($commissionSummary->cancellation_debt_deducted > 0) {
+                $latestEntry = CancellationDebtBalance::where('user_id', $userId)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->first();
+                $currentDebt = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
+                $newBalance = $currentDebt - $commissionSummary->cancellation_debt_deducted;
+                CancellationDebtBalance::create([
+                    'user_id' => $userId,
+                    'entry_type' => 'manual_recovery',
+                    'amount' => -$commissionSummary->cancellation_debt_deducted,
+                    'balance_after' => max(0, $newBalance),
+                    'description' => "Descontado do recibo de {$commissionSummary->month}/{$commissionSummary->year}",
+                    'commission_id' => $commission->id,
+                    'performed_by' => null,
+                ]);
+                Log::info("Cancellation debt deducted for user {$userId}: -{$commissionSummary->cancellation_debt_deducted}€, balance now " . max(0, $newBalance) . "€");
+            }
+
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
             $user = User::where('id', $userId)->first();
