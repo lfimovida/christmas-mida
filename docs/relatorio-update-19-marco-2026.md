@@ -13,7 +13,9 @@ Os valores das apólices (`base_api`) são agora corretamente atualizados com os
 A função que calcula o valor em carteira "em dia" somava o valor dos recibos individuais pagos em vez de usar o valor anualizado. Uma apólice mensal de 50€/mês aparecia como 50€ em vez de 600€. Corrigido para usar sempre o valor anualizado.
 
 ### 3. Financiamentos nos recibos de comissão (Corrigido)
-O endpoint de comissões carregava os dados de financiamentos mas não os devolvia na resposta. Adicionados `fundings` e `funding_totals` ao JSON.
+O endpoint de comissões carregava os dados de financiamentos mas não os devolvia na resposta. Adicionados `fundings` e `funding_totals` ao JSON. O PDF agora inclui a secção **FINANCIAMENTOS** com tabela de processos, data de escritura, valor, taxa e comissão.
+
+**Demo:** O recibo do Luís Bicho (Janeiro 2026) inclui 2 financiamentos de demonstração (FC-2026-001: 150.000€ e FC-2026-002: 200.000€) para validação visual. Para ver: Debug Comissões → Luís Bicho → Ver Detalhes → Gerar resumo → Visualizar.
 
 ### 4. Re-importação da carteira atualizada (Liliana)
 Reimportámos todas as apólices a partir do ficheiro `Carteira dos Mediadores 2026.xlsx` com `--force`, atualizando 1.328 apólices com os valores mais recentes da Liliana.
