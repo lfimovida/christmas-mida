@@ -383,13 +383,17 @@ class TeamDirectorCommission implements CommissionInterface
 
             Log::info("Team Policy {$policy->number} -> Premium: €{$policyPremiumThisMonth}, Commission: €{$policyCommissionThisMonth}, Insurance: {$policy->insuranceType->name}, Rappel: €{$currentAPIForRappel}");
 
+            $effectiveRate = $policyPremiumThisMonth > 0
+                ? round($policyCommissionThisMonth / $policyPremiumThisMonth, 4)
+                : 0;
+
             $policySummary = [
                 'policy' => $policy,
                 'total_api' => $policyPremiumThisMonth,
                 'total_commission' => $policyCommissionThisMonth,
                 'charged_base_ammount' => $policyPremiumThisMonth,
                 'base_api' => $policyPremiumThisMonth,
-                'base_rate' => 0,
+                'base_rate' => $effectiveRate,
                 'base_commission' => $policyCommissionThisMonth,
                 'charged_complementary_ammount' => 0,
                 'complementary_api' => 0,

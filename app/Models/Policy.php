@@ -97,18 +97,11 @@ class Policy extends Model
     }
 
     /**
-     * Get valor em carteira - only from paid payments
+     * Get valor em carteira — all active non-cancelled policies count.
+     * Client requirement: "for wallet we consider everything but annulled policies"
      */
     public function getValorCarteira(): float
     {
-        // Only count if all payments are paid
-        if ($this->current_payment_status !== 'all_paid') {
-            return 0;
-        }
-
-        // Always use annualized API value (base_api + complementary_api)
-        // Don't use per-receipt premium_commercial as it only reflects
-        // individual payment periods, not the annual portfolio value
         return $this->totalApi();
     }
 

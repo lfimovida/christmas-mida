@@ -382,15 +382,18 @@ class ConsultantCommission implements CommissionInterface
 
             Log::info("Policy {$policy->number} -> Premium: €{$policyPremiumThisMonth}, Commission: €{$policyCommissionThisMonth}, Insurance: {$policy->insuranceType->name}, Rappel: €{$currentAPIForRappel}");
 
-            // For display purposes, create a policy summary
-            // Note: We're now using actual commission from payments, not calculated rates
+            // Calculate effective rate from RVS data for display in PDF
+            $effectiveRate = $policyPremiumThisMonth > 0
+                ? round($policyCommissionThisMonth / $policyPremiumThisMonth, 4)
+                : 0;
+
             $policySummary = [
                 'policy' => $policy,
                 'total_api' => $policyPremiumThisMonth,
                 'total_commission' => $policyCommissionThisMonth,
-                'charged_base_ammount' => $policyPremiumThisMonth, // Using premium as base
+                'charged_base_ammount' => $policyPremiumThisMonth,
                 'base_api' => $policyPremiumThisMonth,
-                'base_rate' => 0, // Not applicable anymore
+                'base_rate' => $effectiveRate,
                 'base_commission' => $policyCommissionThisMonth,
                 'charged_complementary_ammount' => 0,
                 'complementary_api' => 0,

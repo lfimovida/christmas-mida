@@ -2053,22 +2053,26 @@ class DashboardController extends Controller
         // Get active status for policies
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
 
-        // Get global wallet value - sum of valorCarteira for all policies with all_paid status
+        // Get global wallet value - all active non-cancelled policies
         $globalWalletValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->where('current_payment_status', 'all_paid')
             ->get()
             ->sum(fn($policy) => $policy->getValorCarteira());
 
-        // Total portfolio value - all active policies regardless of payment status
+        // Total portfolio value (same as wallet — all active policies)
         $globalPortfolioValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
+            ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
+
+        // "Em dia" value - only policies with all payments current
+        $globalPaidValue = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->where('current_payment_status', 'all_paid')
             ->sum(DB::raw('COALESCE(base_api, 0) + COALESCE(complementary_api, 0)'));
 
         // Get wallet value per user with unlock information
         $walletByUser = Policy::where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
-            ->where('current_payment_status', 'all_paid')
             ->with('user.roles')
             ->get()
             ->groupBy('user_id')
@@ -2228,6 +2232,7 @@ class DashboardController extends Controller
             'global' => [
                 'wallet_value' => round($globalWalletValue, 2),
                 'portfolio_value' => round($globalPortfolioValue, 2),
+                'paid_value' => round($globalPaidValue, 2),
                 'total_expected_payments' => round($totalExpectedWalletPayments, 2)
             ],
             'by_user' => [

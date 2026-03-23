@@ -31,6 +31,7 @@ export default function WalletsDashboard({ resultados }) {
 
     const globalWalletValue = resultados?.global?.wallet_value ?? 0;
     const globalPortfolioValue = resultados?.global?.portfolio_value ?? 0;
+    const globalPaidValue = resultados?.global?.paid_value ?? 0;
     const totalExpectedPayments = resultados?.global?.total_expected_payments ?? 0;
     
     const expectedPaymentsByUser = resultados?.by_user?.expected_payments || [];
@@ -247,7 +248,7 @@ export default function WalletsDashboard({ resultados }) {
                                 Valor em Carteira (em dia)
                             </p>
                             <p className="font-bold text-lg sm:text-xl pb-1 text-accent break-words">
-                                {globalWalletValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {globalPaidValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
                             </p>
                             <p className="text-xs text-gray-500">
                                 Apenas apólices com todos os pagamentos em dia
