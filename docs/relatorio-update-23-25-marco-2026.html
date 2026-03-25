@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Update Comissões - 23-25 Março 2026</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 900px; margin: 40px auto; padding: 0 20px; color: #333; line-height: 1.7; font-size: 15px; }
+h1 { color: #1a1a1a; border-bottom: 3px solid #d4a843; padding-bottom: 12px; font-size: 1.8em; }
+h2 { color: #2c3e50; border-bottom: 1px solid #e0e0e0; padding-bottom: 8px; margin-top: 40px; font-size: 1.4em; }
+h3 { color: #34495e; font-size: 1.15em; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+th, td { border: 1px solid #ddd; padding: 10px 14px; text-align: left; }
+th { background: #f8f9fa; font-weight: 600; }
+tr:nth-child(even) { background: #fafafa; }
+strong { color: #1a1a1a; }
+code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; font-size: 0.9em; }
+hr { border: none; border-top: 1px solid #e0e0e0; margin: 30px 0; }
+</style>
+</head>
+<body>
+<h1>Update de Comissões — 23 a 25 de Março de 2026</h1>
+<hr>
+<h2>Correções Críticas</h2>
+<h3>1. Comissões calculadas com taxas da LF (não da Real Vida) — CRÍTICO</h3>
+<p><strong>Problema:</strong> Quando existiam dados dos ficheiros RVS, o sistema usava o valor de comissão da Real Vida (<code>Comissão</code> no Excel) para calcular a comissão do agente. Mas esse valor é a comissão que a Real Vida paga à LF (~3-40% variável por produto), <strong>não</strong> a comissão que a LF paga ao agente (ex: 12% para Consultor).</p>
+<p><strong>Impacto:</strong> Alguns agentes estavam a ser pagos a mais (40% em vez de 12%), outros a menos (3% em vez de 12%).</p>
+<p><strong>Correção:</strong> O sistema agora usa os dados RVS apenas para saber quais apólices tiveram pagamentos no mês. As taxas de comissão são <strong>sempre</strong> as configuradas no sistema LF por cargo e tipo de seguro:</p>
+<ul>
+<li>Consultor: 12% base + 12% complementar (VH/VP)</li>
+<li>Diretor de Equipa (equipa): 7% base + 7% complementar (VH/VP), 3% (SH/IA)</li>
+<li>Diretor de Distrito Júnior: 6% base</li>
+<li>Etc.</li>
+</ul>
+<h3>2. Valor de carteira por agente incluía apenas apólices pagas — CORRIGIDO</h3>
+<p><strong>Problema:</strong> O Luís Bicho aparecia com 16.999€ (31 apólices) em vez de 52.430€ (89 apólices) porque só contava apólices com estado <code>all_paid</code>.</p>
+<p><strong>Correção:</strong> A carteira inclui agora todas as apólices ativas não canceladas. O &quot;Valor em Carteira (em dia)&quot; continua separado.</p>
+<h3>3. Rappel usava valor mensal em vez de anualizado — CORRIGIDO</h3>
+<p><strong>Problema:</strong> O rappel (bónus) acumulava o prémio mensal (~50€) em vez do API anualizado (~600€) para comparar com os patamares (1.000€, 2.000€, etc.). O rappel quase nunca era atribuído.</p>
+<p><strong>Correção:</strong> O rappel usa agora o valor API anualizado de cada apólice.</p>
+<h3>4. Taxas de comissão mostravam 0% no PDF — CORRIGIDO</h3>
+<p><strong>Problema:</strong> Os recibos PDF mostravam &quot;B: 0,00€ (0%)&quot; porque o sistema usava a comissão da Real Vida sem calcular a taxa.</p>
+<p><strong>Correção:</strong> As taxas configuradas da LF são agora mostradas no PDF (ex: 12%, 7%, 3%).</p>
+<h3>5. Classificação de ficheiros drag-and-drop — CORRIGIDO</h3>
+<p>Melhorada a classificação automática de ficheiros RVS por nome e etiquetas em PT-PT.</p>
+<h3>6. Consultas de carteira alinhadas — CORRIGIDO</h3>
+<p>As queries de carteira no <code>StaffController</code> e <code>CommissionController</code> estavam desalinhadas com o <code>DashboardController</code>. Todas agora incluem apólices ativas independentemente do estado de pagamento.</p>
+<h3>7. Valor de carteira duplicava o complementar — CORRIGIDO</h3>
+<p><strong>Problema:</strong> O <code>Premio Comercial</code> dos ficheiros RVS já inclui base + complementar juntos. Quando o sistema anualizava este valor e o guardava como <code>base_api</code>, o <code>complementary_api</code> da importação de carteira ficava a mais — duplicando a componente complementar.</p>
+<p><strong>Impacto:</strong> O valor total em carteira estava inflacionado em ~176.000€ (ex: 786K em vez de 623K).</p>
+<p><strong>Correção:</strong> Ao atualizar com dados RVS, o valor anualizado é agora dividido proporcionalmente entre base e complementar usando o rácio original da carteira importada. Ex: se a carteira tinha 65% base / 35% comp, o valor RVS é dividido na mesma proporção.</p>
+<hr>
+<h2>Validação com Base de Dados de Produção</h2>
+<p>Importámos a base de dados de produção mais recente (com os utilizadores criados pelo Alexandre) e executámos todo o processo:</p>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Valor</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Utilizadores</td>
+<td>392 (inclui criações do Alexandre)</td>
+</tr>
+<tr>
+<td>Apólices ativas</td>
+<td>1.283</td>
+</tr>
+<tr>
+<td>Valor total em carteira</td>
+<td><strong>623.302€</strong></td>
+</tr>
+<tr>
+<td>Valor em carteira (em dia)</td>
+<td>316.717€</td>
+</tr>
+<tr>
+<td>Referência RVS do cliente (Janeiro)</td>
+<td><strong>627.547€</strong></td>
+</tr>
+<tr>
+<td><strong>Diferença</strong></td>
+<td><strong>-4.245€ (0,7%)</strong></td>
+</tr>
+<tr>
+<td>Comissões Janeiro</td>
+<td>122 (0 erros)</td>
+</tr>
+<tr>
+<td>Comissões Fevereiro</td>
+<td>141 (0 erros)</td>
+</tr>
+<tr>
+<td>Apólices não identificadas (Jan)</td>
+<td>72</td>
+</tr>
+<tr>
+<td>Descontos de cancelados (Jan)</td>
+<td>89 agentes</td>
+</tr>
+<tr>
+<td>Descontos de cancelados (Fev)</td>
+<td>16 agentes</td>
+</tr>
+</tbody></table>
+<h3>Verificação de Taxas (validado no ambiente de testes)</h3>
+<table>
+<thead>
+<tr>
+<th>Cargo</th>
+<th>Taxa configurada</th>
+<th>Taxa verificada</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Consultor (VH/VP)</td>
+<td>12% base + 12% comp</td>
+<td>12% base + 12% comp ✓</td>
+</tr>
+<tr>
+<td>Dir. Equipa — pessoal</td>
+<td>12% base + 12% comp</td>
+<td>12% ✓</td>
+</tr>
+<tr>
+<td>Dir. Equipa — equipa (VH/VP)</td>
+<td>7% base + 7% comp</td>
+<td>7% ✓</td>
+</tr>
+<tr>
+<td>Dir. Equipa — equipa (SH/IA)</td>
+<td>3%</td>
+<td>3% ✓</td>
+</tr>
+<tr>
+<td>Dir. Equipa — carteira</td>
+<td>10% base + 5% comp</td>
+<td>10% + 5% ✓</td>
+</tr>
+</tbody></table>
+<h3>Verificação de Funcionalidades (validado no ambiente de testes)</h3>
+<table>
+<thead>
+<tr>
+<th>Funcionalidade</th>
+<th>Estado</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Carteira total</td>
+<td>623.302€ ✓</td>
+</tr>
+<tr>
+<td>Carteira &quot;em dia&quot;</td>
+<td>316.717€ ✓</td>
+</tr>
+<tr>
+<td>Debug comissões (sem timeout)</td>
+<td>227 comissões, carrega instantaneamente ✓</td>
+</tr>
+<tr>
+<td>Divisão de apólices no PDF (P/T/WP)</td>
+<td>Exclusivo: 63, Ligado: 106, Personal Wallet: 33 ✓</td>
+</tr>
+<tr>
+<td>Financiamentos no PDF</td>
+<td>FC-2026-001 + FC-2026-002 ✓</td>
+</tr>
+<tr>
+<td>Desconto de cancelados</td>
+<td>Luís Bicho: 378,60€ descontado ✓</td>
+</tr>
+<tr>
+<td>Upload drag-and-drop</td>
+<td>✓</td>
+</tr>
+</tbody></table>
+<h3>Nota: Algumas apólices com taxa 0%</h3>
+<p>Algumas apólices do Luís Bicho (tipo Exclusivo) aparecem com taxa 0%. Isto acontece em apólices cujo tipo de seguro não tem taxa configurada no sistema ou cuja data de início é anterior ao registo do agente. A investigar na próxima iteração.</p>
+<hr>
+<h2>Outras Correções de Código</h2>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Correção</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td><code>active_api</code> da carteira global já não é sobrescrito pelo subconjunto elegível para carteira</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Assinatura de método <code>calculateTotalToReceiveFromWallet()</code> corrigida</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Tipo de entrada de desconto automático: <code>commission_deduction</code> (em vez de <code>manual_recovery</code>)</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Deteção de conflitos na importação RVS: janela de 5 minutos removida — conflitos sempre sinalizados</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Valor RVS dividido proporcionalmente entre base e complementar (sem duplicação)</td>
+</tr>
+</tbody></table>
+<hr>
+<h2>Dados de Demonstração</h2>
+<table>
+<thead>
+<tr>
+<th>Dado</th>
+<th>Descrição</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>FC-2026-001</td>
+<td>Financiamento fictício 150.000€ (PDF Luís Bicho Jan 2026)</td>
+</tr>
+<tr>
+<td>FC-2026-002</td>
+<td>Financiamento fictício 200.000€ (PDF Luís Bicho Jan 2026)</td>
+</tr>
+</tbody></table>
+<p>Todos os restantes dados são reais, calculados com a BD de produção.</p>
+
+</body></html>
