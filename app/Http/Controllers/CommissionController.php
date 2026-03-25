@@ -775,7 +775,7 @@ class CommissionController extends Controller
 
         $policies = $user->policies()
             ->whereNull('cancel_date')
-            ->where('current_payment_status', 'all_paid')
+            ->where('current_payment_status', '!=', 'cancelled')
             ->get();
 
         return (float) $policies->sum(fn($policy) => $policy->getValorCarteira());

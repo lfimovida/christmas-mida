@@ -196,7 +196,7 @@ class StaffController extends Controller
                 $walletValue = \App\Models\Policy::where('user_id', $user->id)
                     ->where('policy_status_id', $activeStatus->id ?? 0)
                     ->whereNull('cancel_date')
-                    ->where('current_payment_status', 'all_paid')
+                    ->where('current_payment_status', '!=', 'cancelled')
                     ->get()
                     ->sum(fn($policy) => $policy->getValorCarteira());
 
