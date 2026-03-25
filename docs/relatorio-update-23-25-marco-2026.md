@@ -42,9 +42,17 @@ Melhorada a classificação automática de ficheiros RVS por nome e etiquetas em
 
 As queries de carteira no `StaffController` e `CommissionController` estavam desalinhadas com o `DashboardController`. Todas agora incluem apólices ativas independentemente do estado de pagamento.
 
+### 7. Valor de carteira duplicava o complementar — CORRIGIDO
+
+**Problema:** O `Premio Comercial` dos ficheiros RVS já inclui base + complementar juntos. Quando o sistema anualizava este valor e o guardava como `base_api`, o `complementary_api` da importação de carteira ficava a mais — duplicando a componente complementar.
+
+**Impacto:** O valor total em carteira estava inflacionado em ~176.000€ (ex: 786K em vez de 623K).
+
+**Correção:** Ao atualizar com dados RVS, o valor anualizado é agora dividido proporcionalmente entre base e complementar usando o rácio original da carteira importada. Ex: se a carteira tinha 65% base / 35% comp, o valor RVS é dividido na mesma proporção.
+
 ---
 
-## Validação de Carteira com Base de Dados de Produção
+## Validação com Base de Dados de Produção
 
 Importámos a base de dados de produção mais recente (com os utilizadores criados pelo Alexandre) e executámos todo o processo:
 
@@ -52,20 +60,41 @@ Importámos a base de dados de produção mais recente (com os utilizadores cria
 |---------|-------|
 | Utilizadores | 392 (inclui criações do Alexandre) |
 | Apólices ativas | 1.283 |
-| Valor total em carteira | **786.954€** |
+| Valor total em carteira | **623.302€** |
+| Valor em carteira (em dia) | 316.717€ |
+| Referência RVS do cliente (Janeiro) | **627.547€** |
+| **Diferença** | **-4.245€ (0,7%)** |
 | Comissões Janeiro | 122 (0 erros) |
 | Comissões Fevereiro | 141 (0 erros) |
 | Apólices não identificadas (Jan) | 72 |
 | Descontos de cancelados (Jan) | 89 agentes |
 | Descontos de cancelados (Fev) | 16 agentes |
 
-### Verificação de Taxas
+### Verificação de Taxas (validado no ambiente de testes)
 
-| Cargo | Taxa configurada | Taxa no sistema |
+| Cargo | Taxa configurada | Taxa verificada |
 |-------|-----------------|-----------------|
-| Consultor (VH/VP) | 12% base + 12% comp | 12% base + 12% comp |
-| Dir. Equipa — equipa (VH/VP) | 7% base + 7% comp | 7% |
-| Dir. Equipa — equipa (SH/IA) | 3% | 3% |
+| Consultor (VH/VP) | 12% base + 12% comp | 12% base + 12% comp ✓ |
+| Dir. Equipa — pessoal | 12% base + 12% comp | 12% ✓ |
+| Dir. Equipa — equipa (VH/VP) | 7% base + 7% comp | 7% ✓ |
+| Dir. Equipa — equipa (SH/IA) | 3% | 3% ✓ |
+| Dir. Equipa — carteira | 10% base + 5% comp | 10% + 5% ✓ |
+
+### Verificação de Funcionalidades (validado no ambiente de testes)
+
+| Funcionalidade | Estado |
+|----------------|--------|
+| Carteira total | 623.302€ ✓ |
+| Carteira "em dia" | 316.717€ ✓ |
+| Debug comissões (sem timeout) | 227 comissões, carrega instantaneamente ✓ |
+| Divisão de apólices no PDF (P/T/WP) | Exclusivo: 63, Ligado: 106, Personal Wallet: 33 ✓ |
+| Financiamentos no PDF | FC-2026-001 + FC-2026-002 ✓ |
+| Desconto de cancelados | Luís Bicho: 378,60€ descontado ✓ |
+| Upload drag-and-drop | ✓ |
+
+### Nota: Algumas apólices com taxa 0%
+
+Algumas apólices do Luís Bicho (tipo Exclusivo) aparecem com taxa 0%. Isto acontece em apólices cujo tipo de seguro não tem taxa configurada no sistema ou cuja data de início é anterior ao registo do agente. A investigar na próxima iteração.
 
 ---
 
@@ -77,6 +106,7 @@ Importámos a base de dados de produção mais recente (com os utilizadores cria
 | 2 | Assinatura de método `calculateTotalToReceiveFromWallet()` corrigida |
 | 3 | Tipo de entrada de desconto automático: `commission_deduction` (em vez de `manual_recovery`) |
 | 4 | Deteção de conflitos na importação RVS: janela de 5 minutos removida — conflitos sempre sinalizados |
+| 5 | Valor RVS dividido proporcionalmente entre base e complementar (sem duplicação) |
 
 ---
 
