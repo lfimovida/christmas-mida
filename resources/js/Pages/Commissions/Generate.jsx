@@ -65,9 +65,9 @@ export default function GenerateCommissions({ auth }) {
         const patterns = [
             { pattern: /recibos?\s*cobrad/i, field: 'paid_receipts_file' },
             { pattern: /atraso/i, field: 'overdue_file' },
-            { pattern: /cobran[çc]a/i, field: 'in_collection_file' },
-            { pattern: /anula[çc][ãa]o/i, field: 'cancellation_process_file' },
+            { pattern: /cobran/i, field: 'in_collection_file' },
             { pattern: /anulados/i, field: 'cancelled_receipts_file' },
+            { pattern: /anula/i, field: 'cancellation_process_file' },
         ];
 
         const updates = {};
@@ -78,7 +78,8 @@ export default function GenerateCommissions({ auth }) {
                 handleToast({ type: 'error', message: `Ficheiro ${file.name} excede 16MB.` });
                 return;
             }
-            const name = file.name;
+            // Normalize Unicode to composed form (NFC) to handle macOS decomposed filenames
+            const name = file.name.normalize('NFC');
             let matched = false;
             for (const { pattern, field } of patterns) {
                 if (pattern.test(name)) {
@@ -91,7 +92,7 @@ export default function GenerateCommissions({ auth }) {
         });
 
         if (Object.keys(updates).length > 0) {
-            Object.entries(updates).forEach(([field, file]) => setData(field, file));
+            setData(data => ({ ...data, ...updates }));
         }
         if (unclassified.length > 0) {
             handleToast({ type: 'warning', message: `Ficheiros não classificados: ${unclassified.join(', ')}` });
@@ -250,8 +251,8 @@ export default function GenerateCommissions({ auth }) {
                                         {Object.entries(importStats.importStats).map(([fileName, stats]) => (
                                             <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                                 <div className="flex justify-between items-start mb-3">
-                                                    <h4 className="font-semibold text-gray-800 capitalize">
-                                                        {fileName.replace(/_/g, ' ').replace('file', '')}
+                                                    <h4 className="font-semibold text-gray-800">
+                                                        {{ paid_receipts_file: 'Recibos Cobrados', overdue_file: 'Apólices com Atraso', in_collection_file: 'Apólices em Cobrança', cancellation_process_file: 'Apólices em Anulação', cancelled_receipts_file: 'Recibos Anulados' }[fileName] || fileName}
                                                     </h4>
                                                     <span className="text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded">
                                                         {stats.policies_matched ?? 0} apólices encontradas
