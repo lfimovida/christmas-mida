@@ -357,48 +357,44 @@ class TeamDirectorCommission implements CommissionInterface
         foreach ($paymentsByPolicy as $policyId => $payments) {
             $policy = $payments->first()->policy;
 
-            // Validate that policy has required relationships
             if (!$policy || !$policy->insuranceType) {
-                Log::error("Policy ID {$policyId} está sem dados ou tipo de seguro definido. Ignorando.");
+                Log::error("Policy ID {$policyId} está sem tipo de seguro definido. Ignorando.");
                 continue;
             }
 
             $insuranceSlug = $policy->insuranceType->slug;
+            $policyCharged = $payments->sum('premium_commercial');
 
-            // Sum commission and premium from all payments for this policy in this month
-            $policyCommissionThisMonth = $payments->sum('commission_amount');
-            $policyPremiumThisMonth = $payments->sum('premium_commercial');
+            // Use LF's configured commission rates (NOT RVS commission_amount)
+            $commissionRates = $this->getCommissionRatesForPolicy($policy);
+            $apiAt = $policy->apiAt($this->date);
+            $policyAPI = $policy->totalApiAt($this->date);
+            $policyCommission = $policy->getTotalCommissionAt($this->date, $commissionRates['base'], $commissionRates['complementary']);
 
-            $totalCommission += $policyCommissionThisMonth;
-            $totalAPI += $policyPremiumThisMonth;
-            $totalActiveCharged += $policyPremiumThisMonth;
+            $totalCommission += $policyCommission;
+            $totalAPI += $policyAPI;
+            $totalActiveCharged += $policyCharged;
 
-            // Check if this policy type is allowed for rappel
-            $currentAPIForRappel = 0;
+            // Rappel uses annualized API
             $allowedForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
             if ($allowedForRappel) {
-                $currentAPIForRappel = $policyPremiumThisMonth;
-                $totalAPIForRappel += $policyPremiumThisMonth;
+                $totalAPIForRappel += $policyAPI;
             }
 
-            Log::info("Team Policy {$policy->number} -> Premium: €{$policyPremiumThisMonth}, Commission: €{$policyCommissionThisMonth}, Insurance: {$policy->insuranceType->name}, Rappel: €{$currentAPIForRappel}");
-
-            $effectiveRate = $policyPremiumThisMonth > 0
-                ? round($policyCommissionThisMonth / $policyPremiumThisMonth, 4)
-                : 0;
+            Log::info("Team Policy {$policy->number} -> API: €{$policyAPI}, Charged: €{$policyCharged}, Commission: €{$policyCommission} (base {$commissionRates['base']}, comp {$commissionRates['complementary']}), Insurance: {$policy->insuranceType->name}");
 
             $policySummary = [
                 'policy' => $policy,
-                'total_api' => $policyPremiumThisMonth,
-                'total_commission' => $policyCommissionThisMonth,
-                'charged_base_ammount' => $policyPremiumThisMonth,
-                'base_api' => $policyPremiumThisMonth,
-                'base_rate' => $effectiveRate,
-                'base_commission' => $policyCommissionThisMonth,
-                'charged_complementary_ammount' => 0,
-                'complementary_api' => 0,
-                'complementary_rate' => 0,
-                'complementary_commission' => 0,
+                'total_api' => $policyAPI,
+                'total_commission' => $policyCommission,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date),
+                'base_api' => $apiAt['base_api'],
+                'base_rate' => $commissionRates['base'],
+                'base_commission' => $policy->getBaseCommissionAt($this->date, $commissionRates['base']),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date),
+                'complementary_api' => $apiAt['complementary_api'],
+                'complementary_rate' => $commissionRates['complementary'],
+                'complementary_commission' => $policy->getComplementaryCommissionAt($this->date, $commissionRates['complementary']),
             ];
 
             $teamMonth->addActivePolicy($policySummary);

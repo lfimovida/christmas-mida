@@ -115,7 +115,7 @@ class CommissionToDBConverter
                 $newBalance = $currentDebt - $commissionSummary->cancellation_debt_deducted;
                 CancellationDebtBalance::create([
                     'user_id' => $userId,
-                    'entry_type' => 'manual_recovery',
+                    'entry_type' => 'commission_deduction',
                     'amount' => -$commissionSummary->cancellation_debt_deducted,
                     'balance_after' => max(0, $newBalance),
                     'description' => "Descontado do recibo de {$commissionSummary->month}/{$commissionSummary->year}",

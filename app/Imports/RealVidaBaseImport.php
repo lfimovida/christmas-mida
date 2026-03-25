@@ -253,18 +253,16 @@ abstract class RealVidaBaseImport implements ToCollection
         $importantFields = ['payment_status', 'premium_commercial', 'commission_amount'];
         foreach ($importantFields as $field) {
             if (isset($newData[$field]) && $existingPayment->$field != $newData[$field]) {
-                if ($existingPayment->import_date > now()->subMinutes(5)) {
-                    ImportConflict::createConflict(
-                        'payment_data_mismatch',
-                        $existingPayment->policy->number,
-                        $existingPayment->receipt_number,
-                        $existingPayment->only($importantFields),
-                        array_intersect_key($newData, array_flip($importantFields)),
-                        $this->getSourceFileName()
-                    );
-                    Log::warning("Conflict detected for payment {$existingPayment->receipt_number}");
-                    return true;
-                }
+                ImportConflict::createConflict(
+                    'payment_data_mismatch',
+                    $existingPayment->policy->number,
+                    $existingPayment->receipt_number,
+                    $existingPayment->only($importantFields),
+                    array_intersect_key($newData, array_flip($importantFields)),
+                    $this->getSourceFileName()
+                );
+                Log::warning("Conflict detected for payment {$existingPayment->receipt_number}");
+                return true;
             }
         }
         return false;

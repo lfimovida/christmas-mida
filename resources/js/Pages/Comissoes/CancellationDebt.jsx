@@ -9,6 +9,7 @@ import { ArrowLeft, TrendingDown, AlertCircle } from 'lucide-react';
 const translateEntryType = (type) => {
     switch (type) {
         case 'debt_created': return 'Dívida criada';
+        case 'commission_deduction': return 'Desconto no recibo';
         case 'manual_recovery': return 'Abate manual';
         case 'manual_adjustment': return 'Ajuste manual';
         case 'imported': return 'Importado';
