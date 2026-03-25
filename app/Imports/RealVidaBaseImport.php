@@ -158,13 +158,26 @@ abstract class RealVidaBaseImport implements ToCollection
 
         $annualizedApi = round($premioComercial * $multiplier, 2);
 
-        if ((float) $policy->base_api !== $annualizedApi) {
+        // RVS Premio Comercial includes base + complementary combined.
+        // Split proportionally using the existing base/comp ratio from carteira import.
+        $currentTotal = (float) $policy->base_api + (float) $policy->complementary_api;
+        if ($currentTotal > 0 && (float) $policy->complementary_api > 0) {
+            $baseRatio = (float) $policy->base_api / $currentTotal;
+            $newBase = round($annualizedApi * $baseRatio, 2);
+            $newComp = round($annualizedApi - $newBase, 2);
+        } else {
+            $newBase = $annualizedApi;
+            $newComp = 0;
+        }
+
+        if ((float) $policy->base_api !== $newBase || (float) $policy->complementary_api !== $newComp) {
             $emissionDate = $this->getFormattedDate($row, 'Data Emissao');
             PolicyPriceHistory::recordIfChanged(
-                $policy, $annualizedApi, (float) $policy->complementary_api, 'rvs_import',
+                $policy, $newBase, $newComp, 'rvs_import',
                 $emissionDate ? Carbon::parse($emissionDate) : now()
             );
-            $policy->base_api = $annualizedApi;
+            $policy->base_api = $newBase;
+            $policy->complementary_api = $newComp;
             $policy->save();
         }
     }
