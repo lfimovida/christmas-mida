@@ -17,6 +17,23 @@ Fresh:
 Rerun everything from scratch:
 - `php artisan migrate:fresh --seed`
 
+### Dev setup from production DB
+When recreating the dev environment using a production database export:
+
+1. Import the production DB into local MySQL
+2. Run pending migrations: `php artisan migrate`
+3. Import carteira (wallet) data from Excel: `php artisan import:carteira {path-to-excel}`
+4. Seed policy status history (retroactive): `php artisan policy:seed-status-history`
+5. Seed commission settings if not present: `php artisan db:seed --class=CommissionSettingsSeeder`
+6. Reset test user password if needed: `php artisan tinker --execute="User::where('id',1)->update(['password'=>password_hash('YourPassword',PASSWORD_BCRYPT)])"`
+7. Run dev servers: `php artisan serve` + `npm run dev`
+
+**Commission generation workflow:**
+1. Upload 5 RVS Excel files (Recibos cobrados, Apólices com atraso, Apólices em cobrança, Apólices em anulação, Recibos anulados) at `/comissoes/gerar`
+2. Select month/year and generate
+3. Review at `/comissoes/comissoes-test` (CEO debug page)
+4. Generate PDF via "Ver Detalhes → Gerar resumo → Visualizar"
+
 Additional testing DB data:
 - Users: `php artisan db:seed --class=MockUsersSeeder`
 - News: `php artisan db:seed --class=MockNewsSeeder`
