@@ -399,7 +399,9 @@ export default function ReviewProposals({
                                 </thead>
                                 <tbody className="divide-y divide-gray-100">
                                     {filteredPolicies.map((policy) => {
-                                        const statusSlug = policy.policyStatus?.slug?.toLowerCase() || '';
+                                        const pStatus = policy.policyStatus || policy.policy_status;
+                                        const statusSlug = pStatus?.slug?.toLowerCase() || '';
+                                        const statusName = pStatus?.name || '—';
                                         const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
                                         const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                         return (
@@ -414,7 +416,7 @@ export default function ReviewProposals({
                                                 <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
                                                 <td className="px-4 py-3">
                                                     <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
-                                                        {policy.policyStatus?.name || '—'}
+                                                        {statusName}
                                                     </span>
                                                 </td>
                                                 <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.base_api)}</td>
