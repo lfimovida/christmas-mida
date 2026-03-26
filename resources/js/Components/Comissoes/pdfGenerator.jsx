@@ -593,6 +593,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                     Gerado por: {commission.policy_creator.name}
                   </Text>
                 )}
+                {commission.months_paid > 1 && (
+                  <Text style={[styles.tableRowText, { fontSize: 9, color: '#E67E22', marginTop: 2 }]}>
+                    Recuperação de {commission.months_paid} meses (reativação)
+                  </Text>
+                )}
               </View>
               <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
               <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>

@@ -222,6 +222,58 @@ class ConsultantCommission implements CommissionInterface
             $personalWallet->addActivePolicy($policySummary);
         }
 
+        // Wallet catch-up: for reactivated policies, calculate missed renewal months
+        $reactivatedPolicies = $policies->filter(fn($p) => $p->is_reactivated);
+        foreach ($reactivatedPolicies as $policy) {
+            $missedMonths = \App\Models\PolicyStatusHistory::getMissedWalletMonths($policy, $this->date);
+            if (empty($missedMonths)) {
+                continue;
+            }
+
+            $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
+            $splittingFactor = $policy->getSplittingFactorForMonthsToPay() ?? 1;
+            $catchUpCommission = 0;
+            $eligibleMonths = [];
+
+            foreach ($missedMonths as $missed) {
+                $missedDate = Carbon::create($missed['year'], $missed['month'])->endOfMonth();
+                // Check splitting alignment (same filter as the main wallet query)
+                $monthsDiff = (int) Carbon::parse($policy->start_date)->diffInMonths($missedDate);
+                if ($monthsDiff % $splittingFactor !== 0) {
+                    continue;
+                }
+                $monthCommission = $policy->getWalletTotalCommissionAt($missedDate, $commissionRates['base'], $commissionRates['complementary']);
+                $catchUpCommission += $monthCommission;
+                $eligibleMonths[] = $missed['month'] . '/' . $missed['year'];
+            }
+
+            if ($catchUpCommission > 0) {
+                $catchUpMonthCount = count($eligibleMonths);
+                Log::info("Wallet catch-up for reactivated policy {$policy->number}: {$catchUpMonthCount} missed months, €{$catchUpCommission}");
+
+                $apiAt = $policy->apiAt($this->date);
+                $policySummary = [
+                    'policy' => $policy,
+                    'total_api' => $policy->totalApiAt($this->date),
+                    'total_commission' => $catchUpCommission,
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date) * $catchUpMonthCount,
+                    'base_api' => $apiAt['base_api'],
+                    'base_rate' => $commissionRates['base'],
+                    'base_commission' => $policy->getWalletBaseCommissionAt($this->date, $commissionRates['base']) * $catchUpMonthCount,
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date) * $catchUpMonthCount,
+                    'complementary_api' => $apiAt['complementary_api'],
+                    'complementary_rate' => $commissionRates['complementary'],
+                    'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $commissionRates['complementary']) * $catchUpMonthCount,
+                    'months_paid' => $catchUpMonthCount,
+                    'catch_up_note' => "Recuperação de {$catchUpMonthCount} meses em falta (" . implode(', ', $eligibleMonths) . ")",
+                ];
+
+                $personalWallet->addActivePolicy($policySummary);
+                $totalCommission += $catchUpCommission;
+                $totalCharged += $policy->getTotalChargedAmountAt($this->date) * $catchUpMonthCount;
+            }
+        }
+
         // Don't overwrite active_api — it's already set by calculateGlobalWalletInAPI()
         // with the full global wallet value (all active policies)
         $personalWallet->active_charged = $totalCharged;

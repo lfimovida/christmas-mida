@@ -36,6 +36,12 @@ class CancelledReceiptsImport extends RealVidaBaseImport
             $policy->update([
                 'cancel_date' => $dueDate
             ]);
+            \App\Models\PolicyStatusHistory::create([
+                'policy_id' => $policy->id,
+                'status' => 'cancelled',
+                'effective_date' => $dueDate,
+                'notes' => 'RVS import: Recibos Anulados',
+            ]);
             Log::info("Updated cancel_date for policy {$policy->number} to {$dueDate}");
         }
     }
