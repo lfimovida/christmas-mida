@@ -21,6 +21,7 @@ class TeamDirectorCommission implements CommissionInterface
     protected $year;
     protected Carbon $date;
     protected CommissionSummary $commissionsSummary;
+    protected $teamSubordinateIds;
 
     public function __construct(User $teamDirector, $month, $year)
     {
@@ -29,6 +30,8 @@ class TeamDirectorCommission implements CommissionInterface
         $this->year = $year;
         $this->date = GenericCommissionMethods::getDateForLastDayOfMonth($month, $year);
         $this->commissionsSummary = new CommissionSummary($month, $year);
+        // Cache subordinate IDs using supervision history for the target date
+        $this->teamSubordinateIds = $teamDirector->subordinatesAt($this->date)->pluck('id')->toArray();
     }
 
     private function getCommissionRatesForPolicy(Policy $policy)
@@ -58,7 +61,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function teamPolicies()
     {
-        return Policy::whereIn('user_id', $this->teamDirector->subordinates()->pluck('id'))
+        return Policy::whereIn('user_id', $this->teamSubordinateIds)
             ->with('insuranceType', 'paymentSplitting', 'user', 'priceHistory')
             ->where('start_date', '>=', $this->teamDirector->team_unlock_start_date)
             ->where('start_date', '<=', $this->date);
@@ -66,7 +69,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function teamFundings()
     {
-        return Funding::whereIn('user_id', $this->teamDirector->subordinates()->pluck('id'))
+        return Funding::whereIn('user_id', $this->teamSubordinateIds)
             ->with('user');
     }
 
@@ -231,13 +234,13 @@ class TeamDirectorCommission implements CommissionInterface
     {
         $teamMonth = $this->commissionsSummary->getTeam();
 
-        // Get all subordinate user IDs for the team director
-        $subordinateIds = $this->teamDirector->subordinates()->pluck('id')->toArray();
-        $subordinateIds[] = $this->teamDirector->id; // Include the director's own policies
+        // Get all subordinate user IDs for the team director (from supervision history)
+        $subordinateIds = $this->teamSubordinateIds;
+        $subordinateIdsWithDirector = array_merge($subordinateIds, [$this->teamDirector->id]);
 
         // Get paid payments for this month from policy_payments table
-        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIds) {
-                $query->whereIn('user_id', $subordinateIds);
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIdsWithDirector) {
+                $query->whereIn('user_id', $subordinateIdsWithDirector);
             })
             ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
             ->where('payment_status', 'paid')
@@ -450,10 +453,9 @@ class TeamDirectorCommission implements CommissionInterface
         $targetDate = GenericCommissionMethods::getDateForLastDayOfMonth($month, $year);
         $allowedRappelSlugs = CommissionSetting::getRappelInsuranceSlugs('TeamDirector');
         
-        // Get all subordinate user IDs for the team director
-        $subordinateIds = $this->teamDirector->subordinates()->pluck('id')->toArray();
-        $subordinateIds[] = $this->teamDirector->id; // Include the director's own policies
-        
+        // Get all subordinate user IDs for the team director (from supervision history)
+        $subordinateIds = array_merge($this->teamSubordinateIds, [$this->teamDirector->id]);
+
         // Try payment-based calculation first
         $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIds, $excludePolicy) {
                 $query->whereIn('user_id', $subordinateIds);
@@ -697,7 +699,7 @@ class TeamDirectorCommission implements CommissionInterface
 
     public function calculateTeamCommission()
     {
-        foreach ($this->teamDirector->subordinates()->get() as $consultant) {
+        foreach ($this->teamDirector->subordinatesAt($this->date) as $consultant) {
 
             $consultantWalletUnlockVerifier = new ConsultantWalletUnlock($consultant, $this->month, $this->year);
             $consultantWalletUnlockVerifier->verify();

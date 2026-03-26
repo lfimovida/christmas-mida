@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Log;
 use Spatie\Permission\Traits\HasRoles;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Casts\PasswordCast;
+use App\Models\Supervision;
 
 
 class User extends Authenticatable
@@ -207,6 +208,28 @@ class User extends Authenticatable
     public function subordinates()
     {
         return $this->hasMany(User::class, 'supervisor_id');
+    }
+
+    /**
+     * Get subordinates at a specific date using supervision history.
+     * Falls back to current subordinates() if no supervision records exist.
+     */
+    public function subordinatesAt(Carbon $date)
+    {
+        $supervisionIds = Supervision::where('supervisor_id', $this->id)
+            ->where('start_date', '<=', $date)
+            ->where(function ($q) use ($date) {
+                $q->whereNull('end_date')
+                  ->orWhere('end_date', '>=', $date);
+            })
+            ->pluck('user_id')
+            ->unique();
+
+        if ($supervisionIds->isEmpty()) {
+            return $this->subordinates()->get();
+        }
+
+        return User::whereIn('id', $supervisionIds)->get();
     }
 
     public function policies()
