@@ -318,6 +318,15 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Grand total API (personal + team + wallet)
   const grandTotalApi = personalTotalApi + teamTotalApi + walletTotalApi;
 
+  // Split fundings by type: personal (Exclusivo) and team (Ligado)
+  const personalFundings = fundings.filter(f => f.type === 'Exclusivo');
+  const teamFundings = fundings.filter(f => f.type === 'Ligado');
+  const personalFundingCommission = personalFundings.reduce((sum, f) => sum + (f.commission || 0), 0);
+  const teamFundingCommission = teamFundings.reduce((sum, f) => sum + (f.commission || 0), 0);
+  const personalRoyal = fundingTotals?.Exclusivo?.royal_receivable || 0;
+  const teamRoyal = fundingTotals?.Ligado?.royal_receivable || 0;
+  const totalFundingCommission = personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal;
+
   // Get user role label
   const userRole = groupData?.user?.role;
   const roleLabel = ROLE_LABELS[userRole] || userRole || 'Consultor(a)';
@@ -630,10 +639,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* FINANCIAMENTOS */}
-          {fundings.length > 0 && (
+          {/* FINANCIAMENTOS PESSOAIS */}
+          {personalFundings.length > 0 && (
             <View style={{ marginTop: 30 }}>
-              <Text style={styles.carteiraTitulo}>FINANCIAMENTOS</Text>
+              <Text style={styles.carteiraTitulo}>{teamFundings.length > 0 ? 'FINANCIAMENTOS PESSOAIS' : 'FINANCIAMENTOS'}</Text>
               <View style={styles.tableHeader}>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Data Escritura</Text>
@@ -641,7 +650,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={[styles.tableHeaderText, { width: '15%' }]}>Taxa</Text>
                 <Text style={[styles.tableHeaderText, { width: '25%' }]}>Comissão</Text>
               </View>
-              {fundings.map((f, index) => (
+              {personalFundings.map((f, index) => (
                 <View key={index} style={styles.tableRow}>
                   <Text style={[styles.tableRowText, { width: '20%' }]}>{f.number || '-'}</Text>
                   <Text style={[styles.tableRowText, { width: '20%' }]}>{f.deed_date ? formatDatePt(f.deed_date, 'dd/MM/yyyy') : '-'}</Text>
@@ -650,10 +659,52 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(f.commission || 0)}</Text>
                 </View>
               ))}
+              {personalRoyal > 0 && (
+                <View style={styles.tableRow}>
+                  <Text style={[styles.tableRowText, { width: '60%', fontWeight: 'bold' }]}>Royal</Text>
+                  <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '25%', fontWeight: 'bold' }]}>{formatarCurrency(personalRoyal)}</Text>
+                </View>
+              )}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financiamentos</Text>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financ. Pessoais</Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
-                <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(fundings.reduce((sum, f) => sum + (f.commission || 0), 0))}</Text>
+                <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(personalFundingCommission + personalRoyal)}</Text>
+              </View>
+            </View>
+          )}
+
+          {/* FINANCIAMENTOS DE EQUIPA */}
+          {teamFundings.length > 0 && (
+            <View style={{ marginTop: 30 }}>
+              <Text style={styles.carteiraTitulo}>{personalFundings.length > 0 ? 'FINANCIAMENTOS DE EQUIPA' : 'FINANCIAMENTOS'}</Text>
+              <View style={styles.tableHeader}>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Data Escritura</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Valor Escritura</Text>
+                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Taxa</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Comissão</Text>
+              </View>
+              {teamFundings.map((f, index) => (
+                <View key={index} style={styles.tableRow}>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{f.number || '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{f.deed_date ? formatDatePt(f.deed_date, 'dd/MM/yyyy') : '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{formatarCurrency(f.deed_amount || 0)}</Text>
+                  <Text style={[styles.tableRowText, { width: '15%' }]}>{((f.commission_rate || 0) * 100).toFixed(2)}%</Text>
+                  <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(f.commission || 0)}</Text>
+                </View>
+              ))}
+              {teamRoyal > 0 && (
+                <View style={styles.tableRow}>
+                  <Text style={[styles.tableRowText, { width: '60%', fontWeight: 'bold' }]}>Royal</Text>
+                  <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '25%', fontWeight: 'bold' }]}>{formatarCurrency(teamRoyal)}</Text>
+                </View>
+              )}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financ. Equipa</Text>
+                <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
+                <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(teamFundingCommission + teamRoyal)}</Text>
               </View>
             </View>
           )}
@@ -679,7 +730,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               {teamProductionPolicies.length > 0 && <Text style={styles.totalLabel}>Equipa — Comissão:</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalLabel}>Carteira — API:</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalLabel}>Carteira — Comissão:</Text>}
-              {fundings.length > 0 && <Text style={styles.totalLabel}>Financiamentos — Comissão:</Text>}
+              {personalFundings.length > 0 && <Text style={styles.totalLabel}>Financ. Pessoais — Comissão:</Text>}
+              {personalRoyal > 0 && <Text style={styles.totalLabel}>Financ. Pessoais — Royal:</Text>}
+              {teamFundings.length > 0 && <Text style={styles.totalLabel}>Financ. Equipa — Comissão:</Text>}
+              {teamRoyal > 0 && <Text style={styles.totalLabel}>Financ. Equipa — Royal:</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(personalTotalApi)}</Text>
@@ -688,7 +742,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               {teamProductionPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamTotalCommission)}</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(walletTotalApi)}</Text>}
               {walletPolicies.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(walletTotalCommission)}</Text>}
-              {fundings.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(fundings.reduce((sum, f) => sum + (f.commission || 0), 0))}</Text>}
+              {personalFundings.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(personalFundingCommission)}</Text>}
+              {personalRoyal > 0 && <Text style={styles.totalValue}>{formatarCurrency(personalRoyal)}</Text>}
+              {teamFundings.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamFundingCommission)}</Text>}
+              {teamRoyal > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamRoyal)}</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Total API:</Text>
