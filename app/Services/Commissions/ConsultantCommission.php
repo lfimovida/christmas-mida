@@ -85,8 +85,8 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateGlobalWalletInAPI()
     {
+        // Reactivated policies ARE included in wallet (only excluded from first-year P)
         $policies = $this->consultant->visiblePolicies($this->date)
-            ->where('is_reactivated', false)
             ->where(function ($query) {
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $this->date);
@@ -173,9 +173,9 @@ class ConsultantCommission implements CommissionInterface
         $totalAPI = 0;
 
 
+        // Reactivated policies ARE included in wallet (only excluded from first-year P)
         $policies = $this->consultant->visiblePolicies($this->date)
             ->whereNull('cancel_date')
-            ->where('is_reactivated', false)
             ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) >= 12', [$this->date])
             ->get()
             ->filter(function ($policy) {
