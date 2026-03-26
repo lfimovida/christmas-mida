@@ -1,5 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head } from "@inertiajs/react";
+import { Head, usePage } from "@inertiajs/react";
 import { useState } from "react";
 import { IoChevronDown, IoChevronUp, IoPeople } from "react-icons/io5";
 
@@ -90,6 +90,7 @@ function OrgNode({ node, depth = 0 }) {
 }
 
 export default function OrganogramaIndex({ tree }) {
+    const { auth } = usePage().props;
     const [searchTerm, setSearchTerm] = useState("");
 
     // Count total users
@@ -98,7 +99,7 @@ export default function OrganogramaIndex({ tree }) {
     const totalUsers = countNodes(tree || []);
 
     return (
-        <AuthenticatedLayout>
+        <AuthenticatedLayout user={auth?.user}>
             <Head title="Organograma" />
             <div className="max-w-5xl mx-auto py-8 px-4">
                 <div className="flex items-center justify-between mb-6">
