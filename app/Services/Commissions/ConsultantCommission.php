@@ -362,6 +362,12 @@ class ConsultantCommission implements CommissionInterface
                 continue;
             }
 
+            // Skip policies 12+ months old — they're handled by calculateTotalToReceiveFromWallet()
+            // which classifies them as WP (wallet) type, not P (personal production)
+            if ($policy->start_date && Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12) {
+                continue;
+            }
+
             $insuranceSlug = $policy->insuranceType->slug;
             $policyCharged = $payments->sum('premium_commercial');
 

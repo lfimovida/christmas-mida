@@ -362,6 +362,11 @@ class TeamDirectorCommission implements CommissionInterface
                 continue;
             }
 
+            // Skip policies 12+ months old — handled by wallet calculation (WP type)
+            if ($policy->start_date && Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12) {
+                continue;
+            }
+
             $insuranceSlug = $policy->insuranceType->slug;
             $policyCharged = $payments->sum('premium_commercial');
 
