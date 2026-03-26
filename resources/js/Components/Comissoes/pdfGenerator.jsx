@@ -322,8 +322,15 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const userRole = groupData?.user?.role;
   const roleLabel = ROLE_LABELS[userRole] || userRole || 'Consultor(a)';
 
-  // Formatar data do documento
+  // Formatar data do documento — uses commission period, not generation date
   const formatarData = () => {
+    const commMonth = groupData?.month;
+    const commYear = groupData?.year;
+    if (commMonth && commYear) {
+      const data = new Date(commYear, commMonth - 1, 1);
+      const mes = data.toLocaleString('pt-PT', { month: 'long' });
+      return `${mes.charAt(0).toUpperCase() + mes.slice(1)}, ${commYear}`;
+    }
     const data = new Date();
     const mes = data.toLocaleString('pt-PT', { month: 'long' });
     const ano = data.getFullYear();
@@ -741,7 +748,9 @@ const ComissionPdfGenerator = ({ groupData, commissions, fundings = [], fundingT
 
   // Gerar nome do arquivo baseado nos dados do grupo
   const getFilename = () => {
-    const dateStr = new Date().toISOString().split('T')[0];
+    const commMonth = groupData?.month ? String(groupData.month).padStart(2, '0') : '';
+    const commYear = groupData?.year || '';
+    const dateStr = commMonth && commYear ? `${commYear}-${commMonth}` : new Date().toISOString().split('T')[0];
     const groupId = groupData?.id || 'grupo';
     const groupName = groupData?.name?.replace(/[^a-zA-Z0-9]/g, '_') || 'comissao';
     return `recibo_${groupName}_${groupId}_${dateStr}.pdf`;
