@@ -2,6 +2,7 @@ import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
+import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 
 const statusColors = {
     active: "bg-green-100 text-green-800",
@@ -96,6 +97,14 @@ export default function ReviewPolicy({ auth, policy, userRole }) {
                             <InputReadOnly title="Email" value={agent.email || "—"} />
                             <InputReadOnly title="Código de Agente" value={agent.agent_code || "—"} />
                         </div>
+                    </div>
+                )}
+
+                {/* Price History */}
+                {policy.price_history && policy.price_history.length > 0 && (
+                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent mb-4">Evolução de Preço</h2>
+                        <PolicyPriceHistory priceHistory={policy.price_history} />
                     </div>
                 )}
 

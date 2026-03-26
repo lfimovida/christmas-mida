@@ -1924,7 +1924,7 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting'])->findOrFail($id);
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting', 'priceHistory'])->findOrFail($id);
 
         // Consultant can only view their own policies
         if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
