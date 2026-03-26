@@ -1,86 +1,97 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, usePage } from "@inertiajs/react";
 import { useState } from "react";
-import { IoChevronDown, IoChevronUp, IoPeople } from "react-icons/io5";
+import { IoChevronDown, IoChevronUp, IoPeople, IoPersonOutline } from "react-icons/io5";
 
 const ROLE_LABELS = {
     Consultant: "Consultor(a)",
     TeamDirector: "Diretor(a) de Equipa",
-    JuniorDistrictDirector: "Diretor(a) de Distrito Júnior",
-    NationalCoordinator: "Coordenador(a) Nacional",
-    OperationsDirector: "Diretor(a) de Operações",
-    FinancialDirector: "Diretor(a) Financeiro",
-    AdministrativeCoordinator: "Coordenador(a) Administrativo",
-    MarketingDirector: "Diretor(a) de Marketing",
+    JuniorDistrictDirector: "DDJ",
+    NationalCoordinator: "Coord. Nacional",
+    OperationsDirector: "Dir. Operações",
+    FinancialDirector: "Dir. Financeiro",
+    AdministrativeCoordinator: "Coord. Admin.",
+    MarketingDirector: "Dir. Marketing",
     CEO: "CEO",
-    AcademyDirector: "Diretor(a) de Academia",
+    AcademyDirector: "Dir. Academia",
     Trainer: "Formador(a)",
     Trainee: "Estagiário(a)",
-    CreditManager: "Gestor(a) de Crédito",
+    CreditManager: "Gestor Crédito",
     Coordinator: "Coordenador(a)",
-    NorthCoordinator: "Coordenador(a) Norte",
-    SouthCoordinator: "Coordenador(a) Sul",
-    RealEstateManager: "Gestor(a) Imobiliário",
-    RealEstateAgent: "Agente Imobiliário",
+    NorthCoordinator: "Coord. Norte",
+    SouthCoordinator: "Coord. Sul",
+    RealEstateManager: "Gestor Imob.",
+    RealEstateAgent: "Agente Imob.",
     SuperAdmin: "Super Admin",
 };
 
 const ROLE_COLORS = {
-    CEO: "bg-amber-100 text-amber-800 border-amber-300",
-    OperationsDirector: "bg-purple-100 text-purple-800 border-purple-300",
-    FinancialDirector: "bg-blue-100 text-blue-800 border-blue-300",
-    NationalCoordinator: "bg-indigo-100 text-indigo-800 border-indigo-300",
-    Coordinator: "bg-indigo-100 text-indigo-800 border-indigo-300",
-    JuniorDistrictDirector: "bg-teal-100 text-teal-800 border-teal-300",
-    TeamDirector: "bg-green-100 text-green-800 border-green-300",
-    Consultant: "bg-gray-100 text-gray-700 border-gray-300",
-    Trainee: "bg-orange-100 text-orange-700 border-orange-300",
+    CEO: "border-l-amber-500 bg-amber-50",
+    OperationsDirector: "border-l-purple-500 bg-purple-50",
+    FinancialDirector: "border-l-blue-500 bg-blue-50",
+    NationalCoordinator: "border-l-indigo-500 bg-indigo-50",
+    Coordinator: "border-l-indigo-500 bg-indigo-50",
+    JuniorDistrictDirector: "border-l-teal-500 bg-teal-50",
+    TeamDirector: "border-l-green-500 bg-green-50",
+    Consultant: "border-l-gray-400 bg-gray-50",
+    Trainee: "border-l-orange-400 bg-orange-50",
 };
 
 function OrgNode({ node, depth = 0 }) {
-    const [expanded, setExpanded] = useState(depth < 2);
+    const [expanded, setExpanded] = useState(depth < 3);
     const hasChildren = node.children && node.children.length > 0;
-    const roleColor = ROLE_COLORS[node.role] || "bg-gray-50 text-gray-600 border-gray-200";
+    const roleColor = ROLE_COLORS[node.role] || "border-l-gray-300 bg-gray-50";
     const roleLabel = ROLE_LABELS[node.role] || node.role;
 
     return (
-        <div className={depth > 0 ? "ml-6 border-l-2 border-gray-200 pl-4" : ""}>
-            <div className={`flex items-center gap-3 p-3 rounded-lg border ${roleColor} mb-2 transition-all hover:shadow-sm`}>
+        <div className={depth > 0 ? "ml-8 relative" : ""}>
+            {/* Vertical connector line */}
+            {depth > 0 && (
+                <div className="absolute left-[-16px] top-0 bottom-0 w-px bg-gray-300" />
+            )}
+            {/* Horizontal connector */}
+            {depth > 0 && (
+                <div className="absolute left-[-16px] top-[22px] w-4 h-px bg-gray-300" />
+            )}
+
+            <div
+                className={`flex items-center gap-3 p-3 rounded-lg border-l-4 border border-gray-200 ${roleColor} mb-2 cursor-pointer transition-all hover:shadow-md`}
+                onClick={() => hasChildren && setExpanded(!expanded)}
+            >
                 {node.photo ? (
                     <img
                         src={`/storage/${node.photo}`}
                         alt={node.name}
-                        className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm"
+                        className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm flex-shrink-0"
                     />
                 ) : (
-                    <div className="w-10 h-10 rounded-full bg-white/50 flex items-center justify-center text-lg font-bold">
+                    <div className="w-10 h-10 rounded-full bg-white flex items-center justify-center text-lg font-bold text-gray-500 border border-gray-200 flex-shrink-0">
                         {node.name?.charAt(0) || "?"}
                     </div>
                 )}
 
                 <div className="flex-1 min-w-0">
-                    <p className="font-semibold text-sm truncate">{node.name}</p>
-                    <p className="text-xs opacity-75">{roleLabel}</p>
-                    {node.agent_code && (
-                        <p className="text-xs opacity-50">Cód: {node.agent_code}</p>
-                    )}
+                    <p className="font-semibold text-sm truncate text-gray-900">{node.name}</p>
+                    <div className="flex items-center gap-2">
+                        <span className="text-xs text-gray-500">{roleLabel}</span>
+                        {node.agent_code && (
+                            <span className="text-xs text-gray-400">({node.agent_code})</span>
+                        )}
+                    </div>
                 </div>
 
                 {hasChildren && (
-                    <button
-                        onClick={() => setExpanded(!expanded)}
-                        className="flex items-center gap-1 text-xs opacity-60 hover:opacity-100 transition-opacity"
-                    >
-                        <IoPeople />
-                        <span>{node.children.length}</span>
-                        {expanded ? <IoChevronUp size={12} /> : <IoChevronDown size={12} />}
-                    </button>
+                    <div className="flex items-center gap-1 text-xs text-gray-500 flex-shrink-0">
+                        <IoPeople className="text-gray-400" />
+                        <span className="font-medium">{node.children.length}</span>
+                        {expanded ? <IoChevronUp size={14} /> : <IoChevronDown size={14} />}
+                    </div>
                 )}
             </div>
 
             {hasChildren && expanded && (
-                <div className="mt-1">
-                    {node.children.map((child) => (
+                <div className="relative">
+                    {node.children.map((child, i) => (
                         <OrgNode key={child.id} node={child} depth={depth + 1} />
                     ))}
                 </div>
@@ -89,36 +100,28 @@ function OrgNode({ node, depth = 0 }) {
     );
 }
 
-export default function OrganogramaIndex({ tree }) {
+export default function OrganogramaIndex({ tree, unlinked = [] }) {
     const { auth } = usePage().props;
-    const [searchTerm, setSearchTerm] = useState("");
+    const [showUnlinked, setShowUnlinked] = useState(false);
 
-    // Count total users
     const countNodes = (nodes) =>
         nodes.reduce((sum, n) => sum + 1 + countNodes(n.children || []), 0);
-    const totalUsers = countNodes(tree || []);
+    const linkedCount = countNodes(tree || []);
 
     return (
         <AuthenticatedLayout user={auth?.user}>
             <Head title="Organograma" />
             <div className="max-w-5xl mx-auto py-8 px-4">
-                <div className="flex items-center justify-between mb-6">
-                    <div>
-                        <h1 className="text-2xl font-bold text-gray-900">Organograma</h1>
-                        <p className="text-sm text-gray-500 mt-1">
-                            {totalUsers} {totalUsers === 1 ? "membro" : "membros"} ativos
-                        </p>
-                    </div>
-                    <input
-                        type="text"
-                        placeholder="Pesquisar..."
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-64 focus:ring-2 focus:ring-amber-300 focus:border-amber-300"
-                    />
+                <div className="mb-6">
+                    <h1 className="text-2xl font-bold text-gray-900">Organograma</h1>
+                    <p className="text-sm text-gray-500 mt-1">
+                        {linkedCount} membros na hierarquia
+                        {unlinked.length > 0 && ` · ${unlinked.length} sem supervisor atribuído`}
+                    </p>
                 </div>
 
-                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
+                {/* Hierarchy tree */}
+                <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">
                     {(tree || []).length === 0 ? (
                         <p className="text-gray-400 text-center py-8">Sem dados de hierarquia disponíveis.</p>
                     ) : (
@@ -127,6 +130,36 @@ export default function OrganogramaIndex({ tree }) {
                         ))
                     )}
                 </div>
+
+                {/* Unlinked users */}
+                {unlinked.length > 0 && (
+                    <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+                        <button
+                            onClick={() => setShowUnlinked(!showUnlinked)}
+                            className="w-full flex items-center justify-between p-4 text-left hover:bg-gray-50 transition-colors rounded-xl"
+                        >
+                            <div className="flex items-center gap-2">
+                                <IoPersonOutline className="text-gray-400" />
+                                <span className="text-sm font-semibold text-gray-600">
+                                    Sem supervisor atribuído ({unlinked.length})
+                                </span>
+                            </div>
+                            {showUnlinked ? <IoChevronUp className="text-gray-400" /> : <IoChevronDown className="text-gray-400" />}
+                        </button>
+                        {showUnlinked && (
+                            <div className="border-t border-gray-100 p-4">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                                    {unlinked.map((u) => (
+                                        <div key={u.id} className="text-xs text-gray-500 py-1">
+                                            <span className="font-medium text-gray-700">{u.name}</span>
+                                            <span className="ml-1">· {ROLE_LABELS[u.role] || u.role}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
         </AuthenticatedLayout>
     );
