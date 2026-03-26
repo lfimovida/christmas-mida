@@ -256,6 +256,10 @@ class CommissionToDBConverter
             Log::info("Commission {$commission->id}: Saving {$count} {$status} policies for type {$type}");
             
             foreach ($policies as $policy) {
+                // Skip cancelled policies with 0 refund — they add noise to the PDF
+                if ($status === 'C' && ($policy['total_commission'] ?? 0) == 0) {
+                    continue;
+                }
                 self::createPolicy($commission, $policy, $status, $type, $userId);
             }
         }
