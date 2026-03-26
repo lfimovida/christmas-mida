@@ -408,6 +408,65 @@ class ConsultantCommission implements CommissionInterface
             $personalMonth->addActivePolicy($policySummary);
         }
 
+        // Also include policies that started in the target month but have no payment yet.
+        // Annual upfront model: commission is due at policy start, not at first receipt.
+        $processedPolicyIds = $paymentsByPolicy->keys()->toArray();
+        $missingPolicies = $this->consultant->policies()
+            ->whereYear('start_date', $this->date->year)
+            ->whereMonth('start_date', $this->date->month)
+            ->where('is_reactivated', false)
+            ->where(function ($query) {
+                $query->whereNull('cancel_date')
+                    ->orWhere('cancel_date', '>', $this->date);
+            })
+            ->whereNotIn('id', $processedPolicyIds)
+            ->with(['insuranceType', 'paymentSplitting'])
+            ->get();
+
+        if ($missingPolicies->isNotEmpty()) {
+            Log::info("Found {$missingPolicies->count()} additional policies started in {$this->month}/{$this->year} without paid payments");
+        }
+
+        foreach ($missingPolicies as $policy) {
+            if (!$policy->insuranceType) {
+                continue;
+            }
+
+            $policyStartDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
+            $commissionRates = $this->getCommissionRatesForPolicy($policy);
+            $apiAt = $policy->apiAt($policyStartDate);
+            $policyAPI = $policy->totalApiAt($policyStartDate);
+            $policyCommission = $policy->getTotalCommissionAt($policyStartDate, $commissionRates['base'], $commissionRates['complementary']);
+            $policyCharged = $policy->getTotalChargedAmountAt($policyStartDate);
+
+            $totalCommission += $policyCommission;
+            $totalAPI += $policyAPI;
+            $totalActiveCharged += $policyCharged;
+
+            $insuranceSlug = $policy->insuranceType->slug;
+            if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                $totalAPIForRappel += $policyAPI;
+            }
+
+            Log::info("Policy {$policy->number} (no payment yet) -> API: €{$policyAPI}, Commission: €{$policyCommission}");
+
+            $policySummary = [
+                'policy' => $policy,
+                'total_api' => $policyAPI,
+                'total_commission' => $policyCommission,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyStartDate),
+                'base_api' => $apiAt['base_api'],
+                'base_rate' => $commissionRates['base'],
+                'base_commission' => $policy->getBaseCommissionAt($policyStartDate, $commissionRates['base']),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyStartDate),
+                'complementary_api' => $apiAt['complementary_api'],
+                'complementary_rate' => $commissionRates['complementary'],
+                'complementary_commission' => $policy->getComplementaryCommissionAt($policyStartDate, $commissionRates['complementary']),
+            ];
+
+            $personalMonth->addActivePolicy($policySummary);
+        }
+
         $rappelToReceive = $totalAPIForRappel > 0 ? $this->calculateRappel($totalAPIForRappel) : 0;
 
         $personalMonth->active_api = $totalAPI;
