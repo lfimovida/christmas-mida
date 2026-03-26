@@ -684,7 +684,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], canOverrideWallet = false, canEditAgentCode = false, readOnly = false }) {
+export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, readOnly = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -819,6 +819,46 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     canOverrideWallet={canOverrideWallet}
                     readOnly={readOnly}
                 />
+
+                {/* Supervision History */}
+                {supervisionHistory.length > 0 && (
+                    <div className="bg-white rounded-2xl p-10">
+                        <div className="flex items-center gap-2 mb-4">
+                            <History size={20} className="text-primary" />
+                            <span className="text-primary text-lg font-black">Histórico de Supervisão</span>
+                        </div>
+                        <table className="w-full text-sm">
+                            <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                <tr>
+                                    <th className="px-4 py-2 text-left">Supervisor</th>
+                                    <th className="px-4 py-2 text-left">Data Início</th>
+                                    <th className="px-4 py-2 text-left">Data Fim</th>
+                                    <th className="px-4 py-2 text-left">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {supervisionHistory.map((entry) => (
+                                    <tr key={entry.id} className="hover:bg-gray-50">
+                                        <td className="px-4 py-2 font-medium">{entry.supervisor_name}</td>
+                                        <td className="px-4 py-2 text-gray-600">
+                                            {entry.start_date ? new Date(entry.start_date).toLocaleDateString('pt-PT') : '—'}
+                                        </td>
+                                        <td className="px-4 py-2 text-gray-600">
+                                            {entry.end_date ? new Date(entry.end_date).toLocaleDateString('pt-PT') : '—'}
+                                        </td>
+                                        <td className="px-4 py-2">
+                                            {entry.is_current ? (
+                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">Atual</span>
+                                            ) : (
+                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Anterior</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
 
                 {(!readOnly || canOverrideWallet) && (
                     <div className="flex justify-between items-center">
