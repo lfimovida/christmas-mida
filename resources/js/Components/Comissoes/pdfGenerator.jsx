@@ -315,6 +315,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const walletTotalApi = walletPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
   const walletTotalCommission = walletPolicies.reduce((sum, item) => sum + item.total_commission, 0);
 
+  // Charged value totals (for Valor Cobrado column in subtotals)
+  const personalTotalCharged = personalPolicies.reduce((sum, item) => sum + getChargedValue(item), 0);
+  const teamTotalCharged = teamProductionPolicies.reduce((sum, item) => sum + getChargedValue(item), 0);
+  const walletTotalCharged = walletPolicies.reduce((sum, item) => sum + getChargedValue(item), 0);
+
   // Grand total API (personal + team + wallet)
   const grandTotalApi = personalTotalApi + teamTotalApi + walletTotalApi;
 
@@ -490,9 +495,14 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel a Devolver</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
+              <View style={styles.tableCol5}>
+                <Text style={styles.tableRowText}>Rappel a Devolver</Text>
+                <Text style={[styles.tableRowText, { fontSize: 8, color: '#AAA', marginTop: 2 }]}>
+                  Devolução proporcional de rappel devido a cancelamentos
+                </Text>
+              </View>
+              <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(-bonusRefund)}</Text>
             </View>
           )}
@@ -504,7 +514,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol5]}>Subtotal Pessoal</Text>
-            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCommission)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(personalTotalApi)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(personalTotalCommission)}</Text>
           </View>
@@ -534,7 +544,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol5]}>Subtotal Equipa</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(teamTotalCommission)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(teamTotalCharged)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(teamTotalApi)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(teamTotalCommission)}</Text>
             </View>
@@ -545,6 +555,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
         {personalCancelledPolicies.length > 0 && (
           <View style={{ padding: '0 40px' }}>
             <Text style={styles.cancelTitle}>Cancelado de Produção Pessoal</Text>
+            <Text style={{ fontSize: 8, color: '#AAA', marginBottom: 4, paddingLeft: 8 }}>
+              Devolução proporcional da comissão paga — calculada com base nos meses restantes do período anual
+            </Text>
             {personalCancelledPolicies.map((commission, index) => (
               <View key={index} style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
                 <View style={styles.tableCol1}>
@@ -638,7 +651,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol5]}>Subtotal Carteira</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(walletTotalCommission)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(walletTotalCharged)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(walletTotalApi)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission)}</Text>
             </View>
@@ -721,7 +734,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
             <Text style={[styles.tableRowText, styles.tableCol5]}>Total de comissão bruta</Text>
-            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(grossCommission)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(grandTotalApi)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(grossCommission)}</Text>
           </View>
