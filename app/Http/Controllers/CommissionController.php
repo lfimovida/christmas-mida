@@ -167,6 +167,13 @@ class CommissionController extends Controller
 
         Log::info("Found " . $users->count() . " users for commission generation");
 
+        // Toggle: use current rates instead of historical rates for the target month
+        $useCurrentRates = (bool) $request->input('use_current_rates', false);
+        if ($useCurrentRates) {
+            \App\Models\CommissionSetting::$useCurrentRates = true;
+            Log::info("Using CURRENT commission rates (ignoring historical audit trail)");
+        }
+
         $generatedCount = 0;
         $errors = [];
 
@@ -183,7 +190,13 @@ class CommissionController extends Controller
             }
         }
 
+        // Reset the current rates flag
+        \App\Models\CommissionSetting::$useCurrentRates = false;
+
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if ($useCurrentRates) {
+            $message .= " (Taxas atuais aplicadas, ignorando histórico.)";
+        }
         if (!empty($errors)) {
             $message .= " Erros: " . implode(', ', $errors);
         }
