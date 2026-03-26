@@ -489,30 +489,25 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           )}
 
           {/* Rappel a Devolver (se aplicável) */}
-          {bonusRefund > 0 && (() => {
-            const cancelledApi = personalCancelledPolicies.reduce((s, c) => s + (parseFloat(c.total_api) || 0), 0);
-            const originalApi = personalTotalApi + cancelledApi;
-            const originalRappel = bonusReceivable + bonusRefund;
-            return (
-              <View>
-                <View style={[styles.tableRow, { backgroundColor: '#444' }]}>
-                  <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel a Devolver</Text>
-                  <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
-                  <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(-bonusRefund)}</Text>
-                </View>
-                <View style={{ backgroundColor: '#333', paddingHorizontal: 12, paddingVertical: 4 }}>
-                  <Text style={{ fontSize: 7, color: '#AAA' }}>
-                    Produção original: {formatarCurrency(originalApi)} (rappel: {formatarCurrency(originalRappel)}) → Após cancelamentos: {formatarCurrency(personalTotalApi)} (rappel: {formatarCurrency(bonusReceivable)}) → Diferença a devolver: {formatarCurrency(bonusRefund)}
-                  </Text>
-                </View>
+          {bonusRefund > 0 && (
+            <View>
+              <View style={[styles.tableRow, { backgroundColor: '#444' }]}>
+                <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol5]}>Rappel a Devolver</Text>
+                <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(-bonusRefund)}</Text>
               </View>
-            );
-          })()}
+              <View style={{ backgroundColor: '#333', paddingHorizontal: 12, paddingVertical: 4 }}>
+                <Text style={{ fontSize: 7, color: '#AAA' }}>
+                  Recálculo proporcional do rappel dos meses originais das apólices canceladas abaixo. O rappel do mês de início de cada apólice foi recalculado sem essa apólice e a diferença é devolvida proporcionalmente aos meses restantes.
+                </Text>
+              </View>
+            </View>
+          )}
 
           {/* Subtotal Pessoal */}
           <View style={styles.summaryRow}>
@@ -745,15 +740,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           )}
 
           {/* Linha de Total de comissão bruta */}
-          <View style={styles.summaryRow}>
-            <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-            <Text style={[styles.tableRowText, styles.tableCol5]}>Total de comissão bruta</Text>
+          <View style={[styles.summaryRow, { marginTop: 10 }]}>
+            <Text style={[styles.tableRowText, { width: '62%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
             <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(grandTotalApi)}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(grossCommission)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8, { fontWeight: 'bold' }]}>{formatarCurrency(grossCommission)}</Text>
           </View>
 
           {/* Resumo final - category-based totals */}
