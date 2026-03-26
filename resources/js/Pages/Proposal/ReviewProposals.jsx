@@ -7,6 +7,7 @@ import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
 import { format } from "date-fns";
+import { IoGrid, IoList } from "react-icons/io5";
 
 // Tab System Component for Propostas and Apólices
 function ViewModeTabs({ currentMode, onModeChange }) {
@@ -56,6 +57,29 @@ export default function ReviewProposals({
 
     const [viewMode, setViewMode] = useState("proposals"); // "proposals", "policies"
     const [searchQuery, setSearchQuery] = useState("");
+    const [displayMode, setDisplayMode] = useState(() => {
+        if (typeof window !== 'undefined') {
+            return localStorage.getItem('policyDisplayMode') || 'grid';
+        }
+        return 'grid';
+    }); // "grid", "table"
+
+    const toggleDisplayMode = (mode) => {
+        setDisplayMode(mode);
+        if (typeof window !== 'undefined') {
+            localStorage.setItem('policyDisplayMode', mode);
+        }
+    };
+
+    const formatDate = (dateStr) => {
+        if (!dateStr) return '—';
+        try { return new Date(dateStr).toLocaleDateString('pt-PT'); } catch { return dateStr; }
+    };
+
+    const formatCurrency = (val) => {
+        if (val === null || val === undefined) return '—';
+        return `${parseFloat(val).toFixed(2)}€`;
+    };
 
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
@@ -324,6 +348,25 @@ export default function ReviewProposals({
                                     selectedValue={selectedPolicyStatusId || 0}
                                 />
                             )}
+                            {/* Display mode toggle (grid/table) for policies */}
+                            {viewMode === "policies" && (
+                                <div className="flex bg-white rounded-lg border border-gray-200">
+                                    <button
+                                        onClick={() => toggleDisplayMode('grid')}
+                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        title="Vista em grelha"
+                                    >
+                                        <IoGrid size={18} />
+                                    </button>
+                                    <button
+                                        onClick={() => toggleDisplayMode('table')}
+                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        title="Vista em tabela"
+                                    >
+                                        <IoList size={18} />
+                                    </button>
+                                </div>
+                            )}
                             {/* Search box commented out for now */}
                             {/* <SearchInput onSearch={setSearchQuery} placeholder="Procura aqui um tópico..." /> */}
                         </div>
@@ -339,7 +382,52 @@ export default function ReviewProposals({
                         </span>
                     )}
 
-                    {!hasNoItems && (
+                    {!hasNoItems && viewMode === "policies" && displayMode === "table" ? (
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                    <tr>
+                                        <th className="px-4 py-3 text-left">Nº Apólice</th>
+                                        <th className="px-4 py-3 text-left">Tipo</th>
+                                        <th className="px-4 py-3 text-left">Data Início</th>
+                                        <th className="px-4 py-3 text-left">Estado</th>
+                                        <th className="px-4 py-3 text-right">API Base</th>
+                                        <th className="px-4 py-3 text-right">API Comp.</th>
+                                        <th className="px-4 py-3 text-right">API Total</th>
+                                        <th className="px-4 py-3 text-left">Consultor</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {filteredPolicies.map((policy) => {
+                                        const statusSlug = policy.policyStatus?.slug?.toLowerCase() || '';
+                                        const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
+                                        const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
+                                        return (
+                                            <tr key={policy.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => {
+                                                const href = policy.proposal_id
+                                                    ? route("proposal.review-insurance-specific", { id: policy.proposal_id })
+                                                    : route("proposal.review-policy", { id: policy.id });
+                                                router.visit(href);
+                                            }}>
+                                                <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
+                                                <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
+                                                <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                <td className="px-4 py-3">
+                                                    <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
+                                                        {policy.policyStatus?.name || '—'}
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.base_api)}</td>
+                                                <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.complementary_api)}</td>
+                                                <td className="px-4 py-3 text-right font-mono font-semibold">{formatCurrency(totalApi)}</td>
+                                                <td className="px-4 py-3 text-gray-600 text-xs">{policy.user?.name || '—'}</td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    ) : !hasNoItems && (
                         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4 md:gap-6">
                             {allItems.map((item) => {
                                 if (item.type === 'proposal') {
