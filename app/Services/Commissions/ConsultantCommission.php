@@ -565,9 +565,13 @@ class ConsultantCommission implements CommissionInterface
         foreach ($paymentsByPolicy as $policyId => $payments) {
             $policy = $payments->first()->policy;
 
-            // Validate that policy has required relationships
             if (!$policy || !$policy->insuranceType) {
                 Log::error("Policy ID {$policyId} está sem dados ou tipo de seguro definido. Ignorando.");
+                continue;
+            }
+
+            // Skip policies 12+ months old — their cancellation is handled by wallet logic
+            if ($policy->start_date && Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12) {
                 continue;
             }
 
