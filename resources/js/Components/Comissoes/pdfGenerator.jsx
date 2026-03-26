@@ -297,8 +297,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const walletPolicies = allWalletPolicies.filter(isNonZero);
 
   // Split regular production into personal (Exclusivo) and team (Ligado)
-  const personalPolicies = regularPolicies.filter(c => c.type === 'Exclusivo');
-  const teamProductionPolicies = regularPolicies.filter(c => c.type === 'Ligado');
+  // Further split by status: active (A) vs cancelled (C)
+  const personalPolicies = regularPolicies.filter(c => c.type === 'Exclusivo' && c.status !== 'C');
+  const personalCancelledPolicies = regularPolicies.filter(c => c.type === 'Exclusivo' && c.status === 'C');
+  const teamProductionPolicies = regularPolicies.filter(c => c.type === 'Ligado' && c.status !== 'C');
+  const teamCancelledPolicies = regularPolicies.filter(c => c.type === 'Ligado' && c.status === 'C');
 
   // Personal production totals (use stored total_api from DB to avoid floating-point drift)
   const personalTotalApi = personalPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
@@ -522,35 +525,32 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           </View>
         )}
 
-        {/* Seção de cancelados */}
-        <View style={{ padding: '0 40px' }}>
-          <View style={styles.cancelSection}>
+        {/* Cancelled personal policies */}
+        {personalCancelledPolicies.length > 0 && (
+          <View style={{ padding: '0 40px' }}>
             <Text style={styles.cancelTitle}>Cancelado de Produção Pessoal</Text>
-            <View style={styles.cancelRow}>
-              <Text style={[styles.tableRowText, styles.tableCol1]}>-</Text>
-              <Text style={[styles.tableRowText, styles.tableCol2]}>-</Text>
-              <Text style={[styles.tableRowText, styles.tableCol3]}>-</Text>
-              <Text style={[styles.tableRowText, styles.tableCol4]}>-</Text>
-              <Text style={[styles.tableRowText, styles.tableCol5]}>-</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
-              <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
+            {personalCancelledPolicies.map((commission, index) => (
+              <View key={index} style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
+                <View style={styles.tableCol1}>
+                  <Text style={styles.tableRowText}>{commission.policy_number}</Text>
+                </View>
+                <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
+                <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>-{formatarCurrency(commission.total_commission)}</Text>
+              </View>
+            ))}
+            <View style={styles.summaryRow}>
+              <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado</Text>
+              <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
+              <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>-{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
             </View>
           </View>
-
-          <View style={styles.cancelSection}>
-            <View style={styles.cancelRow}>
-              <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol3]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol4]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol5]}>Cancelado</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}>- €</Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}>- €</Text>
-              <Text style={[styles.tableRowText, styles.tableCol8]}>- €</Text>
-            </View>
-          </View>
-        </View>
+        )}
 
         {/* Segunda página */}
         <View style={{ marginTop: 50, padding: '0 40px' }}>
