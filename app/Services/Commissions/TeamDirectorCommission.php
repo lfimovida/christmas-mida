@@ -234,13 +234,13 @@ class TeamDirectorCommission implements CommissionInterface
     {
         $teamMonth = $this->commissionsSummary->getTeam();
 
-        // Get all subordinate user IDs for the team director (from supervision history)
+        // Get subordinate user IDs only (NOT the director — their own policies
+        // are handled by ConsultantCommission in the Personal (P) section)
         $subordinateIds = $this->teamSubordinateIds;
-        $subordinateIdsWithDirector = array_merge($subordinateIds, [$this->teamDirector->id]);
 
         // Get paid payments for this month from policy_payments table
-        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIdsWithDirector) {
-                $query->whereIn('user_id', $subordinateIdsWithDirector);
+        $paidPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) use ($subordinateIds) {
+                $query->whereIn('user_id', $subordinateIds);
             })
             ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
             ->where('payment_status', 'paid')
@@ -413,7 +413,7 @@ class TeamDirectorCommission implements CommissionInterface
         // Also include team policies that started in the target month but have no payment yet.
         // Annual upfront model: commission is due at policy start, not at first receipt.
         $processedPolicyIds = $paymentsByPolicy->keys()->toArray();
-        $missingPolicies = Policy::whereIn('user_id', $subordinateIdsWithDirector)
+        $missingPolicies = Policy::whereIn('user_id', $subordinateIds)
             ->whereYear('start_date', $this->date->year)
             ->whereMonth('start_date', $this->date->month)
             ->where('is_reactivated', false)

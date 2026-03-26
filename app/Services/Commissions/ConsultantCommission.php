@@ -32,9 +32,10 @@ class ConsultantCommission implements CommissionInterface
 
     private function getCommissionRatesForPolicy(Policy $policy)
     {
-        $policyDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
-        $roleAtPolicyDate = RoleHistory::roleAt($this->consultant, $policyDate) ?? 'Consultant';
-        $rates = CommissionSetting::getInsuranceRates('first_year', $roleAtPolicyDate, $policy->insuranceType->slug, $this->date);
+        // Always use Consultant rates for personal commission — even when called
+        // for a TeamDirector's personal policies via TD.calculate().
+        // The TD's team commission uses separate rates in TeamDirectorCommission.
+        $rates = CommissionSetting::getInsuranceRates('first_year', 'Consultant', $policy->insuranceType->slug, $this->date);
 
         return [
             'base' => $rates['base_commission'],
@@ -179,7 +180,7 @@ class ConsultantCommission implements CommissionInterface
             ->get()
             ->filter(function ($policy) {
                 $splittingFactor = $policy->getSplittingFactorForMonthsToPay() ?? 1;
-                return Carbon::parse($policy->start_date)->diffInMonths($this->date) % $splittingFactor === 0;
+                return (int) Carbon::parse($policy->start_date)->diffInMonths($this->date) % $splittingFactor === 0;
             });
 
         if ($policies->isEmpty()) {
