@@ -362,8 +362,10 @@ class TeamDirectorCommission implements CommissionInterface
                 continue;
             }
 
-            // Skip policies 12+ months old — handled by wallet calculation (WP type)
-            if ($policy->start_date && Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12) {
+            // First-year commission is one-time in the start month only.
+            // Only include policies that STARTED in the target month.
+            $policyStart = $policy->start_date ? Carbon::parse($policy->start_date) : null;
+            if (!$policyStart || $policyStart->year !== $this->date->year || $policyStart->month !== $this->date->month) {
                 continue;
             }
 
@@ -545,47 +547,49 @@ class TeamDirectorCommission implements CommissionInterface
 
         foreach ($policies as $policy) {
             $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $startDate = Carbon::parse($policy->start_date);
             $apiAt = $policy->apiAt($cancelDate);
             $cancelledApi = $policy->totalApiAt($cancelDate);
             $totalAPICancelled += $cancelledApi;
 
+            // Proportional clawback: unused months of the annual period
+            $monthsCompleted = min(12, max(1, $startDate->diffInMonths($cancelDate)));
+            $monthsRemaining = 12 - $monthsCompleted;
+
             $commissionRates = $this->getCommissionRatesForPolicy($policy);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
-            $commissionToReturn = $policy->getTotalCommissionToReturnAt($cancelDate, $baseCommissionRate, $complementaryCommissionRate, 12);
+            $commissionToReturn = $policy->getTotalCommissionToReturnAt($cancelDate, $baseCommissionRate, $complementaryCommissionRate, $monthsRemaining);
             $totalCommissionToReturn += $commissionToReturn;
 
             $totalCancelledCharged += $policy->getTotalChargedAmountAt($cancelDate);
+            $proportionalFactor = $monthsRemaining / 12;
 
-            // Calculate rapel refund if this policy was eligible for rapel in its original month
+            // Calculate rappel refund proportionally
             if ($policy->insuranceType) {
                 $insuranceSlug = $policy->insuranceType->slug;
                 $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
 
                 if ($eligibleForRappel && $policy->start_date) {
-                    // Get the original month when the policy was created
-                    $originalMonth = Carbon::parse($policy->start_date)->month;
-                    $originalYear = Carbon::parse($policy->start_date)->year;
+                    $originalMonth = $startDate->month;
+                    $originalYear = $startDate->year;
 
-                    // Calculate what the total API for rapel was in the original month (WITH this policy, including cancelled)
                     $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
-
-                    // Calculate what it would be WITHOUT this cancelled policy
                     $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
 
-                    // Calculate original rapel and new rapel
                     $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
                     $newRappel = $this->calculateRappel($newTotalAPIForRappel);
 
-                    // The difference is what needs to be refunded
-                    $rappelRefund = $originalRappel - $newRappel;
+                    $rappelRefund = round(($originalRappel - $newRappel) * $proportionalFactor, 2);
 
                     if ($rappelRefund > 0) {
                         $totalBonusRefund += $rappelRefund;
-                        Log::info("Team Policy {$policy->number} -> Original month: {$originalMonth}/{$originalYear}, Original API for rapel: €{$originalTotalAPIForRappel}, New API for rapel: €{$newTotalAPIForRappel}, Original rappel: €{$originalRappel}, New rappel: €{$newRappel}, Rappel refund: €{$rappelRefund}");
+                        Log::info("Team Policy {$policy->number} -> Rappel refund: €{$rappelRefund} (proportional {$proportionalFactor})");
                     }
                 }
             }
+
+            Log::info("Team Policy {$policy->number} -> Months completed: {$monthsCompleted}, Clawback: €{$commissionToReturn}");
 
             $policySummary = [
                 'policy' => $policy,
@@ -594,11 +598,12 @@ class TeamDirectorCommission implements CommissionInterface
                 'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
                 'base_api' => $apiAt['base_api'],
                 'base_rate' => $baseCommissionRate,
-                'base_commission' => round($policy->getChargedBaseAmountAt($cancelDate) * $baseCommissionRate * 12, 2),
+                'base_commission' => round($apiAt['base_api'] * $baseCommissionRate * $proportionalFactor, 2),
                 'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
                 'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $complementaryCommissionRate,
-                'complementary_commission' => round($policy->getChargedComplementaryAmountAt($cancelDate) * $complementaryCommissionRate * 12, 2),
+                'complementary_commission' => round($apiAt['complementary_api'] * $complementaryCommissionRate * $proportionalFactor, 2),
+                'months_paid' => $monthsCompleted
             ];
 
             $teamMonth->addCancelledPolicy($policySummary);
