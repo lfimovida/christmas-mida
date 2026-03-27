@@ -231,16 +231,26 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Use the same date range for policies
-            $policiesQuery->whereDate('start_date', '>=', $startDate);
-            $policiesQuery->whereDate('start_date', '<=', $endDate);
-
-            // Filter policies by status (map proposal status to policy status if needed)
+            // Filter policies by status
             if ($request->has('policy_status_id') && $request->policy_status_id) {
                 $policiesQuery->where('policy_status_id', $request->policy_status_id);
             }
 
+            // Clone before date filters to count hidden policies
+            $policiesWithoutDateQuery = clone $policiesQuery;
+
+            // Apply date range filter
+            $policiesQuery->whereDate('start_date', '>=', $startDate);
+            $policiesQuery->whereDate('start_date', '<=', $endDate);
+
             $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+
+            // Detect policies hidden by the date filter
+            $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
+            $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
+            $earliestPolicyDate = $hiddenPoliciesCount > 0
+                ? $policiesWithoutDateQuery->min('start_date')
+                : null;
 
             // Get proposal IDs that have policies - these proposals should not be shown
             $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
@@ -326,6 +336,8 @@ class ProposalsController extends Controller
             'userRole' => $user_role,
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'view' => $request->view,
+            'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
+            'earliestPolicyDate' => $earliestPolicyDate ?? null,
         ]);
     }
 

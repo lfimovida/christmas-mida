@@ -54,6 +54,8 @@ export default function ReviewProposals({
     mockModeEnabled = false,
     view,
     policyUsers = [],
+    hiddenPoliciesCount = 0,
+    earliestPolicyDate = null,
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
@@ -165,6 +167,21 @@ export default function ReviewProposals({
             start_date: range?.startDate ? format(range.startDate, "yyyy-MM-dd") : null,
             end_date: range?.endDate ? format(range.endDate, "yyyy-MM-dd") : null,
             view: viewMode === 'policies' ? 'policies' : null,
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const handleShowAllPolicies = () => {
+        const params = buildFilterParams({
+            status_id: selectedStatusId,
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
+            start_date: earliestPolicyDate ? earliestPolicyDate.split('T')[0] : '2000-01-01',
+            end_date: format(new Date(), "yyyy-MM-dd"),
+            view: 'policies',
         });
         router.get(route("proposal.review"), params, {
             preserveState: true,
@@ -384,6 +401,21 @@ export default function ReviewProposals({
                         </div>
                     </div>
                 </section>
+
+                {/* Hidden policies banner */}
+                {viewMode === "policies" && hiddenPoliciesCount > 0 && (
+                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-amber-800">
+                            <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
+                        </p>
+                        <button
+                            onClick={handleShowAllPolicies}
+                            className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
+                        >
+                            Mostrar todas
+                        </button>
+                    </div>
+                )}
 
                 <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-3xl">
                     {hasNoItems && (
