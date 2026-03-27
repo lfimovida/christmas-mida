@@ -43,12 +43,12 @@ export default function ReviewPolicy({ auth, policy, userRole }) {
                 {/* Header */}
                 <div className="flex items-center justify-between mb-6">
                     <div className="flex items-center gap-4">
-                        <Link
-                            href={route("proposal.review")}
+                        <button
+                            onClick={() => window.history.back()}
                             className="text-accent hover:text-accent/80 text-sm font-medium"
                         >
                             &larr; Voltar
-                        </Link>
+                        </button>
                         <h1 className="text-2xl font-bold text-accent">
                             Detalhes da Apólice
                         </h1>

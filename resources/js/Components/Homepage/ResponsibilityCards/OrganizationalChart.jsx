@@ -6,7 +6,7 @@ export default function OrganizationalChartCard({ ...props }) {
         <ResponsibilityCard
             Icon={OrganizationChartIcon}
             title="Organograma"
-            onClick={props.onClick || `${route("coming-soon")}?feature=${encodeURIComponent("Organograma")}`}
+            onClick={props.onClick || route("organograma.index")}
             {...props}
         />
     );

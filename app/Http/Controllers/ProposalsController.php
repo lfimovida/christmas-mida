@@ -52,13 +52,18 @@ class ProposalsController extends Controller
             // CEO, Coordinator and FinancialDirector can see everyone
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
-            // Get all distinct users who have created insurance proposals
+            // Get distinct users for proposals (creators) and policies (owners)
             $creatorIds = Proposal::where('business_sector_id', $businessSector->id)
                 ->whereNotNull('creator_id')
                 ->distinct()
                 ->pluck('creator_id')
                 ->toArray();
             $users = \App\Models\User::whereIn('id', $creatorIds)->get(['id', 'name'])->sortBy('name')->values();
+            $policyOwnerIds = Policy::whereNotNull('user_id')
+                ->distinct()
+                ->pluck('user_id')
+                ->toArray();
+            $policyUsers = \App\Models\User::whereIn('id', $policyOwnerIds)->get(['id', 'name'])->sortBy('name')->values();
 
         } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
@@ -311,6 +316,7 @@ class ProposalsController extends Controller
             'businessSector' => $businessSector,
             'statuses' => $statuses,
             'users' => $users,
+            'policyUsers' => $policyUsers ?? $users,
             'policyStatuses' => PolicyStatus::all(),
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
@@ -319,6 +325,7 @@ class ProposalsController extends Controller
             'endDate' => $endDate,
             'userRole' => $user_role,
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'view' => $request->view,
         ]);
     }
 
