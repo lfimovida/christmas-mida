@@ -128,7 +128,16 @@ Reports in `docs/cross-check-report-2026-03-27.md` and `docs/cross-check-full-re
 ## Deployment Steps
 
 1. Merge `feat/meeting-feedback-march26` to `main`
-2. Push (triggers CI/CD auto-deploy to dev)
-3. On server: `php artisan migrate` (creates `policy_status_histories` table)
-4. On server: `php artisan policy:seed-status-history` (seeds retroactive data)
-5. Verify on test server
+2. `npm run build` (build frontend)
+3. Push to `main` (triggers CI/CD auto-deploy to dev)
+4. On server: `./deploy.sh` (or let CI handle it)
+5. On server: `php artisan migrate` (creates `policy_status_histories` table)
+6. On server: `php artisan policy:seed-status-history` (seeds retroactive data)
+7. Verify on test server
+
+### Local Dev Setup (from zip)
+1. Import `lfimovid_larav62_2026-03-27.sql` into local MySQL/MariaDB
+2. `composer install && npm install`
+3. Copy `.env.example` to `.env`, set DB credentials
+4. `php artisan serve` + `npm run dev`
+5. Login: `francisco.barbosa@lfimovida.pt` / `Kp7#xM2qLf`
