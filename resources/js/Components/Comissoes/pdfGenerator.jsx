@@ -233,25 +233,25 @@ const styles = StyleSheet.create({
 // Componente para o conteúdo do PDF
 const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoUrl = null, fundings = [], fundingTotals = {} }) => {
   // Calcular valores para o recibo
-  const totalComissao = groupData?.gross_commission || commissions.reduce((sum, item) => sum + item.total_commission, 0);
+  const totalComissao = groupData?.gross_commission ?? commissions.reduce((sum, item) => sum + item.total_commission, 0);
 
   // Get values from groupData or calculate
   // Note: gross_commission from backend already has refunds (commission_refund and bonus_refund) subtracted, so we use it as-is
-  const grossCommission = groupData?.gross_commission || totalComissao;
-  const retentionFund = groupData?.retention_fund || (grossCommission * 0.05);
-  const commissionRefundTotal = groupData?.commission_refund_total || 0;
+  const grossCommission = groupData?.gross_commission ?? totalComissao;
+  const retentionFund = groupData?.retention_fund ?? (grossCommission * 0.05);
+  const commissionRefundTotal = groupData?.commission_refund_total ?? 0;
   // Net amount = gross - retention - cancelled (as per user requirement)
   // If net_amount is provided, use it; otherwise calculate: gross - retention - refund
   // Note: bonus_refund is already subtracted from gross_commission in backend, so we don't subtract it again here
   const netAmount = groupData?.net_amount ?? (grossCommission - retentionFund - commissionRefundTotal);
-  const cancellationDebtCreated = groupData?.cancellation_debt_created || 0;
-  const cancellationDebtDeducted = groupData?.cancellation_debt_deducted || 0;
-  const debtBalance = groupData?.debt_balance || 0;
-  const retentionFundTotal = groupData?.retention_fund_total || 0;
+  const cancellationDebtCreated = groupData?.cancellation_debt_created ?? 0;
+  const cancellationDebtDeducted = groupData?.cancellation_debt_deducted ?? 0;
+  const debtBalance = groupData?.debt_balance ?? 0;
+  const retentionFundTotal = groupData?.retention_fund_total ?? 0;
 
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
-  const bonusReceivable = insuranceTotals?.P?.bonus_receivable || insuranceTotals?.T?.bonus_receivable || 0;
-  const bonusRefund = insuranceTotals?.P?.bonus_refund || insuranceTotals?.T?.bonus_refund || 0;
+  const bonusReceivable = insuranceTotals?.P?.bonus_receivable ?? insuranceTotals?.T?.bonus_receivable ?? 0;
+  const bonusRefund = insuranceTotals?.P?.bonus_refund ?? insuranceTotals?.T?.bonus_refund ?? 0;
 
   // Helper function to get splitting factor from payment_splitting name
   const getSplittingFactor = (paymentSplitting) => {
