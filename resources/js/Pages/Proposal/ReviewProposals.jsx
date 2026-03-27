@@ -7,6 +7,7 @@ import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
 import { format } from "date-fns";
+import { IoGrid, IoList } from "react-icons/io5";
 
 // Tab System Component for Propostas and Apólices
 function ViewModeTabs({ currentMode, onModeChange }) {
@@ -51,11 +52,40 @@ export default function ReviewProposals({
     endDate,
     userRole,
     mockModeEnabled = false,
+    view,
+    policyUsers = [],
+    hiddenPoliciesCount = 0,
+    earliestPolicyDate = null,
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
-    const [viewMode, setViewMode] = useState("proposals"); // "proposals", "policies"
+    const [viewMode, setViewMode] = useState(view === 'policies' ? 'policies' : 'proposals'); // "proposals", "policies"
     const [searchQuery, setSearchQuery] = useState("");
+    const [currentPage, setCurrentPage] = useState(1);
+    const itemsPerPage = 10;
+    const [displayMode, setDisplayMode] = useState(() => {
+        if (typeof window !== 'undefined') {
+            return localStorage.getItem('policyDisplayMode') || 'grid';
+        }
+        return 'grid';
+    }); // "grid", "table"
+
+    const toggleDisplayMode = (mode) => {
+        setDisplayMode(mode);
+        if (typeof window !== 'undefined') {
+            localStorage.setItem('policyDisplayMode', mode);
+        }
+    };
+
+    const formatDate = (dateStr) => {
+        if (!dateStr) return '—';
+        try { return new Date(dateStr).toLocaleDateString('pt-PT'); } catch { return dateStr; }
+    };
+
+    const formatCurrency = (val) => {
+        if (val === null || val === undefined) return '—';
+        return `${parseFloat(val).toFixed(2)}€`;
+    };
 
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
@@ -91,6 +121,7 @@ export default function ReviewProposals({
             policy_status_id: selectedPolicyStatusId,
             start_date: startDate,
             end_date: endDate,
+            view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
             preserveState: true,
@@ -105,6 +136,7 @@ export default function ReviewProposals({
             policy_status_id: selectedPolicyStatusId,
             start_date: startDate,
             end_date: endDate,
+            view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
             preserveState: true,
@@ -119,6 +151,7 @@ export default function ReviewProposals({
             policy_status_id: policyStatusId && policyStatusId !== 0 ? policyStatusId : null,
             start_date: startDate,
             end_date: endDate,
+            view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
             preserveState: true,
@@ -133,6 +166,22 @@ export default function ReviewProposals({
             policy_status_id: selectedPolicyStatusId,
             start_date: range?.startDate ? format(range.startDate, "yyyy-MM-dd") : null,
             end_date: range?.endDate ? format(range.endDate, "yyyy-MM-dd") : null,
+            view: viewMode === 'policies' ? 'policies' : null,
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    const handleShowAllPolicies = () => {
+        const params = buildFilterParams({
+            status_id: selectedStatusId,
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
+            start_date: earliestPolicyDate ? earliestPolicyDate.split('T')[0] : '2000-01-01',
+            end_date: format(new Date(), "yyyy-MM-dd"),
+            view: 'policies',
         });
         router.get(route("proposal.review"), params, {
             preserveState: true,
@@ -149,9 +198,10 @@ export default function ReviewProposals({
         })),
     ];
 
+    const activeUsers = viewMode === 'policies' ? policyUsers : users;
     const userOptions = [
         { id: 0, name: "Todos os Consultores" },
-        ...users.map((user) => ({
+        ...activeUsers.map((user) => ({
             id: user.id,
             name: user.name,
         })),
@@ -233,6 +283,9 @@ export default function ReviewProposals({
 
     const { proposals: displayProposals, policies: displayPolicies } = displayItems();
     const hasNoItems = displayProposals.length === 0 && displayPolicies.length === 0;
+
+    const totalPages = Math.ceil(filteredPolicies.length / itemsPerPage);
+    const paginatedPolicies = filteredPolicies.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
     // Combine and sort items for display (for proper chronological ordering in "all" view)
     const allItems = [
@@ -324,11 +377,45 @@ export default function ReviewProposals({
                                     selectedValue={selectedPolicyStatusId || 0}
                                 />
                             )}
+                            {/* Display mode toggle (grid/table) for policies */}
+                            {viewMode === "policies" && (
+                                <div className="flex bg-white rounded-lg border border-gray-200">
+                                    <button
+                                        onClick={() => toggleDisplayMode('grid')}
+                                        className={`p-2 rounded-l-lg transition-all ${displayMode === 'grid' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        title="Vista em grelha"
+                                    >
+                                        <IoGrid size={18} />
+                                    </button>
+                                    <button
+                                        onClick={() => toggleDisplayMode('table')}
+                                        className={`p-2 rounded-r-lg transition-all ${displayMode === 'table' ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                                        title="Vista em tabela"
+                                    >
+                                        <IoList size={18} />
+                                    </button>
+                                </div>
+                            )}
                             {/* Search box commented out for now */}
                             {/* <SearchInput onSearch={setSearchQuery} placeholder="Procura aqui um tópico..." /> */}
                         </div>
                     </div>
                 </section>
+
+                {/* Hidden policies banner */}
+                {viewMode === "policies" && hiddenPoliciesCount > 0 && (
+                    <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-amber-800">
+                            <span className="font-semibold">{hiddenPoliciesCount}</span> {hiddenPoliciesCount === 1 ? 'apólice não está visível' : 'apólices não estão visíveis'} com o intervalo de datas atual.
+                        </p>
+                        <button
+                            onClick={handleShowAllPolicies}
+                            className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
+                        >
+                            Mostrar todas
+                        </button>
+                    </div>
+                )}
 
                 <section className="mt-10 p-4 md:p-6 lg:p-10 bg-white rounded-3xl">
                     {hasNoItems && (
@@ -339,7 +426,99 @@ export default function ReviewProposals({
                         </span>
                     )}
 
-                    {!hasNoItems && (
+                    {!hasNoItems && viewMode === "policies" && displayMode === "table" ? (
+                        <div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm">
+                                    <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                                        <tr>
+                                            <th className="px-4 py-3 text-left">Nº Apólice</th>
+                                            <th className="px-4 py-3 text-left">Tipo</th>
+                                            <th className="px-4 py-3 text-left">Data Início</th>
+                                            <th className="px-4 py-3 text-left">Estado</th>
+                                            <th className="px-4 py-3 text-right">API Base</th>
+                                            <th className="px-4 py-3 text-right">API Comp.</th>
+                                            <th className="px-4 py-3 text-right">API Total</th>
+                                            <th className="px-4 py-3 text-left">Consultor</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-gray-100">
+                                        {paginatedPolicies.map((policy) => {
+                                            const pStatus = policy.policyStatus || policy.policy_status;
+                                            const statusSlug = pStatus?.slug?.toLowerCase() || '';
+                                            const statusName = pStatus?.name || '—';
+                                            const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
+                                            const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
+                                            return (
+                                                <tr key={policy.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => {
+                                                    const href = policy.proposal_id
+                                                        ? route("proposal.review-insurance-specific", { id: policy.proposal_id })
+                                                        : route("proposal.review-policy", { id: policy.id });
+                                                    router.visit(href);
+                                                }}>
+                                                    <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
+                                                    <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
+                                                    <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                    <td className="px-4 py-3">
+                                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
+                                                            {statusName}
+                                                        </span>
+                                                    </td>
+                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.base_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono text-gray-700">{formatCurrency(policy.complementary_api)}</td>
+                                                    <td className="px-4 py-3 text-right font-mono font-semibold">{formatCurrency(totalApi)}</td>
+                                                    <td className="px-4 py-3 text-gray-600 text-xs">{policy.user?.name || '—'}</td>
+                                                </tr>
+                                            );
+                                        })}
+                                    </tbody>
+                                </table>
+                            </div>
+                            {totalPages > 1 && (
+                                <div className="flex items-center justify-between border-t border-gray-200 px-4 py-3 mt-2">
+                                    <p className="text-sm text-gray-500">
+                                        {(currentPage - 1) * itemsPerPage + 1}–{Math.min(currentPage * itemsPerPage, filteredPolicies.length)} de {filteredPolicies.length} apólices
+                                    </p>
+                                    <div className="flex gap-1">
+                                        <button
+                                            onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                                            disabled={currentPage === 1}
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                        >
+                                            Anterior
+                                        </button>
+                                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                                            .filter(p => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
+                                            .reduce((acc, p, i, arr) => {
+                                                if (i > 0 && p - arr[i - 1] > 1) acc.push('...');
+                                                acc.push(p);
+                                                return acc;
+                                            }, [])
+                                            .map((p, i) =>
+                                                p === '...' ? (
+                                                    <span key={`ellipsis-${i}`} className="px-2 py-1 text-sm text-gray-400">...</span>
+                                                ) : (
+                                                    <button
+                                                        key={p}
+                                                        onClick={() => setCurrentPage(p)}
+                                                        className={`px-3 py-1 text-sm border rounded-lg ${currentPage === p ? 'bg-primary text-white border-primary' : 'hover:bg-gray-100'}`}
+                                                    >
+                                                        {p}
+                                                    </button>
+                                                )
+                                            )}
+                                        <button
+                                            onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                                            disabled={currentPage === totalPages}
+                                            className="px-3 py-1 text-sm border rounded-lg disabled:opacity-40 hover:bg-gray-100"
+                                        >
+                                            Seguinte
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    ) : !hasNoItems && (
                         <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4 md:gap-6">
                             {allItems.map((item) => {
                                 if (item.type === 'proposal') {

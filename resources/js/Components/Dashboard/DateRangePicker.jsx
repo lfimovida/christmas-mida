@@ -41,6 +41,15 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) =>
         },
     ]);
 
+    // Sync internal state when props change (e.g. via Inertia navigation)
+    useEffect(() => {
+        setState([{
+            startDate: getDefaultStartDate(),
+            endDate: getDefaultEndDate(),
+            key: "selection",
+        }]);
+    }, [initialStartDate, initialEndDate]);
+
     const [showCalendar, setShowCalendar] = useState(false);
     const [calendarPosition, setCalendarPosition] = useState({
         showAbove: false,

@@ -451,6 +451,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // Organograma (hierarchy visualization)
+    Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
+
     // Commission settings routes (CEO and FinancialDirector - access checked in controller)
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');

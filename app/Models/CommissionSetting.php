@@ -7,6 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 
 class CommissionSetting extends Model
 {
+    /**
+     * When true, getRate() ignores the audit trail and always returns
+     * the current setting_value. Toggled from the commission generation page.
+     */
+    public static bool $useCurrentRates = false;
+
     protected $fillable = [
         'category',
         'role',
@@ -54,7 +60,7 @@ class CommissionSetting extends Model
             return null;
         }
 
-        if ($date === null) {
+        if ($date === null || static::$useCurrentRates) {
             return $setting->setting_value;
         }
 

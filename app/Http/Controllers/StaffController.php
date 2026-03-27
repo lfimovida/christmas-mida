@@ -429,6 +429,19 @@ class StaffController extends Controller
             'CEO',
         ]);
 
+        // Load supervision history
+        $supervisionHistory = Supervision::where('user_id', $user->id)
+            ->with('supervisor:id,name')
+            ->orderBy('start_date', 'desc')
+            ->get()
+            ->map(fn($s) => [
+                'id' => $s->id,
+                'supervisor_name' => $s->supervisor?->name ?? 'N/A',
+                'start_date' => $s->start_date,
+                'end_date' => $s->end_date,
+                'is_current' => $s->isCurrent(),
+            ]);
+
         return Inertia::render("Staff/Edit", [
             'user' => $user,
             'roles' => $this->getAllowedRolesToRegister(),
@@ -436,6 +449,7 @@ class StaffController extends Controller
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
+            'supervisionHistory' => $supervisionHistory,
             'canOverrideWallet' => $canOverrideWallet,
             'canEditAgentCode' => $canEditAgentCode,
             'readOnly' => Auth::user()->hasRole('FinancialDirector'),

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\PolicyStatusHistory;
 use App\Models\CommissionPolicy;
 use App\Models\ProposalStatusHistory;
 use Illuminate\Http\Request;
@@ -154,6 +155,14 @@ class PolicyController extends Controller
                 'is_reactivated' => false, // Reset if it was previously reactivated
             ]);
 
+            // Record policy status history
+            PolicyStatusHistory::create([
+                'policy_id' => $policy->id,
+                'status' => 'cancelled',
+                'effective_date' => Carbon::now()->toDateString(),
+                'changed_by' => $user->id,
+            ]);
+
             // Update policy status to cancelled if status exists
             $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
             if ($cancelledStatus) {
@@ -246,7 +255,18 @@ class PolicyController extends Controller
             // Clear cancel_date
             $policy->update([
                 'cancel_date' => null,
-                'is_reactivated' => $wasInCommissions, // Set to true if it was in commissions before
+                'is_reactivated' => $wasInCommissions, // Legacy flag — kept for backwards compat
+            ]);
+
+            // Record policy status history
+            PolicyStatusHistory::create([
+                'policy_id' => $policy->id,
+                'status' => 'reactivated',
+                'effective_date' => Carbon::now()->toDateString(),
+                'changed_by' => $user->id,
+                'notes' => $wasInCommissions
+                    ? 'Reativada — comissão 1º ano já paga, elegível para carteira com catch-up'
+                    : 'Reativada — sem comissão anterior',
             ]);
 
             // Update policy status to active
@@ -261,7 +281,7 @@ class PolicyController extends Controller
                 if ($proposal && $proposal->status) {
                     $reactivatedNote = "Apólice {$policy->number} reativada. Data de reativação: " . Carbon::now()->format('d/m/Y H:i:s');
                     if ($wasInCommissions) {
-                        $reactivatedNote .= " (Esta apólice não gerará novas comissões pois já foi incluída anteriormente)";
+                        $reactivatedNote .= " (Comissão 1º ano já paga — elegível para carteira)";
                     }
                     $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
                         'proposal_status_id' => $proposal->status->id,

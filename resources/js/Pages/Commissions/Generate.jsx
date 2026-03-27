@@ -44,6 +44,7 @@ export default function GenerateCommissions({ auth }) {
         cancelled_receipts_file: null,
         month: previousMonth, // Default to previous month (commissions are always for previous month)
         year: previousMonth, // Handles year rollover (Jan → Dec of previous year)
+        use_current_rates: false, // Toggle: override historical rates with current ones
     }, {
         onSuccess: (page) => {
             handleToast({
@@ -127,6 +128,11 @@ export default function GenerateCommissions({ auth }) {
         const formData = new FormData();
         formData.append('month', parseInt(monthValue));
         formData.append('year', parseInt(yearValue));
+
+        // Override historical rates with current ones
+        if (data.use_current_rates) {
+            formData.append('use_current_rates', '1');
+        }
 
         // Real Vida Seguros files (all optional)
         if (data.paid_receipts_file) {
@@ -470,6 +476,27 @@ export default function GenerateCommissions({ auth }) {
                                 />
                             </div>
                         </div>
+                    </div>
+
+                    {/* Rate override toggle */}
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                        <label className="flex items-start gap-3 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={data.use_current_rates}
+                                onChange={(e) => setData('use_current_rates', e.target.checked)}
+                                className="mt-1 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                            />
+                            <div>
+                                <span className="font-semibold text-sm text-blue-800">
+                                    Usar taxas atuais (ignorar histórico)
+                                </span>
+                                <p className="text-xs text-blue-600 mt-1">
+                                    Por defeito, as comissões são calculadas com as taxas que estavam em vigor no mês selecionado.
+                                    Ative esta opção para usar as taxas atuais em vez das históricas (ex: se uma taxa foi alterada após o mês em questão).
+                                </p>
+                            </div>
+                        </label>
                     </div>
 
                     {/* Submit Button */}

@@ -52,13 +52,18 @@ class ProposalsController extends Controller
             // CEO, Coordinator and FinancialDirector can see everyone
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
-            // Get all distinct users who have created insurance proposals
+            // Get distinct users for proposals (creators) and policies (owners)
             $creatorIds = Proposal::where('business_sector_id', $businessSector->id)
                 ->whereNotNull('creator_id')
                 ->distinct()
                 ->pluck('creator_id')
                 ->toArray();
             $users = \App\Models\User::whereIn('id', $creatorIds)->get(['id', 'name'])->sortBy('name')->values();
+            $policyOwnerIds = Policy::whereNotNull('user_id')
+                ->distinct()
+                ->pluck('user_id')
+                ->toArray();
+            $policyUsers = \App\Models\User::whereIn('id', $policyOwnerIds)->get(['id', 'name'])->sortBy('name')->values();
 
         } else if ($user_role == 'AdministrativeCoordinator') {
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
@@ -226,16 +231,26 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Use the same date range for policies
-            $policiesQuery->whereDate('start_date', '>=', $startDate);
-            $policiesQuery->whereDate('start_date', '<=', $endDate);
-
-            // Filter policies by status (map proposal status to policy status if needed)
+            // Filter policies by status
             if ($request->has('policy_status_id') && $request->policy_status_id) {
                 $policiesQuery->where('policy_status_id', $request->policy_status_id);
             }
 
+            // Clone before date filters to count hidden policies
+            $policiesWithoutDateQuery = clone $policiesQuery;
+
+            // Apply date range filter
+            $policiesQuery->whereDate('start_date', '>=', $startDate);
+            $policiesQuery->whereDate('start_date', '<=', $endDate);
+
             $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+
+            // Detect policies hidden by the date filter
+            $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
+            $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
+            $earliestPolicyDate = $hiddenPoliciesCount > 0
+                ? $policiesWithoutDateQuery->min('start_date')
+                : null;
 
             // Get proposal IDs that have policies - these proposals should not be shown
             $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
@@ -311,6 +326,7 @@ class ProposalsController extends Controller
             'businessSector' => $businessSector,
             'statuses' => $statuses,
             'users' => $users,
+            'policyUsers' => $policyUsers ?? $users,
             'policyStatuses' => PolicyStatus::all(),
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
@@ -319,6 +335,9 @@ class ProposalsController extends Controller
             'endDate' => $endDate,
             'userRole' => $user_role,
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'view' => $request->view,
+            'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
+            'earliestPolicyDate' => $earliestPolicyDate ?? null,
         ]);
     }
 
@@ -1924,7 +1943,7 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting'])->findOrFail($id);
+        $policy = Policy::with(['policyStatus', 'insuranceType', 'user.roles', 'paymentSplitting', 'priceHistory'])->findOrFail($id);
 
         // Consultant can only view their own policies
         if ($user_role == 'Consultant' && $policy->user_id != $user->id) {

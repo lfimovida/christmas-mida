@@ -43,9 +43,18 @@ class CancelledDataImport implements ToCollection
                 // Update existing policy with cancel_date
                 $policy = \App\Models\Policy::where('number', $formattedApolice)->first();
                 if ($policy) {
+                    $wasCancelled = !is_null($policy->cancel_date);
                     $policy->update([
                         'cancel_date' => $dataVencimento
                     ]);
+                    if (!$wasCancelled) {
+                        \App\Models\PolicyStatusHistory::create([
+                            'policy_id' => $policy->id,
+                            'status' => 'cancelled',
+                            'effective_date' => $dataVencimento,
+                            'notes' => 'RVS import: Apólices em Anulação',
+                        ]);
+                    }
                     Log::info("Updated policy {$formattedApolice} with cancel_date: {$dataVencimento}");
                 } else {
                     Log::warning("Policy not found: {$formattedApolice}");

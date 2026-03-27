@@ -51,6 +51,11 @@ class Policy extends Model
         return $this->hasMany(PolicyPriceHistory::class);
     }
 
+    public function statusHistory()
+    {
+        return $this->hasMany(PolicyStatusHistory::class);
+    }
+
     public function isActive()
     {
         return is_null($this->cancel_date);

@@ -133,7 +133,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $totalDeedAmount = 0.;
         $totalCommissionToReceiveFromFundings = 0.;
 
-        foreach ($this->user->subordinates()->get() as $subordinate) {
+        foreach ($this->user->subordinatesAt($this->date) as $subordinate) {
             $role = $subordinate->getRoleNames()->first();
             $commissionClasses = GenericCommissionMethods::getCommissionClasses();
             $commissionCalculator = new $commissionClasses[$role]($subordinate, $this->month, $this->year);

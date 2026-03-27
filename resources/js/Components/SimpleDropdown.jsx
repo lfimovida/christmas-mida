@@ -53,7 +53,7 @@ const SimpleDropdown = ({ text, options, optionSelectCallback, selectedValue = 0
 
             {/* Dropdown Menu */}
             {isOpen && (
-                <div className="absolute z-50 mt-2 rounded-md shadow-lg w-48 py-1 bg-white">
+                <div className="absolute z-50 mt-2 rounded-md shadow-lg w-48 py-1 bg-white max-h-60 overflow-y-auto">
                     <div className="py-1">
                         {options.map((option, i) => (
                             <div key={i}>

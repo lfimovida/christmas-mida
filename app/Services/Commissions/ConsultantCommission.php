@@ -32,9 +32,10 @@ class ConsultantCommission implements CommissionInterface
 
     private function getCommissionRatesForPolicy(Policy $policy)
     {
-        $policyDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
-        $roleAtPolicyDate = RoleHistory::roleAt($this->consultant, $policyDate) ?? 'Consultant';
-        $rates = CommissionSetting::getInsuranceRates('first_year', $roleAtPolicyDate, $policy->insuranceType->slug, $this->date);
+        // Always use Consultant rates for personal commission — even when called
+        // for a TeamDirector's personal policies via TD.calculate().
+        // The TD's team commission uses separate rates in TeamDirectorCommission.
+        $rates = CommissionSetting::getInsuranceRates('first_year', 'Consultant', $policy->insuranceType->slug, $this->date);
 
         return [
             'base' => $rates['base_commission'],
@@ -84,8 +85,8 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateGlobalWalletInAPI()
     {
+        // Reactivated policies ARE included in wallet (only excluded from first-year P)
         $policies = $this->consultant->visiblePolicies($this->date)
-            ->where('is_reactivated', false)
             ->where(function ($query) {
                 $query->whereNull('cancel_date')
                     ->orWhere('cancel_date', '>', $this->date);
@@ -172,14 +173,14 @@ class ConsultantCommission implements CommissionInterface
         $totalAPI = 0;
 
 
+        // Reactivated policies ARE included in wallet (only excluded from first-year P)
         $policies = $this->consultant->visiblePolicies($this->date)
             ->whereNull('cancel_date')
-            ->where('is_reactivated', false)
             ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) >= 12', [$this->date])
             ->get()
             ->filter(function ($policy) {
                 $splittingFactor = $policy->getSplittingFactorForMonthsToPay() ?? 1;
-                return Carbon::parse($policy->start_date)->diffInMonths($this->date) % $splittingFactor === 0;
+                return (int) Carbon::parse($policy->start_date)->diffInMonths($this->date) % $splittingFactor === 0;
             });
 
         if ($policies->isEmpty()) {
@@ -219,6 +220,58 @@ class ConsultantCommission implements CommissionInterface
             ];
 
             $personalWallet->addActivePolicy($policySummary);
+        }
+
+        // Wallet catch-up: for reactivated policies, calculate missed renewal months
+        $reactivatedPolicies = $policies->filter(fn($p) => $p->is_reactivated);
+        foreach ($reactivatedPolicies as $policy) {
+            $missedMonths = \App\Models\PolicyStatusHistory::getMissedWalletMonths($policy, $this->date);
+            if (empty($missedMonths)) {
+                continue;
+            }
+
+            $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
+            $splittingFactor = $policy->getSplittingFactorForMonthsToPay() ?? 1;
+            $catchUpCommission = 0;
+            $eligibleMonths = [];
+
+            foreach ($missedMonths as $missed) {
+                $missedDate = Carbon::create($missed['year'], $missed['month'])->endOfMonth();
+                // Check splitting alignment (same filter as the main wallet query)
+                $monthsDiff = (int) Carbon::parse($policy->start_date)->diffInMonths($missedDate);
+                if ($monthsDiff % $splittingFactor !== 0) {
+                    continue;
+                }
+                $monthCommission = $policy->getWalletTotalCommissionAt($missedDate, $commissionRates['base'], $commissionRates['complementary']);
+                $catchUpCommission += $monthCommission;
+                $eligibleMonths[] = $missed['month'] . '/' . $missed['year'];
+            }
+
+            if ($catchUpCommission > 0) {
+                $catchUpMonthCount = count($eligibleMonths);
+                Log::info("Wallet catch-up for reactivated policy {$policy->number}: {$catchUpMonthCount} missed months, €{$catchUpCommission}");
+
+                $apiAt = $policy->apiAt($this->date);
+                $policySummary = [
+                    'policy' => $policy,
+                    'total_api' => $policy->totalApiAt($this->date),
+                    'total_commission' => $catchUpCommission,
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date) * $catchUpMonthCount,
+                    'base_api' => $apiAt['base_api'],
+                    'base_rate' => $commissionRates['base'],
+                    'base_commission' => $policy->getWalletBaseCommissionAt($this->date, $commissionRates['base']) * $catchUpMonthCount,
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date) * $catchUpMonthCount,
+                    'complementary_api' => $apiAt['complementary_api'],
+                    'complementary_rate' => $commissionRates['complementary'],
+                    'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $commissionRates['complementary']) * $catchUpMonthCount,
+                    'months_paid' => $catchUpMonthCount,
+                    'catch_up_note' => "Recuperação de {$catchUpMonthCount} meses em falta (" . implode(', ', $eligibleMonths) . ")",
+                ];
+
+                $personalWallet->addActivePolicy($policySummary);
+                $totalCommission += $catchUpCommission;
+                $totalCharged += $policy->getTotalChargedAmountAt($this->date) * $catchUpMonthCount;
+            }
         }
 
         // Don't overwrite active_api — it's already set by calculateGlobalWalletInAPI()
@@ -403,6 +456,65 @@ class ConsultantCommission implements CommissionInterface
                 'complementary_api' => $apiAt['complementary_api'],
                 'complementary_rate' => $commissionRates['complementary'],
                 'complementary_commission' => $policy->getComplementaryCommissionAt($this->date, $commissionRates['complementary']),
+            ];
+
+            $personalMonth->addActivePolicy($policySummary);
+        }
+
+        // Also include policies that started in the target month but have no payment yet.
+        // Annual upfront model: commission is due at policy start, not at first receipt.
+        $processedPolicyIds = $paymentsByPolicy->keys()->toArray();
+        $missingPolicies = $this->consultant->policies()
+            ->whereYear('start_date', $this->date->year)
+            ->whereMonth('start_date', $this->date->month)
+            ->where('is_reactivated', false)
+            ->where(function ($query) {
+                $query->whereNull('cancel_date')
+                    ->orWhere('cancel_date', '>', $this->date);
+            })
+            ->whereNotIn('id', $processedPolicyIds)
+            ->with(['insuranceType', 'paymentSplitting'])
+            ->get();
+
+        if ($missingPolicies->isNotEmpty()) {
+            Log::info("Found {$missingPolicies->count()} additional policies started in {$this->month}/{$this->year} without paid payments");
+        }
+
+        foreach ($missingPolicies as $policy) {
+            if (!$policy->insuranceType) {
+                continue;
+            }
+
+            $policyStartDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
+            $commissionRates = $this->getCommissionRatesForPolicy($policy);
+            $apiAt = $policy->apiAt($policyStartDate);
+            $policyAPI = $policy->totalApiAt($policyStartDate);
+            $policyCommission = $policy->getTotalCommissionAt($policyStartDate, $commissionRates['base'], $commissionRates['complementary']);
+            $policyCharged = $policy->getTotalChargedAmountAt($policyStartDate);
+
+            $totalCommission += $policyCommission;
+            $totalAPI += $policyAPI;
+            $totalActiveCharged += $policyCharged;
+
+            $insuranceSlug = $policy->insuranceType->slug;
+            if (in_array($insuranceSlug, $allowedRappelSlugs)) {
+                $totalAPIForRappel += $policyAPI;
+            }
+
+            Log::info("Policy {$policy->number} (no payment yet) -> API: €{$policyAPI}, Commission: €{$policyCommission}");
+
+            $policySummary = [
+                'policy' => $policy,
+                'total_api' => $policyAPI,
+                'total_commission' => $policyCommission,
+                'charged_base_ammount' => $policy->getChargedBaseAmountAt($policyStartDate),
+                'base_api' => $apiAt['base_api'],
+                'base_rate' => $commissionRates['base'],
+                'base_commission' => $policy->getBaseCommissionAt($policyStartDate, $commissionRates['base']),
+                'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($policyStartDate),
+                'complementary_api' => $apiAt['complementary_api'],
+                'complementary_rate' => $commissionRates['complementary'],
+                'complementary_commission' => $policy->getComplementaryCommissionAt($policyStartDate, $commissionRates['complementary']),
             ];
 
             $personalMonth->addActivePolicy($policySummary);
