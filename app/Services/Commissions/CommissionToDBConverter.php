@@ -150,7 +150,10 @@ class CommissionToDBConverter
                     continue;
                 }
 
-                if ($type === "WP" && !$user->wallet_unlocked) {
+                if ($type === "WP" && !$user->wallet_unlocked && !$user->wallet_force_unlocked) {
+                    // Still save the insurance total (for wallet API value visibility)
+                    // but skip saving individual policies
+                    self::saveCommissionInsuranceTotals($commission, $commissionSummary, $type);
                     continue;
                 }
 
@@ -229,8 +232,10 @@ class CommissionToDBConverter
             return;
         }
 
-        if (!$commissionSources[$type]['data']->isEmpty()) {
-            self::createCommissionInsuranceTotal($commission, $commissionSources[$type]['data'], $commissionSources[$type]['type']);
+        $data = $commissionSources[$type]['data'];
+        // Save if has policies OR has a wallet API value (locked wallet still shows value)
+        if (!$data->isEmpty() || ($data->active_api ?? 0) > 0) {
+            self::createCommissionInsuranceTotal($commission, $data, $commissionSources[$type]['type']);
         }
     }
 
