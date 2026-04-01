@@ -10,6 +10,7 @@ use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\CommissionFundingTotal;
 use App\Models\User;
+use App\Models\RoleHistory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use App\Services\Commissions\CommissionSummary;
@@ -51,11 +52,13 @@ class CommissionToDBConverter
             }
 
             // Check if commission summary has any meaningful data
+            $walletApi = $commissionSummary->getPersonalWallet()->active_api ?? 0;
             $hasData = $commissionSummary->total_api > 0
                 || $commissionSummary->gross_commission > 0
                 || $commissionSummary->net_amount > 0
                 || $commissionSummary->commission_refund_total > 0
-                || $commissionSummary->cancellation_debt_created > 0;
+                || $commissionSummary->cancellation_debt_created > 0
+                || $walletApi > 0;
 
             if (!$hasData) {
                 Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
@@ -128,7 +131,9 @@ class CommissionToDBConverter
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
 
             $user = User::where('id', $userId)->first();
-            $role = $user->getRoleNames()->first();
+            // Use historical role (same as generator) to determine which sections to save
+            $targetDate = \Carbon\Carbon::createFromDate($commissionSummary->year, $commissionSummary->month, 1)->endOfMonth();
+            $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
 
             // Send commission generated notification
             try {
