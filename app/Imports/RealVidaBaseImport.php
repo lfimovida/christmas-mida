@@ -107,6 +107,11 @@ abstract class RealVidaBaseImport implements ToCollection
      */
     protected function findPolicy(string $policyNumber): ?Policy
     {
+        // Fix double-prefix pattern (e.g. "91/91/078039" -> "91/078039")
+        if (preg_match('/^(\d+)\/\1\/(\d+)$/', $policyNumber, $dupMatch)) {
+            $policyNumber = $dupMatch[1] . '/' . $dupMatch[2];
+        }
+
         $policy = Policy::where('number', $policyNumber)->first();
         if ($policy) return $policy;
 

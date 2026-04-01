@@ -489,6 +489,12 @@ class ImportCarteira extends Command
                 continue;
             }
 
+            // Fix double-prefix pattern (e.g. "91/91/078039" -> "91/078039")
+            if (preg_match('/^(\d+)\/\1\/(\d+)$/', $policyNumber, $dupMatch)) {
+                $policyNumber = $dupMatch[1] . '/' . $dupMatch[2];
+                $this->addWarning("Fixed double-prefix: {$dupMatch[0]} → {$policyNumber}");
+            }
+
             $typeCode = $this->normalizeTypeCode((string) ($sheet->getCell("C{$row}")->getValue() ?? ''));
             $startDateRaw = $sheet->getCell("B{$row}")->getValue();
             $nif = trim((string) ($sheet->getCell("D{$row}")->getValue() ?? ''));
