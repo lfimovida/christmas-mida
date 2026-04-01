@@ -121,6 +121,82 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     }
 
+    /**
+     * Calculate wallet for DDJ and higher roles.
+     * Always shows wallet API value. If manually unlocked by CEO/FinancialDirector,
+     * also calculates wallet commission using global rates.
+     */
+    protected function calculateWalletValue()
+    {
+        $allWalletPolicies = $this->user->policies()
+            ->whereNull('cancel_date')
+            ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) >= 12', [$this->date])
+            ->with(['insuranceType', 'paymentSplitting'])
+            ->get();
+
+        $totalApi = $allWalletPolicies->sum(fn($p) => $p->totalApiAt($this->date));
+
+        $personalWallet = $this->commissionsSummary->getPersonalWallet();
+        $personalWallet->active_api = round($totalApi, 2);
+
+        // If wallet is manually unlocked, calculate commission on renewal-month policies
+        if ($this->user->wallet_unlocked || $this->user->wallet_force_unlocked) {
+            $renewalPolicies = $allWalletPolicies->filter(function ($policy) {
+                $splittingFactor = $policy->getSplittingFactorForMonthsToPay() ?? 1;
+                return (int) \Carbon\Carbon::parse($policy->start_date)->diffInMonths($this->date) % $splittingFactor === 0;
+            });
+
+            $totalCommission = 0;
+            $totalCharged = 0;
+
+            foreach ($renewalPolicies as $policy) {
+                $rates = $this->getWalletCommissionRatesForPolicy($policy);
+                $baseRate = $rates['base'];
+                $compRate = $rates['complementary'];
+                $apiAt = $policy->apiAt($this->date);
+
+                $commission = $policy->getWalletTotalCommissionAt($this->date, $baseRate, $compRate);
+                $totalCommission += $commission;
+                $totalCharged += $policy->getTotalChargedAmountAt($this->date);
+
+                $personalWallet->addActivePolicy([
+                    'policy' => $policy,
+                    'total_api' => $policy->totalApiAt($this->date),
+                    'total_commission' => $commission,
+                    'charged_base_ammount' => $policy->getChargedBaseAmountAt($this->date),
+                    'base_api' => $apiAt['base_api'],
+                    'base_rate' => $baseRate,
+                    'base_commission' => $policy->getWalletBaseCommissionAt($this->date, $baseRate),
+                    'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($this->date),
+                    'complementary_api' => $apiAt['complementary_api'],
+                    'complementary_rate' => $compRate,
+                    'complementary_commission' => $policy->getWalletComplementaryCommissionAt($this->date, $compRate),
+                ]);
+            }
+
+            $personalWallet->active_charged = $totalCharged;
+            $personalWallet->commission_receivable = $totalCommission;
+            Log::info("{$this->getCommissionRole()} {$this->user->name}: Wallet UNLOCKED — {$renewalPolicies->count()} policies, commission {$totalCommission}€");
+        } else {
+            Log::info("{$this->getCommissionRole()} {$this->user->name}: Wallet value {$totalApi}€ ({$allWalletPolicies->count()} policies, locked)");
+        }
+    }
+
+    protected function getWalletCommissionRatesForPolicy(Policy $policy)
+    {
+        $rates = CommissionSetting::getInsuranceRates('wallet', $this->getCommissionRole(), $policy->insuranceType->slug, $this->date);
+
+        // Fallback to Consultant rates if no role-specific wallet rates exist
+        if ($rates['base_commission'] == 0 && $rates['complementary_commission'] == 0) {
+            $rates = CommissionSetting::getInsuranceRates('wallet', 'Consultant', $policy->insuranceType->slug, $this->date);
+        }
+
+        return [
+            'base' => $rates['base_commission'],
+            'complementary' => $rates['complementary_commission'],
+        ];
+    }
+
     public function calculate()
     {
         $totalAPI = 0.;
@@ -132,6 +208,9 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
         $totalDeedAmount = 0.;
         $totalCommissionToReceiveFromFundings = 0.;
+
+        // Calculate wallet value (always visible) + commission if manually unlocked
+        $this->calculateWalletValue();
 
         foreach ($this->user->subordinatesAt($this->date) as $subordinate) {
             $role = $subordinate->getRoleNames()->first();
@@ -172,7 +251,10 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $teamFunding->commission_receivable = $totalCommissionToReceiveFromFundings;
         $teamFunding->total_deed_amount = $totalDeedAmount;
 
-        $grossCommission = round($totalCommissionToReceive - $totalCommissionToReturn + $teamFunding->commission_receivable, 2);
+        $personalWallet = $this->commissionsSummary->getPersonalWallet();
+        $walletCommission = $personalWallet->commission_receivable ?? 0;
+
+        $grossCommission = round($totalCommissionToReceive - $totalCommissionToReturn + $teamFunding->commission_receivable + $walletCommission, 2);
 
         $this->commissionsSummary->total_api = round($totalAPI, 2);
         $this->commissionsSummary->gross_commission = $grossCommission;
