@@ -14,6 +14,7 @@ class GenericCommissionMethods
             'Consultant'             => ConsultantCommission::class,
             'TeamDirector'           => TeamDirectorCommission::class,
             'JuniorDistrictDirector' => JuniorDistrictDirectorCommission::class,
+            'Coordinator' => CoordinatorCommission::class,
             'NationalCoordinator' => NationalCoordinatorCommission::class,
             'OperationsDirector' => OperationsDirectorCommission::class
         ];

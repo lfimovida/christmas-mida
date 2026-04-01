@@ -405,7 +405,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 disabled={readOnly}
             />
 
-            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id) || data.role === String(roles.find(r => r.name === 'JuniorDistrictDirector')?.id)) && (
                 <div className="border-t pt-4">
                     <CheckboxInput
                         id="wallet_force_unlocked"

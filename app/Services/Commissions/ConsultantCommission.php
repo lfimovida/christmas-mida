@@ -687,18 +687,16 @@ class ConsultantCommission implements CommissionInterface
                 continue;
             }
 
-            // Calculate clawback using LF rates, proportional to unused time
-            // LF pays annual commission upfront. On cancellation, refund unused portion.
+            // Calculate clawback: annual_commission × months_remaining / 12
             $commissionRates = $this->getCommissionRatesForPolicy($policy);
             $policyAPI = $policy->totalApiAt($this->date);
             $apiAt = $policy->apiAt($this->date);
             $annualCommission = $policy->getTotalCommissionAt($this->date, $commissionRates['base'], $commissionRates['complementary']);
 
-            // Calculate proportional clawback: unused months / 12
+            // Calculate months remaining (integer, floor — full months only)
             $startDate = Carbon::parse($policy->start_date);
             $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
-            // Months within the current annual period (mod 12 for wallet renewals)
-            $monthsCompleted = min(12, max(1, $startDate->diffInMonths($cancelDate)));
+            $monthsCompleted = min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
             $monthsRemaining = 12 - $monthsCompleted;
             $proportionalFactor = $monthsRemaining / 12;
 
@@ -730,7 +728,7 @@ class ConsultantCommission implements CommissionInterface
                 }
             }
 
-            Log::info("Policy {$policy->number} -> Annual comm: €{$annualCommission}, Months completed: {$monthsCompleted}, Factor: {$proportionalFactor}, Clawback: €{$policyCommissionToReturn}");
+            Log::info("Policy {$policy->number} -> Annual comm: €{$annualCommission}, Months completed: {$monthsCompleted}, Remaining: {$monthsRemaining}, Clawback: €{$policyCommissionToReturn}");
 
             $policySummary = [
                 'policy' => $policy,
