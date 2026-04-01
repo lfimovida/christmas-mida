@@ -1,0 +1,1 @@
+import{j as r}from"./app-BAPwO3ZH.js";import{z as s}from"./AuthenticatedLayout-BU01TA5K.js";import{R as n}from"./ResponsibilityCard-B2Q_5U9X.js";function c({title:o,...t}){return r.jsx(n,{Icon:s,title:o||"Documentos",onClick:route("documents"),...t})}export{c as D};
