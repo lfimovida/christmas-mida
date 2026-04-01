@@ -474,6 +474,48 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
 
           {personalPolicies.map((commission, index) => renderPolicyRow(commission, index))}
 
+          {/* Cancelled personal policies — shown right after active, before rappel */}
+          {personalCancelledPolicies.length > 0 && (
+            <View style={{ marginTop: 8 }}>
+              <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
+                <Text style={[styles.tableRowText, { width: '100%', fontWeight: 'bold', fontSize: 10 }]}>Apólices Canceladas (Produção Pessoal)</Text>
+              </View>
+              {personalCancelledPolicies.map((commission, index) => {
+                const monthsPaid = commission.months_paid || 0;
+                const monthsRemaining = 12 - monthsPaid;
+                const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
+                  + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
+                return (
+                  <View key={`cancel-${index}`}>
+                    <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
+                      <View style={styles.tableCol1}>
+                        <Text style={styles.tableRowText}>{commission.policy_number}</Text>
+                      </View>
+                      <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(commission.total_commission)}</Text>
+                    </View>
+                    <View style={{ backgroundColor: '#2d1a1a', paddingHorizontal: 12, paddingVertical: 4 }}>
+                      <Text style={{ fontSize: 7, color: '#CC9999' }}>
+                        Comissão anual original: {formatarCurrency(originalAnnual)} | {monthsPaid} meses pagos de 12 | Restantes: {monthsRemaining} meses | Devolução: {formatarCurrency(originalAnnual)} × {monthsRemaining}/12 = {formatarCurrency(commission.total_commission)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado</Text>
+                <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+              </View>
+            </View>
+          )}
+
           {/* Rappel pessoal (se aplicável) */}
           {bonusReceivable > 0 && (
             <View style={styles.tableRow}>
@@ -553,45 +595,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           </View>
         )}
 
-        {/* Cancelled personal policies */}
-        {personalCancelledPolicies.length > 0 && (
-          <View style={{ padding: '0 40px' }}>
-            <Text style={styles.cancelTitle}>Cancelado de Produção Pessoal</Text>
-            {personalCancelledPolicies.map((commission, index) => {
-              const monthsPaid = commission.months_paid || 0;
-              const monthsRemaining = 12 - monthsPaid;
-              const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
-                + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
-              return (
-                <View key={index}>
-                  <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
-                    <View style={styles.tableCol1}>
-                      <Text style={styles.tableRowText}>{commission.policy_number}</Text>
-                    </View>
-                    <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
-                    <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(commission.total_commission)}</Text>
-                  </View>
-                  <View style={{ backgroundColor: '#2d1a1a', paddingHorizontal: 12, paddingVertical: 4 }}>
-                    <Text style={{ fontSize: 7, color: '#CC9999' }}>
-                      Comissão anual original: {formatarCurrency(originalAnnual)} | {monthsPaid} meses pagos de 12 | Restantes: {monthsRemaining} meses | Devolução: {formatarCurrency(originalAnnual)} × {monthsRemaining}/12 = {formatarCurrency(commission.total_commission)}
-                    </Text>
-                  </View>
-                </View>
-              );
-            })}
-            <View style={styles.summaryRow}>
-              <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado</Text>
-              <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
-              <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
-            </View>
-          </View>
-        )}
+        {/* Cancelled personal policies are now shown in the PRODUCAO PESSOAL section above */}
 
         {/* Segunda página */}
         <View style={{ marginTop: 50, padding: '0 40px' }}>
