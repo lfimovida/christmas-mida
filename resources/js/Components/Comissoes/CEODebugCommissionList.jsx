@@ -61,46 +61,31 @@ const getStatusBadgeColor = (status) => {
     }
 };
 
-export default function CEODebugCommissionList({ 
-    commissions = [], 
-    users = [], 
+export default function CEODebugCommissionList({
+    commissions = { data: [] },
+    users = [],
     aggregatedTotals = {},
-    initialFilters = {} 
+    initialFilters = {}
 }) {
+    // Support both paginated (object with data) and legacy (array) format
+    const paginatedData = Array.isArray(commissions) ? commissions : (commissions.data || []);
+    const pagination = Array.isArray(commissions) ? null : commissions;
+
     const [filters, setFilters] = useState({
         user_id: initialFilters.user_id ? String(initialFilters.user_id) : '',
         start_date: initialFilters.start_date || '',
         end_date: initialFilters.end_date || '',
-        search: '',
+        search: initialFilters.search || '',
     });
 
-    // Filter commissions
-    const filteredCommissions = useMemo(() => {
-        let result = [...commissions];
-
-        // Filter by user
-        if (filters.user_id) {
-            result = result.filter(c => c.user_id === parseInt(filters.user_id));
-        }
-
-        // Filter by search
-        if (filters.search) {
-            const searchLower = filters.search.toLowerCase();
-            result = result.filter(c => 
-                c.user_name?.toLowerCase().includes(searchLower) ||
-                c.user_email?.toLowerCase().includes(searchLower) ||
-                `${c.month}/${c.year}`.includes(searchLower)
-            );
-        }
-
-        return result;
-    }, [commissions, filters]);
+    // With server-side pagination, filtering is done on the backend
+    const filteredCommissions = paginatedData;
 
     const handleFilterChange = (newFilters) => {
         const updatedFilters = { ...filters, ...newFilters };
         setFilters(updatedFilters);
-        
-        // Update URL and reload
+
+        // Send filters to backend (server-side filtering + pagination)
         router.get(route('commissions.test'), updatedFilters, {
             preserveState: true,
             preserveScroll: true,
@@ -228,7 +213,15 @@ export default function CEODebugCommissionList({
                                 type="text"
                                 placeholder="Pesquisar por nome, email ou mês/ano..."
                                 value={filters.search}
-                                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    setFilters({ ...filters, search: val });
+                                    // Debounce: send to backend after 500ms of no typing
+                                    clearTimeout(window._searchTimeout);
+                                    window._searchTimeout = setTimeout(() => {
+                                        handleFilterChange({ search: val });
+                                    }, 500);
+                                }}
                                 className="w-full pl-10 pr-4 py-2 border rounded-lg"
                             />
                         </div>
@@ -376,6 +369,27 @@ export default function CEODebugCommissionList({
                             </CardContent>
                         </Card>
                     ))
+                )}
+
+                {/* Pagination */}
+                {pagination && pagination.last_page > 1 && (
+                    <div className="flex items-center justify-center gap-2 mt-6">
+                        {pagination.links?.map((link, i) => (
+                            <button
+                                key={i}
+                                disabled={!link.url}
+                                onClick={() => link.url && router.get(link.url, {}, { preserveState: true, preserveScroll: true })}
+                                className={`px-3 py-1 rounded text-sm ${
+                                    link.active
+                                        ? 'bg-primary text-white'
+                                        : link.url
+                                            ? 'bg-white border border-gray-300 hover:bg-gray-100'
+                                            : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                                }`}
+                                dangerouslySetInnerHTML={{ __html: link.label }}
+                            />
+                        ))}
+                    </div>
                 )}
             </div>
         </div>

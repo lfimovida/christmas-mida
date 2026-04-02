@@ -303,9 +303,43 @@ class ComissoesController extends Controller
             $query->where('year', $end->year)->where('month', $end->month);
         }
 
-        $dbCommissions = $query->get();
+        // Search filter
+        $search = request()->get('search', '');
+        if ($search) {
+            $query->whereHas('user', function ($q) use ($search) {
+                $q->where('name', 'LIKE', "%{$search}%")
+                  ->orWhere('email', 'LIKE', "%{$search}%");
+            });
+            // Also match month/year pattern like "1/2026" or "2026"
+            if (preg_match('/^(\d{1,2})\/(\d{4})$/', $search, $m)) {
+                $query->orWhere(function ($q) use ($m) {
+                    $q->where('month', (int)$m[1])->where('year', (int)$m[2]);
+                });
+            }
+        }
 
-        $commissions = $dbCommissions->map(function ($c) {
+        // Aggregated totals from the full filtered query (before pagination)
+        $totalsQuery = clone $query;
+        $aggregatedTotals = [
+            'total_commissions' => $totalsQuery->count(),
+            'total_api' => (float) $totalsQuery->sum('total_api'),
+            'total_gross_commission' => (float) $totalsQuery->sum('gross_commission'),
+            'total_net_amount' => (float) $totalsQuery->sum('net_amount'),
+            'total_retention_fund' => (float) $totalsQuery->sum('retention_fund'),
+            'total_commission_refund' => (float) $totalsQuery->sum('commission_refund_total'),
+            'total_charged' => (float) $totalsQuery->sum('total_charged'),
+            'total_bonus_receivable' => 0,
+            'total_bonus_refund' => 0,
+        ];
+
+        // Paginate — only load 10 at a time to avoid 429 rate limits
+        $perPage = 10;
+        $dbCommissions = $query->orderByDesc('year')->orderByDesc('month')
+            ->orderByDesc('gross_commission')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        $commissions = $dbCommissions->through(function ($c) {
             $status = $c->commissionStatus;
             return [
                 'id' => $c->id,
@@ -330,22 +364,7 @@ class ComissoesController extends Controller
                 'created_at' => $c->created_at?->toDateTimeString(),
                 'is_calculated' => false,
             ];
-        })->sortByDesc(function ($commission) {
-            return $commission['year'] . '-' . str_pad($commission['month'], 2, '0', STR_PAD_LEFT);
-        })->values();
-
-        // Calculate aggregated totals
-        $aggregatedTotals = [
-            'total_commissions' => $commissions->count(),
-            'total_api' => $commissions->sum('total_api'),
-            'total_gross_commission' => $commissions->sum('gross_commission'),
-            'total_net_amount' => $commissions->sum('net_amount'),
-            'total_retention_fund' => $commissions->sum('retention_fund'),
-            'total_commission_refund' => $commissions->sum('commission_refund_total'),
-            'total_charged' => $commissions->sum('total_charged'),
-            'total_bonus_receivable' => $commissions->sum('bonus_receivable'),
-            'total_bonus_refund' => $commissions->sum('bonus_refund'),
-        ];
+        });
 
         // Get all users for filter dropdown
         $allUsers = \App\Models\User::with('roles')
