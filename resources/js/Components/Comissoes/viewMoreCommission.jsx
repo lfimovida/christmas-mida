@@ -7,19 +7,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
 import { useQuery } from "@tanstack/react-query";
-import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download } from "lucide-react";
+import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download, Plus, Pencil, Trash2 } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { MdOutlineFileUpload, MdCheckCircle, MdDelete, MdClose } from 'react-icons/md';
 import { useDropzone } from 'react-dropzone';
 import { useState, useCallback } from 'react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import ComissionPdfGenerator from "./pdfGenerator";
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import { apiUrl } from '@/Utils/apiUrl';
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
   const [previewFile, setPreviewFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
+  const [adjustmentDesc, setAdjustmentDesc] = useState('');
+  const [adjustmentAmount, setAdjustmentAmount] = useState('');
+  const [adjustmentCategory, setAdjustmentCategory] = useState('other');
 
   const { data: commissionSummary, isLoading, error, isError } = useQuery({
     queryKey: ["commission-summary", commissionId],
@@ -345,6 +349,121 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       )
                     }
                   </ScrollArea>
+                </div>
+
+                {/* Manual Adjustments Section */}
+                <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                <div className="mt-4 px-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="uppercase text-xs text-primary font-bold">Ajustes Manuais:</span>
+                    {commissionSummary?.status !== 'paid' && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setShowAdjustmentForm(!showAdjustmentForm)}
+                        className="text-xs"
+                      >
+                        <Plus size={14} className="mr-1" />
+                        Adicionar Ajuste
+                      </Button>
+                    )}
+                  </div>
+
+                  {showAdjustmentForm && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-3">
+                      <input
+                        type="text"
+                        placeholder="Descrição (ex: Retificação Royal)"
+                        value={adjustmentDesc}
+                        onChange={(e) => setAdjustmentDesc(e.target.value)}
+                        className="w-full border rounded px-2 py-1 text-sm mb-2"
+                      />
+                      <div className="flex gap-2">
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="Valor (€)"
+                          value={adjustmentAmount}
+                          onChange={(e) => setAdjustmentAmount(e.target.value)}
+                          className="flex-1 border rounded px-2 py-1 text-sm"
+                        />
+                        <select
+                          value={adjustmentCategory}
+                          onChange={(e) => setAdjustmentCategory(e.target.value)}
+                          className="border rounded px-2 py-1 text-sm"
+                        >
+                          <option value="correction">Correção</option>
+                          <option value="bonus">Bónus</option>
+                          <option value="penalty">Penalização</option>
+                          <option value="other">Outro</option>
+                        </select>
+                        <Button
+                          size="sm"
+                          onClick={async () => {
+                            if (!adjustmentDesc || !adjustmentAmount) return;
+                            try {
+                              const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                              await fetch(`/web-api/commission/${commissionId}/adjustments`, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                                body: JSON.stringify({ description: adjustmentDesc, amount: parseFloat(adjustmentAmount), category: adjustmentCategory }),
+                              });
+                              setAdjustmentDesc(''); setAdjustmentAmount(''); setShowAdjustmentForm(false);
+                              handleToast({ message: 'Ajuste adicionado!', type: 'success' });
+                              // Refresh data
+                              window.location.reload();
+                            } catch (e) {
+                              handleToast({ message: 'Erro ao adicionar ajuste', type: 'error' });
+                            }
+                          }}
+                        >
+                          Guardar
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {commissionSummary?.adjustments?.length > 0 ? (
+                    <div className="space-y-2">
+                      {commissionSummary.adjustments.map((adj) => (
+                        <div key={adj.id} className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                          <div>
+                            <p className="text-sm font-medium">{adj.description}</p>
+                            <p className="text-xs text-gray-500">{adj.category === 'correction' ? 'Correção' : adj.category === 'bonus' ? 'Bónus' : adj.category === 'penalty' ? 'Penalização' : 'Outro'} · {adj.created_by} · {adj.created_at}</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`font-bold text-sm ${adj.amount >= 0 ? 'text-green-700' : 'text-red-600'}`}>
+                              {adj.amount >= 0 ? '+' : ''}{formatarCurrency(adj.amount)}
+                            </span>
+                            {commissionSummary?.status !== 'paid' && (
+                              <button
+                                onClick={async () => {
+                                  if (!confirm('Eliminar este ajuste?')) return;
+                                  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                                  await fetch(`/web-api/commission/${commissionId}/adjustments/${adj.id}`, {
+                                    method: 'DELETE',
+                                    headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                                  });
+                                  window.location.reload();
+                                }}
+                                className="text-red-400 hover:text-red-600"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      <div className="flex justify-between px-3 py-1 font-bold text-sm border-t border-gray-300 mt-2 pt-2">
+                        <span>Total Ajustes</span>
+                        <span className={commissionSummary.adjustments_total >= 0 ? 'text-green-700' : 'text-red-600'}>
+                          {commissionSummary.adjustments_total >= 0 ? '+' : ''}{formatarCurrency(commissionSummary.adjustments_total)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-400 text-center py-2">Sem ajustes manuais</p>
+                  )}
                 </div>
               </div>
             )}

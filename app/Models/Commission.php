@@ -48,6 +48,11 @@ class Commission extends Model
         return $this->hasOne(CommissionReceipt::class);
     }
 
+    public function adjustments()
+    {
+        return $this->hasMany(CommissionAdjustment::class);
+    }
+
     /**
      * Get the receipt document (through receipt relationship)
      */

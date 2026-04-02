@@ -31,6 +31,12 @@ class CommissionToDBConverter
                 $ids = $existingCommissions->pluck('id')->toArray();
                 Log::info("Deleting {$count} existing commission(s) for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - IDs: " . implode(', ', $ids));
 
+                // Preserve manual adjustments before deletion (they survive regeneration)
+                $preservedAdjustments = \App\Models\CommissionAdjustment::whereIn('commission_id', $ids)
+                    ->get()
+                    ->map(fn($a) => ['description' => $a->description, 'amount' => $a->amount, 'category' => $a->category, 'created_by' => $a->created_by, 'updated_by' => $a->updated_by])
+                    ->toArray();
+
                 // Delete associated debt_created ledger entries BEFORE deleting commissions.
                 // Without this, the FK nullOnDelete would orphan these entries and they would
                 // accumulate as phantom debt every time commissions are regenerated.
@@ -129,6 +135,14 @@ class CommissionToDBConverter
             }
 
             Log::info("Created new commission for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - ID: {$commission->id}");
+
+            // Restore preserved manual adjustments from previous commission
+            if (!empty($preservedAdjustments ?? [])) {
+                foreach ($preservedAdjustments as $adj) {
+                    \App\Models\CommissionAdjustment::create(array_merge($adj, ['commission_id' => $commission->id]));
+                }
+                Log::info("Restored " . count($preservedAdjustments) . " manual adjustment(s) for commission {$commission->id}");
+            }
 
             $user = User::where('id', $userId)->first();
             // Use historical role (same as generator) to determine which sections to save

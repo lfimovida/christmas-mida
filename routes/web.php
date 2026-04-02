@@ -454,6 +454,11 @@ Route::middleware('auth')->group(function () {
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
 
+    // Commission adjustments (CEO and FinancialDirector - access checked in controller)
+    Route::post('/web-api/commission/{id}/adjustments', [\App\Http\Controllers\CommissionController::class, 'addAdjustment']);
+    Route::put('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'updateAdjustment']);
+    Route::delete('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'deleteAdjustment']);
+
     // Commission settings routes (CEO and FinancialDirector - access checked in controller)
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');

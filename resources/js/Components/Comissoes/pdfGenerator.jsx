@@ -846,13 +846,34 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           </View>
 
+          {/* Ajustes Manuais */}
+          {groupData?.adjustments?.length > 0 && (
+            <View style={{ marginTop: 20 }}>
+              <Text style={[styles.carteiraTitulo, { fontSize: 12 }]}>AJUSTES MANUAIS</Text>
+              {groupData.adjustments.map((adj, i) => (
+                <View key={i} style={[styles.tableRow, { backgroundColor: adj.amount >= 0 ? '#1a2d1a' : '#2d1a1a' }]}>
+                  <Text style={[styles.tableRowText, { width: '70%' }]}>{adj.description}</Text>
+                  <Text style={[styles.tableRowText, { width: '30%', textAlign: 'right', color: adj.amount >= 0 ? '#4ade80' : '#FF6B6B' }]}>
+                    {adj.amount >= 0 ? '+' : ''}{formatarCurrency(adj.amount)}
+                  </Text>
+                </View>
+              ))}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, { width: '70%', fontWeight: 'bold' }]}>Total Ajustes</Text>
+                <Text style={[styles.tableRowText, { width: '30%', textAlign: 'right', fontWeight: 'bold', color: groupData.adjustments_total >= 0 ? '#4ade80' : '#FF6B6B' }]}>
+                  {groupData.adjustments_total >= 0 ? '+' : ''}{formatarCurrency(groupData.adjustments_total)}
+                </Text>
+              </View>
+            </View>
+          )}
+
           {/* Total Líquido - moved down with bigger value */}
           <View style={[styles.totalSection, { marginTop: 30, justifyContent: 'flex-end' }]}>
             <View style={[styles.totalColumn, { width: '30%' }]}>
               <Text style={[styles.totalFinal, { fontSize: 20, marginBottom: 0, textAlign: 'right' }]}>Total Líquido:</Text>
             </View>
             <View style={[styles.totalColumn, { width: '20%', marginLeft: 10 }]}>
-              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(netAmount)}</Text>
+              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(netAmount + (groupData?.adjustments_total || 0))}</Text>
             </View>
           </View>
         </View>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
+use App\Models\CommissionAdjustment;
 use App\Models\User;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
@@ -756,6 +757,15 @@ class CommissionController extends Controller
                     'royal_receivable' => (float) $total->royal_receivable,
                 ]];
             })->toArray(),
+            'adjustments' => $commission->adjustments->map(fn($a) => [
+                'id' => $a->id,
+                'description' => $a->description,
+                'amount' => (float) $a->amount,
+                'category' => $a->category,
+                'created_by' => $a->createdByUser?->name ?? 'N/A',
+                'created_at' => $a->created_at?->format('d/m/Y H:i'),
+            ])->toArray(),
+            'adjustments_total' => (float) $commission->adjustments->sum('amount'),
             'has_receipt' => $commission->hasReceipt(),
             'receipt_file_name' => $commission->receipt->file_name ?? null,
             'created_at' => $commission->created_at,
@@ -763,6 +773,81 @@ class CommissionController extends Controller
         ]);
     }
 
+    // --- Commission Adjustments CRUD ---
+
+    public function addAdjustment(Request $request, $commissionId)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Apenas CEO e Diretor Financeiro podem adicionar ajustes.'], 403);
+        }
+
+        $commission = Commission::findOrFail($commissionId);
+        if ($commission->commissionStatus?->slug === 'paid') {
+            return response()->json(['error' => 'Não é possível ajustar comissões já pagas.'], 400);
+        }
+
+        $request->validate([
+            'description' => 'required|string|max:255',
+            'amount' => 'required|numeric',
+            'category' => 'nullable|in:correction,bonus,penalty,other',
+        ]);
+
+        $adjustment = CommissionAdjustment::create([
+            'commission_id' => $commissionId,
+            'description' => $request->description,
+            'amount' => $request->amount,
+            'category' => $request->category ?? 'other',
+            'created_by' => $user->id,
+        ]);
+
+        return response()->json($adjustment, 201);
+    }
+
+    public function updateAdjustment(Request $request, $commissionId, $adjustmentId)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $adjustment = CommissionAdjustment::where('commission_id', $commissionId)->findOrFail($adjustmentId);
+        $commission = Commission::findOrFail($commissionId);
+        if ($commission->commissionStatus?->slug === 'paid') {
+            return response()->json(['error' => 'Não é possível ajustar comissões já pagas.'], 400);
+        }
+
+        $request->validate([
+            'description' => 'sometimes|string|max:255',
+            'amount' => 'sometimes|numeric',
+            'category' => 'sometimes|in:correction,bonus,penalty,other',
+        ]);
+
+        $adjustment->update(array_merge(
+            $request->only(['description', 'amount', 'category']),
+            ['updated_by' => $user->id]
+        ));
+
+        return response()->json($adjustment);
+    }
+
+    public function deleteAdjustment($commissionId, $adjustmentId)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $commission = Commission::findOrFail($commissionId);
+        if ($commission->commissionStatus?->slug === 'paid') {
+            return response()->json(['error' => 'Não é possível ajustar comissões já pagas.'], 400);
+        }
+
+        $adjustment = CommissionAdjustment::where('commission_id', $commissionId)->findOrFail($adjustmentId);
+        $adjustment->delete();
+
+        return response()->json(['success' => true]);
+    }
 
     private function mapTypeToFrontend($type)
     {
