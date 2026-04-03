@@ -58,13 +58,14 @@ class CommissionToDBConverter
             }
 
             // Check if commission summary has any meaningful data
-            $walletApi = $commissionSummary->getPersonalWallet()->active_api ?? 0;
+            // Only count wallet if there's actual commission to receive (not just API value with locked wallet)
+            $walletCommission = $commissionSummary->getPersonalWallet()->commission_receivable ?? 0;
             $hasData = $commissionSummary->total_api > 0
                 || $commissionSummary->gross_commission > 0
                 || $commissionSummary->net_amount > 0
                 || $commissionSummary->commission_refund_total > 0
                 || $commissionSummary->cancellation_debt_created > 0
-                || $walletApi > 0;
+                || $walletCommission > 0;
 
             if (!$hasData) {
                 Log::info("Skipping commission creation for user {$userId}, month {$commissionSummary->month}/{$commissionSummary->year} - all values are 0");
