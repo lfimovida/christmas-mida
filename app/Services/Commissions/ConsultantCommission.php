@@ -55,10 +55,11 @@ class ConsultantCommission implements CommissionInterface
 
     public function calculateTotalAPICanceledInMonth()
     {
-        // Regular commission calculation - don't filter by unlock_start_date
+        // Filter by cancellation cycle (when we processed the cancellation),
+        // not the actual cancel_date set by Real Vida.
         return $this->consultant->policies()
-            ->whereYear('cancel_date', $this->date->year)
-            ->whereMonth('cancel_date', $this->date->month)
+            ->where('cancellation_cycle_year', $this->date->year)
+            ->where('cancellation_cycle_month', $this->date->month)
             ->with('priceHistory')
             ->get()
             ->sum(function ($policy) {
@@ -114,10 +115,10 @@ class ConsultantCommission implements CommissionInterface
         $totalCommissionRefund = 0;
 
         foreach ($policies as $policy) {
-            // Calculate refund for policies cancelled THIS month that were in wallet (12+ months old)
-            $cancelledThisMonth = $policy->cancel_date &&
-                Carbon::parse($policy->cancel_date)->year === $this->date->year &&
-                Carbon::parse($policy->cancel_date)->month === $this->date->month;
+            // Calculate refund for policies whose cancellation was processed in THIS commission cycle
+            // (cancellation_cycle_year/month, not the actual cancel_date)
+            $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
+                $policy->cancellation_cycle_month === $this->date->month;
 
             $wasInWallet = Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12;
 
@@ -655,14 +656,15 @@ class ConsultantCommission implements CommissionInterface
 
         $personalMonth = $this->commissionsSummary->getPersonal();
 
-        // Get cancelled payments for this month from policy_payments table
+        // Get cancelled payments whose policy's cancellation_cycle matches this commission cycle.
+        // We filter by the policy's cycle stamp (set when imported), not the payment's due_date.
         $cancelledPayments = \App\Models\PolicyPayment::whereHas('policy', function ($query) {
-                $query->where('user_id', $this->consultant->id);
+                $query->where('user_id', $this->consultant->id)
+                    ->where('cancellation_cycle_year', $this->date->year)
+                    ->where('cancellation_cycle_month', $this->date->month);
             })
             ->with(['policy', 'policy.insuranceType', 'policy.paymentSplitting'])
             ->where('payment_status', 'cancelled')
-            ->whereYear('due_date', $this->date->year) // Use due_date for cancelled receipts
-            ->whereMonth('due_date', $this->date->month)
             ->get();
 
         if ($cancelledPayments->isEmpty()) {

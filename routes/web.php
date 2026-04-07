@@ -459,6 +459,13 @@ Route::middleware('auth')->group(function () {
     Route::put('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'updateAdjustment']);
     Route::delete('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'deleteAdjustment']);
 
+    // Commission policy soft-delete and month publishing (CEO/FD - access checked in controller)
+    Route::post('/web-api/commission-policy/{id}/exclude', [\App\Http\Controllers\CommissionController::class, 'excludeCommissionPolicy']);
+    Route::post('/web-api/commission-policy/{id}/restore', [\App\Http\Controllers\CommissionController::class, 'restoreCommissionPolicy']);
+    Route::get('/web-api/commission-months', [\App\Http\Controllers\CommissionController::class, 'listCommissionMonths']);
+    Route::get('/web-api/commission-list', [\App\Http\Controllers\CommissionController::class, 'listCommissionsForMonth']);
+    Route::post('/web-api/commission-publish/{year}/{month}', [\App\Http\Controllers\CommissionController::class, 'toggleCommissionMonthPublish']);
+
     // Commission settings routes (CEO and FinancialDirector - access checked in controller)
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');

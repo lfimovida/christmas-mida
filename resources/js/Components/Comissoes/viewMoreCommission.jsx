@@ -6,8 +6,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTrigger } from "@/Components/ui/
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
-import { useQuery } from "@tanstack/react-query";
-import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download, Plus, Pencil, Trash2 } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download, Plus, Pencil, Trash2, X, RotateCcw } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { MdOutlineFileUpload, MdCheckCircle, MdDelete, MdClose } from 'react-icons/md';
 import { useDropzone } from 'react-dropzone';
@@ -18,6 +18,10 @@ import { router, usePage } from "@inertiajs/react";
 import { apiUrl } from '@/Utils/apiUrl';
 
 export function ViewMoreCommission({ children, commissionId, month, year }) {
+  const queryClient = useQueryClient();
+  const { props: pageProps } = usePage();
+  const currentUserRoles = pageProps?.auth?.user?.roles ?? [];
+  const canManageExclusions = currentUserRoles.includes('CEO') || currentUserRoles.includes('FinancialDirector');
   const [previewFile, setPreviewFile] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
   const [showAdjustmentForm, setShowAdjustmentForm] = useState(false);
@@ -331,17 +335,74 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           <span className="text-sm text-center">Carregando...</span>
                         </div>
                       ) : commissionSummary?.policies && commissionSummary.policies.length > 0 ? (
-                        commissionSummary.policies.map((policy) => (
-                          <Card key={policy.id} className='my-2 border-0 shadow-none rounded-none'>
-                            <CardContent className='p-0 border-b border-b-slate-200'>
-                              <div className="flex flex-col p-4">
-                                <span className="text-sm font-bold uppercase text-primary">{policy.policy_number}</span>
-                                <span className="text-slate-500 font-medium">{formatarCurrency(policy.total_commission)}</span>
-                                <span className="text-xs text-slate-400">{policy.insurance_type}</span>
-                              </div>
-                            </CardContent>
-                          </Card>
-                        ))
+                        commissionSummary.policies.map((policy) => {
+                          const isExcluded = !!policy.excluded_at;
+                          const isCancelledLine = policy.status === 'C';
+                          return (
+                            <Card key={policy.id} className='my-2 border-0 shadow-none rounded-none'>
+                              <CardContent className='p-0 border-b border-b-slate-200'>
+                                <div className={`flex items-center justify-between p-4 ${isExcluded ? 'opacity-50' : ''}`}>
+                                  <div className="flex flex-col">
+                                    <span className={`text-sm font-bold uppercase text-primary ${isExcluded ? 'line-through' : ''}`}>
+                                      {policy.policy_number}
+                                      {isCancelledLine && <span className="ml-2 text-[10px] bg-red-100 text-red-700 px-2 py-0.5 rounded">CANCELADA</span>}
+                                      {isExcluded && <span className="ml-2 text-[10px] bg-gray-200 text-gray-700 px-2 py-0.5 rounded">EXCLUÍDA</span>}
+                                    </span>
+                                    <span className={`font-medium ${isCancelledLine ? 'text-red-600' : 'text-slate-500'} ${isExcluded ? 'line-through' : ''}`}>
+                                      {isCancelledLine ? '-' : ''}{formatarCurrency(policy.total_commission)}
+                                    </span>
+                                    <span className="text-xs text-slate-400">{policy.insurance_type} · {policy.type}</span>
+                                  </div>
+                                  {canManageExclusions && commissionSummary?.status !== 'paid' && (
+                                    isExcluded ? (
+                                      <button
+                                        title="Restaurar linha"
+                                        onClick={async () => {
+                                          try {
+                                            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                                            await fetch(`/web-api/commission-policy/${policy.id}/restore`, {
+                                              method: 'POST',
+                                              headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                                            });
+                                            handleToast({ message: 'Linha restaurada', type: 'success' });
+                                            queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                          } catch (e) {
+                                            handleToast({ message: 'Erro ao restaurar', type: 'error' });
+                                          }
+                                        }}
+                                        className="text-green-600 hover:text-green-800 p-1"
+                                      >
+                                        <RotateCcw size={16} />
+                                      </button>
+                                    ) : (
+                                      <button
+                                        title="Excluir esta linha do recibo"
+                                        onClick={async () => {
+                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais.`)) return;
+                                          try {
+                                            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                                            await fetch(`/web-api/commission-policy/${policy.id}/exclude`, {
+                                              method: 'POST',
+                                              headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                                              body: JSON.stringify({ reason: '' }),
+                                            });
+                                            handleToast({ message: 'Linha excluída', type: 'success' });
+                                            queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                          } catch (e) {
+                                            handleToast({ message: 'Erro ao excluir', type: 'error' });
+                                          }
+                                        }}
+                                        className="text-red-500 hover:text-red-700 p-1"
+                                      >
+                                        <X size={16} />
+                                      </button>
+                                    )
+                                  )}
+                                </div>
+                              </CardContent>
+                            </Card>
+                          );
+                        })
                       ) : (
                         <div className="flex flex-col w-full h-64 items-center justify-center gap-2">
                           <p className="text-sm text-slate-500">Nenhuma apólice encontrada</p>

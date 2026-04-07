@@ -87,12 +87,75 @@ class GeneralSetting extends Model
 
     /**
      * Check if CC upload is mandatory for proposals
-     * 
+     *
      * @return bool
      */
     public static function isCCUploadMandatory(): bool
     {
         return self::getValue('cc_upload_mandatory', true);
+    }
+
+    /**
+     * Get the list of published commission months as an array of ['year' => Y, 'month' => M].
+     */
+    public static function getPublishedCommissionMonths(): array
+    {
+        $value = self::getValue('commissions_published_months', []);
+        return is_array($value) ? $value : [];
+    }
+
+    /**
+     * Check whether commissions for a specific month/year have been published to the team.
+     */
+    public static function isCommissionMonthPublished(int $year, int $month): bool
+    {
+        foreach (self::getPublishedCommissionMonths() as $entry) {
+            if ((int) ($entry['year'] ?? 0) === $year && (int) ($entry['month'] ?? 0) === $month) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Mark a given commission month as published (visible to the team).
+     */
+    public static function publishCommissionMonth(int $year, int $month): void
+    {
+        $months = self::getPublishedCommissionMonths();
+        foreach ($months as $entry) {
+            if ((int) ($entry['year'] ?? 0) === $year && (int) ($entry['month'] ?? 0) === $month) {
+                return; // already published
+            }
+        }
+        $months[] = ['year' => $year, 'month' => $month];
+        self::upsertSetting('commissions_published_months', json_encode($months), 'json');
+    }
+
+    /**
+     * Mark a given commission month as not published (hidden from the team again).
+     */
+    public static function unpublishCommissionMonth(int $year, int $month): void
+    {
+        $months = array_values(array_filter(
+            self::getPublishedCommissionMonths(),
+            fn($entry) => !((int) ($entry['year'] ?? 0) === $year && (int) ($entry['month'] ?? 0) === $month)
+        ));
+        self::upsertSetting('commissions_published_months', json_encode($months), 'json');
+    }
+
+    /**
+     * Upsert a setting (create if it does not exist, update otherwise).
+     */
+    protected static function upsertSetting(string $key, string $value, string $type, ?string $description = null): void
+    {
+        $setting = self::firstOrNew(['key' => $key]);
+        $setting->value = $value;
+        $setting->type = $type;
+        if ($description !== null) {
+            $setting->description = $description;
+        }
+        $setting->save();
     }
 }
 

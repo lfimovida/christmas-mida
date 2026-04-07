@@ -11,7 +11,8 @@ import { pt } from "date-fns/locale";
 import "react-datepicker/dist/react-datepicker.css";
 import styled from "styled-components";
 import { handleToast } from "@/Components/toast";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
+import GeneratedCommissionsSection from "@/Components/Comissoes/GeneratedCommissionsSection";
 
 // Register Portuguese Locale
 registerLocale("pt", pt);
@@ -517,6 +518,11 @@ export default function GenerateCommissions({ auth }) {
                     </div>
                 </div>
             </form>
+
+            {/* Generated Commissions / Publish Toggle */}
+            <div className="mt-10">
+                <GeneratedCommissionsSection />
+            </div>
         </GenericResponsibilityLayout>
     );
 }

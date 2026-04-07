@@ -102,9 +102,10 @@ class TeamDirectorCommission implements CommissionInterface
         $totalCommissionRefund = 0;
 
         foreach ($policies as $policy) {
-            $cancelledThisMonth = $policy->cancel_date &&
-                Carbon::parse($policy->cancel_date)->year === $this->date->year &&
-                Carbon::parse($policy->cancel_date)->month === $this->date->month;
+            // Cancellation cycle (when we processed it) drives the deduction month,
+            // not the actual cancel_date set by Real Vida.
+            $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
+                $policy->cancellation_cycle_month === $this->date->month;
 
             $wasInWallet = Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12;
 
@@ -590,8 +591,8 @@ class TeamDirectorCommission implements CommissionInterface
     {
         $policies = $this->teamPolicies()
             ->whereNotNull('cancel_date')
-            ->whereYear('cancel_date', $this->date->year)
-            ->whereMonth('cancel_date', $this->date->month)
+            ->where('cancellation_cycle_year', $this->date->year)
+            ->where('cancellation_cycle_month', $this->date->month)
             ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) + 1 < 13', [$this->date])
             ->get();
 

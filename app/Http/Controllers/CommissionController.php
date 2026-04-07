@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionAdjustment;
+use App\Models\GeneralSetting;
 use App\Models\User;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
@@ -645,6 +646,16 @@ class CommissionController extends Controller
             ], 404);
         }
 
+        // Block direct access for non-privileged users if the month is not published yet
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+            if (!GeneralSetting::isCommissionMonthPublished((int) $commission->year, (int) $commission->month)) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'Esta comissão ainda não foi publicada.',
+                ], 404);
+            }
+        }
+
         // Transform insurance totals
         $insuranceTotals = $commission->commissionInsuranceTotals->mapWithKeys(function ($total) {
             return [$total->type => [
@@ -702,6 +713,9 @@ class CommissionController extends Controller
                 'complementary_commission' => (float) $policy->complementary_commission,
                 'months_paid' => $policy->months_paid,
                 'policy_creator' => $policyCreator,
+                'excluded_at' => $policy->excluded_at,
+                'excluded_by' => $policy->excluded_by,
+                'exclusion_reason' => $policy->exclusion_reason,
             ];
         });
         
@@ -715,6 +729,22 @@ class CommissionController extends Controller
         $commissionUserId = $commission->user_id;
         $debtBalance = CancellationDebtBalance::latestBalanceFor($commissionUserId);
         $retentionFundTotal = Commission::where('user_id', $commissionUserId)->sum('retention_fund');
+
+        // Compute the impact of soft-deletes (exclusions) on this commission's totals.
+        // Excluded ACTIVE rows reduce gross commission. Excluded CANCELLED rows reduce
+        // the refund (i.e., add back to gross). Net effect on net_amount is computed below.
+        $excludedActiveCommission = $commission->policies->where('excluded_at', '!=', null)
+            ->where('status', 'A')->sum('total_commission');
+        $excludedCancelledCommission = $commission->policies->where('excluded_at', '!=', null)
+            ->where('status', 'C')->sum('total_commission');
+        $exclusionsAdjustment = -((float) $excludedActiveCommission) + (float) $excludedCancelledCommission;
+        // Apply to displayed totals so the dialog and PDF reflect the new values.
+        $adjustedGross = (float) $commission->gross_commission - (float) $excludedActiveCommission;
+        $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
+        // Re-derive retention fund and net amount: retention is 5% of (gross - refund).
+        $retentionPct = 0.05;
+        $adjustedRetention = max(0, round(($adjustedGross - $adjustedRefundTotal) * $retentionPct, 2));
+        $adjustedNet = round(max(0, $adjustedGross - $adjustedRefundTotal - $adjustedRetention), 2);
 
         return response()->json([
             'id' => $commission->id,
@@ -731,15 +761,16 @@ class CommissionController extends Controller
             ] : null,
             'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
             'total_api' => (float) $commission->total_api,
-            'gross_commission' => (float) $commission->gross_commission,
-            'retention_fund' => (float) $commission->retention_fund,
-            'net_amount' => (float) $commission->net_amount,
-            'commission_refund_total' => (float) $commission->commission_refund_total,
+            'gross_commission' => (float) $adjustedGross,
+            'retention_fund' => (float) $adjustedRetention,
+            'net_amount' => (float) $adjustedNet,
+            'commission_refund_total' => (float) $adjustedRefundTotal,
             'total_charged' => (float) $commission->total_charged,
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund_total' => round((float) $retentionFundTotal, 2),
+            'exclusions_adjustment' => round((float) $exclusionsAdjustment, 2),
             'insurance_totals' => $insuranceTotals,
             'policies' => $policiesArray,
             'fundings' => $commission->commissionFundings->map(fn($f) => [
@@ -847,6 +878,136 @@ class CommissionController extends Controller
         $adjustment->delete();
 
         return response()->json(['success' => true]);
+    }
+
+    // --- Commission Policy Soft-Delete (CEO/FD only) ---
+
+    public function excludeCommissionPolicy(Request $request, $commissionPolicyId)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $policy = CommissionPolicy::with('commission.commissionStatus')->findOrFail($commissionPolicyId);
+        if ($policy->commission?->commissionStatus?->slug === 'paid') {
+            return response()->json(['error' => 'Não é possível excluir linhas de comissões já pagas.'], 400);
+        }
+
+        $request->validate(['reason' => 'nullable|string|max:255']);
+
+        $policy->excluded_at = now();
+        $policy->excluded_by = $user->id;
+        $policy->exclusion_reason = $request->input('reason');
+        $policy->save();
+
+        Log::info("CommissionPolicy {$policy->id} excluded by user {$user->id}");
+
+        return response()->json(['success' => true, 'policy' => $policy]);
+    }
+
+    public function restoreCommissionPolicy($commissionPolicyId)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $policy = CommissionPolicy::with('commission.commissionStatus')->findOrFail($commissionPolicyId);
+        if ($policy->commission?->commissionStatus?->slug === 'paid') {
+            return response()->json(['error' => 'Não é possível restaurar linhas de comissões já pagas.'], 400);
+        }
+
+        $policy->excluded_at = null;
+        $policy->excluded_by = null;
+        $policy->exclusion_reason = null;
+        $policy->save();
+
+        Log::info("CommissionPolicy {$policy->id} restored by user {$user->id}");
+
+        return response()->json(['success' => true, 'policy' => $policy]);
+    }
+
+    // --- Commission Month Publishing (CEO/FD only) ---
+
+    public function listCommissionMonths()
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        // Group existing commissions by year/month with counts and totals
+        $months = Commission::selectRaw('year, month, COUNT(*) as total, SUM(net_amount) as net_total')
+            ->groupBy('year', 'month')
+            ->orderByDesc('year')
+            ->orderByDesc('month')
+            ->get();
+
+        $result = $months->map(function ($row) {
+            return [
+                'year' => (int) $row->year,
+                'month' => (int) $row->month,
+                'total' => (int) $row->total,
+                'net_total' => (float) $row->net_total,
+                'published' => GeneralSetting::isCommissionMonthPublished((int) $row->year, (int) $row->month),
+            ];
+        });
+
+        return response()->json(['months' => $result]);
+    }
+
+    public function listCommissionsForMonth(Request $request)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $year = (int) $request->input('year');
+        $month = (int) $request->input('month');
+
+        $commissions = Commission::with('user.roles')
+            ->where('year', $year)
+            ->where('month', $month)
+            ->orderByDesc('net_amount')
+            ->get()
+            ->map(function ($c) {
+                return [
+                    'id' => $c->id,
+                    'user_id' => $c->user_id,
+                    'user_name' => $c->user?->name ?? 'N/A',
+                    'user_role' => $c->user?->getRoleNames()->first() ?? 'N/A',
+                    'net_amount' => (float) $c->net_amount,
+                    'gross_commission' => (float) $c->gross_commission,
+                    'total_api' => (float) $c->total_api,
+                ];
+            });
+
+        return response()->json(['commissions' => $commissions]);
+    }
+
+    public function toggleCommissionMonthPublish(Request $request, $year, $month)
+    {
+        $user = Auth::user();
+        if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            return response()->json(['error' => 'Sem permissão.'], 403);
+        }
+
+        $year = (int) $year;
+        $month = (int) $month;
+
+        if (GeneralSetting::isCommissionMonthPublished($year, $month)) {
+            GeneralSetting::unpublishCommissionMonth($year, $month);
+            $published = false;
+        } else {
+            GeneralSetting::publishCommissionMonth($year, $month);
+            $published = true;
+        }
+
+        Log::info("Commission month {$year}/{$month} " . ($published ? 'published' : 'unpublished') . " by user {$user->id}");
+
+        return response()->json(['success' => true, 'year' => $year, 'month' => $month, 'published' => $published]);
     }
 
     private function mapTypeToFrontend($type)

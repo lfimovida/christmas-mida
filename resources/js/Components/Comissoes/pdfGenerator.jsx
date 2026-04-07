@@ -286,10 +286,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
     return chargedValue * splittingFactor;
   };
 
+  // Filter out soft-deleted (excluded) policies before any further processing
+  const visibleCommissions = (commissions || []).filter(c => !c.excluded_at);
+
   // Split commissions by type: wallet (WP/WT) vs regular production (P/T)
   const walletTypes = ['Personal Wallet', 'Team Wallet'];
-  const allRegularPolicies = commissions.filter(c => !walletTypes.includes(c.type));
-  const allWalletPolicies = commissions.filter(c => walletTypes.includes(c.type));
+  const allRegularPolicies = visibleCommissions.filter(c => !walletTypes.includes(c.type));
+  const allWalletPolicies = visibleCommissions.filter(c => walletTypes.includes(c.type));
 
   // Filter out zero-value entries (both charged value AND commission are zero)
   const isNonZero = (c) => getChargedValue(c) !== 0 || c.total_commission !== 0;

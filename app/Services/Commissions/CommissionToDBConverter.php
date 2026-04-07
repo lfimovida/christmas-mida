@@ -37,6 +37,21 @@ class CommissionToDBConverter
                     ->map(fn($a) => ['description' => $a->description, 'amount' => $a->amount, 'category' => $a->category, 'created_by' => $a->created_by, 'updated_by' => $a->updated_by])
                     ->toArray();
 
+                // Preserve commission_policies exclusions (soft-deletes) before regeneration.
+                // We key them by (policy_number, type, status) so we can re-apply to the new rows.
+                $preservedExclusions = CommissionPolicy::whereIn('commission_id', $ids)
+                    ->whereNotNull('excluded_at')
+                    ->get()
+                    ->map(fn($cp) => [
+                        'policy_number' => $cp->policy_number,
+                        'type' => $cp->type,
+                        'status' => $cp->status,
+                        'excluded_at' => $cp->excluded_at,
+                        'excluded_by' => $cp->excluded_by,
+                        'exclusion_reason' => $cp->exclusion_reason,
+                    ])
+                    ->toArray();
+
                 // Delete associated debt_created ledger entries BEFORE deleting commissions.
                 // Without this, the FK nullOnDelete would orphan these entries and they would
                 // accumulate as phantom debt every time commissions are regenerated.
@@ -192,6 +207,27 @@ class CommissionToDBConverter
 
                 self::saveCommissionFundingTotals($commission, $commissionSummary, $type);
                 self::saveFundings($commission, $commissionSummary, $type, $userId);
+            }
+
+            // Re-apply preserved exclusions to the freshly-created commission_policies rows.
+            // We match by (policy_number, type, status) since IDs change on regeneration.
+            if (!empty($preservedExclusions ?? [])) {
+                $reapplied = 0;
+                foreach ($preservedExclusions as $exc) {
+                    $row = CommissionPolicy::where('commission_id', $commission->id)
+                        ->where('policy_number', $exc['policy_number'])
+                        ->where('type', $exc['type'])
+                        ->where('status', $exc['status'])
+                        ->first();
+                    if ($row) {
+                        $row->excluded_at = $exc['excluded_at'];
+                        $row->excluded_by = $exc['excluded_by'];
+                        $row->exclusion_reason = $exc['exclusion_reason'];
+                        $row->save();
+                        $reapplied++;
+                    }
+                }
+                Log::info("Re-applied {$reapplied}/" . count($preservedExclusions) . " exclusions for commission {$commission->id}");
             }
         });
     }

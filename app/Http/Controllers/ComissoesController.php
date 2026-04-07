@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
+use App\Models\GeneralSetting;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use App\Services\MockModeService;
@@ -48,8 +49,31 @@ class ComissoesController extends Controller
             MockModeService::ensureNotMockMode();
         }
         
-        $commissionPolicies = CommissionPolicy::with(['commission.commissionStatus', 'user'])
-            ->where('user_id', $user->id)
+        // For non-CEO/non-FinancialDirector users, only show commissions from published months
+        $isPrivilegedUser = $user->hasAnyRole(['CEO', 'FinancialDirector']);
+        $publishedMonths = $isPrivilegedUser ? null : GeneralSetting::getPublishedCommissionMonths();
+
+        $commissionPoliciesQuery = CommissionPolicy::with(['commission.commissionStatus', 'user'])
+            ->where('user_id', $user->id);
+
+        if (!$isPrivilegedUser) {
+            $commissionPoliciesQuery->whereHas('commission', function ($q) use ($publishedMonths) {
+                if (empty($publishedMonths)) {
+                    $q->whereRaw('1 = 0');
+                    return;
+                }
+                $q->where(function ($qq) use ($publishedMonths) {
+                    foreach ($publishedMonths as $pm) {
+                        $qq->orWhere(function ($q3) use ($pm) {
+                            $q3->where('year', (int) ($pm['year'] ?? 0))
+                                ->where('month', (int) ($pm['month'] ?? 0));
+                        });
+                    }
+                });
+            });
+        }
+
+        $commissionPolicies = $commissionPoliciesQuery
             ->orderBy('created_at', 'desc')
             ->get();
 
@@ -88,8 +112,25 @@ class ComissoesController extends Controller
 
         // Get monthly commission summaries (only for real users, mock already set above)
         if (!$monthlySummaries->isNotEmpty() || ($user_role != 'Trainee' || !MockModeService::isMockModeEnabled())) {
-            $monthlySummaries = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
-                ->where('user_id', $user->id)
+            $monthlySummariesQuery = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
+                ->where('user_id', $user->id);
+
+            if (!$isPrivilegedUser) {
+                $monthlySummariesQuery->where(function ($q) use ($publishedMonths) {
+                    if (empty($publishedMonths)) {
+                        $q->whereRaw('1 = 0');
+                        return;
+                    }
+                    foreach ($publishedMonths as $pm) {
+                        $q->orWhere(function ($q3) use ($pm) {
+                            $q3->where('year', (int) ($pm['year'] ?? 0))
+                                ->where('month', (int) ($pm['month'] ?? 0));
+                        });
+                    }
+                });
+            }
+
+            $monthlySummaries = $monthlySummariesQuery
                 ->orderBy('year', 'desc')
                 ->orderBy('month', 'desc')
                 ->get()
