@@ -739,15 +739,29 @@ class CommissionController extends Controller
         $excludedCancelledCommission = $commission->policies->where('excluded_at', '!=', null)
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -((float) $excludedActiveCommission) + (float) $excludedCancelledCommission;
-        // Apply to displayed totals so the dialog and PDF reflect the new values.
-        $adjustedGross = (float) $commission->gross_commission
-            - (float) $excludedActiveCommission
-            + (float) $excludedCancelledCommission;
-        $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
-        // Retention is 5% of gross (and gross is already post-refund).
-        $retentionPct = 0.05;
-        $adjustedRetention = $adjustedGross > 0 ? round($adjustedGross * $retentionPct, 2) : 0;
-        $adjustedNet = round(max(0, $adjustedGross - $adjustedRetention), 2);
+        $hasExclusions = $excludedActiveCommission > 0 || $excludedCancelledCommission > 0;
+
+        $cancellationDebtDeducted = (float) ($commission->cancellation_debt_deducted ?? 0);
+
+        if ($hasExclusions) {
+            // Recompute totals to reflect the soft-deletes. We subtract the stored
+            // cancellation_debt_deducted from the recomputed net because the existing
+            // debt amortization happened at generation time and doesn't auto-update.
+            $adjustedGross = (float) $commission->gross_commission
+                - (float) $excludedActiveCommission
+                + (float) $excludedCancelledCommission;
+            $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
+            $retentionPct = 0.05;
+            $adjustedRetention = $adjustedGross > 0 ? round($adjustedGross * $retentionPct, 2) : 0;
+            $preDebtNet = max(0, round($adjustedGross - $adjustedRetention, 2));
+            $adjustedNet = round(max(0, $preDebtNet - $cancellationDebtDeducted), 2);
+        } else {
+            // No exclusions — trust the stored values. Matches the month list display.
+            $adjustedGross = (float) $commission->gross_commission;
+            $adjustedRefundTotal = (float) $commission->commission_refund_total;
+            $adjustedRetention = (float) $commission->retention_fund;
+            $adjustedNet = (float) $commission->net_amount;
+        }
 
         return response()->json([
             'id' => $commission->id,
