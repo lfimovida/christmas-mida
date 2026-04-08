@@ -70,7 +70,7 @@ class PersonRequest extends FormRequest
             $rules['citizen_card_expiration'] = 'nullable|date';
         }
 
-        if ($this->routeIs('proposal.policyholder-post')){
+        if ($this->routeIs('proposal.policyholder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
             $rules['add_new_insured_person'] = 'nullable';
         } else if ($this->routeIs('proposal.second-insured-person-post')) {
 

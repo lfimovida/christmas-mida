@@ -557,6 +557,10 @@ class InsuranceProposalEmissionController extends Controller
         switch ($insuranceProposal->insurance_type_id) {
             case 1:
                 $step = $steps['proposal.health-hospitalization-insurance-step-1'];
+                // Notes for Health & Hospitalization are submitted on step 2, not step 1
+                if (isset($steps['proposal.health-hospitalization-insurance-step-2']['notes'])) {
+                    $step['notes'] = $steps['proposal.health-hospitalization-insurance-step-2']['notes'];
+                }
                 break;
             case 2:
                 $step = $steps['proposal.home-life-insurance-step-1'];
