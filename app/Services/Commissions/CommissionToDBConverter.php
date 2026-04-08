@@ -38,19 +38,25 @@ class CommissionToDBConverter
                     ->toArray();
 
                 // Preserve commission_policies exclusions (soft-deletes) before regeneration.
-                // We key them by (policy_number, type, status) so we can re-apply to the new rows.
-                $preservedExclusions = CommissionPolicy::whereIn('commission_id', $ids)
+                // We key them by (policy_number, type, status) so we can re-apply to the new rows,
+                // AND snapshot their total_commission amounts so we can adjust the stored commission
+                // totals to reflect the exclusions (the calculator runs over ALL policies and
+                // produces gross/net values that INCLUDE the excluded rows — we need to subtract
+                // their impact so the month list and dialog agree).
+                $preservedExclusionRows = CommissionPolicy::whereIn('commission_id', $ids)
                     ->whereNotNull('excluded_at')
-                    ->get()
-                    ->map(fn($cp) => [
-                        'policy_number' => $cp->policy_number,
-                        'type' => $cp->type,
-                        'status' => $cp->status,
-                        'excluded_at' => $cp->excluded_at,
-                        'excluded_by' => $cp->excluded_by,
-                        'exclusion_reason' => $cp->exclusion_reason,
-                    ])
-                    ->toArray();
+                    ->get();
+                $preservedExclusions = $preservedExclusionRows->map(fn($cp) => [
+                    'policy_number' => $cp->policy_number,
+                    'type' => $cp->type,
+                    'status' => $cp->status,
+                    'excluded_at' => $cp->excluded_at,
+                    'excluded_by' => $cp->excluded_by,
+                    'exclusion_reason' => $cp->exclusion_reason,
+                ])->toArray();
+                // Sum excluded amounts by status so we can adjust the commission totals.
+                $excludedActiveSum = (float) $preservedExclusionRows->where('status', 'A')->sum('total_commission');
+                $excludedCancelledSum = (float) $preservedExclusionRows->where('status', 'C')->sum('total_commission');
 
                 // Delete associated ledger entries (both debt_created AND commission_deduction)
                 // tied to the old commissions being regenerated. Without this, the entries
@@ -70,6 +76,41 @@ class CommissionToDBConverter
                 // The cascade delete on the database will handle related records
                 // (commission_policies, commission_insurance_totals, commission_funding_totals)
                 Commission::whereIn('id', $ids)->delete();
+            }
+
+            // APPLY EXCLUSION ADJUSTMENTS to the commissionSummary totals.
+            // The calculator runs over every policy, including the ones that were previously
+            // soft-deleted. To keep the stored gross/retention/net consistent with the displayed
+            // values (and to make the month list, dialog, and PDF agree), we remove the excluded
+            // rows' impact from the commissionSummary BEFORE creating the commission row.
+            //
+            // Stored `gross_commission` is already `receivable - refund`, so:
+            //   - excluded ACTIVE row (agent should NOT get this commission): subtract from gross
+            //   - excluded CANCELLED row (refund that should NOT apply): ADD back to gross
+            //     (and subtract from commission_refund_total)
+            // Retention fund is then recomputed with the cap-aware helper so João Marques, who is
+            // at the 1000€ cap, correctly withholds 0 even after the exclusion adjustment.
+            $excludedActive = $excludedActiveSum ?? 0.0;
+            $excludedCancelled = $excludedCancelledSum ?? 0.0;
+            if ($excludedActive > 0 || $excludedCancelled > 0) {
+                $newGross = round(
+                    $commissionSummary->gross_commission - $excludedActive + $excludedCancelled,
+                    2
+                );
+                $commissionSummary->gross_commission = $newGross;
+                $commissionSummary->commission_refund_total = round(
+                    max(0, $commissionSummary->commission_refund_total - $excludedCancelled),
+                    2
+                );
+                $newRetention = BaseCommissionCalculator::computeRetentionFund(
+                    max(0, $newGross),
+                    $userId,
+                    (int) $commissionSummary->month,
+                    (int) $commissionSummary->year
+                );
+                $commissionSummary->retention_fund = round($newRetention, 2);
+                $commissionSummary->net_amount = round(max(0, $newGross - $newRetention), 2);
+                Log::info("Applied exclusion adjustments for user {$userId}: -{$excludedActive}€ active, +{$excludedCancelled}€ cancelled → gross {$newGross}, retention {$newRetention}, net {$commissionSummary->net_amount}");
             }
 
             // RECOMPUTE the cancellation debt deduction against the NOW-CLEAN ledger state.
