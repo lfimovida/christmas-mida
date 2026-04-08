@@ -235,6 +235,19 @@ class CommissionSetting extends Model
     }
 
     // -------------------------------------------------------
+    // Retention fund accumulated cap (stop withholding once reached)
+    // -------------------------------------------------------
+    public static function getRetentionFundCap(?Carbon $date = null): float
+    {
+        $value = self::getRate('retention', null, null, 'accumulated_cap', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config('commissions.retention_fund_cap', 1000.0);
+    }
+
+    // -------------------------------------------------------
     // Funding global commission rate
     // -------------------------------------------------------
     public static function getFundingGlobalRate(string $role, ?Carbon $date = null): float

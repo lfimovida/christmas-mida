@@ -914,9 +914,9 @@ class ConsultantCommission implements CommissionInterface
         $this->commissionsSummary->total_charged = round($personalMonth->active_charged - $personalMonth->cancelled_charged, 2);
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $retentionFundCommission = BaseCommissionCalculator::computeRetentionFund($grossCommission, $this->consultant->id, $this->month, $this->year, $this->date);
             $finalCommission = round($grossCommission - $retentionFundCommission, 2);
-            Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
+            Log::info("Fundo de retenção (capped): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
 

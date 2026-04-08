@@ -2228,6 +2228,29 @@ class DashboardController extends Controller
             }
         }
 
+        // Cancelled wallet policies per user — so consultants/TDs can see which of their
+        // carteira policies were cancelled. Scoped to the current calendar year.
+        $currentYear = Carbon::now()->year;
+        $cancelledWalletByUser = Policy::whereNotNull('cancel_date')
+            ->whereYear('cancel_date', $currentYear)
+            ->whereNotNull('user_id')
+            ->with('insuranceType:id,slug,name')
+            ->get()
+            ->groupBy('user_id')
+            ->map(function ($policies) {
+                return [
+                    'count' => $policies->count(),
+                    'total_wallet_value' => round($policies->sum(fn($p) => $p->getValorCarteira()), 2),
+                    'policies' => $policies->map(fn($p) => [
+                        'number' => $p->number,
+                        'cancel_date' => $p->cancel_date,
+                        'start_date' => $p->start_date,
+                        'wallet_value' => round($p->getValorCarteira(), 2),
+                        'insurance_type' => $p->insuranceType?->slug ?? $p->insurance_type,
+                    ])->values(),
+                ];
+            });
+
         $resultados = [
             'global' => [
                 'wallet_value' => round($globalWalletValue, 2),
@@ -2237,7 +2260,8 @@ class DashboardController extends Controller
             ],
             'by_user' => [
                 'wallet_values' => $walletByUser,
-                'expected_payments' => $walletPaymentsByUser
+                'expected_payments' => $walletPaymentsByUser,
+                'cancelled_wallet' => $cancelledWalletByUser,
             ],
             'chart' => [
                 'data' => $walletPaymentsArray,

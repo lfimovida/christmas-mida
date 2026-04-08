@@ -8,6 +8,7 @@ import UserAvatar from "../UserAvatar";
 export default function WalletsDashboard({ resultados }) {
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
+    const cancelledWalletByUser = resultados?.by_user?.cancelled_wallet || {};
     const isAnonymized = resultados?.is_anonymized || false;
 
     // Find user from URL parameter if provided
@@ -167,6 +168,46 @@ export default function WalletsDashboard({ resultados }) {
                             </p>
                         </div>
                     </div>
+
+                    {/* Cancelled wallet policies card */}
+                    {cancelledWalletByUser[selectedUser.id] && cancelledWalletByUser[selectedUser.id].count > 0 && (
+                        <div className="mt-6 bg-red-50 border border-red-200 rounded-2xl p-4 sm:p-6">
+                            <div className="flex items-center justify-between mb-3">
+                                <p className="text-red-700 font-bold text-lg sm:text-xl">
+                                    Apólices Canceladas em {new Date().getFullYear()}
+                                </p>
+                                <span className="text-sm font-semibold text-red-600">
+                                    {cancelledWalletByUser[selectedUser.id].count} apólices · {(cancelledWalletByUser[selectedUser.id].total_wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€ retirados da carteira
+                                </span>
+                            </div>
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-sm">
+                                    <thead>
+                                        <tr className="text-left text-red-700 border-b border-red-200">
+                                            <th className="py-2 pr-3">Apólice</th>
+                                            <th className="py-2 pr-3">Tipo</th>
+                                            <th className="py-2 pr-3">Data Início</th>
+                                            <th className="py-2 pr-3">Data Cancelamento</th>
+                                            <th className="py-2 pr-3 text-right">Valor Carteira</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {cancelledWalletByUser[selectedUser.id].policies.map((p, idx) => (
+                                            <tr key={`${p.number}-${idx}`} className="border-b border-red-100">
+                                                <td className="py-2 pr-3 font-mono">{p.number}</td>
+                                                <td className="py-2 pr-3 uppercase">{p.insurance_type || '—'}</td>
+                                                <td className="py-2 pr-3">{p.start_date ? new Date(p.start_date).toLocaleDateString('pt-PT') : '—'}</td>
+                                                <td className="py-2 pr-3">{p.cancel_date ? new Date(p.cancel_date).toLocaleDateString('pt-PT') : '—'}</td>
+                                                <td className="py-2 pr-3 text-right font-semibold">
+                                                    {(p.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    )}
                 </div>
             </section>
         );

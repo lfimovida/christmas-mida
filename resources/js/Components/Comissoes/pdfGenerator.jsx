@@ -248,6 +248,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const cancellationDebtDeducted = groupData?.cancellation_debt_deducted ?? 0;
   const debtBalance = groupData?.debt_balance ?? 0;
   const retentionFundTotal = groupData?.retention_fund_total ?? 0;
+  const retentionFundCap = groupData?.retention_fund_cap ?? 0;
+  const retentionFundRemaining = groupData?.retention_fund_remaining ?? 0;
 
   // Get rappel (bonus) values from insurance totals - check Personal (P) type
   const bonusReceivable = insuranceTotals?.P?.bonus_receivable ?? insuranceTotals?.T?.bonus_receivable ?? 0;
@@ -297,7 +299,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Filter out zero-value entries (both charged value AND commission are zero)
   const isNonZero = (c) => getChargedValue(c) !== 0 || c.total_commission !== 0;
   const regularPolicies = allRegularPolicies.filter(isNonZero);
-  const walletPolicies = allWalletPolicies.filter(isNonZero);
+  const allWalletPoliciesNonZero = allWalletPolicies.filter(isNonZero);
 
   // Split regular production into personal (Exclusivo) and team (Ligado)
   // Further split by status: active (A) vs cancelled (C)
@@ -305,6 +307,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const personalCancelledPolicies = regularPolicies.filter(c => c.type === 'Exclusivo' && c.status === 'C');
   const teamProductionPolicies = regularPolicies.filter(c => c.type === 'Ligado' && c.status !== 'C');
   const teamCancelledPolicies = regularPolicies.filter(c => c.type === 'Ligado' && c.status === 'C');
+  // Wallet (carteira) split by status — cancelled wallet rows get their own subsection in the PDF
+  const walletPolicies = allWalletPoliciesNonZero.filter(c => c.status !== 'C');
+  const walletCancelledPolicies = allWalletPoliciesNonZero.filter(c => c.status === 'C');
 
   // Personal production totals (use stored total_api from DB to avoid floating-point drift)
   const personalTotalApi = personalPolicies.reduce((sum, item) => sum + (parseFloat(item.total_api) || 0), 0);
@@ -707,8 +712,48 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
+          {/* Cancelled wallet policies subsection */}
+          {walletCancelledPolicies.length > 0 && (
+            <View style={{ marginTop: 8 }}>
+              <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
+                <Text style={[styles.tableRowText, { width: '100%', fontWeight: 'bold', fontSize: 10 }]}>Apólices Canceladas (Carteira)</Text>
+              </View>
+              {walletCancelledPolicies.map((commission, index) => {
+                const monthsPaid = commission.months_paid || 0;
+                const monthsRemaining = Math.max(0, 12 - monthsPaid);
+                const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
+                  + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
+                return (
+                  <View key={`wallet-cancel-${index}`}>
+                    <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
+                      <View style={styles.tableCol1}><Text style={styles.tableRowText}>{commission.policy_number}</Text></View>
+                      <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol3]}>{commission.insurance_type}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol4]}>{commission.nif}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol5]}>{commission.payment_splitting || 'N/A'}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
+                      <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(commission.total_commission)}</Text>
+                    </View>
+                    <View style={{ backgroundColor: '#2d1a1a', paddingHorizontal: 12, paddingVertical: 4 }}>
+                      <Text style={{ fontSize: 7, color: '#CC9999' }}>
+                        Comissão anual original: {formatarCurrency(originalAnnual)} | {monthsPaid} meses pagos de 12 | Restantes: {monthsRemaining} meses | Devolução: {formatarCurrency(originalAnnual)} × {monthsRemaining}/12 = {formatarCurrency(commission.total_commission)}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado Carteira</Text>
+                <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
+                <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+              </View>
+            </View>
+          )}
+
           {/* Subtotal Carteira */}
-          {walletPolicies.length > 0 && (
+          {(walletPolicies.length > 0 || walletCancelledPolicies.length > 0) && (
             <View style={styles.summaryRow}>
               <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
@@ -717,7 +762,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol5]}>Subtotal Carteira</Text>
               <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(walletTotalCharged)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(walletTotalApi)}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission)}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission + walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
             </View>
           )}
 
@@ -831,10 +876,12 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalLabel}>Comissão a devolver:</Text>
               {bonusRefund > 0 && <Text style={styles.totalLabel}>Rappel a devolver:</Text>}
               <Text style={styles.totalLabel}>Fundo de retenção (este mês):</Text>
-              <Text style={styles.totalLabel}>Fundo de retenção acumulado:</Text>
+              <Text style={styles.totalLabel}>
+                Fundo de retenção acumulado{retentionFundCap > 0 ? ` (limite ${formatarCurrency(retentionFundCap)})` : ''}:
+              </Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Dívida de cancelados (este mês):</Text>}
-              {cancellationDebtDeducted > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Desconto saldo de cancelados:</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Saldo de cancelados (após desconto):</Text>}
+              {cancellationDebtDeducted > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Desconto dívida de cancelados:</Text>}
+              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Dívida de cancelados (após desconto):</Text>}
             </View>
             <View style={styles.totalColumn}>
               <Text style={styles.totalValue}>{formatarCurrency(grandTotalApi)}</Text>
@@ -842,7 +889,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={styles.totalValue}>{formatarCurrency(commissionRefundTotal)}</Text>
               {bonusRefund > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>}
               <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(retentionFundTotal)}</Text>
+              <Text style={styles.totalValue}>
+                {formatarCurrency(retentionFundTotal)}
+                {retentionFundCap > 0 && retentionFundRemaining === 0 ? ' (limite)' : ''}
+              </Text>
               {cancellationDebtCreated > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>}
               {cancellationDebtDeducted > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>}
               {debtBalance > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>}

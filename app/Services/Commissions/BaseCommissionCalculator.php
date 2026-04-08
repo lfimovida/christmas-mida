@@ -2,6 +2,7 @@
 
 namespace App\Services\Commissions;
 
+use App\Models\Commission;
 use App\Models\CommissionSetting;
 use App\Models\Policy;
 use App\Models\User;
@@ -15,6 +16,45 @@ abstract class BaseCommissionCalculator implements CommissionInterface
     protected int $year;
     protected Carbon $date;
     protected CommissionSummary $commissionsSummary;
+
+    /**
+     * Compute the retention fund to withhold this month, honouring the
+     * accumulated cap. Returns 0 when the user is already at or over the
+     * cap; returns the partial amount when withholding the full 5% would
+     * push the accumulated total past the cap.
+     *
+     * Note: excludes the current month's Commission row from the accumulated
+     * sum (in case this is a regeneration) so we don't double-count.
+     */
+    public static function computeRetentionFund(float $grossCommission, int $userId, int $month, int $year, ?Carbon $date = null): float
+    {
+        if ($grossCommission <= 0) {
+            return 0.0;
+        }
+
+        $cap = CommissionSetting::getRetentionFundCap($date);
+        if ($cap <= 0) {
+            // No cap configured — fall back to legacy unconditional 5%.
+            return round($grossCommission * CommissionSetting::getRetentionPercentage($date), 2);
+        }
+
+        $accumulated = (float) Commission::where('user_id', $userId)
+            ->where(function ($q) use ($month, $year) {
+                $q->where('year', '<', $year)
+                  ->orWhere(function ($q2) use ($month, $year) {
+                      $q2->where('year', $year)->where('month', '<', $month);
+                  });
+            })
+            ->sum('retention_fund');
+
+        $remaining = max(0.0, $cap - $accumulated);
+        if ($remaining <= 0) {
+            return 0.0;
+        }
+
+        $withThisMonth = round($grossCommission * CommissionSetting::getRetentionPercentage($date), 2);
+        return (float) min($withThisMonth, round($remaining, 2));
+    }
 
     public function __construct(User $user, int $month, int $year)
     {
@@ -263,9 +303,9 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         Log::info("Comissão bruta: {$grossCommission}");
 
         if ($grossCommission >= 0) {
-            $retentionFundCommission = round($grossCommission * CommissionSetting::getRetentionPercentage(), 2);
+            $retentionFundCommission = self::computeRetentionFund($grossCommission, $this->user->id, $this->month, $this->year, $this->date);
             $finalCommission = round($grossCommission - $retentionFundCommission, 2);
-            Log::info("Fundo de retenção (5%): {$retentionFundCommission}");
+            Log::info("Fundo de retenção (capped): {$retentionFundCommission}");
             Log::info("Comissão final do mês: {$finalCommission}");
             $this->commissionsSummary->retention_fund = $retentionFundCommission;
 

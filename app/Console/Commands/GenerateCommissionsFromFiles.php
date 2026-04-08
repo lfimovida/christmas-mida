@@ -128,6 +128,17 @@ class GenerateCommissionsFromFiles extends Command
         ];
 
         if (!empty($matchedPolicyUserIds)) {
+            // Also include owners of wallet policies cancelled in this cycle — they may
+            // not be in the RVS files if the cancellation came from a different source
+            // (e.g. a manual fix like 07/121344 in March 2026).
+            $walletCancelUserIds = \App\Models\Policy::where('cancellation_cycle_year', $year)
+                ->where('cancellation_cycle_month', $month)
+                ->whereNotNull('user_id')
+                ->pluck('user_id')
+                ->unique()
+                ->toArray();
+            $matchedPolicyUserIds = array_unique(array_merge($matchedPolicyUserIds, $walletCancelUserIds));
+
             // Expand to supervisors (up to 5 levels)
             $affectedUserIds = $matchedPolicyUserIds;
             $currentIds = $matchedPolicyUserIds;
@@ -147,7 +158,7 @@ class GenerateCommissionsFromFiles extends Command
                     $query->whereIn('name', $commissionRoles);
                 })->get();
 
-            $this->info("RVS matched " . count($matchedPolicyUserIds) . " policy owners → generating for {$users->count()} users (incl. supervisors)");
+            $this->info("RVS matched " . count($matchedPolicyUserIds) . " policy owners (incl. wallet cancels) → generating for {$users->count()} users (incl. supervisors)");
         } else {
             $users = User::whereHas('roles', function ($query) use ($commissionRoles) {
                 $query->whereIn('name', $commissionRoles);

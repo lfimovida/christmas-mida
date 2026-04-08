@@ -82,7 +82,7 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                             <div className="flex items-center gap-2 mb-1">
                                 <TrendingDown size={18} className="text-amber-600" />
                                 <p className="text-sm font-medium text-amber-700">
-                                    Saldo de Cancelados
+                                    Dívida de Cancelados
                                 </p>
                             </div>
                             <p className="text-3xl font-bold mt-1 text-amber-900">

@@ -217,4 +217,5 @@ return [
     ],
 
     'retention_fund_percentage' => 0.05,
+    'retention_fund_cap' => 1000.0,
 ];

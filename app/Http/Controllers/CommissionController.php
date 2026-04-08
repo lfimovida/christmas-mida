@@ -773,6 +773,8 @@ class CommissionController extends Controller
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund_total' => round((float) $retentionFundTotal, 2),
+            'retention_fund_cap' => round((float) \App\Models\CommissionSetting::getRetentionFundCap(), 2),
+            'retention_fund_remaining' => round(max(0, (float) \App\Models\CommissionSetting::getRetentionFundCap() - (float) $retentionFundTotal), 2),
             'exclusions_adjustment' => round((float) $exclusionsAdjustment, 2),
             'insurance_totals' => $insuranceTotals,
             'policies' => $policiesArray,
