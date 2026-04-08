@@ -733,43 +733,22 @@ class CommissionController extends Controller
         $openingRetention = (float) ($commission->user?->opening_retention_fund ?? 0);
         $retentionFundTotal = $openingRetention + (float) Commission::where('user_id', $commissionUserId)->sum('retention_fund');
 
-        // Compute the impact of soft-deletes (exclusions) on this commission's totals.
-        // NOTE: stored `gross_commission` is ALREADY post-refund (receivable - refund),
-        // so excluding an active row removes it from gross, and excluding a cancelled
-        // row ADDS BACK to gross (because the refund was reducing it).
-        $excludedActiveCommission = $commission->policies->where('excluded_at', '!=', null)
+        // Exclusion impact is reported as informational only.
+        // IMPORTANT: CommissionToDBConverter::saveToDatabase already applies the
+        // exclusion adjustment to the stored gross_commission / retention_fund /
+        // net_amount / commission_refund_total at regeneration time, so we just
+        // trust the stored values here. Re-applying the adjustment here (as the
+        // old code did) caused double-adjustment for João Marques and Luís Bicho.
+        $excludedActiveCommission = (float) $commission->policies->where('excluded_at', '!=', null)
             ->where('status', 'A')->sum('total_commission');
-        $excludedCancelledCommission = $commission->policies->where('excluded_at', '!=', null)
+        $excludedCancelledCommission = (float) $commission->policies->where('excluded_at', '!=', null)
             ->where('status', 'C')->sum('total_commission');
-        $exclusionsAdjustment = -((float) $excludedActiveCommission) + (float) $excludedCancelledCommission;
-        $hasExclusions = $excludedActiveCommission > 0 || $excludedCancelledCommission > 0;
+        $exclusionsAdjustment = -$excludedActiveCommission + $excludedCancelledCommission;
 
-        $cancellationDebtDeducted = (float) ($commission->cancellation_debt_deducted ?? 0);
-
-        if ($hasExclusions) {
-            // Recompute totals to reflect the soft-deletes. Respect the retention
-            // fund accumulated cap (BaseCommissionCalculator::computeRetentionFund
-            // looks at the user's opening_retention_fund + historical commissions)
-            // and subtract the stored cancellation_debt_deducted.
-            $adjustedGross = (float) $commission->gross_commission
-                - (float) $excludedActiveCommission
-                + (float) $excludedCancelledCommission;
-            $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
-            $adjustedRetention = \App\Services\Commissions\BaseCommissionCalculator::computeRetentionFund(
-                max(0, $adjustedGross),
-                (int) $commission->user_id,
-                (int) $commission->month,
-                (int) $commission->year
-            );
-            $preDebtNet = max(0, round($adjustedGross - $adjustedRetention, 2));
-            $adjustedNet = round(max(0, $preDebtNet - $cancellationDebtDeducted), 2);
-        } else {
-            // No exclusions — trust the stored values. Matches the month list display.
-            $adjustedGross = (float) $commission->gross_commission;
-            $adjustedRefundTotal = (float) $commission->commission_refund_total;
-            $adjustedRetention = (float) $commission->retention_fund;
-            $adjustedNet = (float) $commission->net_amount;
-        }
+        $adjustedGross = (float) $commission->gross_commission;
+        $adjustedRefundTotal = (float) $commission->commission_refund_total;
+        $adjustedRetention = (float) $commission->retention_fund;
+        $adjustedNet = (float) $commission->net_amount;
 
         return response()->json([
             'id' => $commission->id,
