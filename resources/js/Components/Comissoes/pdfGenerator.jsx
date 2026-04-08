@@ -494,7 +494,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
                   + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
                 return (
-                  <View key={`cancel-${index}`}>
+                  <View key={`cancel-${index}`} wrap={false}>
                     <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
                       <View style={styles.tableCol1}>
                         <Text style={styles.tableRowText}>{commission.policy_number}</Text>
@@ -606,7 +606,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
                     + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
                   return (
-                    <View key={`team-cancel-${index}`}>
+                    <View key={`team-cancel-${index}`} wrap={false}>
                       <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
                         <View style={styles.tableCol1}><Text style={styles.tableRowText}>{commission.policy_number}</Text></View>
                         <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
@@ -724,7 +724,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
                   + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
                 return (
-                  <View key={`wallet-cancel-${index}`}>
+                  <View key={`wallet-cancel-${index}`} wrap={false}>
                     <View style={[styles.tableRow, { backgroundColor: '#3a1c1c' }]}>
                       <View style={styles.tableCol1}><Text style={styles.tableRowText}>{commission.policy_number}</Text></View>
                       <Text style={[styles.tableRowText, styles.tableCol2]}>{formatDatePt(commission.start_date, 'dd/MM/yyyy')}</Text>
