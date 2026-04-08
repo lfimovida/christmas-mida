@@ -1,1 +1,0 @@
-import{j as t}from"./app-Cd7hfE31.js";import{R as e}from"./ResponsibilityCard-YHS32AqH.js";import{w as n}from"./AuthenticatedLayout-092s3Bu_.js";function c({...o}){return t.jsx(e,{Icon:n,title:"Recrutamento",onClick:o.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Recrutamento")}`,...o})}export{c as R};

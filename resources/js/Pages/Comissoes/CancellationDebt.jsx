@@ -129,7 +129,7 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                                 {formatarCurrency(debt_balance)}
                             </p>
                             <p className="text-xs text-amber-600 mt-2">
-                                Valor acumulado de cancelamentos. Descontado ao recibo apenas quando existem novos cancelamentos.
+                                Valor acumulado de cancelamentos. É descontado automaticamente sempre que o agente tiver um líquido positivo a receber, amortizando a dívida gradualmente.
                             </p>
                             <p className="text-xs text-amber-600 mt-1">
                                 Saldo inicial importado: <span className="font-semibold">{formatarCurrency(opening_debt)}</span>
