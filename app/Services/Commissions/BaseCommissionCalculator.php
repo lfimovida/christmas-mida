@@ -38,7 +38,10 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             return round($grossCommission * CommissionSetting::getRetentionPercentage($date), 2);
         }
 
-        $accumulated = (float) Commission::where('user_id', $userId)
+        // Accumulated = historical opening (imported from Liliana's Saldos workbook)
+        // + sum of retention_fund on prior commissions.
+        $openingRetention = (float) (User::where('id', $userId)->value('opening_retention_fund') ?? 0);
+        $priorRetention = (float) Commission::where('user_id', $userId)
             ->where(function ($q) use ($month, $year) {
                 $q->where('year', '<', $year)
                   ->orWhere(function ($q2) use ($month, $year) {
@@ -46,6 +49,7 @@ abstract class BaseCommissionCalculator implements CommissionInterface
                   });
             })
             ->sum('retention_fund');
+        $accumulated = $openingRetention + $priorRetention;
 
         $remaining = max(0.0, $cap - $accumulated);
         if ($remaining <= 0) {

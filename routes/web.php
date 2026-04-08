@@ -304,6 +304,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{user}', [CancellationDebtController::class, 'summary'])->name('cancellation-debt.summary');
         Route::get('/{user}/page', [CancellationDebtController::class, 'page'])->name('cancellation-debt.page');
         Route::post('/{user}/recovery', [CancellationDebtController::class, 'recover'])->name('cancellation-debt.recover');
+        Route::post('/{user}/opening-balances', [CancellationDebtController::class, 'updateOpeningBalances'])->name('cancellation-debt.opening-balances');
     });
 
     // Financial Escriturados Routes (Financial only)

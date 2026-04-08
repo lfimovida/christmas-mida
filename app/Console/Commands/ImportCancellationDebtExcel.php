@@ -10,87 +10,75 @@ use Illuminate\Support\Facades\Log;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 /**
- * Bulk-import opening cancellation debt balances from the two Liliana workbooks:
- *  - Saldos dos Canselados 2026.xlsx  (cumulative cancellation debt per mediador)
- *  - Comissoes em atraso 2026.xlsx    (commissions owed, with 2025 rollover)
+ * Bulk-import opening balances from Liliana's two workbooks. The two docs cover
+ * DIFFERENT concepts — do not conflate them:
  *
- * Agents are matched by `users.agent_code`. For each matched user we replace any
- * existing `imported` ledger entries with a single new one equal to the sum of
- * their Saldos + Atraso values, then recalculate the running balance chain.
+ *  - Comissoes em atraso 2026.xlsx    -> DÍVIDA de cancelados
+ *      Per-agent commissions in arrears ("o agente deve ao LF"). Imported into
+ *      `cancellation_debt_balances` with entry_type='imported'.
  *
- * This replaces the manual Tiago-only fix from Round 2 and makes the system's
- * saldo match Francisco's Excel books for every mediador.
+ *  - Saldos dos Canselados 2026.xlsx  -> FUNDO DE RETENÇÃO histórico
+ *      Per-agent accumulated retention fund (5% withheld every month, capped at
+ *      1000€). The Susana Franco row is exactly 1000,00€ which confirms this is
+ *      where the cap lives. Imported into `users.opening_retention_fund`.
+ *
+ * Agents are matched by `users.agent_code`. For each matched user we replace
+ * any existing imported values with fresh ones so the command is idempotent.
  */
 class ImportCancellationDebtExcel extends Command
 {
     protected $signature = 'import:cancellation-debt-excel
-                            {saldos : Path to Saldos dos Canselados workbook}
-                            {atraso? : Path to Comissoes em atraso workbook (optional)}
+                            {atraso : Path to Comissoes em atraso workbook (source of DÍVIDA)}
+                            {saldos? : Path to Saldos dos Canselados workbook (source of FUNDO DE RETENÇÃO)}
                             {--dry-run : Show what would be imported without saving}
                             {--force : Skip confirmation prompt}';
 
-    protected $description = "Import opening cancellation debt balances for all mediadores from Liliana's two Excel workbooks";
+    protected $description = "Import opening dívida (from Comissoes em atraso) and opening retention fund (from Saldos dos Canselados) for all mediadores";
 
     public function handle(): int
     {
-        $saldosPath = $this->argument('saldos');
         $atrasoPath = $this->argument('atraso');
+        $saldosPath = $this->argument('saldos');
 
-        if (!file_exists($saldosPath)) {
-            $this->error("Saldos file not found: {$saldosPath}");
+        if (!file_exists($atrasoPath)) {
+            $this->error("Atraso (dívida) file not found: {$atrasoPath}");
             return Command::FAILURE;
         }
-        if ($atrasoPath && !file_exists($atrasoPath)) {
-            $this->error("Atraso file not found: {$atrasoPath}");
+        if ($saldosPath && !file_exists($saldosPath)) {
+            $this->error("Saldos (retention) file not found: {$saldosPath}");
             return Command::FAILURE;
         }
 
-        $this->info("Parsing Saldos workbook: {$saldosPath}");
-        $saldosByCode = $this->parseSaldosWorkbook($saldosPath);
-        $this->info("  Found " . count($saldosByCode) . " non-zero entries in Saldos.");
+        // --- DÍVIDA source: Comissões em atraso ---
+        $this->info("Parsing Atraso workbook (dívida): {$atrasoPath}");
+        $dividaByCode = $this->parseAtrasoWorkbook($atrasoPath);
+        $this->info("  Found " . count($dividaByCode) . " non-zero dívida entries.");
 
-        $atrasoByCode = [];
-        if ($atrasoPath) {
-            $this->info("Parsing Atraso workbook: {$atrasoPath}");
-            $atrasoByCode = $this->parseAtrasoWorkbook($atrasoPath);
-            $this->info("  Found " . count($atrasoByCode) . " non-zero entries in Atraso.");
+        // --- RETENTION FUND source: Saldos dos Canselados ---
+        $retentionByCode = [];
+        if ($saldosPath) {
+            $this->info("Parsing Saldos workbook (retention fund): {$saldosPath}");
+            $retentionByCode = $this->parseSaldosWorkbook($saldosPath);
+            $this->info("  Found " . count($retentionByCode) . " non-zero retention fund entries.");
         }
 
-        // Normalize codes to canonical form (strip leading zeros) so "022" and "22"
-        // collapse into the same bucket when merging the two workbooks.
-        $normalizeCode = fn($c) => ltrim((string) $c, '0') ?: '0';
-        $normSaldos = [];
-        foreach ($saldosByCode as $c => $v) {
-            $k = $normalizeCode($c);
-            $normSaldos[$k] = ($normSaldos[$k] ?? 0) + $v;
+        // Normalize codes (strip leading zeros) so "022" and "22" collapse into the same bucket.
+        $normalize = fn($c) => ltrim((string) $c, '0') ?: '0';
+        $normDivida = [];
+        foreach ($dividaByCode as $c => $v) {
+            $k = $normalize($c);
+            $normDivida[$k] = ($normDivida[$k] ?? 0) + $v;
         }
-        $normAtraso = [];
-        foreach ($atrasoByCode as $c => $v) {
-            $k = $normalizeCode($c);
-            $normAtraso[$k] = ($normAtraso[$k] ?? 0) + $v;
-        }
-
-        // Merge: sum saldos + atraso per agent code
-        $allCodes = array_unique(array_merge(array_keys($normSaldos), array_keys($normAtraso)));
-        $merged = [];
-        foreach ($allCodes as $code) {
-            $saldo = $normSaldos[$code] ?? 0.0;
-            $atraso = $normAtraso[$code] ?? 0.0;
-            $total = round($saldo + $atraso, 2);
-            if ($total > 0) {
-                $merged[$code] = [
-                    'total' => $total,
-                    'saldos' => round($saldo, 2),
-                    'atraso' => round($atraso, 2),
-                ];
-            }
+        $normRetention = [];
+        foreach ($retentionByCode as $c => $v) {
+            $k = $normalize($c);
+            $normRetention[$k] = ($normRetention[$k] ?? 0) + $v;
         }
 
-        $this->info("Merged " . count($merged) . " agents with positive opening balances.");
+        $allCodes = array_unique(array_merge(array_keys($normDivida), array_keys($normRetention)));
+        $this->info("Unique agent codes across both workbooks: " . count($allCodes));
 
         // Clean orphan ledger entries (commission_id pointing to a deleted commission).
-        // Without this, running the importer after a commission regeneration can leave
-        // stale commission_deduction entries in the ledger and produce a wrong balance.
         if (!$this->option('dry-run')) {
             $orphansDeleted = DB::delete(
                 "DELETE cdb FROM cancellation_debt_balances cdb
@@ -106,82 +94,109 @@ class ImportCancellationDebtExcel extends Command
         if ($this->option('dry-run')) {
             $this->warn('[DRY RUN] No data will be saved.');
         } elseif (!$this->option('force')) {
-            if (!$this->confirm('Proceed with import? This will REPLACE existing imported entries for matched users.', true)) {
+            if (!$this->confirm('Proceed with import? This will REPLACE existing imported values for matched users.', true)) {
                 $this->info('Import cancelled.');
                 return Command::SUCCESS;
             }
         }
 
-        $imported = 0;
+        $dividaCount = 0;
+        $retentionCount = 0;
         $skipped = 0;
         $notFound = [];
 
-        $process = function () use ($merged, &$imported, &$skipped, &$notFound) {
-            foreach ($merged as $code => $entry) {
-                // Liliana's workbooks use 3-digit mediador codes ("003", "155", "275").
-                // LF's `users.agent_code` column prefixes them with "1" ("1003", "1155").
-                // Try multiple variants.
+        $process = function () use ($allCodes, $normDivida, $normRetention, &$dividaCount, &$retentionCount, &$skipped, &$notFound) {
+            foreach ($allCodes as $code) {
+                $divida = round((float) ($normDivida[$code] ?? 0), 2);
+                $retention = round((float) ($normRetention[$code] ?? 0), 2);
+
+                if ($divida <= 0 && $retention <= 0) {
+                    continue;
+                }
+
+                // Liliana's workbooks use the 3-digit mediador code ("003", "155"); LF's
+                // users.agent_code prefixes with "1" ("1003", "1155"). Try multiple variants.
                 $codeInt = (int) ltrim($code, '0');
                 $candidates = [
-                    $code,                                      // 003
-                    (string) $codeInt,                          // 3
-                    (string) (1000 + $codeInt),                 // 1003
+                    $code,
+                    (string) $codeInt,
+                    (string) (1000 + $codeInt),
                     str_pad((string) (1000 + $codeInt), 4, '0', STR_PAD_LEFT),
                 ];
                 $user = User::whereIn('agent_code', $candidates)->first();
 
                 if (!$user) {
-                    $notFound[] = "{$code} (tried " . implode(',', $candidates) . ") total {$entry['total']}€";
+                    $notFound[] = "{$code} (tried " . implode(',', $candidates) . ") divida {$divida}€ retention {$retention}€";
                     $skipped++;
                     continue;
                 }
 
-                $description = sprintf(
-                    "Saldo inicial importado: %.2f€ (Saldos %.2f€ + Atraso %.2f€) — Liliana workbooks",
-                    $entry['total'],
-                    $entry['saldos'],
-                    $entry['atraso']
-                );
+                $this->line(sprintf(
+                    "  %s → %s (id %d): dívida %.2f€ | retenção %.2f€",
+                    $code,
+                    $user->name,
+                    $user->id,
+                    $divida,
+                    $retention
+                ));
 
-                $this->line("  {$code} → {$user->name} (id {$user->id}): {$entry['total']}€");
+                if ($this->option('dry-run')) {
+                    if ($divida > 0) $dividaCount++;
+                    if ($retention > 0) $retentionCount++;
+                    continue;
+                }
 
-                if (!$this->option('dry-run')) {
-                    // Delete any existing `imported` entries for this user so we don't
-                    // double-count when the command is re-run.
+                // --- DÍVIDA: write to cancellation_debt_balances ---
+                if ($divida > 0) {
+                    // Delete existing imported entries so we're idempotent.
                     $deleted = CancellationDebtBalance::where('user_id', $user->id)
                         ->where('entry_type', 'imported')
                         ->delete();
                     if ($deleted > 0) {
                         Log::info("ImportCancellationDebtExcel: removed {$deleted} stale imported entry(ies) for user {$user->id}");
                     }
-
-                    // Recalculate balances for the remaining entries so the chain is
-                    // consistent BEFORE we insert the new opening balance.
                     CancellationDebtBalance::recalculateBalancesFor($user->id);
 
-                    // Insert the new opening balance. Use lockForUpdate to avoid races.
                     $latestEntry = CancellationDebtBalance::where('user_id', $user->id)
                         ->lockForUpdate()
                         ->orderByDesc('id')
                         ->first();
                     $currentBalance = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
-                    $newBalance = round($currentBalance + $entry['total'], 2);
+                    $newBalance = round($currentBalance + $divida, 2);
 
                     CancellationDebtBalance::create([
                         'user_id' => $user->id,
                         'entry_type' => 'imported',
-                        'amount' => $entry['total'],
+                        'amount' => $divida,
                         'balance_after' => $newBalance,
-                        'description' => $description,
+                        'description' => "Saldo inicial importado: {$divida}€ — Comissões em atraso 2026",
                         'commission_id' => null,
                         'performed_by' => null,
                     ]);
 
-                    // After insert, recalculate to keep the full chain consistent.
                     CancellationDebtBalance::recalculateBalancesFor($user->id);
+                    $dividaCount++;
+                } else {
+                    // If this user has retention but no dívida, don't leave a stale imported debt entry.
+                    $deleted = CancellationDebtBalance::where('user_id', $user->id)
+                        ->where('entry_type', 'imported')
+                        ->delete();
+                    if ($deleted > 0) {
+                        CancellationDebtBalance::recalculateBalancesFor($user->id);
+                    }
                 }
 
-                $imported++;
+                // --- RETENTION FUND: write to users.opening_retention_fund ---
+                if ($retention > 0) {
+                    $user->opening_retention_fund = $retention;
+                    $user->save();
+                    $retentionCount++;
+                } else {
+                    if ((float) ($user->opening_retention_fund ?? 0) !== 0.0) {
+                        $user->opening_retention_fund = 0;
+                        $user->save();
+                    }
+                }
             }
         };
 
@@ -191,7 +206,7 @@ class ImportCancellationDebtExcel extends Command
             DB::transaction($process);
         }
 
-        $this->info("Done. Imported: {$imported}, Skipped: {$skipped}");
+        $this->info("Done. Dívida entries: {$dividaCount}, Retention entries: {$retentionCount}, Skipped: {$skipped}");
         if (!empty($notFound)) {
             $this->warn("Agents not found in users table (" . count($notFound) . "):");
             foreach ($notFound as $line) {

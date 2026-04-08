@@ -19,18 +19,27 @@ class CancellationDebtController extends Controller
     public function summary(User $user)
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
-        $retentionFund = Commission::where('user_id', $user->id)->sum('retention_fund');
+        $openingRetention = (float) ($user->opening_retention_fund ?? 0);
+        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
             ->limit(50)
             ->get();
 
+        // Opening debt is the latest `imported` entry amount (if any)
+        $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
+            ->where('entry_type', 'imported')
+            ->orderByDesc('id')
+            ->value('amount') ?? 0);
+
         return response()->json([
             'user_id' => $user->id,
             'user_name' => $user->name,
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund' => round((float) $retentionFund, 2),
+            'opening_debt' => round($openingDebt, 2),
+            'opening_retention_fund' => round($openingRetention, 2),
             'ledger' => $ledger,
         ]);
     }
@@ -96,22 +105,126 @@ class CancellationDebtController extends Controller
     }
 
     /**
+     * Update the opening balances for both dívida and fundo de retenção for a user.
+     * CEO and FinancialDirector only. Lets Francisco / Liliana correct the imported
+     * values when Liliana's workbook has errors or edge cases (like the Rui Anes vs
+     * Rui Enes code-272 collision).
+     *
+     * For opening_debt: we replace the latest `imported` ledger entry with the new
+     * amount and recalculate the running balance chain. If no `imported` entry
+     * exists yet, we create one.
+     *
+     * For opening_retention: we update `users.opening_retention_fund` directly.
+     */
+    public function updateOpeningBalances(Request $request, User $user)
+    {
+        $request->validate([
+            'opening_debt' => ['nullable', 'numeric', 'min:0'],
+            'opening_retention' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $newOpeningDebt = $request->has('opening_debt') ? (float) $request->opening_debt : null;
+        $newOpeningRetention = $request->has('opening_retention') ? (float) $request->opening_retention : null;
+
+        return DB::transaction(function () use ($user, $newOpeningDebt, $newOpeningRetention) {
+            $changes = [];
+
+            // --- DÍVIDA opening ---
+            if ($newOpeningDebt !== null) {
+                $importedEntry = CancellationDebtBalance::where('user_id', $user->id)
+                    ->where('entry_type', 'imported')
+                    ->orderByDesc('id')
+                    ->lockForUpdate()
+                    ->first();
+
+                $oldAmount = $importedEntry ? (float) $importedEntry->amount : 0.0;
+
+                if ($newOpeningDebt > 0) {
+                    if ($importedEntry) {
+                        $importedEntry->amount = $newOpeningDebt;
+                        $importedEntry->description = sprintf(
+                            'Saldo inicial editado manualmente: %.2f€ (anterior %.2f€)',
+                            $newOpeningDebt,
+                            $oldAmount
+                        );
+                        $importedEntry->save();
+                    } else {
+                        // No imported entry — create one. New entries go at the end of the
+                        // chain; recalculateBalancesFor will fix balance_after afterwards.
+                        CancellationDebtBalance::create([
+                            'user_id' => $user->id,
+                            'entry_type' => 'imported',
+                            'amount' => $newOpeningDebt,
+                            'balance_after' => $newOpeningDebt, // placeholder, recalculated below
+                            'description' => sprintf('Saldo inicial criado manualmente: %.2f€', $newOpeningDebt),
+                            'commission_id' => null,
+                            'performed_by' => Auth::id(),
+                        ]);
+                    }
+                } elseif ($importedEntry) {
+                    // Remove the entry entirely if setting to 0.
+                    $importedEntry->delete();
+                }
+
+                CancellationDebtBalance::recalculateBalancesFor($user->id);
+                $changes['opening_debt'] = $newOpeningDebt;
+                Log::info("Manual opening debt update for user {$user->id}: {$oldAmount}€ → {$newOpeningDebt}€ by " . Auth::user()->name);
+            }
+
+            // --- RETENTION FUND opening ---
+            if ($newOpeningRetention !== null) {
+                $oldRetention = (float) ($user->opening_retention_fund ?? 0);
+                $user->opening_retention_fund = $newOpeningRetention;
+                $user->save();
+                $changes['opening_retention'] = $newOpeningRetention;
+                Log::info("Manual opening retention fund update for user {$user->id}: {$oldRetention}€ → {$newOpeningRetention}€ by " . Auth::user()->name);
+            }
+
+            // Return fresh state so the UI can update without a full reload.
+            $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
+            $retentionTotal = (float) $user->fresh()->opening_retention_fund
+                + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
+            $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
+                ->where('entry_type', 'imported')
+                ->orderByDesc('id')
+                ->value('amount') ?? 0);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'Saldos iniciais atualizados com sucesso.',
+                'opening_debt' => round($openingDebt, 2),
+                'opening_retention_fund' => round((float) $user->opening_retention_fund, 2),
+                'debt_balance' => round((float) $debtBalance, 2),
+                'retention_fund' => round($retentionTotal, 2),
+            ]);
+        });
+    }
+
+    /**
      * Inertia page for viewing and managing a user's cancellation debt.
      */
     public function page(User $user)
     {
         $debtBalance = CancellationDebtBalance::latestBalanceFor($user->id);
-        $retentionFund = Commission::where('user_id', $user->id)->sum('retention_fund');
+        $openingRetention = (float) ($user->opening_retention_fund ?? 0);
+        $retentionFund = $openingRetention + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
         $ledger = CancellationDebtBalance::where('user_id', $user->id)
             ->with('performedBy:id,name')
             ->orderByDesc('id')
             ->limit(50)
             ->get();
 
+        $openingDebt = (float) (CancellationDebtBalance::where('user_id', $user->id)
+            ->where('entry_type', 'imported')
+            ->orderByDesc('id')
+            ->value('amount') ?? 0);
+
         return Inertia::render('Comissoes/CancellationDebt', [
             'agent' => ['id' => $user->id, 'name' => $user->name],
             'debt_balance' => round((float) $debtBalance, 2),
             'retention_fund' => round((float) $retentionFund, 2),
+            'opening_debt' => round($openingDebt, 2),
+            'opening_retention_fund' => round($openingRetention, 2),
             'ledger' => $ledger,
         ]);
     }

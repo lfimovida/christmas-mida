@@ -728,7 +728,10 @@ class CommissionController extends Controller
         
         $commissionUserId = $commission->user_id;
         $debtBalance = CancellationDebtBalance::latestBalanceFor($commissionUserId);
-        $retentionFundTotal = Commission::where('user_id', $commissionUserId)->sum('retention_fund');
+        // Accumulated retention fund = historical opening (imported from Liliana's
+        // Saldos dos Canselados workbook) + sum of retained amounts on all commissions.
+        $openingRetention = (float) ($commission->user?->opening_retention_fund ?? 0);
+        $retentionFundTotal = $openingRetention + (float) Commission::where('user_id', $commissionUserId)->sum('retention_fund');
 
         // Compute the impact of soft-deletes (exclusions) on this commission's totals.
         // NOTE: stored `gross_commission` is ALREADY post-refund (receivable - refund),
@@ -744,15 +747,20 @@ class CommissionController extends Controller
         $cancellationDebtDeducted = (float) ($commission->cancellation_debt_deducted ?? 0);
 
         if ($hasExclusions) {
-            // Recompute totals to reflect the soft-deletes. We subtract the stored
-            // cancellation_debt_deducted from the recomputed net because the existing
-            // debt amortization happened at generation time and doesn't auto-update.
+            // Recompute totals to reflect the soft-deletes. Respect the retention
+            // fund accumulated cap (BaseCommissionCalculator::computeRetentionFund
+            // looks at the user's opening_retention_fund + historical commissions)
+            // and subtract the stored cancellation_debt_deducted.
             $adjustedGross = (float) $commission->gross_commission
                 - (float) $excludedActiveCommission
                 + (float) $excludedCancelledCommission;
             $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
-            $retentionPct = 0.05;
-            $adjustedRetention = $adjustedGross > 0 ? round($adjustedGross * $retentionPct, 2) : 0;
+            $adjustedRetention = \App\Services\Commissions\BaseCommissionCalculator::computeRetentionFund(
+                max(0, $adjustedGross),
+                (int) $commission->user_id,
+                (int) $commission->month,
+                (int) $commission->year
+            );
             $preDebtNet = max(0, round($adjustedGross - $adjustedRetention, 2));
             $adjustedNet = round(max(0, $preDebtNet - $cancellationDebtDeducted), 2);
         } else {

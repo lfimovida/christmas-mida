@@ -72,6 +72,29 @@ class CommissionToDBConverter
                 Commission::whereIn('id', $ids)->delete();
             }
 
+            // RECOMPUTE the cancellation debt deduction against the NOW-CLEAN ledger state.
+            // CommissionGenerator reads latestBalanceFor() BEFORE this transaction runs, so
+            // if the user had an old commission_deduction entry from a prior regeneration,
+            // the read was against a stale balance. After we've deleted the old ledger
+            // entries above, the balance reflects the true debt (imported opening minus any
+            // non-regenerated recoveries/deductions), so we can compute the correct amortization.
+            if ($commissionSummary->net_amount > 0) {
+                $preDebtNet = $commissionSummary->net_amount + ($commissionSummary->cancellation_debt_deducted ?? 0);
+                $latestEntry = CancellationDebtBalance::where('user_id', $userId)
+                    ->lockForUpdate()
+                    ->orderByDesc('id')
+                    ->first();
+                $existingDebt = $latestEntry ? (float) $latestEntry->balance_after : 0.0;
+                if ($existingDebt > 0) {
+                    $deduction = (float) min($existingDebt, $preDebtNet);
+                    $commissionSummary->cancellation_debt_deducted = round($deduction, 2);
+                    $commissionSummary->net_amount = round($preDebtNet - $deduction, 2);
+                } else {
+                    $commissionSummary->cancellation_debt_deducted = 0;
+                    $commissionSummary->net_amount = round($preDebtNet, 2);
+                }
+            }
+
             // Check if commission summary has any meaningful data
             // Only count wallet if there's actual commission to receive (not just API value with locked wallet)
             $walletCommission = $commissionSummary->getPersonalWallet()->commission_receivable ?? 0;
