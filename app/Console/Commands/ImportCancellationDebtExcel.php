@@ -56,12 +56,26 @@ class ImportCancellationDebtExcel extends Command
             $this->info("  Found " . count($atrasoByCode) . " non-zero entries in Atraso.");
         }
 
+        // Normalize codes to canonical form (strip leading zeros) so "022" and "22"
+        // collapse into the same bucket when merging the two workbooks.
+        $normalizeCode = fn($c) => ltrim((string) $c, '0') ?: '0';
+        $normSaldos = [];
+        foreach ($saldosByCode as $c => $v) {
+            $k = $normalizeCode($c);
+            $normSaldos[$k] = ($normSaldos[$k] ?? 0) + $v;
+        }
+        $normAtraso = [];
+        foreach ($atrasoByCode as $c => $v) {
+            $k = $normalizeCode($c);
+            $normAtraso[$k] = ($normAtraso[$k] ?? 0) + $v;
+        }
+
         // Merge: sum saldos + atraso per agent code
-        $allCodes = array_unique(array_merge(array_keys($saldosByCode), array_keys($atrasoByCode)));
+        $allCodes = array_unique(array_merge(array_keys($normSaldos), array_keys($normAtraso)));
         $merged = [];
         foreach ($allCodes as $code) {
-            $saldo = $saldosByCode[$code] ?? 0.0;
-            $atraso = $atrasoByCode[$code] ?? 0.0;
+            $saldo = $normSaldos[$code] ?? 0.0;
+            $atraso = $normAtraso[$code] ?? 0.0;
             $total = round($saldo + $atraso, 2);
             if ($total > 0) {
                 $merged[$code] = [
@@ -73,6 +87,21 @@ class ImportCancellationDebtExcel extends Command
         }
 
         $this->info("Merged " . count($merged) . " agents with positive opening balances.");
+
+        // Clean orphan ledger entries (commission_id pointing to a deleted commission).
+        // Without this, running the importer after a commission regeneration can leave
+        // stale commission_deduction entries in the ledger and produce a wrong balance.
+        if (!$this->option('dry-run')) {
+            $orphansDeleted = DB::delete(
+                "DELETE cdb FROM cancellation_debt_balances cdb
+                 LEFT JOIN commissions c ON cdb.commission_id = c.id
+                 WHERE cdb.commission_id IS NOT NULL AND c.id IS NULL"
+            );
+            if ($orphansDeleted > 0) {
+                $this->warn("Cleaned {$orphansDeleted} orphan ledger entry(ies) pointing to deleted commissions.");
+                Log::info("ImportCancellationDebtExcel: cleaned {$orphansDeleted} orphan ledger entries");
+            }
+        }
 
         if ($this->option('dry-run')) {
             $this->warn('[DRY RUN] No data will be saved.');
