@@ -52,18 +52,18 @@ class CommissionToDBConverter
                     ])
                     ->toArray();
 
-                // Delete associated debt_created ledger entries BEFORE deleting commissions.
-                // Without this, the FK nullOnDelete would orphan these entries and they would
-                // accumulate as phantom debt every time commissions are regenerated.
+                // Delete associated ledger entries (both debt_created AND commission_deduction)
+                // tied to the old commissions being regenerated. Without this, the entries
+                // would accumulate across regenerations, double-counting the deduction.
                 $deletedDebt = CancellationDebtBalance::whereIn('commission_id', $ids)
-                    ->where('entry_type', 'debt_created')
+                    ->whereIn('entry_type', ['debt_created', 'commission_deduction'])
                     ->delete();
                 if ($deletedDebt > 0) {
-                    Log::info("Deleted {$deletedDebt} debt_created ledger entry(ies) for user {$userId} (commission regeneration)");
+                    Log::info("Deleted {$deletedDebt} ledger entry(ies) (debt_created + commission_deduction) for user {$userId} (commission regeneration)");
                     // Recompute balance_after for all remaining entries so the running chain
                     // stays correct before we potentially insert a new debt_created entry below.
                     CancellationDebtBalance::recalculateBalancesFor($userId);
-                    Log::info("Recalculated running balances for user {$userId} after debt_created deletion");
+                    Log::info("Recalculated running balances for user {$userId} after ledger deletion");
                 }
 
                 // Delete all existing commissions
