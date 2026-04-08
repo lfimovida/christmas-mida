@@ -731,20 +731,23 @@ class CommissionController extends Controller
         $retentionFundTotal = Commission::where('user_id', $commissionUserId)->sum('retention_fund');
 
         // Compute the impact of soft-deletes (exclusions) on this commission's totals.
-        // Excluded ACTIVE rows reduce gross commission. Excluded CANCELLED rows reduce
-        // the refund (i.e., add back to gross). Net effect on net_amount is computed below.
+        // NOTE: stored `gross_commission` is ALREADY post-refund (receivable - refund),
+        // so excluding an active row removes it from gross, and excluding a cancelled
+        // row ADDS BACK to gross (because the refund was reducing it).
         $excludedActiveCommission = $commission->policies->where('excluded_at', '!=', null)
             ->where('status', 'A')->sum('total_commission');
         $excludedCancelledCommission = $commission->policies->where('excluded_at', '!=', null)
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -((float) $excludedActiveCommission) + (float) $excludedCancelledCommission;
         // Apply to displayed totals so the dialog and PDF reflect the new values.
-        $adjustedGross = (float) $commission->gross_commission - (float) $excludedActiveCommission;
+        $adjustedGross = (float) $commission->gross_commission
+            - (float) $excludedActiveCommission
+            + (float) $excludedCancelledCommission;
         $adjustedRefundTotal = (float) $commission->commission_refund_total - (float) $excludedCancelledCommission;
-        // Re-derive retention fund and net amount: retention is 5% of (gross - refund).
+        // Retention is 5% of gross (and gross is already post-refund).
         $retentionPct = 0.05;
-        $adjustedRetention = max(0, round(($adjustedGross - $adjustedRefundTotal) * $retentionPct, 2));
-        $adjustedNet = round(max(0, $adjustedGross - $adjustedRefundTotal - $adjustedRetention), 2);
+        $adjustedRetention = $adjustedGross > 0 ? round($adjustedGross * $retentionPct, 2) : 0;
+        $adjustedNet = round(max(0, $adjustedGross - $adjustedRetention), 2);
 
         return response()->json([
             'id' => $commission->id,

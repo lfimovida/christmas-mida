@@ -30,12 +30,15 @@ class ConsultantCommission implements CommissionInterface
         $this->commissionsSummary = new CommissionSummary($month, $year);
     }
 
-    private function getCommissionRatesForPolicy(Policy $policy)
+    private function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
         // Always use Consultant rates for personal commission — even when called
         // for a TeamDirector's personal policies via TD.calculate().
         // The TD's team commission uses separate rates in TeamDirectorCommission.
-        $rates = CommissionSetting::getInsuranceRates('first_year', 'Consultant', $policy->insuranceType->slug, $this->date);
+        // For cancellation refunds, pass $policy->start_date so the historical rate
+        // that was actually paid is the same rate that gets refunded.
+        $date = $at ?? $this->date;
+        $rates = CommissionSetting::getInsuranceRates('first_year', 'Consultant', $policy->insuranceType->slug, $date);
 
         return [
             'base' => $rates['base_commission'],
@@ -43,9 +46,10 @@ class ConsultantCommission implements CommissionInterface
         ];
     }
 
-    private function getWalletCommissionRatesForPolicy(Policy $policy)
+    private function getWalletCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
-        $rates = CommissionSetting::getInsuranceRates('wallet', 'Consultant', $policy->insuranceType->slug, $this->date);
+        $date = $at ?? $this->date;
+        $rates = CommissionSetting::getInsuranceRates('wallet', 'Consultant', $policy->insuranceType->slug, $date);
 
         return [
             'base' => $rates['base_commission'],
@@ -120,16 +124,21 @@ class ConsultantCommission implements CommissionInterface
             $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
                 $policy->cancellation_cycle_month === $this->date->month;
 
-            $wasInWallet = Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12;
+            // "Was in wallet" means the policy was 12+ months old AT THE CANCEL DATE
+            // (not at the target commission month).
+            $startDate = Carbon::parse($policy->start_date);
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $wasInWallet = $startDate->diffInMonths($cancelDate) >= 12;
 
             $commissionRefund = 0;
             $baseRate = 0;
             $complementaryRate = 0;
-            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
             $apiAt = $policy->apiAt($cancelDate);
 
             if ($cancelledThisMonth && $wasInWallet && $this->consultant->wallet_unlocked) {
-                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
+                // Use the wallet rate in force at the policy's start_date so the refund
+                // matches the historical commission rate that was actually paid.
+                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy, $startDate);
                 $baseRate = $commissionRates['base'];
                 $complementaryRate = $commissionRates['complementary'];
                 $commissionRefund = $policy->getWalletTotalCommissionAt($cancelDate, $baseRate, $complementaryRate);
@@ -686,20 +695,22 @@ class ConsultantCommission implements CommissionInterface
                 continue;
             }
 
-            // Skip policies 12+ months old — their cancellation is handled by wallet logic
-            if ($policy->start_date && Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12) {
+            // Decide first-year vs wallet cancellation based on age AT THE CANCEL DATE,
+            // not at the target commission month. A policy cancelled at 11 months stays
+            // first-year even if we process it later.
+            $startDate = Carbon::parse($policy->start_date);
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            if ($policy->start_date && $startDate->diffInMonths($cancelDate) >= 12) {
                 continue;
             }
 
             // Calculate clawback: annual_commission × months_remaining / 12
-            $commissionRates = $this->getCommissionRatesForPolicy($policy);
+            // Use the rate that was in force WHEN THE POLICY WAS SOLD (start_date) —
+            // the refund must match what was originally paid to the agent.
+            $commissionRates = $this->getCommissionRatesForPolicy($policy, $startDate);
             $policyAPI = $policy->totalApiAt($this->date);
             $apiAt = $policy->apiAt($this->date);
             $annualCommission = $policy->getTotalCommissionAt($this->date, $commissionRates['base'], $commissionRates['complementary']);
-
-            // Calculate months remaining (integer, floor — full months only)
-            $startDate = Carbon::parse($policy->start_date);
-            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
             $monthsCompleted = min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
             $monthsRemaining = 12 - $monthsCompleted;
             $proportionalFactor = $monthsRemaining / 12;

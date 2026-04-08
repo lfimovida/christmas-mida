@@ -34,11 +34,14 @@ class TeamDirectorCommission implements CommissionInterface
         $this->teamSubordinateIds = $teamDirector->subordinatesAt($this->date)->pluck('id')->toArray();
     }
 
-    private function getCommissionRatesForPolicy(Policy $policy)
+    private function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
+        // For active commissions use target-month rates. For cancellation refunds
+        // pass $policy->start_date so we refund at the historical rate that was paid.
         $policyDate = $policy->start_date ? Carbon::parse($policy->start_date) : $this->date;
         $roleAtPolicyDate = RoleHistory::roleAt($this->teamDirector, $policyDate) ?? 'TeamDirector';
-        $rates = CommissionSetting::getInsuranceRates('first_year', $roleAtPolicyDate, $policy->insuranceType->slug, $this->date);
+        $date = $at ?? $this->date;
+        $rates = CommissionSetting::getInsuranceRates('first_year', $roleAtPolicyDate, $policy->insuranceType->slug, $date);
 
         return [
             'base' => $rates['base_commission'],
@@ -46,10 +49,11 @@ class TeamDirectorCommission implements CommissionInterface
         ];
     }
 
-    private function getWalletCommissionRatesForPolicy(Policy $policy)
+    private function getWalletCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
-        $rates = CommissionSetting::getInsuranceRates('wallet', 'TeamDirector', $policy->insuranceType->slug, $this->date);
-        $extraRates = CommissionSetting::getWalletExtraRates('TeamDirector', $policy->insuranceType->slug, $this->date);
+        $date = $at ?? $this->date;
+        $rates = CommissionSetting::getInsuranceRates('wallet', 'TeamDirector', $policy->insuranceType->slug, $date);
+        $extraRates = CommissionSetting::getWalletExtraRates('TeamDirector', $policy->insuranceType->slug, $date);
 
         return [
             'base' => $rates['base_commission'],
@@ -107,16 +111,20 @@ class TeamDirectorCommission implements CommissionInterface
             $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
                 $policy->cancellation_cycle_month === $this->date->month;
 
-            $wasInWallet = Carbon::parse($policy->start_date)->diffInMonths($this->date) >= 12;
+            // "Was in wallet" measured at the cancel date (not at target month).
+            $startDate = Carbon::parse($policy->start_date);
+            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
+            $wasInWallet = $startDate->diffInMonths($cancelDate) >= 12;
 
             $commissionRefund = 0;
             $baseRate = 0;
             $complementaryRate = 0;
-            $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
             $apiAt = $policy->apiAt($cancelDate);
 
             if ($cancelledThisMonth && $wasInWallet && $this->teamDirector->team_wallet_unlocked) {
-                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy);
+                // Use the wallet rate in force at the policy's start_date so the refund
+                // matches the historical team wallet rate that was actually paid.
+                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy, $startDate);
                 $baseRate = $commissionRates['base'];
                 $complementaryRate = $commissionRates['complementary'];
                 $extraBaseRate = $commissionRates['extra_base'];
@@ -589,11 +597,13 @@ class TeamDirectorCommission implements CommissionInterface
 
     public function calculateTotalCancelledInMonth()
     {
+        // Filter first-year candidates by measuring age at the cancel date — a policy
+        // cancelled at <12 months stays a first-year cancellation even if processed later.
         $policies = $this->teamPolicies()
             ->whereNotNull('cancel_date')
             ->where('cancellation_cycle_year', $this->date->year)
             ->where('cancellation_cycle_month', $this->date->month)
-            ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, ?) + 1 < 13', [$this->date])
+            ->whereRaw('TIMESTAMPDIFF(MONTH, start_date, cancel_date) + 1 < 13')
             ->get();
 
         if ($policies->isEmpty()) {
@@ -618,7 +628,9 @@ class TeamDirectorCommission implements CommissionInterface
             $monthsCompleted = min(12, max(1, $startDate->diffInMonths($cancelDate)));
             $monthsRemaining = 12 - $monthsCompleted;
 
-            $commissionRates = $this->getCommissionRatesForPolicy($policy);
+            // Use the team rate in force WHEN THE POLICY WAS SOLD so the refund matches
+            // what was originally paid at that historical rate.
+            $commissionRates = $this->getCommissionRatesForPolicy($policy, $startDate);
             $baseCommissionRate = $commissionRates['base'];
             $complementaryCommissionRate = $commissionRates['complementary'];
             $commissionToReturn = $policy->getTotalCommissionToReturnAt($cancelDate, $baseCommissionRate, $complementaryCommissionRate, $monthsRemaining);
