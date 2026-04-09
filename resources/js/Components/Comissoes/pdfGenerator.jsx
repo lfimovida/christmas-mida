@@ -845,7 +845,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           )}
 
           {/* Linha de Total de comissão bruta — apenas apólices ativas (sem canceladas) */}
-          <View style={[styles.summaryRow, { marginTop: 10 }]}>
+          <View style={[styles.summaryRow, { marginTop: 25, borderTopWidth: 2, borderTopColor: '#FFB100', paddingTop: 10 }]}>
             <Text style={[styles.tableRowText, { width: '62%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
             <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(grandTotalApi)}</Text>
