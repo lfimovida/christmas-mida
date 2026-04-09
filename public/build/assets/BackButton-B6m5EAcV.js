@@ -1,1 +1,0 @@
-import{j as r,a as o}from"./app-Ca20_kUp.js";import{S as e}from"./SecondaryButton-CI5jSMnd.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};

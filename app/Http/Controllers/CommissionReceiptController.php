@@ -312,7 +312,7 @@ class CommissionReceiptController extends Controller
         if (!$receipt) {
             return response()->json([
                 'success' => false,
-                'message' => 'Receipt not found',
+                'message' => 'Recibo não encontrado.',
             ], 404);
         }
 
@@ -368,8 +368,10 @@ class CommissionReceiptController extends Controller
     /**
      * Mark commission as paid
      */
-    public function markPaid(Request $request, Commission $commission)
+    public function markPaid(Request $request, $commissionId)
     {
+        $commission = Commission::findOrFail($commissionId);
+
         // Only financial role can mark as paid
         $user = Auth::guard('web')->user();
         if (!$user->hasRole('FinancialDirector')) {
@@ -380,7 +382,7 @@ class CommissionReceiptController extends Controller
         if (!$commission->hasReceipt()) {
             return response()->json([
                 'success' => false,
-                'message' => 'Receipt required before marking as paid',
+                'message' => 'É necessário carregar o recibo antes de marcar como paga.',
             ], 400);
         }
 
@@ -436,8 +438,10 @@ class CommissionReceiptController extends Controller
     /**
      * Mark commission as unpaid
      */
-    public function markUnpaid(Commission $commission)
+    public function markUnpaid($commissionId)
     {
+        $commission = Commission::findOrFail($commissionId);
+
         // Only financial role can mark as unpaid
         $user = Auth::user();
         if (!$user->hasRole('FinancialDirector')) {

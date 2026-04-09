@@ -513,7 +513,8 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                                 throw new Error(result.message);
                                                             }
                                                         } catch (error) {
-                                                            handleToast({ message: error.message, type: 'error' });
+                                                            const msg = error.response?.data?.message || error.message;
+                                                            handleToast({ message: msg, type: 'error' });
                                                         }
                                                     }}
                                                     className="bg-green-600 hover:bg-green-700 text-white"
