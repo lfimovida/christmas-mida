@@ -229,19 +229,19 @@ class CommissionToDBConverter
             $targetDate = \Carbon\Carbon::createFromDate($commissionSummary->year, $commissionSummary->month, 1)->endOfMonth();
             $role = RoleHistory::roleAt($user, $targetDate) ?? $user->getRoleNames()->first();
 
-            // Send commission generated notification
-            try {
-                \App\Services\EmailNotificationService::send('commission_generated', [
-                    'commission_id' => $commission->id,
-                    'month' => $commissionSummary->month,
-                    'year' => $commissionSummary->year,
-                    'total_api' => $commissionSummary->total_api,
-                    'gross_commission' => $commissionSummary->gross_commission,
-                    'net_amount' => $commissionSummary->net_amount,
-                ], $commission);
-            } catch (\Exception $e) {
-                Log::warning('Failed to send commission generated notification: ' . $e->getMessage());
-            }
+            // Notification moved to toggleCommissionMonthPublish() — only sent when CEO/FD clicks "Publicar"
+            // try {
+            //     \App\Services\EmailNotificationService::send('commission_generated', [
+            //         'commission_id' => $commission->id,
+            //         'month' => $commissionSummary->month,
+            //         'year' => $commissionSummary->year,
+            //         'total_api' => $commissionSummary->total_api,
+            //         'gross_commission' => $commissionSummary->gross_commission,
+            //         'net_amount' => $commissionSummary->net_amount,
+            //     ], $commission);
+            // } catch (\Exception $e) {
+            //     Log::warning('Failed to send commission generated notification: ' . $e->getMessage());
+            // }
 
             foreach (['P', 'T', 'WP', 'WT'] as $type) {
 

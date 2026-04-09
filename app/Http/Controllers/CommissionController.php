@@ -1013,6 +1013,30 @@ class CommissionController extends Controller
 
         Log::info("Commission month {$year}/{$month} " . ($published ? 'published' : 'unpublished') . " by user {$user->id}");
 
+        // Send notifications only when publishing (not when unpublishing)
+        if ($published) {
+            $commissions = Commission::where('year', $year)
+                ->where('month', $month)
+                ->get();
+
+            foreach ($commissions as $commission) {
+                try {
+                    \App\Services\EmailNotificationService::send('commission_generated', [
+                        'commission_id' => $commission->id,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                        'total_api' => $commission->total_api,
+                        'gross_commission' => $commission->gross_commission,
+                        'net_amount' => $commission->net_amount,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    Log::warning('Failed to send commission published notification for commission ' . $commission->id . ': ' . $e->getMessage());
+                }
+            }
+
+            Log::info("Sent commission published notifications for {$commissions->count()} commissions ({$year}/{$month})");
+        }
+
         return response()->json(['success' => true, 'year' => $year, 'month' => $month, 'published' => $published]);
     }
 
