@@ -211,7 +211,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       Valor Bruto: {formatarCurrency(commissionSummary?.gross_commission || 0)}
                     </span>
                     <span className="text-sm font-bold text-green-600">
-                      Valor Líquido: {formatarCurrency(commissionSummary?.net_amount || 0)}
+                      Valor Líquido: {formatarCurrency(Math.max(0, (commissionSummary?.gross_commission || 0) - (commissionSummary?.retention_fund || 0)))}
                     </span>
                   </div>
                 </div>

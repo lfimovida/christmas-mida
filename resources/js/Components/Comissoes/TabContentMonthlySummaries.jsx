@@ -134,7 +134,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                       <div className="flex flex-col bg-white rounded-lg p-3">
                         <span className="font-bold text-xs text-slate-600">Valor Líquido</span>
                         <span className="font-bold text-base text-green-600">
-                          {formatarCurrency(summary.net_amount)}
+                          {formatarCurrency(Math.max(0, summary.gross_commission - summary.retention_fund))}
                         </span>
                       </div>
                     </div>
@@ -191,7 +191,7 @@ export function TabContentMonthlySummaries({ tabValue, monthlySummaries = [] }) 
                     <div className="flex flex-col">
                       <span className="font-bold text-xs">Valor Líquido</span>
                       <span className="font-bold text-lg text-green-600">
-                        {formatarCurrency(summary.net_amount)}
+                        {formatarCurrency(Math.max(0, summary.gross_commission - summary.retention_fund))}
                       </span>
                     </div>
 

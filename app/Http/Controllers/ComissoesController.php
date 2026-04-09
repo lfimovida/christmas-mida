@@ -365,7 +365,7 @@ class ComissoesController extends Controller
             'total_commissions' => $totalsQuery->count(),
             'total_api' => (float) $totalsQuery->sum('total_api'),
             'total_gross_commission' => (float) $totalsQuery->sum('gross_commission'),
-            'total_net_amount' => (float) $totalsQuery->sum('net_amount'),
+            'total_net_amount' => round(max(0, (float) $totalsQuery->sum('gross_commission') - (float) $totalsQuery->sum('retention_fund')), 2),
             'total_retention_fund' => (float) $totalsQuery->sum('retention_fund'),
             'total_commission_refund' => (float) $totalsQuery->sum('commission_refund_total'),
             'total_charged' => (float) $totalsQuery->sum('total_charged'),

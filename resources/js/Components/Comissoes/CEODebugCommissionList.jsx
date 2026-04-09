@@ -313,7 +313,7 @@ export default function CEODebugCommissionList({
                                             <div>
                                                 <p className="text-xs text-gray-600">Valor Líquido</p>
                                                 <p className="font-bold text-green-600">
-                                                    {formatarCurrency(commission.net_amount)}
+                                                    {formatarCurrency(Math.max(0, commission.gross_commission - commission.retention_fund))}
                                                 </p>
                                             </div>
                                         </div>
