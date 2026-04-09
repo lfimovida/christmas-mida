@@ -331,6 +331,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Grand total API (personal + team + wallet)
   const grandTotalApi = personalTotalApi + teamTotalApi + walletTotalApi;
 
+  // Comissão a devolver — apenas produção pessoal e equipa (canceladas de carteira não contam)
+  const nonWalletRefundTotal = personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0)
+    + teamCancelledPolicies.reduce((s, c) => s + c.total_commission, 0);
+
   // Split fundings by type: personal (Exclusivo) and team (Ligado)
   const personalFundings = fundings.filter(f => f.type === 'Exclusivo');
   const teamFundings = fundings.filter(f => f.type === 'Ligado');
@@ -339,6 +343,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const personalRoyal = fundingTotals?.Exclusivo?.royal_receivable || 0;
   const teamRoyal = fundingTotals?.Ligado?.royal_receivable || 0;
   const totalFundingCommission = personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal;
+
+  // Total de comissão bruta apenas com apólices ativas (sem canceladas)
+  const activeOnlyGrossCommission = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0);
 
   // Get user role label
   const userRole = groupData?.user?.role;
@@ -743,17 +750,18 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   </View>
                 );
               })}
-              <View style={styles.summaryRow}>
+              {/* Total Cancelado Carteira — escondido a pedido do cliente */}
+              {/* <View style={styles.summaryRow}>
                 <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado Carteira</Text>
                 <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
                 <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
                 <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
-              </View>
+              </View> */}
             </View>
           )}
 
-          {/* Subtotal Carteira */}
-          {(walletPolicies.length > 0 || walletCancelledPolicies.length > 0) && (
+          {/* Subtotal Carteira — escondido a pedido do cliente */}
+          {/* {(walletPolicies.length > 0 || walletCancelledPolicies.length > 0) && (
             <View style={styles.summaryRow}>
               <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
@@ -764,7 +772,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(walletTotalApi)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission + walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
             </View>
-          )}
+          )} */}
 
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
@@ -836,12 +844,12 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* Linha de Total de comissão bruta */}
+          {/* Linha de Total de comissão bruta — apenas apólices ativas (sem canceladas) */}
           <View style={[styles.summaryRow, { marginTop: 10 }]}>
             <Text style={[styles.tableRowText, { width: '62%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
             <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
             <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(grandTotalApi)}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol8, { fontWeight: 'bold' }]}>{formatarCurrency(grossCommission)}</Text>
+            <Text style={[styles.tableRowText, styles.tableCol8, { fontWeight: 'bold' }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
           </View>
 
           {/* Resumo final */}
@@ -875,16 +883,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             */}
             <View style={{ width: '100%' }}>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
-                <Text style={[styles.totalLabel, { width: '65%' }]}>Total API:</Text>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Total API de carteira:</Text>
                 <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(grandTotalApi)}</Text>
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Total de comissão bruta:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(grossCommission)}</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(commissionRefundTotal)}</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(nonWalletRefundTotal)}</Text>
               </View>
               {bonusRefund > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
@@ -911,7 +919,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>
                 </View>
               )}
-              {cancellationDebtDeducted > 0 && (
+              {/* Desconto dívida, saldo após desconto e total a receber — escondidos a pedido do cliente */}
+              {/* {cancellationDebtDeducted > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                   <Text style={[styles.totalLabel, { width: '65%', color: '#E67E22' }]}>Desconto dívida de cancelados:</Text>
                   <Text style={[styles.totalValue, { width: '35%', color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>
@@ -925,8 +934,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               )}
               <View style={{ flexDirection: 'row', marginTop: 6 }}>
                 <Text style={[styles.totalLabel, { width: '65%', fontWeight: 'bold', color: '#FFB100' }]}>Total a receber do mês:</Text>
-                <Text style={[styles.totalValue, { width: '35%', fontWeight: 'bold', color: '#FFB100' }]}>{formatarCurrency(grossCommission - retentionFund)}</Text>
-              </View>
+                <Text style={[styles.totalValue, { width: '35%', fontWeight: 'bold', color: '#FFB100' }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund)}</Text>
+              </View> */}
             </View>
           </View>
 
@@ -957,7 +966,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.totalFinal, { fontSize: 20, marginBottom: 0, textAlign: 'right' }]}>Total Líquido:</Text>
             </View>
             <View style={[styles.totalColumn, { width: '20%', marginLeft: 10 }]}>
-              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(netAmount + (groupData?.adjustments_total || 0))}</Text>
+              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund + (groupData?.adjustments_total || 0))}</Text>
             </View>
           </View>
         </View>
