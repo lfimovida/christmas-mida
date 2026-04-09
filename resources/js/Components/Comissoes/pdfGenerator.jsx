@@ -378,10 +378,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
       <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
       <View style={styles.tableCol8}>
         <Text style={[styles.tableRowText, { fontSize: 9 }]}>
-          B: {formatarCurrency(commission.base_commission)} ({((commission.base_rate || 0) * 100).toFixed(0)}%)
+          B: {formatarCurrency(commission.base_commission)} {/* ({((commission.base_rate || 0) * 100).toFixed(0)}%) */}
         </Text>
         <Text style={[styles.tableRowText, { fontSize: 9, marginTop: 1 }]}>
-          C: {formatarCurrency(commission.complementary_commission)} ({((commission.complementary_rate || 0) * 100).toFixed(0)}%)
+          C: {formatarCurrency(commission.complementary_commission)} {/* ({((commission.complementary_rate || 0) * 100).toFixed(0)}%) */}
         </Text>
         <Text style={[styles.tableRowText, { fontSize: 9, fontWeight: 'bold', marginTop: 1 }]}>
           T: {formatarCurrency(commission.total_commission)}
@@ -689,10 +689,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
               <View style={styles.tableCol8}>
                 <Text style={[styles.tableRowText, { fontSize: 9 }]}>
-                  B: {formatarCurrency(commission.base_commission)} ({((commission.base_rate || 0) * 100).toFixed(0)}%)
+                  B: {formatarCurrency(commission.base_commission)} {/* ({((commission.base_rate || 0) * 100).toFixed(0)}%) */}
                 </Text>
                 <Text style={[styles.tableRowText, { fontSize: 9, marginTop: 1 }]}>
-                  C: {formatarCurrency(commission.complementary_commission)} ({((commission.complementary_rate || 0) * 100).toFixed(0)}%)
+                  C: {formatarCurrency(commission.complementary_commission)} {/* ({((commission.complementary_rate || 0) * 100).toFixed(0)}%) */}
                 </Text>
                 <Text style={[styles.tableRowText, { fontSize: 9, fontWeight: 'bold', marginTop: 1 }]}>
                   T: {formatarCurrency(commission.total_commission)}
@@ -844,8 +844,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             <Text style={[styles.tableRowText, styles.tableCol8, { fontWeight: 'bold' }]}>{formatarCurrency(grossCommission)}</Text>
           </View>
 
-          {/* Resumo final - category-based totals */}
+          {/* Resumo final */}
           <View style={styles.totalSection}>
+            {/* Categorias por tipo comentadas a pedido do cliente */}
+            {/*
             <View style={styles.totalColumn}>
               <Text style={styles.totalLabel}>Pessoal — API:</Text>
               <Text style={styles.totalLabel}>Pessoal — Comissão:</Text>
@@ -870,32 +872,61 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               {teamFundings.length > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamFundingCommission)}</Text>}
               {teamRoyal > 0 && <Text style={styles.totalValue}>{formatarCurrency(teamRoyal)}</Text>}
             </View>
-            <View style={styles.totalColumn}>
-              <Text style={styles.totalLabel}>Total API:</Text>
-              <Text style={styles.totalLabel}>Total de comissão bruta:</Text>
-              <Text style={styles.totalLabel}>Comissão a devolver:</Text>
-              {bonusRefund > 0 && <Text style={styles.totalLabel}>Rappel a devolver:</Text>}
-              <Text style={styles.totalLabel}>Fundo de retenção (este mês):</Text>
-              <Text style={styles.totalLabel}>
-                Fundo de retenção acumulado{retentionFundCap > 0 ? ` (limite ${formatarCurrency(retentionFundCap)})` : ''}:
-              </Text>
-              {cancellationDebtCreated > 0 && <Text style={[styles.totalLabel, { color: '#FF6B6B' }]}>Dívida de cancelados (este mês):</Text>}
-              {cancellationDebtDeducted > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Desconto dívida de cancelados:</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalLabel, { color: '#E67E22' }]}>Dívida de cancelados (após desconto):</Text>}
-            </View>
-            <View style={styles.totalColumn}>
-              <Text style={styles.totalValue}>{formatarCurrency(grandTotalApi)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(grossCommission)}</Text>
-              <Text style={styles.totalValue}>{formatarCurrency(commissionRefundTotal)}</Text>
-              {bonusRefund > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>}
-              <Text style={styles.totalValue}>{formatarCurrency(retentionFund)}</Text>
-              <Text style={styles.totalValue}>
-                {formatarCurrency(retentionFundTotal)}
-                {retentionFundCap > 0 && retentionFundRemaining === 0 ? ' (limite)' : ''}
-              </Text>
-              {cancellationDebtCreated > 0 && <Text style={[styles.totalValue, { color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>}
-              {cancellationDebtDeducted > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>}
-              {debtBalance > 0 && <Text style={[styles.totalValue, { color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>}
+            */}
+            <View style={{ width: '100%' }}>
+              <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Total API:</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(grandTotalApi)}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Total de comissão bruta:</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(grossCommission)}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(commissionRefundTotal)}</Text>
+              </View>
+              {bonusRefund > 0 && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%' }]}>Rappel a devolver:</Text>
+                  <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(bonusRefund)}</Text>
+                </View>
+              )}
+              <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>Fundo de retenção (este mês):</Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(retentionFund)}</Text>
+              </View>
+              <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                <Text style={[styles.totalLabel, { width: '65%' }]}>
+                  Fundo de retenção acumulado{retentionFundCap > 0 ? ` (limite ${formatarCurrency(retentionFundCap)})` : ''}:
+                </Text>
+                <Text style={[styles.totalValue, { width: '35%' }]}>
+                  {formatarCurrency(retentionFundTotal)}
+                  {retentionFundCap > 0 && retentionFundRemaining === 0 ? ' (limite)' : ''}
+                </Text>
+              </View>
+              {cancellationDebtCreated > 0 && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%', color: '#FF6B6B' }]}>Dívida de cancelados (este mês):</Text>
+                  <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>
+                </View>
+              )}
+              {cancellationDebtDeducted > 0 && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%', color: '#E67E22' }]}>Desconto dívida de cancelados:</Text>
+                  <Text style={[styles.totalValue, { width: '35%', color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>
+                </View>
+              )}
+              {debtBalance > 0 && (
+                <View style={{ flexDirection: 'row', marginBottom: 3 }}>
+                  <Text style={[styles.totalLabel, { width: '65%', color: '#E67E22' }]}>Dívida de cancelados (após desconto):</Text>
+                  <Text style={[styles.totalValue, { width: '35%', color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>
+                </View>
+              )}
+              <View style={{ flexDirection: 'row', marginTop: 6 }}>
+                <Text style={[styles.totalLabel, { width: '65%', fontWeight: 'bold', color: '#FFB100' }]}>Total a receber do mês:</Text>
+                <Text style={[styles.totalValue, { width: '35%', fontWeight: 'bold', color: '#FFB100' }]}>{formatarCurrency(grossCommission - retentionFund)}</Text>
+              </View>
             </View>
           </View>
 

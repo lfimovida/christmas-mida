@@ -43,7 +43,7 @@ class CancellationDebtBalance extends Model
             ->orderByDesc('id')
             ->first();
 
-        return $latest ? (float) $latest->balance_after : 0.0;
+        return $latest ? max(0.0, (float) $latest->balance_after) : 0.0;
     }
 
     public static function totalDebtFor(int $userId): float
@@ -65,7 +65,7 @@ class CancellationDebtBalance extends Model
         $running = 0.0;
         $dirty = [];
         foreach ($entries as $entry) {
-            $running += (float) $entry->amount;
+            $running = max(0.0, $running + (float) $entry->amount);
             if (abs((float) $entry->balance_after - $running) > 0.001) {
                 $dirty[] = ['id' => $entry->id, 'balance_after' => $running];
             }
