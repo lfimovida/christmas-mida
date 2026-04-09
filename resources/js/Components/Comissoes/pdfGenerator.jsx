@@ -961,12 +961,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           )}
 
           {/* Total Líquido - moved down with bigger value */}
-          <View style={[styles.totalSection, { marginTop: 30, justifyContent: 'flex-end' }]}>
-            <View style={[styles.totalColumn, { width: '30%' }]}>
-              <Text style={[styles.totalFinal, { fontSize: 20, marginBottom: 0, textAlign: 'right' }]}>Total Líquido:</Text>
-            </View>
-            <View style={[styles.totalColumn, { width: '20%', marginLeft: 10 }]}>
-              <Text style={[styles.totalFinalLarge, { fontSize: 24, marginBottom: 0, textAlign: 'right' }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund + (groupData?.adjustments_total || 0))}</Text>
+          <View style={{ marginTop: 30, width: '100%' }}>
+            <View style={{ flexDirection: 'row' }}>
+              <Text style={[styles.totalLabel, { width: '65%', fontSize: 20, fontWeight: 'bold' }]}>Total Líquido:</Text>
+              <Text style={[styles.totalValue, { width: '35%', fontSize: 24 }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund + (groupData?.adjustments_total || 0))}</Text>
             </View>
           </View>
         </View>
