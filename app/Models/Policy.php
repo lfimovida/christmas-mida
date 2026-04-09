@@ -14,6 +14,8 @@ class Policy extends Model
 
     protected $casts = [
         'import_metadata' => 'array',
+        'cancellation_cycle_year' => 'integer',
+        'cancellation_cycle_month' => 'integer',
     ];
 
     public function insuranceType()

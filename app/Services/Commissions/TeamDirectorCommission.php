@@ -108,8 +108,8 @@ class TeamDirectorCommission implements CommissionInterface
         foreach ($policies as $policy) {
             // Cancellation cycle (when we processed it) drives the deduction month,
             // not the actual cancel_date set by Real Vida.
-            $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
-                $policy->cancellation_cycle_month === $this->date->month;
+            $cancelledThisMonth = $policy->cancellation_cycle_year == $this->date->year &&
+                $policy->cancellation_cycle_month == $this->date->month;
 
             // "Was in wallet" measured at the cancel date (not at target month).
             $startDate = Carbon::parse($policy->start_date);

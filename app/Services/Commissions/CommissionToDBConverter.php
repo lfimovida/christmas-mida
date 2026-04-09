@@ -404,7 +404,7 @@ class CommissionToDBConverter
                 'start_date' => $policyDBData->start_date,
                 'cancel_date' => $policyDBData->cancel_date,
                 'nif' => $policyDBData->taxpayer_number,
-                'insurance_type' => $policyDBData->insuranceType->acronym,
+                'insurance_type' => $policyDBData->insuranceType?->acronym ?? 'N/A',
                 'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
                 'total_api' => $policy['total_api'],
                 'total_commission' => $policy['total_commission'] ?? 0,

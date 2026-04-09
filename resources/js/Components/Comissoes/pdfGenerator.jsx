@@ -497,7 +497,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               {personalCancelledPolicies.map((commission, index) => {
                 const monthsPaid = commission.months_paid || 0;
-                const monthsRemaining = 12 - monthsPaid;
+                const monthsRemaining = Math.max(0, 12 - monthsPaid);
                 const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
                   + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
                 return (
@@ -609,7 +609,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
                 {teamCancelledPolicies.map((commission, index) => {
                   const monthsPaid = commission.months_paid || 0;
-                  const monthsRemaining = 12 - monthsPaid;
+                  const monthsRemaining = Math.max(0, 12 - monthsPaid);
                   const originalAnnual = (parseFloat(commission.base_api) || 0) * (parseFloat(commission.base_rate) || 0)
                     + (parseFloat(commission.complementary_api) || 0) * (parseFloat(commission.complementary_rate) || 0);
                   return (

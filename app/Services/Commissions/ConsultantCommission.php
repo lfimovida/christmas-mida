@@ -121,8 +121,8 @@ class ConsultantCommission implements CommissionInterface
         foreach ($policies as $policy) {
             // Calculate refund for policies whose cancellation was processed in THIS commission cycle
             // (cancellation_cycle_year/month, not the actual cancel_date)
-            $cancelledThisMonth = $policy->cancellation_cycle_year === $this->date->year &&
-                $policy->cancellation_cycle_month === $this->date->month;
+            $cancelledThisMonth = $policy->cancellation_cycle_year == $this->date->year &&
+                $policy->cancellation_cycle_month == $this->date->month;
 
             // "Was in wallet" means the policy was 12+ months old AT THE CANCEL DATE
             // (not at the target commission month).

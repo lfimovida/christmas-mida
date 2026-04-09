@@ -10,6 +10,21 @@ class Commission extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'year' => 'integer',
+        'month' => 'integer',
+        'user_id' => 'integer',
+        'commission_status_id' => 'integer',
+        'total_api' => 'float',
+        'gross_commission' => 'float',
+        'retention_fund' => 'float',
+        'net_amount' => 'float',
+        'commission_refund_total' => 'float',
+        'total_charged' => 'float',
+        'cancellation_debt_created' => 'float',
+        'cancellation_debt_deducted' => 'float',
+    ];
+
     public function policies()
     {
         return $this->hasMany(CommissionPolicy::class);

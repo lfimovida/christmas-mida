@@ -10,6 +10,21 @@ class CommissionPolicy extends Model
     use HasFactory;
     protected $guarded = [];
 
+    protected $casts = [
+        'total_api' => 'float',
+        'total_commission' => 'float',
+        'charged_base_ammount' => 'float',
+        'base_api' => 'float',
+        'base_rate' => 'float',
+        'base_commission' => 'float',
+        'charged_complementary_ammount' => 'float',
+        'complementary_api' => 'float',
+        'complementary_rate' => 'float',
+        'complementary_commission' => 'float',
+        'months_paid' => 'integer',
+        'user_id' => 'integer',
+    ];
+
     public function commission()
     {
         return $this->belongsTo(Commission::class);
