@@ -1,1 +1,0 @@
-import{j as i}from"./app-CO7aN1T_.js";import{s as n}from"./AuthenticatedLayout-CuEaEcU7.js";import{R as r}from"./ResponsibilityCard-CzZmwi2g.js";function p({...o}){return i.jsx(r,{Icon:n,title:"Acompanhamento Pós-Formação",onClick:route("post-training-followup.index"),...o})}export{p as P};

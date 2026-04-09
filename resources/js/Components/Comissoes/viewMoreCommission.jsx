@@ -61,18 +61,12 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
-        method: 'POST',
-        headers: {
-          'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        body: formData,
-      });
-      const result = await response.json();
+      const response = await window.axios.post(apiUrl(`/api/commissions/${commissionId}/receipt`), formData);
+      const result = response.data;
       if (result.success) {
         handleToast({ message: 'Recibo carregado com sucesso!', type: 'success' });
-        router.reload({ only: ['monthlySummaries'] });
+        queryClient.invalidateQueries(['commission-summary', commissionId]);
+        router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
         setPreviewFile(null);
       } else {
         throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
@@ -645,19 +639,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                               return;
                             }
                             try {
-                              const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
-                                method: 'DELETE',
-                                headers: {
-                                  'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                                  'X-Requested-With': 'XMLHttpRequest',
-                                },
-                              });
-                              const result = await response.json();
-                              if (result.success) {
+                              const response = await window.axios.delete(apiUrl(`/api/commissions/${commissionId}/receipt`));
+                              if (response.data.success) {
                                 handleToast({ message: 'Recibo eliminado com sucesso!', type: 'success' });
-                                router.reload({ only: ['monthlySummaries'] });
+                                queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                               } else {
-                                throw new Error(result.message);
+                                throw new Error(response.data.message);
                               }
                             } catch (error) {
                               handleToast({ message: error.message || 'Erro ao eliminar recibo', type: 'error' });
@@ -667,48 +655,6 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                         >
                           <MdDelete size={16} />
                           Eliminar Recibo
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            const input = document.createElement('input');
-                            input.type = 'file';
-                            input.accept = '.pdf,.jpg,.jpeg,.png';
-                            input.onchange = async (e) => {
-                              const file = e.target.files[0];
-                              if (file) {
-                                const validTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-                                if (!validTypes.includes(file.type)) {
-                                  handleToast({ message: 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.', type: 'error' });
-                                  return;
-                                }
-                                // Validate file size (16MB max) for non-image files only.
-                                // Images are compressed before upload so any size is acceptable here.
-                                if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-                                  handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
-                                  return;
-                                }
-                                try {
-                                  const compressed = await maybeCompressImage(file);
-                                  setPreviewFile(compressed);
-                                } catch (err) {
-                                  if (err?.imageTooLarge) {
-                                    handleToast({
-                                      message: 'Imagem demasiado grande',
-                                      type: 'error',
-                                      description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a antes de carregar.',
-                                    });
-                                  }
-                                }
-                              }
-                            };
-                            input.click();
-                          }}
-                          className="flex items-center justify-center gap-2 w-full"
-                        >
-                          <MdOutlineFileUpload size={16} />
-                          Substituir Recibo
                         </Button>
                       </>
                     )}

@@ -137,19 +137,10 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         setIsBulkMarking(true);
 
         try {
-            const response = await fetch('/api/commissions/bulk-mark-paid', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({
-                    commission_ids: selectedCommissionIds,
-                }),
+            const response = await window.axios.post('/api/commissions/bulk-mark-paid', {
+                commission_ids: selectedCommissionIds,
             });
-
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -513,14 +504,8 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                             return;
                                                         }
                                                         try {
-                                                            const response = await fetch(apiUrl(`/api/commissions/${commission.id}/mark-paid`), {
-                                                                method: 'POST',
-                                                                headers: {
-                                                                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                                                                    'X-Requested-With': 'XMLHttpRequest',
-                                                                },
-                                                            });
-                                                            const result = await response.json();
+                                                            const response = await window.axios.post(apiUrl(`/api/commissions/${commission.id}/mark-paid`));
+                                                            const result = response.data;
                                                             if (result.success) {
                                                                 handleToast({ message: 'Comissão marcada como paga', type: 'success' });
                                                                 router.reload({ only: ['commissions'] });

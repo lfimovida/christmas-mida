@@ -241,8 +241,10 @@ class CommissionReceiptController extends Controller
     /**
      * View receipt (secure)
      */
-    public function view(Commission $commission)
+    public function view($commissionId)
     {
+        $commission = Commission::findOrFail($commissionId);
+
         // Check access
         if (!$this->canAccessCommission($commission)) {
             abort(403, 'Unauthorized access to this commission');
@@ -268,8 +270,10 @@ class CommissionReceiptController extends Controller
     /**
      * Download receipt (secure)
      */
-    public function download(Commission $commission)
+    public function download($commissionId)
     {
+        $commission = Commission::findOrFail($commissionId);
+
         // Check access
         if (!$this->canAccessCommission($commission)) {
             abort(403, 'Unauthorized access to this commission');
@@ -295,8 +299,10 @@ class CommissionReceiptController extends Controller
     /**
      * Delete receipt
      */
-    public function delete(Commission $commission)
+    public function delete($commissionId)
     {
+        $commission = Commission::findOrFail($commissionId);
+
         // Check access
         if (!$this->canAccessCommission($commission)) {
             abort(403, 'Unauthorized access to this commission');

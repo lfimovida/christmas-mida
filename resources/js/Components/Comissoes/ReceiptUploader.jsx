@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { router } from '@inertiajs/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { Button } from '@/Components/ui/button';
 import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, MdDownload, MdClose, MdEdit } from 'react-icons/md';
@@ -17,6 +18,7 @@ export default function ReceiptUploader({
     canDelete = true,
     isPaid = false,
 }) {
+    const queryClient = useQueryClient();
     const [isUploading, setIsUploading] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     const [previewFile, setPreviewFile] = useState(null);
@@ -30,16 +32,8 @@ export default function ReceiptUploader({
             const formData = new FormData();
             formData.append('file', file);
 
-            const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
-                method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: formData,
-            });
-
-            const result = await response.json();
+            const response = await window.axios.post(apiUrl(`/api/commissions/${commissionId}/receipt`), formData);
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -47,6 +41,7 @@ export default function ReceiptUploader({
                     type: 'success',
                 });
                 setIsEditing(false);
+                queryClient.invalidateQueries(['commission-summary', commissionId]);
                 if (onUploadSuccess) {
                     onUploadSuccess(result.receipt);
                 } else {
@@ -78,21 +73,15 @@ export default function ReceiptUploader({
         setIsDeleting(true);
 
         try {
-            const response = await fetch(apiUrl(`/api/commissions/${commissionId}/receipt`), {
-                method: 'DELETE',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            });
-
-            const result = await response.json();
+            const response = await window.axios.delete(apiUrl(`/api/commissions/${commissionId}/receipt`));
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
                     message: 'Recibo eliminado com sucesso!',
                     type: 'success',
                 });
+                queryClient.invalidateQueries(['commission-summary', commissionId]);
                 if (onDeleteSuccess) {
                     onDeleteSuccess();
                 } else {
