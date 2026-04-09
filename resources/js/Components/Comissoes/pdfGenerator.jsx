@@ -584,8 +584,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           </View>
         </View>
 
-        {/* PRODUCAO DE EQUIPA (apenas se existir) */}
-        {teamProductionPolicies.length > 0 && (
+        {/* PRODUCAO DE EQUIPA (apenas se existir ativas ou canceladas) */}
+        {(teamProductionPolicies.length > 0 || teamCancelledPolicies.length > 0) && (
           <View style={{ padding: '0 40px' }}>
             <Text style={styles.sectionTitle}>PRODUCAO DE EQUIPA</Text>
             <View style={styles.tableHeader}>
