@@ -371,11 +371,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                         title="Restaurar linha"
                                         onClick={async () => {
                                           try {
-                                            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-                                            await fetch(`/web-api/commission-policy/${policy.id}/restore`, {
-                                              method: 'POST',
-                                              headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-                                            });
+                                            await window.axios.post(`/web-api/commission-policy/${policy.id}/restore`);
                                             handleToast({ message: 'Linha restaurada', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
                                           } catch (e) {
@@ -392,12 +388,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                         onClick={async () => {
                                           if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais.`)) return;
                                           try {
-                                            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-                                            await fetch(`/web-api/commission-policy/${policy.id}/exclude`, {
-                                              method: 'POST',
-                                              headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-                                              body: JSON.stringify({ reason: '' }),
-                                            });
+                                            await window.axios.post(`/web-api/commission-policy/${policy.id}/exclude`, { reason: '' });
                                             handleToast({ message: 'Linha excluída', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
                                           } catch (e) {
@@ -495,11 +486,10 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           onClick={async () => {
                             if (!adjustmentDesc || !adjustmentAmount) return;
                             try {
-                              const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-                              await fetch(`/web-api/commission/${commissionId}/adjustments`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-                                body: JSON.stringify({ description: adjustmentDesc, amount: parseFloat(adjustmentAmount), category: adjustmentCategory }),
+                              await window.axios.post(`/web-api/commission/${commissionId}/adjustments`, {
+                                description: adjustmentDesc,
+                                amount: parseFloat(adjustmentAmount),
+                                category: adjustmentCategory,
                               });
                               setAdjustmentDesc(''); setAdjustmentAmount(''); setShowAdjustmentForm(false);
                               handleToast({ message: 'Ajuste adicionado!', type: 'success' });
@@ -531,11 +521,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                               <button
                                 onClick={async () => {
                                   if (!confirm('Eliminar este ajuste?')) return;
-                                  const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-                                  await fetch(`/web-api/commission/${commissionId}/adjustments/${adj.id}`, {
-                                    method: 'DELETE',
-                                    headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-                                  });
+                                  await window.axios.delete(`/web-api/commission/${commissionId}/adjustments/${adj.id}`);
                                   window.location.reload();
                                 }}
                                 className="text-red-400 hover:text-red-600"

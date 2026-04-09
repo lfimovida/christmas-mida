@@ -34,13 +34,8 @@ export default function GeneratedCommissionsSection() {
 
   const togglePublish = async (year, month) => {
     try {
-      const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-      const res = await fetch(`/web-api/commission-publish/${year}/${month}`, {
-        method: 'POST',
-        headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || 'Erro');
+      const res = await window.axios.post(`/web-api/commission-publish/${year}/${month}`);
+      const data = res.data;
       handleToast({
         type: 'success',
         message: data.published ? 'Comissões publicadas para a equipa' : 'Comissões ocultadas da equipa',
