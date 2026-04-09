@@ -18,16 +18,9 @@ export default function PublicSimulationsIndex() {
         setError("");
 
         try {
-            const response = await fetch(route("simulations.public"), {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": document.querySelector('meta[name="csrf-token"]').getAttribute("content"),
-                },
-                body: JSON.stringify({ email, phone }),
-            });
+            const response = await window.axios.post(route("simulations.public"), { email, phone });
 
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 setSimulations(result.simulations || []);
@@ -35,7 +28,7 @@ export default function PublicSimulationsIndex() {
                 setError(result.error || "Erro ao buscar simulações");
             }
         } catch (err) {
-            setError("Erro ao buscar simulações. Tente novamente.");
+            setError(err.response?.data?.error || "Erro ao buscar simulações. Tente novamente.");
         } finally {
             setLoading(false);
         }

@@ -119,50 +119,32 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const fetchProfessions = async () => {
         setLoadingProfessions(true);
         try {
-            const csrfToken = document
-                .querySelector('meta[name="csrf-token"]')
-                .getAttribute("content");
+            const response = await window.axios.get(route("simulate-personal-accidents-professions"));
 
-            const response = await fetch(route("simulate-personal-accidents-professions"), {
-                method: "GET",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken,
-                },
-            });
+            const result = response.data;
 
-            // Handle 401 errors silently (user might not be fully authenticated yet)
-            if (response.status === 401) {
-                console.warn("Not authenticated yet, skipping professions fetch");
-                setLoadingProfessions(false);
-                return;
-            }
-
-            const result = await response.json();
-
-            if (response.ok && result.success) {
+            if (result.success) {
                 setProfessions(result.data || []);
             } else {
                 console.error("Failed to fetch professions:", result.error);
-                // Only show error if it's not a 401 (authentication issue)
-                if (response.status !== 401) {
-                    handleToast({
-                        type: 'error',
-                        message: 'Erro ao carregar profissões',
-                        description: result.error || "Erro desconhecido"
-                    });
-                }
-            }
-        } catch (error) {
-            console.error("Error fetching professions:", error);
-            // Don't show error toast for network/auth errors during login
-            if (!error.message.includes('401') && !error.message.includes('Unauthorized')) {
                 handleToast({
                     type: 'error',
                     message: 'Erro ao carregar profissões',
-                    description: error.message
+                    description: result.error || "Erro desconhecido"
                 });
             }
+        } catch (error) {
+            // Handle 401 errors silently (user might not be fully authenticated yet)
+            if (error.response?.status === 401) {
+                console.warn("Not authenticated yet, skipping professions fetch");
+                return;
+            }
+            console.error("Error fetching professions:", error);
+            handleToast({
+                type: 'error',
+                message: 'Erro ao carregar profissões',
+                description: error.response?.data?.error || error.message
+            });
         } finally {
             setLoadingProfessions(false);
         }
@@ -193,29 +175,19 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
         setLoadingQuestions(true);
         try {
-            const csrfToken = document
-                .querySelector('meta[name="csrf-token"]')
-                .getAttribute("content");
-
             const url = route("simulate-personal-accidents-questions", { professionId: professionCode });
             console.log("Fetching questions for profession:", professionCode, "URL:", url);
 
-            const response = await fetch(url, {
-                method: "GET",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-TOKEN": csrfToken,
-                },
-            });
+            const response = await window.axios.get(url);
 
-            const result = await response.json();
+            const result = response.data;
             console.log("Questions response:", result);
 
-            if (response.ok && result.success) {
+            if (result.success) {
                 const questionsData = result.data || [];
                 console.log("Questions received:", questionsData.length, "questions");
                 setQuestions(questionsData);
-                
+
                 // Note: Empty array is valid - some professions may not have questions
                 // According to documentation, only Risk 5 (R5) professions always have questions
             } else {
@@ -231,7 +203,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar questões',
-                description: error.message
+                description: error.response?.data?.error || error.message
             });
         } finally {
             setLoadingQuestions(false);

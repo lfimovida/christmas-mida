@@ -40,19 +40,11 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
         setSuccessMsg('');
 
         try {
-            const res = await fetch(route('cancellation-debt.opening-balances', agent.id), {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({
-                    opening_debt: parseFloat(editDebt) || 0,
-                    opening_retention: parseFloat(editRetention) || 0,
-                }),
+            const res = await window.axios.post(route('cancellation-debt.opening-balances', agent.id), {
+                opening_debt: parseFloat(editDebt) || 0,
+                opening_retention: parseFloat(editRetention) || 0,
             });
-            const data = await res.json();
+            const data = res.data;
             if (data.success) {
                 setSuccessMsg('Saldos iniciais atualizados.');
                 setEditOpening(false);
@@ -73,17 +65,11 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
         setErrorMsg('');
 
         try {
-            const res = await fetch(route('cancellation-debt.recover', agent.id), {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({ amount: parseFloat(amount), description }),
+            const res = await window.axios.post(route('cancellation-debt.recover', agent.id), {
+                amount: parseFloat(amount), description,
             });
 
-            const data = await res.json();
+            const data = res.data;
 
             if (data.success) {
                 setSuccessMsg('Abate registado com sucesso.');

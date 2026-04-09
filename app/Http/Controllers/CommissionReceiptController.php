@@ -96,10 +96,10 @@ class CommissionReceiptController extends Controller
                     'max:16384', // 16MB max
                 ],
             ], [
-                'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                'file.required' => 'É necessário selecionar um ficheiro.',
+                'file.file' => 'O ficheiro não foi carregado corretamente. Tente novamente.',
+                'file.mimes' => 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.',
+                'file.max' => 'O ficheiro excede o tamanho máximo de 16MB.',
             ]);
 
             // Store mock receipt in session (don't store actual file)
@@ -162,10 +162,10 @@ class CommissionReceiptController extends Controller
                 'max:16384', // 16MB max
             ],
         ], [
-            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.required' => 'É necessário selecionar um ficheiro.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Tente novamente.',
+            'file.mimes' => 'Tipo de ficheiro inválido. Use PDF, JPG ou PNG.',
+            'file.max' => 'O ficheiro excede o tamanho máximo de 16MB.',
         ]);
 
         try {

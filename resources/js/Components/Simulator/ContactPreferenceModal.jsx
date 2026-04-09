@@ -24,23 +24,12 @@ export default function ContactPreferenceModal({ simulationId, onClose }) {
 
         setLoading(true);
         try {
-            const csrfToken = document
-                .querySelector('meta[name="csrf-token"]')
-                ?.getAttribute("content");
-
-            const response = await fetch(route('simulations.update-contact', simulationId), {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': csrfToken,
-                },
-                body: JSON.stringify({ wants_contact: wantsContact }),
+            await window.axios.post(route('simulations.update-contact', simulationId), {
+                wants_contact: wantsContact,
             });
 
-            if (response.ok) {
-                setShow(false);
-                if (onClose) onClose();
-            }
+            setShow(false);
+            if (onClose) onClose();
         } catch (error) {
             console.error('Error updating contact preference:', error);
         } finally {

@@ -69,10 +69,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
         router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
         setPreviewFile(null);
       } else {
-        throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
+        throw new Error(result.message || 'Erro ao carregar o recibo.');
       }
     } catch (error) {
-      handleToast({ message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
+      const serverMessage = error.response?.data?.message || Object.values(error.response?.data?.errors || {}).flat()[0];
+      handleToast({ message: serverMessage || error.message || 'Erro ao carregar o recibo.', type: 'error' });
     } finally {
       setIsUploading(false);
     }
@@ -95,7 +96,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
       // Validate file size (16MB max) for non-image files only.
       // Images are compressed before upload so any size is acceptable here.
       if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
-        handleToast({ message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.', type: 'error' });
+        handleToast({ message: 'O ficheiro excede o tamanho máximo de 16MB.', type: 'error' });
         return;
       }
       try {

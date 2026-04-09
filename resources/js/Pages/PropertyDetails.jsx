@@ -303,36 +303,17 @@ export default function PropertyDetails({ property }) {
                                             onClick={() => {
                                                 // Track lead generation
                                                 if (property.id && property.agent_id) {
-                                                    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
-                                                    if (csrfToken) {
-                                                        fetch('/api/real-estate/leads', {
-                                                            method: 'POST',
-                                                            headers: {
-                                                                'Content-Type': 'application/json',
-                                                                'X-CSRF-TOKEN': csrfToken,
-                                                                'Accept': 'application/json',
-                                                            },
-                                                            body: JSON.stringify({
-                                                                house_id: property.id,
-                                                                agent_id: property.agent_id,
-                                                                source: 'whatsapp_contact',
-                                                            }),
-                                                        })
-                                                        .then(response => {
-                                                            if (!response.ok) {
-                                                                console.error('Failed to track lead:', response.status, response.statusText);
-                                                            }
-                                                            return response.json();
-                                                        })
-                                                        .then(data => {
-                                                            console.log('Lead tracked successfully:', data);
-                                                        })
-                                                        .catch(error => {
-                                                            console.error('Error tracking lead:', error);
-                                                        });
-                                                    } else {
-                                                        console.error('CSRF token not found');
-                                                    }
+                                                    window.axios.post('/api/real-estate/leads', {
+                                                        house_id: property.id,
+                                                        agent_id: property.agent_id,
+                                                        source: 'whatsapp_contact',
+                                                    })
+                                                    .then(response => {
+                                                        console.log('Lead tracked successfully:', response.data);
+                                                    })
+                                                    .catch(error => {
+                                                        console.error('Error tracking lead:', error);
+                                                    });
                                                 } else {
                                                     console.warn('Missing property.id or property.agent_id:', { id: property.id, agent_id: property.agent_id });
                                                 }

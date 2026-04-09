@@ -154,29 +154,24 @@ export default function GenerateCommissions({ auth }) {
 
 
         try {
+            const response = await window.axios.post(route("commissions.generate-post"), formData);
+            const responseData = response.data;
 
-            // Get fresh CSRF token
-            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+            setIsProcessing(false);
 
-            if (!csrfToken) {
-                console.error("CSRF token not found - refreshing page");
-                setIsProcessing(false);
-                window.location.reload();
-                return;
+            // Show statistics modal if available
+            if (responseData.importStats && Object.keys(responseData.importStats).length > 0) {
+                setImportStats(responseData);
+                setShowStatsModal(true);
+            } else {
+                handleToast({
+                    message: 'Comissões geradas com sucesso!',
+                    type: 'success',
+                    description: responseData.message || 'As comissões foram calculadas e guardadas na base de dados.'
+                });
             }
-
-            const response = await fetch(route("commissions.generate-post"), {
-                method: 'POST',
-                headers: {
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': csrfToken,
-                    'Accept': 'application/json',
-                },
-                body: formData
-            });
-
-            if (response.status === 419) {
-                // CSRF token expired - reload page to get fresh token
+        } catch (error) {
+            if (error.response?.status === 419) {
                 handleToast({
                     message: 'Sessão expirada',
                     type: 'warning',
@@ -186,41 +181,11 @@ export default function GenerateCommissions({ auth }) {
                 return;
             }
 
-            if (response.ok) {
-
-                // Try to get response data with statistics
-                const responseData = await response.json().catch(() => ({}));
-
-                setIsProcessing(false);
-
-                // Show statistics modal if available
-                if (responseData.importStats && Object.keys(responseData.importStats).length > 0) {
-                    setImportStats(responseData);
-                    setShowStatsModal(true);
-                } else {
-                    handleToast({
-                        message: 'Comissões geradas com sucesso!',
-                        type: 'success',
-                        description: responseData.message || 'As comissões foram calculadas e guardadas na base de dados.'
-                    });
-                }
-            } else {
-                const errorData = await response.json().catch(() => ({}));
-
-                const errorMessage = errorData.message || 'Ocorreu um erro durante o processamento.';
-
-                handleToast({
-                    message: 'Erro ao gerar comissões',
-                    type: 'error',
-                    description: errorMessage
-                });
-                setIsProcessing(false);
-            }
-        } catch (error) {
+            const errorMessage = error.response?.data?.message || 'Ocorreu um erro durante o processamento.';
             handleToast({
                 message: 'Erro ao gerar comissões',
                 type: 'error',
-                description: 'Ocorreu um erro durante o processamento. Verifique a consola para mais detalhes.'
+                description: errorMessage
             });
             setIsProcessing(false);
         }

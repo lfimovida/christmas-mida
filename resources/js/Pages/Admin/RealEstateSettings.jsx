@@ -199,14 +199,8 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
             formData.append('order', update.order);
             formData.append('is_active', update.stat.is_active ? 1 : 0);
             formData.append('_method', 'PUT');
-            
-            return fetch(route("admin.real-estate.statistics.update", update.id), {
-                method: 'POST',
-                body: formData,
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                },
-            });
+
+            return window.axios.post(route("admin.real-estate.statistics.update", update.id), formData);
         });
 
         Promise.all(updatePromises).then(() => {

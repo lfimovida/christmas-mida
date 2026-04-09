@@ -30,16 +30,9 @@ export default function SalaryReceiptUploader({
             formData.append('file', file);
             formData.append('amount', uploadAmount || receiptAmount || amount || '');
 
-            const response = await fetch(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`), {
-                method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: formData,
-            });
+            const response = await window.axios.post(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`), formData);
 
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -55,7 +48,7 @@ export default function SalaryReceiptUploader({
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                message: error.response?.data?.message || error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
                 type: 'error',
             });
         } finally {
@@ -73,15 +66,9 @@ export default function SalaryReceiptUploader({
         setIsDeleting(true);
 
         try {
-            const response = await fetch(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`), {
-                method: 'DELETE',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-            });
+            const response = await window.axios.delete(apiUrl(`/api/salaries/${salaryPaymentId}/receipt`));
 
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -97,7 +84,7 @@ export default function SalaryReceiptUploader({
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao eliminar recibo',
+                message: error.response?.data?.message || error.message || 'Erro ao eliminar recibo',
                 type: 'error',
             });
         } finally {

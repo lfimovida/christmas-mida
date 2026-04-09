@@ -91,14 +91,9 @@ export default function SalaryPaymentList({ userId, userName }) {
             if (filters.end_date) params.append('end_date', filters.end_date);
             if (filters.is_paid !== '') params.append('is_paid', filters.is_paid);
 
-            const response = await fetch(apiUrl(`/api/salaries?${params.toString()}`), {
-                headers: {
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'Accept': 'application/json',
-                },
-            });
-            const data = await response.json();
-            
+            const response = await window.axios.get(apiUrl(`/api/salaries?${params.toString()}`));
+            const data = response.data;
+
             // Handle paginated response
             if (data.data) {
                 setSalaryPayments(Array.isArray(data.data) ? data.data : []);
@@ -125,23 +120,15 @@ export default function SalaryPaymentList({ userId, userName }) {
         }
 
         try {
-            const response = await fetch(apiUrl('/api/salaries'), {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                },
-                body: JSON.stringify({
-                    user_id: userId,
-                    month: createForm.month,
-                    year: createForm.year,
-                    amount: parseFloat(createForm.amount || 0),
-                    notes: createForm.notes,
-                }),
+            const response = await window.axios.post(apiUrl('/api/salaries'), {
+                user_id: userId,
+                month: createForm.month,
+                year: createForm.year,
+                amount: parseFloat(createForm.amount || 0),
+                notes: createForm.notes,
             });
 
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -161,7 +148,7 @@ export default function SalaryPaymentList({ userId, userName }) {
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao criar pagamento de salário',
+                message: error.response?.data?.message || error.message || 'Erro ao criar pagamento de salário',
                 type: 'error',
             });
         }
@@ -203,16 +190,9 @@ export default function SalaryPaymentList({ userId, userName }) {
         if (!paymentToMarkPaid) return;
 
         try {
-            const response = await fetch(apiUrl(`/api/salaries/${paymentToMarkPaid.id}/mark-paid`), {
-                method: 'POST',
-                headers: {
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'Accept': 'application/json',
-                },
-            });
+            const response = await window.axios.post(apiUrl(`/api/salaries/${paymentToMarkPaid.id}/mark-paid`));
 
-            const result = await response.json();
+            const result = response.data;
 
             if (result.success) {
                 handleToast({
@@ -228,7 +208,7 @@ export default function SalaryPaymentList({ userId, userName }) {
             }
         } catch (error) {
             handleToast({
-                message: error.message || 'Erro ao marcar como pago',
+                message: error.response?.data?.message || error.message || 'Erro ao marcar como pago',
                 type: 'error',
             });
         }
@@ -345,18 +325,10 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                 value={payment.notes}
                                                 onChange={async (e) => {
                                                     try {
-                                                        const response = await fetch(apiUrl(`/api/salaries/${payment.id}`), {
-                                                            method: 'PUT',
-                                                            headers: {
-                                                                'Content-Type': 'application/json',
-                                                                'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                                                                'X-Requested-With': 'XMLHttpRequest',
-                                                            },
-                                                            body: JSON.stringify({
-                                                                notes: e.target.value,
-                                                            }),
+                                                        const response = await window.axios.put(apiUrl(`/api/salaries/${payment.id}`), {
+                                                            notes: e.target.value,
                                                         });
-                                                        const result = await response.json();
+                                                        const result = response.data;
                                                         if (result.success) {
                                                             loadSalaryPayments();
                                                         } else {
@@ -364,7 +336,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                         }
                                                     } catch (error) {
                                                         handleToast({
-                                                            message: error.message || 'Erro ao atualizar notas',
+                                                            message: error.response?.data?.message || error.message || 'Erro ao atualizar notas',
                                                             type: 'error',
                                                         });
                                                     }
@@ -382,18 +354,10 @@ export default function SalaryPaymentList({ userId, userName }) {
                                             value={payment.notes || ''}
                                             onChange={async (e) => {
                                                 try {
-                                                    const response = await fetch(apiUrl(`/api/salaries/${payment.id}`), {
-                                                        method: 'PUT',
-                                                        headers: {
-                                                            'Content-Type': 'application/json',
-                                                            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
-                                                            'X-Requested-With': 'XMLHttpRequest',
-                                                        },
-                                                        body: JSON.stringify({
-                                                            notes: e.target.value,
-                                                        }),
+                                                    const response = await window.axios.put(apiUrl(`/api/salaries/${payment.id}`), {
+                                                        notes: e.target.value,
                                                     });
-                                                    const result = await response.json();
+                                                    const result = response.data;
                                                     if (result.success) {
                                                         loadSalaryPayments();
                                                     } else {
@@ -401,7 +365,7 @@ export default function SalaryPaymentList({ userId, userName }) {
                                                     }
                                                 } catch (error) {
                                                     handleToast({
-                                                        message: error.message || 'Erro ao atualizar notas',
+                                                        message: error.response?.data?.message || error.message || 'Erro ao atualizar notas',
                                                         type: 'error',
                                                     });
                                                 }

@@ -52,11 +52,12 @@ export default function ReceiptUploader({
                     });
                 }
             } else {
-                throw new Error('O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.');
+                throw new Error(result.message || 'Erro ao carregar o recibo.');
             }
         } catch (error) {
+            const serverMessage = error.response?.data?.message || Object.values(error.response?.data?.errors || {}).flat()[0];
             handleToast({
-                message: error.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                message: serverMessage || error.message || 'Erro ao carregar o recibo.',
                 type: 'error',
             });
         } finally {
@@ -129,7 +130,7 @@ export default function ReceiptUploader({
             // Images are compressed before upload so any size is acceptable here.
             if (!file.type.startsWith('image/') && file.size > 16 * 1024 * 1024) {
                 handleToast({
-                    message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+                    message: 'O ficheiro excede o tamanho máximo de 16MB.',
                     type: 'error',
                 });
                 return;
