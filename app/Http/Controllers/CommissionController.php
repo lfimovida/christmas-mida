@@ -986,6 +986,7 @@ class CommissionController extends Controller
                     'user_role' => $c->user?->getRoleNames()->first() ?? 'N/A',
                     'net_amount' => (float) $c->net_amount,
                     'gross_commission' => (float) $c->gross_commission,
+                    'retention_fund' => (float) $c->retention_fund,
                     'total_api' => (float) $c->total_api,
                 ];
             });
