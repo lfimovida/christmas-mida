@@ -1,0 +1,1 @@
+import{j as r,a as o}from"./app-Bvu-TSQ8.js";import{S as e}from"./SecondaryButton-CMTv6M5B.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
