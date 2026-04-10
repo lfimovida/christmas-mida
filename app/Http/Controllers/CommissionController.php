@@ -581,6 +581,20 @@ class CommissionController extends Controller
                     }
                 }
 
+                // Calculate active-only gross (matching PDF logic)
+                $personalFunding = $commissionSummary->getPersonalFunding();
+                $teamFunding = $commissionSummary->getTeamFunding();
+                $activeOnlyGross = round(
+                    $policies->where('status', 'A')->sum('total_commission')
+                    + $personalFunding->commission_receivable
+                    + $teamFunding->commission_receivable
+                    + $personalFunding->royal_receivable
+                    + $teamFunding->royal_receivable
+                    + ($personalTotals->bonus_receivable ?? 0)
+                    + ($teamTotals->bonus_receivable ?? 0),
+                    2
+                );
+
                 return response()->json([
                     'id' => $commissionId,
                     'month' => $month,
@@ -596,7 +610,7 @@ class CommissionController extends Controller
                     ],
                     'status' => 'pending-receipt',
                     'total_api' => (float) $commissionSummary->total_api,
-                    'gross_commission' => (float) $commissionSummary->gross_commission,
+                    'gross_commission' => $activeOnlyGross,
                     'retention_fund' => (float) $commissionSummary->retention_fund,
                     'net_amount' => (float) $commissionSummary->net_amount,
                     'commission_refund_total' => (float) $commissionSummary->commission_refund_total,
@@ -746,7 +760,7 @@ class CommissionController extends Controller
             ->where('status', 'C')->sum('total_commission');
         $exclusionsAdjustment = -$excludedActiveCommission + $excludedCancelledCommission;
 
-        $adjustedGross = (float) $commission->gross_commission;
+        $adjustedGross = $commission->getActiveOnlyGrossCommission();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
         $adjustedNet = (float) $commission->net_amount;
