@@ -68,6 +68,7 @@ export function getTestDataForForm(formType, options = {}) {
             testData.citizen_card = '12345678';
             testData.citizen_card_expiration = '2030-12-31';
             testData.birth_date = '1985-03-10';
+            testData.place_of_birth = 'Lisboa';
             testData.citizenship = 'Portuguesa';
             if (options.genders && options.genders.length > 0) {
                 // SingleSelectionInput with eloquent=true expects the id value

@@ -51,6 +51,7 @@ class InsuranceProposalEmissionController extends Controller
             $person->identity_document_type = $data['identity_document_type'];
         }
         $person->birth_date = $data['birth_date'];
+        $person->place_of_birth = $data['place_of_birth'];
         $person->citizenship = $data['citizenship'];
         $person->gender_id = $data['gender'];
         $person->email = $data['email'] ?? null;

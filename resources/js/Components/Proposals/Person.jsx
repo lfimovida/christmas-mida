@@ -32,6 +32,7 @@ const Person = forwardRef(function Person({
         citizen_card: stepData?.citizen_card || "",
         citizen_card_expiration: stepData?.citizen_card_expiration || "",
         birth_date: stepData?.birth_date || "",
+        place_of_birth: stepData?.place_of_birth || "",
         citizenship: stepData?.citizenship || "",
         gender: stepData?.gender || "",
         email: stepData?.email || "",
@@ -252,7 +253,7 @@ const Person = forwardRef(function Person({
                     value={data.birth_date}
                     onChange={(e) => setData("birth_date", e.target.value)}
                     errorMessage={
-                        errors.citizenship && "Insira a data de nascimento"
+                        errors.birth_date && "Insira a data de nascimento"
                     }
                 />
 
@@ -310,6 +311,19 @@ const Person = forwardRef(function Person({
                     placeholder="Se a morada for a mesma: Mesma do tomador"
                     onChange={(e) => setData("address", e.target.value)}
                     errorMessage={errors.address && "Insira a sua morada"}
+                />
+
+                <TextInput
+                    id="place_of_birth"
+                    type="text"
+                    name="place_of_birth"
+                    value={data.place_of_birth}
+                    title="Naturalidade"
+                    placeholder="Ex: Lisboa"
+                    onChange={(e) => setData("place_of_birth", e.target.value)}
+                    errorMessage={
+                        errors.place_of_birth && "Insira a naturalidade"
+                    }
                 />
 
                 <TextInput
