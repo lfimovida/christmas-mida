@@ -522,12 +522,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   </View>
                 );
               })}
-              <View style={styles.summaryRow}>
+              {/* Total Cancelado — escondido porque já está reflectido no Subtotal Pessoal */}
+              {/* <View style={styles.summaryRow}>
                 <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado</Text>
                 <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
                 <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
                 <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
-              </View>
+              </View> */}
             </View>
           )}
 
@@ -632,12 +633,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                     </View>
                   );
                 })}
-                <View style={styles.summaryRow}>
+                {/* Total Cancelado Equipa — escondido porque já está reflectido no Subtotal Equipa */}
+                {/* <View style={styles.summaryRow}>
                   <Text style={[styles.tableRowText, styles.tableCol5]}>Total Cancelado Equipa</Text>
                   <Text style={[styles.tableRowText, styles.tableCol6]}></Text>
                   <Text style={[styles.tableRowText, styles.tableCol7]}></Text>
                   <Text style={[styles.tableRowText, styles.tableCol8, { color: '#FF6B6B' }]}>{formatarCurrency(teamCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
-                </View>
+                </View> */}
               </View>
             )}
 
