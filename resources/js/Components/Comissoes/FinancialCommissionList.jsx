@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { router } from '@inertiajs/react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/Components/ui/card';
 import { Button } from '@/Components/ui/button';
 import { Checkbox } from '@/Components/ui/checkbox';
@@ -8,11 +9,11 @@ import ReceiptUploader from './ReceiptUploader';
 import { ViewMoreCommission } from './viewMoreCommission';
 import { formatarCurrency } from '@/lib/format-currency';
 import { formatDatePt } from '@/lib/formatPtDate';
-import { 
-    Calendar, 
-    CheckCircle2, 
-    AlertCircle, 
-    Download, 
+import {
+    Calendar,
+    CheckCircle2,
+    AlertCircle,
+    Download,
     FileCheck,
     FileText,
     Search,
@@ -66,6 +67,7 @@ const getStatusBadgeColor = (status) => {
 };
 
 export default function FinancialCommissionList({ commissions = [], users = [], initialFilters = {} }) {
+    const queryClient = useQueryClient();
     const [selectedCommissionIds, setSelectedCommissionIds] = useState([]);
     const [filters, setFilters] = useState({
         user_id: initialFilters.user_id ? String(initialFilters.user_id) : '',
@@ -146,6 +148,9 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                 handleToast({
                     message: `${result.success_count} comissões marcadas como pagas`,
                     type: 'success',
+                });
+                selectedCommissionIds.forEach(id => {
+                    queryClient.invalidateQueries({ queryKey: ['commission-summary', id] });
                 });
                 setSelectedCommissionIds([]);
                 router.reload({ only: ['commissions'] });
@@ -508,6 +513,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                             const result = response.data;
                                                             if (result.success) {
                                                                 handleToast({ message: 'Comissão marcada como paga', type: 'success' });
+                                                                queryClient.invalidateQueries({ queryKey: ['commission-summary', commission.id] });
                                                                 router.reload({ only: ['commissions'] });
                                                             } else {
                                                                 throw new Error(result.message);
@@ -520,6 +526,35 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                     className="bg-green-600 hover:bg-green-700 text-white"
                                                 >
                                                     Marcar como Paga
+                                                </Button>
+                                            )}
+
+                                            {commission.is_paid && (
+                                                <Button
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={async () => {
+                                                        if (!confirm('Tem a certeza que deseja reverter esta comissão para Pendente de Pagamento?')) {
+                                                            return;
+                                                        }
+                                                        try {
+                                                            const response = await window.axios.post(apiUrl(`/api/commissions/${commission.id}/mark-unpaid`));
+                                                            const result = response.data;
+                                                            if (result.success) {
+                                                                handleToast({ message: 'Comissão revertida para Pendente de Pagamento', type: 'success' });
+                                                                queryClient.invalidateQueries({ queryKey: ['commission-summary', commission.id] });
+                                                                router.reload({ only: ['commissions'] });
+                                                            } else {
+                                                                throw new Error(result.message);
+                                                            }
+                                                        } catch (error) {
+                                                            const msg = error.response?.data?.message || error.message;
+                                                            handleToast({ message: msg, type: 'error' });
+                                                        }
+                                                    }}
+                                                    className="text-yellow-700 border-yellow-400 hover:bg-yellow-50"
+                                                >
+                                                    Reverter para Pendente
                                                 </Button>
                                             )}
                                         </div>
