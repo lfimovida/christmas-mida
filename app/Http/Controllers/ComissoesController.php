@@ -157,7 +157,8 @@ class ComissoesController extends Controller
         }
 
         $debtBalance = \App\Models\CancellationDebtBalance::latestBalanceFor($user->id);
-        $retentionFundTotal = Commission::where('user_id', $user->id)->sum('retention_fund');
+        $retentionFundTotal = (float) ($user->opening_retention_fund ?? 0)
+            + (float) Commission::where('user_id', $user->id)->sum('retention_fund');
 
         return Inertia::render('Comissoes/Consultor', [
             'commissionPolicies' => $transformedData,
