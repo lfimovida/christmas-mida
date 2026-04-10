@@ -112,7 +112,7 @@ class ComissoesController extends Controller
 
         // Get monthly commission summaries (only for real users, mock already set above)
         if (!$monthlySummaries->isNotEmpty() || ($user_role != 'Trainee' || !MockModeService::isMockModeEnabled())) {
-            $monthlySummariesQuery = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'receipt'])
+            $monthlySummariesQuery = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'commissionFundingTotals', 'commissionFundings', 'policies', 'receipt'])
                 ->where('user_id', $user->id);
 
             if (!$isPrivilegedUser) {
@@ -144,7 +144,7 @@ class ComissoesController extends Controller
                         'year' => $commission->year,
                         'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
                         'total_api' => (float) $commission->total_api,
-                        'gross_commission' => (float) $commission->gross_commission,
+                        'gross_commission' => $commission->getActiveOnlyGrossCommission(),
                         'net_amount' => (float) $commission->net_amount,
                         'retention_fund' => (float) $commission->retention_fund,
                         'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
@@ -207,7 +207,9 @@ class ComissoesController extends Controller
             'commissionStatus',
             'receipt.document',
             'commissionInsuranceTotals',
-            'commissionFundingTotals'
+            'commissionFundingTotals',
+            'commissionFundings',
+            'policies'
         ]);
 
         // Filter by user
@@ -254,6 +256,8 @@ class ComissoesController extends Controller
                 $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
                 $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
                 
+                $activeGross = $commission->getActiveOnlyGrossCommission();
+
                 return [
                     'id' => $commission->id,
                     'user_id' => $commission->user_id,
@@ -264,7 +268,7 @@ class ComissoesController extends Controller
                     'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
                     'status_name' => $commission->commissionStatus->name ?? 'Pendente de Recibo',
                     'total_api' => (float) $commission->total_api,
-                    'gross_commission' => (float) $commission->gross_commission,
+                    'gross_commission' => $activeGross,
                     'net_amount' => (float) $commission->net_amount,
                     'retention_fund' => (float) $commission->retention_fund,
                     'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
@@ -319,7 +323,7 @@ class ComissoesController extends Controller
         $endDate = request()->get('end_date');
 
         // Query saved commissions from DB (much faster than recalculating)
-        $query = Commission::with(['user:id,name,email', 'user.roles', 'commissionStatus']);
+        $query = Commission::with(['user:id,name,email', 'user.roles', 'commissionStatus', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals']);
 
         if ($userId) {
             $query->where('user_id', $userId);
@@ -360,16 +364,17 @@ class ComissoesController extends Controller
             }
         }
 
-        // Aggregated totals from the full filtered query (before pagination)
-        $totalsQuery = clone $query;
+        // Aggregated totals — compute active-only gross from loaded relations
+        $allForTotals = (clone $query)->get();
+        $totalActiveGross = $allForTotals->sum(fn($c) => $c->getActiveOnlyGrossCommission());
         $aggregatedTotals = [
-            'total_commissions' => $totalsQuery->count(),
-            'total_api' => (float) $totalsQuery->sum('total_api'),
-            'total_gross_commission' => (float) $totalsQuery->sum('gross_commission'),
-            'total_net_amount' => round(max(0, (float) $totalsQuery->sum('gross_commission') - (float) $totalsQuery->sum('retention_fund')), 2),
-            'total_retention_fund' => (float) $totalsQuery->sum('retention_fund'),
-            'total_commission_refund' => (float) $totalsQuery->sum('commission_refund_total'),
-            'total_charged' => (float) $totalsQuery->sum('total_charged'),
+            'total_commissions' => $allForTotals->count(),
+            'total_api' => round($allForTotals->sum('total_api'), 2),
+            'total_gross_commission' => round($totalActiveGross, 2),
+            'total_net_amount' => round(max(0, $totalActiveGross - $allForTotals->sum('retention_fund')), 2),
+            'total_retention_fund' => round((float) $allForTotals->sum('retention_fund'), 2),
+            'total_commission_refund' => round((float) $allForTotals->sum('commission_refund_total'), 2),
+            'total_charged' => round((float) $allForTotals->sum('total_charged'), 2),
             'total_bonus_receivable' => 0,
             'total_bonus_refund' => 0,
         ];
@@ -383,6 +388,7 @@ class ComissoesController extends Controller
 
         $commissions = $dbCommissions->through(function ($c) {
             $status = $c->commissionStatus;
+            $activeGross = $c->getActiveOnlyGrossCommission();
             return [
                 'id' => $c->id,
                 'user_id' => $c->user_id,
@@ -393,7 +399,7 @@ class ComissoesController extends Controller
                 'status' => $status?->slug ?? 'pending-receipt',
                 'status_name' => $status?->name ?? 'Pendente de Recibo',
                 'total_api' => (float) $c->total_api,
-                'gross_commission' => (float) $c->gross_commission,
+                'gross_commission' => $activeGross,
                 'net_amount' => (float) $c->net_amount,
                 'retention_fund' => (float) $c->retention_fund,
                 'commission_refund_total' => (float) $c->commission_refund_total,

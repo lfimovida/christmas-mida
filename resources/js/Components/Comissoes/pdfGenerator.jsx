@@ -772,7 +772,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol5]}>Subtotal Carteira</Text>
               <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(walletTotalCharged)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(walletTotalApi)}</Text>
-              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission + walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+              <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission)}</Text>
             </View>
           )}
 

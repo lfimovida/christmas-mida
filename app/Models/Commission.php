@@ -99,4 +99,25 @@ class Commission extends Model
         $paidStatus = CommissionStatus::where('slug', 'paid')->first();
         return $this->commission_status_id === $paidStatus?->id;
     }
+
+    /**
+     * Calculate the active-only gross commission (matching PDF logic).
+     * Sum of active policy commissions + fundings + royals + bonus receivable.
+     * Requires: policies, commissionFundings, commissionFundingTotals, commissionInsuranceTotals to be loaded.
+     */
+    public function getActiveOnlyGrossCommission(): float
+    {
+        $activePoliciesCommission = $this->policies
+            ->where('status', '!=', 'C')
+            ->whereNotNull('total_commission')
+            ->sum('total_commission');
+
+        $fundingsCommission = $this->commissionFundings->sum('commission');
+
+        $royals = $this->commissionFundingTotals->sum('royal_receivable');
+
+        $bonusReceivable = $this->commissionInsuranceTotals->sum('bonus_receivable');
+
+        return round($activePoliciesCommission + $fundingsCommission + $royals + $bonusReceivable, 2);
+    }
 }

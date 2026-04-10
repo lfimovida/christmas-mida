@@ -974,7 +974,7 @@ class CommissionController extends Controller
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
 
-        $commissions = Commission::with('user.roles')
+        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals'])
             ->where('year', $year)
             ->where('month', $month)
             ->orderByDesc('net_amount')
@@ -986,7 +986,7 @@ class CommissionController extends Controller
                     'user_name' => $c->user?->name ?? 'N/A',
                     'user_role' => $c->user?->getRoleNames()->first() ?? 'N/A',
                     'net_amount' => (float) $c->net_amount,
-                    'gross_commission' => (float) $c->gross_commission,
+                    'gross_commission' => $c->getActiveOnlyGrossCommission(),
                     'retention_fund' => (float) $c->retention_fund,
                     'total_api' => (float) $c->total_api,
                 ];
