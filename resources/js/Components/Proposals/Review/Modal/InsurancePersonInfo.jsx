@@ -66,7 +66,7 @@ export default function InsurancePersonInfo({ title, person }) {
                     <InputReadOnly title="Email" value={person?.email || 'N/A'} />
                     <InputReadOnly title="Contato Telefónico" value={person?.phone_number || 'N/A'} />
                     <InputReadOnly title="MORADA COMPLETA" value={person?.address || 'N/A'} />
-                    <InputReadOnly title="Naturalidade" value={person?.place_of_birth || 'N/A'} />
+                    {person?.place_of_birth && <InputReadOnly title="Naturalidade" value={person.place_of_birth} />}
                     <InputReadOnly title="CÓDIGO POSTAL" value={person?.zip_code || 'N/A'} />
                     <InputReadOnly title="ESTADO CIVIL" value={person?.marital_status || 'N/A'} />
                     <InputReadOnly title="PROFISSÃO" value={person?.profession || 'N/A'} />
