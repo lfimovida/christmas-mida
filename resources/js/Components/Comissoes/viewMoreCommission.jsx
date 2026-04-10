@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, Download, Plus, Pencil, Trash2, X, RotateCcw } from "lucide-react";
+import { Calendar, Eye, LucideBookUser, ReceiptEuroIcon, User, Wallet, FileCheck, FileText, Download, Plus, Pencil, Trash2, X, RotateCcw } from "lucide-react";
 import { FaSpinner } from "react-icons/fa";
 import { MdOutlineFileUpload, MdCheckCircle, MdDelete, MdClose } from 'react-icons/md';
 import { useDropzone } from 'react-dropzone';
@@ -183,7 +183,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="detail" className='overflow-y-auto max-h-[calc(98vh-200px)]'>
+          <TabsContent value="detail" className='overflow-y-auto max-h-[calc(98vh-200px)] pb-4'>
             {isError ? (
               <div className="flex flex-col w-full h-64 items-center justify-center gap-2 p-4">
                 <div className="text-red-500 text-center">
@@ -414,7 +414,17 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
                 <div className="mt-4 px-4">
                   <div className="flex items-center justify-between mb-3">
-                    <span className="uppercase text-xs text-primary font-bold">Ajustes Manuais:</span>
+                    <div className="flex items-center gap-2">
+                      <div className="p-2 bg-amber-100 rounded-lg">
+                        <FileText size={16} className="text-amber-600" />
+                      </div>
+                      <span className="text-sm font-bold text-primary">Ajustes Manuais</span>
+                      {commissionSummary?.adjustments?.length > 0 && (
+                        <span className="bg-amber-100 text-amber-700 text-xs font-bold px-2 py-0.5 rounded-full">
+                          {commissionSummary.adjustments.length}
+                        </span>
+                      )}
+                    </div>
                     {commissionSummary?.status !== 'paid' && (
                       <Button
                         variant="outline"
@@ -488,7 +498,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                               });
                               setAdjustmentDesc(''); setAdjustmentAmount(''); setShowAdjustmentForm(false);
                               handleToast({ message: 'Ajuste adicionado!', type: 'success' });
-                              window.location.reload();
+                              queryClient.invalidateQueries(['commission-summary', commissionId]);
                             } catch (e) {
                               handleToast({ message: 'Erro ao adicionar ajuste', type: 'error' });
                             }
@@ -517,7 +527,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                 onClick={async () => {
                                   if (!confirm('Eliminar este ajuste?')) return;
                                   await window.axios.delete(`/web-api/commission/${commissionId}/adjustments/${adj.id}`);
-                                  window.location.reload();
+                                  handleToast({ message: 'Ajuste removido!', type: 'success' });
+                                  queryClient.invalidateQueries(['commission-summary', commissionId]);
                                 }}
                                 className="text-red-400 hover:text-red-600"
                               >
@@ -527,9 +538,9 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           </div>
                         </div>
                       ))}
-                      <div className="flex justify-between px-3 py-1 font-bold text-sm border-t border-gray-300 mt-2 pt-2">
-                        <span>Total Ajustes</span>
-                        <span className={commissionSummary.adjustments_total >= 0 ? 'text-green-700' : 'text-red-600'}>
+                      <div className={`flex justify-between items-center px-4 py-3 rounded-lg mt-3 font-bold text-sm ${commissionSummary.adjustments_total >= 0 ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
+                        <span className="text-primary">Total Ajustes</span>
+                        <span className={`text-base ${commissionSummary.adjustments_total >= 0 ? 'text-green-700' : 'text-red-600'}`}>
                           {commissionSummary.adjustments_total >= 0 ? '+' : ''}{formatarCurrency(commissionSummary.adjustments_total)}
                         </span>
                       </div>

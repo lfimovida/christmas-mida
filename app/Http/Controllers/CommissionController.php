@@ -629,7 +629,8 @@ class CommissionController extends Controller
             'policies',
             'commissionStatus',
             'receipt.document',
-            'user' // Add user relationship to get consultant name
+            'user',
+            'adjustments.createdByUser',
         ]);
 
         // Financial/CEO users can view any commission, others only their own
