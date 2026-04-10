@@ -577,7 +577,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   year: commissionSummary.year,
                   status: commissionSummary.status,
                   total_amount: commissionSummary.gross_commission,
-                  total_value: commissionSummary.net_amount,
+                  total_value: Math.max(0, commissionSummary.gross_commission - commissionSummary.retention_fund),
                   gross_commission: commissionSummary.gross_commission,
                   retention_fund: commissionSummary.retention_fund,
                   commission_refund_total: commissionSummary.commission_refund_total,
