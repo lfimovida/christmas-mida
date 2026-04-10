@@ -760,8 +760,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* Subtotal Carteira — escondido a pedido do cliente */}
-          {/* {(walletPolicies.length > 0 || walletCancelledPolicies.length > 0) && (
+          {/* Subtotal Carteira */}
+          {(walletPolicies.length > 0 || walletCancelledPolicies.length > 0) && (
             <View style={styles.summaryRow}>
               <Text style={[styles.tableRowText, styles.tableCol1]}></Text>
               <Text style={[styles.tableRowText, styles.tableCol2]}></Text>
@@ -772,7 +772,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(walletTotalApi)}</Text>
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission + walletCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
             </View>
-          )} */}
+          )}
 
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
@@ -844,12 +844,76 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* Linha de Total de comissão bruta — apenas apólices ativas (sem canceladas) */}
-          <View style={[styles.summaryRow, { marginTop: 25, borderTopWidth: 2, borderTopColor: '#FFB100', paddingTop: 10 }]}>
-            <Text style={[styles.tableRowText, { width: '62%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
-            <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(grandTotalApi)}</Text>
-            <Text style={[styles.tableRowText, styles.tableCol8, { fontWeight: 'bold' }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+          {/* Resumo de composição da comissão bruta */}
+          <View style={{ marginTop: 25, borderTopWidth: 2, borderTopColor: '#FFB100', paddingTop: 10 }}>
+            <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#FFB100', marginBottom: 8 }}>RESUMO DA COMISSÃO BRUTA</Text>
+
+            {/* Cabeçalho do resumo */}
+            <View style={{ flexDirection: 'row', paddingVertical: 4, paddingHorizontal: 8, borderBottomWidth: 1, borderBottomColor: '#555' }}>
+              <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#999' }]}></Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#999' }]}>Valor Cobrado</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#999' }]}>Total API</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#999' }]}>Comissão</Text>
+            </View>
+
+            {/* Subtotal Produção Pessoal */}
+            <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+              <Text style={[styles.tableRowText, { width: '40%' }]}>Produção Pessoal</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(personalTotalCharged)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(personalTotalApi)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(personalTotalCommission)}</Text>
+            </View>
+
+            {/* Subtotal Produção Equipa */}
+            {teamProductionPolicies.length > 0 && (
+              <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Produção de Equipa</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamTotalCharged)}</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamTotalApi)}</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamTotalCommission)}</Text>
+              </View>
+            )}
+
+            {/* Subtotal Carteira */}
+            {walletPolicies.length > 0 && (
+              <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Carteira de Clientes</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(walletTotalCharged)}</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(walletTotalApi)}</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(walletTotalCommission)}</Text>
+              </View>
+            )}
+
+            {/* Subtotal Financiamentos */}
+            {totalFundingCommission > 0 && (
+              <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Financiamentos</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(totalFundingCommission)}</Text>
+              </View>
+            )}
+
+            {/* Rappel */}
+            {bonusReceivable > 0 && (
+              <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Rappel</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(bonusReceivable)}</Text>
+              </View>
+            )}
+
+            {/* Linha separadora */}
+            <View style={{ borderTopWidth: 1, borderTopColor: '#555', marginHorizontal: 8, marginTop: 5 }} />
+
+            {/* TOTAL COMISSÃO BRUTA */}
+            <View style={{ flexDirection: 'row', paddingVertical: 6, paddingHorizontal: 8, backgroundColor: '#333' }}>
+              <Text style={[styles.tableRowText, { width: '40%', fontWeight: 'bold', fontSize: 11 }]}>TOTAL COMISSÃO BRUTA</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(personalTotalCharged + teamTotalCharged + walletTotalCharged)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold' }]}>{formatarCurrency(grandTotalApi)}</Text>
+              <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontWeight: 'bold', fontSize: 11 }]}>{formatarCurrency(activeOnlyGrossCommission)}</Text>
+            </View>
           </View>
 
           {/* Resumo final */}
