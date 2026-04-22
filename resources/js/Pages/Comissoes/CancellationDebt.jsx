@@ -124,7 +124,7 @@ export default function CancellationDebt({ auth, agent, debt_balance, retention_
                     </Card>
                     <Card className="border-0 shadow-xl rounded-3xl bg-gradient-to-br from-green-50 to-green-100">
                         <CardContent className="p-6">
-                            <p className="text-sm text-green-600 font-medium mb-1">Fundo de Retenção Acumulado</p>
+                            <p className="text-sm text-green-600 font-medium mb-1">Fundo de Retenção de Cancelados</p>
                             <p className="text-3xl font-bold text-green-800 mt-1">
                                 {formatarCurrency(retention_fund)}
                             </p>

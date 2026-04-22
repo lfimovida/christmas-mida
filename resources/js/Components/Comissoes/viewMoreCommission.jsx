@@ -257,7 +257,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-sm">Fundo de retenção acumulado:</span>
+                            <span className="text-sm">Fundo de retenção de cancelados:</span>
                             <span className="font-bold text-slate-700">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (
@@ -287,7 +287,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                             </span>
                           </div>
                           <div className="flex justify-between">
-                            <span className="text-sm">Fundo de retenção acumulado:</span>
+                            <span className="text-sm">Fundo de retenção de cancelados:</span>
                             <span className="font-bold text-slate-700">
                               {formatarCurrency(commissionSummary.retention_fund_total || 0)}
                               {commissionSummary.retention_fund_cap > 0 && (

@@ -972,7 +972,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>
-                  Fundo de retenção acumulado{retentionFundCap > 0 ? ` (limite ${formatarCurrency(retentionFundCap)})` : ''}:
+                  Fundo de retenção de cancelados{retentionFundCap > 0 ? ` (limite ${formatarCurrency(retentionFundCap)})` : ''}:
                 </Text>
                 <Text style={[styles.totalValue, { width: '35%' }]}>
                   {formatarCurrency(retentionFundTotal)}

@@ -204,7 +204,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                 )}
                 <Card className="border-slate-200 bg-slate-50">
                     <CardContent className="py-3 px-4 flex justify-between items-center">
-                        <span className="text-sm font-medium text-slate-700">Fundo de retenção acumulado</span>
+                        <span className="text-sm font-medium text-slate-700">Fundo de retenção de cancelados</span>
                         <span className="text-base font-bold text-slate-700">{formatarCurrency(retentionFundTotal)}</span>
                     </CardContent>
                 </Card>
