@@ -1036,7 +1036,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
         </View>
 
         {/* Rodapé */}
-        <Text style={styles.footer}>Francisco Barbosa Lda.</Text>
+        <Text style={styles.footer}>GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA</Text>
       </Page>
     </Document>
   );

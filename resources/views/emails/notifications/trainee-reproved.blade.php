@@ -32,7 +32,7 @@
         <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
         <p style="font-size: 12px; color: #888;">
             Esta mensagem foi gerada automaticamente pelo sistema de gestão da academia.<br>
-            GRUPO LIBERDADE FINANCEIRA &mdash; NIF 515326720
+            GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA &mdash; NIF 515326720
         </p>
     </div>
 </body>

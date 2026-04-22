@@ -449,7 +449,7 @@ const SingleCommissionDocument = ({ commission, logoUrl = null }) => {
         </View>
 
         {/* Rodapé */}
-        <Text style={styles.footer}>Francisco Barbosa Lda. - Documento gerado em {formatarData()}</Text>
+        <Text style={styles.footer}>GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA - Documento gerado em {formatarData()}</Text>
       </Page>
     </Document>
   );
