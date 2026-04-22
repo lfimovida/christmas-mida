@@ -75,7 +75,7 @@ export default function Homepage({ auth, children }) {
 
                 {homepageNewsSection && (
                     <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
-                        <div className="flex flex-col space-y-6 w-full md:w-1/3">
+                        <div className="flex flex-col space-y-6 w-full md:w-1/2">
                             {homepageNewsSection.tags && (
                                 <span className="text-accent text-xs font-normal">
                                     {homepageNewsSection.tags}
@@ -100,12 +100,12 @@ export default function Homepage({ auth, children }) {
                                 </button>
                             )}
                         </div>
-                        <div className="w-full md:flex-1 flex flex-col md:flex-row justify-end items-center gap-4">
+                        <div className="w-full md:w-1/2 flex flex-col md:flex-row justify-end items-center gap-4">
                             {homepageNewsSection.image && (
                                 <img
                                     src={getImageUrl(homepageNewsSection.image)}
                                     alt={homepageNewsSection.title || 'News section'}
-                                    className="h-auto w-auto max-w-xs md:max-w-sm object-contain"
+                                    className="h-auto w-full max-w-sm md:max-w-md lg:max-w-lg object-contain"
                                 />
                             )}
                         </div>
