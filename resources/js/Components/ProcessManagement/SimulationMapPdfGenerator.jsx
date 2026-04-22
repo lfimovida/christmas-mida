@@ -123,7 +123,7 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
   };
 
   const expenseRows = [
-    { key: 'mensalidade', label: 'Mensalidade' },
+    { key: 'mensalidade', label: 'Valor do crédito' },
     { key: 'duracao', label: 'Duração' },
     { key: 'seguroVida', label: 'Seguro de Vida' },
     { key: 'multirriscos', label: 'Multirriscos' },

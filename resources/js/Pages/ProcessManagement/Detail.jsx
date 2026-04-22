@@ -1013,7 +1013,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], canEdit = false }) {
+function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], canEdit = false, defaultLoanCapital = "" }) {
     const banks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
     const [isSaving, setIsSaving] = useState(false);
 
@@ -1036,7 +1036,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 
             banks.forEach((bank, index) => {
                 const map = initialSimulationMaps.find(m => m.bank_name === bank);
-                expensesData.mensalidade[index] = map?.mensalidade || "";
+                expensesData.mensalidade[index] = map?.mensalidade || defaultLoanCapital || "";
                 expensesData.duracao[index] = map?.duracao || "";
                 expensesData.seguroVida[index] = map?.seguro_vida || "";
                 expensesData.multirriscos[index] = map?.multirriscos || "";
@@ -1051,9 +1051,10 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
         }
 
         // Default empty data
+        const defaultMensalidade = defaultLoanCapital || "";
         return {
             expenses: {
-                mensalidade: ["", "", "", "", "", ""],
+                mensalidade: [defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade],
                 duracao: ["", "", "", "", "", ""],
                 seguroVida: ["", "", "", "", "", ""],
                 multirriscos: ["", "", "", "", "", ""],
@@ -1077,7 +1078,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
         const newData = initializeData();
         setExpenses(newData.expenses);
         setRates(newData.rates);
-    }, [initialSimulationMaps]);
+    }, [initialSimulationMaps, defaultLoanCapital]);
 
     const handleSave = async () => {
         if (!proposalId) return;
@@ -1152,7 +1153,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 
                     {/* Expense Rows */}
                     {[
-                        { key: "mensalidade", label: "Mensalidade" },
+                        { key: "mensalidade", label: "Valor do crédito" },
                         { key: "duracao", label: "Duração" },
                         { key: "seguroVida", label: "Seguro de Vida" },
                         { key: "multirriscos", label: "Multirriscos" },
@@ -1920,6 +1921,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 proposalId={proposal?.id}
                                 initialSimulationMaps={proposal?.simulationMaps || []}
                                 canEdit={effectivePermissions.canEditSimulationMap}
+                                defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                             />
                         </section>
                     </div>
