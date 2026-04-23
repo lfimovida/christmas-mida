@@ -43,7 +43,7 @@ export default forwardRef(function TextAreaInput(
                         : className.includes('border')
                             ? "focus:ring-0 "
                             : "border-none focus:border-none focus:ring-0 ") +
-                    (disabled ? " opacity-50 " : " ") +
+                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className
                 }

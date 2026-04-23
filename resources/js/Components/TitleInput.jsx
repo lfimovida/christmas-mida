@@ -6,7 +6,7 @@ export default function TitleInput({
     return (
         <span
             className={`uppercase font-bold ${titleColor} ${
-                disabled && "opacity-50"
+                disabled && "opacity-50 cursor-not-allowed"
             }`}
         >
             {title}

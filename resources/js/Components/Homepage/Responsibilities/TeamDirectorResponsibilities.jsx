@@ -13,6 +13,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
+import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 
 export default function TeamDirectorResponsibilities({ user }) {
     return (
@@ -31,6 +32,7 @@ export default function TeamDirectorResponsibilities({ user }) {
             {<NationalRankingCard invertColors />}
             <CreditCard invertColors />
             <MyPostTrainingFollowupCard invertColors />
+            <StaffRegistrationsCard invertColors />
         </ResponsibilityContainer>
     );
 }

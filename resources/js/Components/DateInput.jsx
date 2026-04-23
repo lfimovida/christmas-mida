@@ -47,7 +47,7 @@ export default forwardRef(function DateInput(
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +
                     " " +
-                    className + (disabled ? ' text-opacity-50' : '')
+                    className + (disabled ? ' text-opacity-50 cursor-not-allowed' : '')
                 }
                 ref={input}
                 placeholder={errorMessage || props.placeholder}

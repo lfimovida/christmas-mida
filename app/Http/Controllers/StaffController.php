@@ -22,6 +22,148 @@ use App\Models\WalletThresholdHistory;
 
 class StaffController extends Controller
 {
+    /**
+     * Role hierarchy rank. Lower number = higher authority.
+     * A user can only assign roles strictly below their own rank.
+     */
+    private const ROLE_RANKS = [
+        'SuperAdmin' => 0,
+        'CEO' => 1,
+        'FinancialDirector' => 2,
+        'OperationsDirector' => 2,
+        'MarketingDirector' => 2,
+        'AcademyDirector' => 2,
+        'CreditManager' => 2,
+        'RealEstateManager' => 2,
+        'NationalCoordinator' => 3,
+        'AdministrativeCoordinator' => 3,
+        'NorthCoordinator' => 4,
+        'SouthCoordinator' => 4,
+        'Coordinator' => 5,
+        'JuniorDistrictDirector' => 6,
+        'TeamDirector' => 7,
+        'Trainer' => 8,
+        'Consultant' => 9,
+        'RealEstateAgent' => 9,
+        'Trainee' => 10,
+        'Inactive' => 99,
+    ];
+
+    /**
+     * Role names the authenticated user is allowed to assign to others.
+     * CEO and SuperAdmin bypass the hierarchy check and can assign any role.
+     */
+    private function allowedRoleNamesForCurrentUser(): array
+    {
+        $currentRole = Auth::user()?->getRoleNames()?->first();
+
+        if (in_array($currentRole, ['CEO', 'SuperAdmin'], true)) {
+            return array_keys(self::ROLE_RANKS);
+        }
+
+        $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
+
+        return array_keys(array_filter(
+            self::ROLE_RANKS,
+            fn ($rank) => $rank > $currentRank
+        ));
+    }
+
+    /**
+     * DDJ and TeamDirector can only manage role records for their own subordinates.
+     * AdministrativeCoordinator can manage roles of any user ranked below them.
+     * CEO and SuperAdmin are unrestricted; other roles are rejected.
+     */
+    private function assertCanManageRoleFor(User $target): void
+    {
+        $authUser = Auth::user();
+        if ($authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            return;
+        }
+
+        if ($authUser->hasRole('AdministrativeCoordinator')) {
+            if (!$this->targetIsBelowCurrentUserRank($target)) {
+                abort(403, 'Não tem permissão para gerir cargos deste utilizador.');
+            }
+            return;
+        }
+
+        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
+            if (!$authUser->getTeamMembers()->contains('id', $target->id)) {
+                abort(403, 'Só pode alterar cargos de membros da sua equipa.');
+            }
+            return;
+        }
+
+        abort(403, 'Não tem permissão para gerir cargos.');
+    }
+
+    /**
+     * True when the target user's current role has a strictly higher rank number
+     * (i.e. lower authority) than the authenticated user.
+     */
+    private function targetIsBelowCurrentUserRank(User $target): bool
+    {
+        $currentRole = Auth::user()?->getRoleNames()?->first();
+        $targetRole = $target->getRoleNames()->first();
+        $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
+        $targetRank = self::ROLE_RANKS[$targetRole] ?? PHP_INT_MAX;
+        return $targetRank > $currentRank;
+    }
+
+    /**
+     * Apply a role change to a user: syncs the role, closes the open role history
+     * entry, opens a new one, handles trainee transitions, and dispatches the
+     * change notification. No-ops when the role has not actually changed.
+     */
+    private function applyRoleChange(User $user, string $newRoleName): void
+    {
+        $oldRoleName = $user->getRoleNames()->first();
+        if ($oldRoleName === $newRoleName) {
+            return;
+        }
+
+        $user->syncRoles([$newRoleName]);
+
+        if ($oldRoleName === 'Trainee' && in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
+            AcademyTrainee::where('user_id', $user->id)
+                ->first()
+                ?->markCompletedDueToRoleChange();
+        }
+
+        if ($newRoleName === 'Trainee') {
+            AcademyTrainee::ensureRecordFor($user);
+        }
+
+        $currentRoleHistory = RoleHistory::where('user_id', $user->id)
+            ->whereNull('end_date')
+            ->first();
+
+        if ($currentRoleHistory) {
+            $currentRoleHistory->update(['end_date' => Carbon::now()->format('Y-m-d')]);
+        }
+
+        RoleHistory::create([
+            'user_id' => $user->id,
+            'role_name' => $newRoleName,
+            'start_date' => Carbon::now()->format('Y-m-d'),
+            'end_date' => null,
+            'changed_by_user_id' => Auth::id(),
+        ]);
+
+        try {
+            \App\Services\EmailNotificationService::send('user_role_changed', [
+                'user_id' => $user->id,
+                'user_name' => $user->name,
+                'user_email' => $user->email,
+                'old_role' => $oldRoleName,
+                'new_role' => $newRoleName,
+            ], $user);
+        } catch (\Exception $e) {
+            Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+        }
+    }
+
     private function getMembersFromRoles($roles)
     {
         $members = User::role($roles)->with('roles')->get();
@@ -54,30 +196,53 @@ class StaffController extends Controller
         return [...$supervisors, ...$consultants];
     }
 
+    private const REGISTRABLE_ROLE_NAMES = [
+        'JuniorDistrictDirector',
+        'TeamDirector',
+        'Consultant',
+        'Coordinator',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'FinancialDirector',
+        'AdministrativeCoordinator',
+        'MarketingDirector',
+        'AcademyDirector',
+        'CreditManager',
+        'Inactive',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'Trainer',
+        'Trainee',
+        'RealEstateManager',
+        'RealEstateAgent',
+    ];
+
     private function getAllowedRolesToRegister()
     {
-        $roles = Role::whereIn('name', [
-            'JuniorDistrictDirector',
-            'TeamDirector',
-            'Consultant',
-            'Coordinator',
-            'CEO',
-            'OperationsDirector',
-            'NationalCoordinator',
-            'FinancialDirector',
-            'AdministrativeCoordinator',
-            'MarketingDirector',
-            'AcademyDirector',
-            'CreditManager',
-            'Inactive',
-            'NorthCoordinator',
-            'SouthCoordinator',
-            'Trainer',
-            'Trainee',
-            'RealEstateManager',
-            'RealEstateAgent'
-        ])->orderBy('display_name', 'asc')->get();
-        return $roles;
+        $allowedByHierarchy = $this->allowedRoleNamesForCurrentUser();
+        $filtered = array_values(array_intersect(self::REGISTRABLE_ROLE_NAMES, $allowedByHierarchy));
+
+        return Role::whereIn('name', $filtered)->orderBy('display_name', 'asc')->get();
+    }
+
+    /**
+     * Full list of registrable roles for UI selection. Each role is tagged with a
+     * `disabled` flag so the frontend can display roles the user cannot assign
+     * as locked instead of hiding them. Validation continues to rely on
+     * getAllowedRolesToRegister().
+     */
+    private function getAllRegistrableRolesWithDisabled()
+    {
+        $allowed = array_flip($this->allowedRoleNamesForCurrentUser());
+
+        return Role::whereIn('name', self::REGISTRABLE_ROLE_NAMES)
+            ->orderBy('display_name', 'asc')
+            ->get()
+            ->map(function (Role $role) use ($allowed) {
+                $role->disabled = !isset($allowed[$role->name]);
+                return $role;
+            });
     }
 
     /**
@@ -252,7 +417,7 @@ class StaffController extends Controller
      */
     public function create()
     {
-        return Inertia::render("Staff/Create", ['roles' => $this->getAllowedRolesToRegister(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()]);
+        return Inertia::render("Staff/Create", ['roles' => $this->getAllRegistrableRolesWithDisabled(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()]);
     }
 
     /**
@@ -428,13 +593,36 @@ class StaffController extends Controller
                 'created_at' => $th->created_at?->format('Y-m-d H:i:s'),
             ]);
 
-        $canOverrideWallet = Auth::user()->hasAnyRole(['CEO', 'FinancialDirector']);
-        $canEditAgentCode = Auth::user()->hasAnyRole([
+        $authUser = Auth::user();
+        $canOverrideWallet = $authUser->hasAnyRole(['CEO', 'FinancialDirector']);
+        $canEditAgentCode = $authUser->hasAnyRole([
             'AdministrativeCoordinator',
+            'NationalCoordinator',
             'OperationsDirector',
             'SuperAdmin',
             'CEO',
         ]);
+
+        // Only CEO and SuperAdmin get full edit access. Everyone else falls back
+        // to readOnly, with narrow exceptions for wallet overrides (CEO + FinancialDirector),
+        // agent_code (above list), and role changes (DDJ + TeamDirector over subordinates).
+        $hasFullEdit = $authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+        $readOnly = !$hasFullEdit;
+
+        // DDJ and TeamDirector do not see professional information.
+        $canViewProfessional = !$authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector']);
+
+        // DDJ/TD can change the role of their own subordinates; AdministrativeCoordinator
+        // can change the role of anyone ranked below them. In both cases the new role
+        // is further filtered by hierarchy on submit.
+        $canEditRole = $hasFullEdit;
+        if (!$canEditRole) {
+            if ($authUser->hasRole('AdministrativeCoordinator')) {
+                $canEditRole = $this->targetIsBelowCurrentUserRank($user);
+            } elseif ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
+                $canEditRole = $authUser->getTeamMembers()->contains('id', $user->id);
+            }
+        }
 
         // Load supervision history
         $supervisionHistory = Supervision::where('user_id', $user->id)
@@ -451,7 +639,8 @@ class StaffController extends Controller
 
         return Inertia::render("Staff/Edit", [
             'user' => $user,
-            'roles' => $this->getAllowedRolesToRegister(),
+            'roles' => $this->getAllRegistrableRolesWithDisabled(),
+            'allowedRoleNames' => $this->allowedRoleNamesForCurrentUser(),
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
             'roleHistory' => $roleHistory,
@@ -459,7 +648,9 @@ class StaffController extends Controller
             'supervisionHistory' => $supervisionHistory,
             'canOverrideWallet' => $canOverrideWallet,
             'canEditAgentCode' => $canEditAgentCode,
-            'readOnly' => Auth::user()->hasRole('FinancialDirector'),
+            'canViewProfessional' => $canViewProfessional,
+            'canEditRole' => $canEditRole,
+            'readOnly' => $readOnly,
         ]);
     }
 
@@ -469,6 +660,73 @@ class StaffController extends Controller
     public function update(Request $request, string $id)
     {
         $user = User::findOrFail($id);
+        $authUser = Auth::user();
+
+        // DDJ and TeamDirector can only change the role of their own subordinates.
+        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector']) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            if (!$authUser->getTeamMembers()->contains('id', $user->id)) {
+                abort(403, 'Só pode alterar cargos de membros da sua equipa.');
+            }
+
+            $allowedRolesForChange = $this->getAllowedRolesToRegister();
+            $request->validate([
+                'role' => ['required', Rule::in($allowedRolesForChange->pluck('id')->map(fn ($id) => (string) $id)->toArray())],
+            ]);
+
+            $newRoleName = Role::where('id', $request->role)->first()?->name;
+            if ($newRoleName) {
+                $this->applyRoleChange($user, $newRoleName);
+            }
+
+            return redirect()->back()->with('success', 'Cargo atualizado com sucesso!');
+        }
+
+        // AdministrativeCoordinator can always edit agent_code; the role field is only
+        // editable when the target ranks strictly below them in the hierarchy.
+        if ($authUser->hasRole('AdministrativeCoordinator') && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            $canChangeRole = $this->targetIsBelowCurrentUserRank($user);
+
+            $rules = [
+                'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
+            ];
+            if ($canChangeRole) {
+                $allowedRolesForChange = $this->getAllowedRolesToRegister();
+                $rules['role'] = ['required', Rule::in($allowedRolesForChange->pluck('id')->map(fn ($id) => (string) $id)->toArray())];
+            }
+            $request->validate($rules);
+
+            $newAgentCode = $request->agent_code === '' ? null : $request->agent_code;
+            if ($user->agent_code !== $newAgentCode) {
+                $user->agent_code = $newAgentCode;
+                $user->save();
+            }
+
+            if ($canChangeRole && $request->role) {
+                $newRoleName = Role::where('id', $request->role)->first()?->name;
+                if ($newRoleName) {
+                    $this->applyRoleChange($user, $newRoleName);
+                }
+            }
+
+            return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
+        }
+
+        // NationalCoordinator and OperationsDirector can only edit the agent_code field.
+        // AdministrativeCoordinator is handled above (role + agent_code).
+        $agentCodeOnlyRoles = ['NationalCoordinator', 'OperationsDirector'];
+        if ($authUser->hasAnyRole($agentCodeOnlyRoles) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            $request->validate([
+                'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
+            ]);
+
+            $newAgentCode = $request->agent_code === '' ? null : $request->agent_code;
+            if ($user->agent_code !== $newAgentCode) {
+                $user->agent_code = $newAgentCode;
+                $user->save();
+            }
+
+            return redirect()->back()->with('success', 'Código de agente atualizado!');
+        }
 
         // FinancialDirector can only manage carteira overrides (wallet_force_unlocked
         // and wallet_personal_unlock_threshold) — bypass full validation
@@ -779,9 +1037,10 @@ class StaffController extends Controller
     public function storeRoleHistory(Request $request, string $id)
     {
         $user = User::findOrFail($id);
+        $this->assertCanManageRoleFor($user);
 
         $request->validate([
-            'role_name' => 'required|string',
+            'role_name' => ['required', 'string', Rule::in($this->allowedRoleNamesForCurrentUser())],
             'start_date' => 'required|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'notes' => 'nullable|string|max:1000',
@@ -815,10 +1074,11 @@ class StaffController extends Controller
     public function updateRoleHistory(Request $request, string $id, string $historyId)
     {
         $user = User::findOrFail($id);
+        $this->assertCanManageRoleFor($user);
         $roleHistory = RoleHistory::where('user_id', $user->id)->findOrFail($historyId);
 
         $request->validate([
-            'role_name' => 'required|string',
+            'role_name' => ['required', 'string', Rule::in($this->allowedRoleNamesForCurrentUser())],
             'start_date' => 'required|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'notes' => 'nullable|string|max:1000',
@@ -844,6 +1104,7 @@ class StaffController extends Controller
     public function destroyRoleHistory(string $id, string $historyId)
     {
         $user = User::findOrFail($id);
+        $this->assertCanManageRoleFor($user);
         $roleHistory = RoleHistory::where('user_id', $user->id)->findOrFail($historyId);
 
         if (is_null($roleHistory->end_date)) {

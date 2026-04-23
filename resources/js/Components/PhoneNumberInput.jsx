@@ -9,6 +9,7 @@ export default forwardRef(function PhoneNumberInput(
         errorMessage = null,
         title = null,
         optional = false,
+        disabled = false,
         ...props
     },
     ref
@@ -39,11 +40,13 @@ export default forwardRef(function PhoneNumberInput(
             <input
                 {...props}
                 type={type}
+                disabled={disabled}
                 className={
                     "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
                         : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className
                 }

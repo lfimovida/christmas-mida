@@ -17,7 +17,8 @@ import { format } from 'date-fns';
 import { useState, useEffect } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
+    const roleLocked = readOnly && !canEditRole;
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             {readOnly ? (
@@ -46,15 +47,23 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 value={data.role}
                 eloquent
                 errorMessage={errors.role && "Escolha um dos cargos"}
-                disabled={readOnly}
+                disabled={roleLocked}
             />
 
-            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={readOnly} />
+            {showInlineSubmit && (
+                <div className="flex justify-end">
+                    <PrimaryButton disabled={processing}>
+                        {processing ? 'A atualizar...' : 'Guardar Cargo'}
+                    </PrimaryButton>
+                </div>
+            )}
+
+            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={roleLocked} allowedRoleNames={allowedRoleNames} />
         </div>
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -148,29 +157,41 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                 />
             )}
 
-            <PersonSelectorInput
-                title="Supervisor"
-                showRole
-                value={data.supervisor}
-                onChange={(e) =>
-                    setData("supervisor", e.target.value)
-                }
-                people={possibleSupervisors}
-                optional={true}
-                disabled={readOnly}
-            />
+            {showInlineSubmit && (
+                <div className="flex justify-end">
+                    <PrimaryButton disabled={processing}>
+                        {processing ? 'A atualizar...' : 'Guardar Código de Agente'}
+                    </PrimaryButton>
+                </div>
+            )}
 
-            <PersonSelectorInput
-                title="Responsável pela Entrada"
-                showRole
-                value={data.responsible_person}
-                onChange={(e) =>
-                    setData("responsible_person", e.target.value)
-                }
-                people={possibleResponsiblePersons}
-                optional={true}
-                disabled={readOnly}
-            />
+            {canViewProfessional && (
+                <>
+                    <PersonSelectorInput
+                        title="Supervisor"
+                        showRole
+                        value={data.supervisor}
+                        onChange={(e) =>
+                            setData("supervisor", e.target.value)
+                        }
+                        people={possibleSupervisors}
+                        optional={true}
+                        disabled={readOnly}
+                    />
+
+                    <PersonSelectorInput
+                        title="Responsável pela Entrada"
+                        showRole
+                        value={data.responsible_person}
+                        onChange={(e) =>
+                            setData("responsible_person", e.target.value)
+                        }
+                        people={possibleResponsiblePersons}
+                        optional={true}
+                        disabled={readOnly}
+                    />
+                </>
+            )}
         </div>
     );
 };
@@ -342,7 +363,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, readOnly = false }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, readOnly = false, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -418,11 +439,19 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                     </p>
                 </div>
             )}
+
+            {showInlineSubmit && (
+                <div className="flex justify-end">
+                    <PrimaryButton disabled={processing}>
+                        {processing ? 'A atualizar...' : 'Guardar Alterações de Carteira'}
+                    </PrimaryButton>
+                </div>
+            )}
         </div>
     );
 };
 
-const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
+const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowedRoleNames = null }) => {
     const [editingId, setEditingId] = useState(null);
     const [addingNew, setAddingNew] = useState(false);
     const [editData, setEditData] = useState({});
@@ -449,10 +478,13 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
         'RealEstateAgent': 'Agente Imobiliário',
     };
 
-    const roleOptions = Object.keys(roleDisplayNames).map(key => ({
-        value: key,
-        label: roleDisplayNames[key]
-    }));
+    const allowedRoleSet = Array.isArray(allowedRoleNames) ? new Set(allowedRoleNames) : null;
+    const roleOptions = Object.keys(roleDisplayNames)
+        .map(key => ({
+            value: key,
+            label: roleDisplayNames[key],
+            disabled: allowedRoleSet ? !allowedRoleSet.has(key) : false,
+        }));
 
     const handleEdit = (entry) => {
         setEditingId(entry.id);
@@ -539,7 +571,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
                                     >
                                         <option value="">Selecione...</option>
                                         {roleOptions.map(opt => (
-                                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                            <option key={opt.value} value={opt.value} disabled={opt.disabled}>{opt.label}</option>
                                         ))}
                                     </select>
                                 </td>
@@ -683,7 +715,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false }) => {
     );
 };
 
-export default function Edit({ auth, user, roles, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, readOnly = false }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -766,6 +798,9 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
 
     const isCEO = auth.user?.roles?.some(role => role.name === 'CEO' || (typeof role === 'string' && role === 'CEO'));
 
+    const targetRoleName = roles.find(r => String(r.id) === String(data.role))?.name;
+    const hasVisibleWalletFields = canOverrideWallet && ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'].includes(targetRoleName);
+
     const handleArchive = () => {
         if (confirm('Tem a certeza que deseja arquivar este utilizador? Esta ação não pode ser desfeita.')) {
             router.post(route('staff.archive', user.id), {}, {
@@ -796,6 +831,10 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     roleHistory={roleHistory}
                     userId={user.id}
                     readOnly={readOnly}
+                    allowedRoleNames={allowedRoleNames}
+                    canEditRole={canEditRole}
+                    showInlineSubmit={canEditRole && readOnly}
+                    processing={processing}
                 />
 
                 <PersonalInformationForm
@@ -806,18 +845,25 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     possibleResponsiblePersons={possibleResponsiblePersons}
                     canEditAgentCode={canEditAgentCode}
                     readOnly={readOnly}
+                    canViewProfessional={canViewProfessional}
+                    showInlineSubmit={readOnly && canEditAgentCode && !hasVisibleWalletFields}
+                    processing={processing}
                 />
 
-                <ProfessionalInformationForm
-                    data={data}
-                    setData={setData}
-                    errors={errors}
-                    roles={roles}
-                    thresholdHistory={thresholdHistory}
-                    userId={user.id}
-                    canOverrideWallet={canOverrideWallet}
-                    readOnly={readOnly}
-                />
+                {canViewProfessional && (
+                    <ProfessionalInformationForm
+                        data={data}
+                        setData={setData}
+                        errors={errors}
+                        roles={roles}
+                        thresholdHistory={thresholdHistory}
+                        userId={user.id}
+                        canOverrideWallet={canOverrideWallet}
+                        readOnly={readOnly}
+                        showInlineSubmit={readOnly && hasVisibleWalletFields}
+                        processing={processing}
+                    />
+                )}
 
                 {/* Supervision History */}
                 {supervisionHistory.length > 0 && (
@@ -859,9 +905,9 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                     </div>
                 )}
 
-                {(!readOnly || canOverrideWallet) && (
+                {!readOnly && (
                     <div className="flex justify-between items-center">
-                        {isCEO && !readOnly && (
+                        {isCEO && (
                             <SecondaryButton
                                 type="button"
                                 onClick={handleArchive}
@@ -870,9 +916,9 @@ export default function Edit({ auth, user, roles, possibleSupervisors, possibleR
                                 Arquivar Utilizador
                             </SecondaryButton>
                         )}
-                        <div className={(isCEO && !readOnly) ? "ml-auto" : ""}>
+                        <div className={isCEO ? "ml-auto" : ""}>
                             <PrimaryButton disabled={processing}>
-                                {processing ? 'A atualizar...' : (readOnly ? 'Guardar Alterações de Carteira' : 'Atualizar Utilizador')}
+                                {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
                             </PrimaryButton>
                         </div>
                     </div>

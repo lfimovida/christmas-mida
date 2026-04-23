@@ -11,6 +11,7 @@ export default forwardRef(function TextInput(
         titleColor = "text-primary",
         optional = false,
         noUppercase = false,
+        disabled = false,
         ...props
     },
     ref
@@ -38,14 +39,16 @@ export default forwardRef(function TextInput(
             <input
                 {...props}
                 type={type}
+                disabled={disabled}
                 className={
                     className +
                     " rounded-3xl h-full w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 "
-                        : className.includes('border') 
+                        : className.includes('border')
                             ? "focus:ring-0 "
-                            : "border-none focus:border-none focus:ring-0 ")
+                            : "border-none focus:border-none focus:ring-0 ") +
+                    (disabled ? " opacity-50 cursor-not-allowed " : " ")
                 }
                 ref={input}
             />

@@ -77,7 +77,7 @@ export default function SingleSelectionInput({
                                 value={item.id}
                                 onChange={handleOptionChange}
                                 name={item.display_name ?? item.name}
-                                disabled={disabled}
+                                disabled={disabled || !!item.disabled}
                             />
                         </div>
                     ))}
