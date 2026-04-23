@@ -24,13 +24,25 @@
         </div>
 
         <table style="width: 100%; border-collapse: collapse; margin: 20px 0;">
+            @php($sessions = $data['sessions'] ?? [])
             <tr>
-                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb; font-weight: bold; width: 40%;">Data/Hora Início:</td>
-                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb;">{{ $data['start_time'] ?? '-' }}</td>
-            </tr>
-            <tr>
-                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb; font-weight: bold;">Data/Hora Fim:</td>
-                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb;">{{ $data['end_time'] ?? '-' }}</td>
+                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb; font-weight: bold; width: 40%; vertical-align: top;">
+                    {{ count($sessions) > 1 ? 'Sessões:' : 'Data/Hora:' }}
+                </td>
+                <td style="padding: 10px; border-bottom: 1px solid #e5e7eb;">
+                    @if(count($sessions) === 0)
+                        -
+                    @else
+                        @foreach($sessions as $i => $session)
+                            <div>
+                                @if(count($sessions) > 1)
+                                    <strong>{{ $i + 1 }}.</strong>
+                                @endif
+                                {{ $session['start_time'] }}@if(!empty($session['end_time']) && $session['end_time'] !== '-') — {{ $session['end_time'] }}@endif
+                            </div>
+                        @endforeach
+                    @endif
+                </td>
             </tr>
             <tr>
                 <td style="padding: 10px; border-bottom: 1px solid #e5e7eb; font-weight: bold;">Local:</td>

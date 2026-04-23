@@ -7,6 +7,8 @@ import DangerButton from '@/Components/DangerButton';
 import TextInput from '@/Components/TextInput';
 import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
+import SessionEditor from '@/Components/Academy/SessionEditor';
+import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import { handleToast } from '@/Components/toast';
 
 export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false, isAcademyDirector = false }) {
@@ -14,6 +16,8 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     const [markingComplete, setMarkingComplete] = useState(false);
     const [savingAttendance, setSavingAttendance] = useState(false);
     const [attendanceSaved, setAttendanceSaved] = useState(false);
+    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+    const [isDeleting, setIsDeleting] = useState(false);
     const { flash } = usePage().props;
 
     useEffect(() => {
@@ -38,6 +42,18 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
 
     const [attendanceMap, setAttendanceMap] = useState(buildInitialAttendance);
     
+    const sliceForInput = (s) => (s ? s.slice(0, 16) : '');
+    const initialSessions = (schedule.sessions && schedule.sessions.length > 0)
+        ? schedule.sessions.map((s) => ({
+            id: s.id,
+            start_time: sliceForInput(s.start_time),
+            end_time: sliceForInput(s.end_time),
+        }))
+        : [{
+            start_time: sliceForInput(schedule.start_time),
+            end_time: sliceForInput(schedule.end_time),
+        }];
+
     const { data, setData, patch, processing, errors, reset } = useForm({
         schedule_type: schedule.schedule_type || 'other',
         class_id: schedule.class_id || '',
@@ -46,8 +62,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         trainee_id: schedule.trainee_id || '',
         title: schedule.title || '',
         description: schedule.description || '',
-        start_time: schedule.start_time ? schedule.start_time.slice(0, 16) : '',
-        end_time: schedule.end_time ? schedule.end_time.slice(0, 16) : '',
+        sessions: initialSessions,
         location: schedule.location || '',
     });
 
@@ -58,10 +73,16 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         });
     };
 
-    const handleDelete = () => {
-        if (confirm('Tem certeza que deseja eliminar este agendamento?')) {
-            router.delete(route('academy.schedule.destroy', schedule.id));
-        }
+    const handleDelete = () => setShowDeleteDialog(true);
+
+    const confirmDelete = () => {
+        setIsDeleting(true);
+        router.delete(route('academy.schedule.destroy', schedule.id), {
+            onFinish: () => {
+                setIsDeleting(false);
+                setShowDeleteDialog(false);
+            },
+        });
     };
 
     const getTraineeName = (trainee) => {
@@ -327,29 +348,15 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                     <InputError message={errors.description} />
                                 </div>
 
-                                {/* Date/Time */}
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Data/Hora Início *</label>
-                                        <input
-                                            type="datetime-local"
-                                            value={data.start_time}
-                                            onChange={(e) => setData('start_time', e.target.value)}
-                                            required
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                        />
-                                        <InputError message={errors.start_time} />
-                                    </div>
-                                    <div>
-                                        <label className="block text-sm font-medium text-gray-700 mb-2">Data/Hora Fim</label>
-                                        <input
-                                            type="datetime-local"
-                                            value={data.end_time}
-                                            onChange={(e) => setData('end_time', e.target.value)}
-                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                        />
-                                        <InputError message={errors.end_time} />
-                                    </div>
+                                {/* Sessions */}
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">Sessões *</label>
+                                    <SessionEditor
+                                        sessions={data.sessions}
+                                        onChange={(next) => setData('sessions', next)}
+                                        errors={errors}
+                                    />
+                                    <InputError message={errors.sessions} />
                                 </div>
 
                                 {/* Location */}
@@ -466,16 +473,33 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                     </div>
                                 )}
 
+                                {/* Sessions list */}
+                                <div className="md:col-span-2">
+                                    <p className="text-sm text-gray-500 mb-2">
+                                        {(schedule.sessions?.length || 0) > 1 ? 'Sessões' : 'Sessão'}
+                                    </p>
+                                    <div className="space-y-1">
+                                        {(schedule.sessions && schedule.sessions.length > 0
+                                            ? schedule.sessions
+                                            : [{ start_time: schedule.start_time, end_time: schedule.end_time }]
+                                        ).map((s, i) => (
+                                            <div key={s.id || i} className="flex items-center gap-2 text-base">
+                                                {schedule.sessions && schedule.sessions.length > 1 && (
+                                                    <span className="text-xs font-medium text-gray-500 bg-gray-100 rounded px-1.5 py-0.5">
+                                                        {i + 1}
+                                                    </span>
+                                                )}
+                                                <span className="font-medium">
+                                                    {formatDateTime(s.start_time)}
+                                                    {s.end_time ? ` — ${formatDateTime(s.end_time)}` : ''}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
                                 {/* Details Grid */}
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                    <div>
-                                        <p className="text-sm text-gray-500">Data/Hora Início</p>
-                                        <p className="font-medium text-lg">{formatDateTime(schedule.start_time)}</p>
-                                    </div>
-                                    <div>
-                                        <p className="text-sm text-gray-500">Data/Hora Fim</p>
-                                        <p className="font-medium text-lg">{formatDateTime(schedule.end_time)}</p>
-                                    </div>
                                     <div>
                                         <p className="text-sm text-gray-500">Local</p>
                                         <p className="font-medium">{schedule.location || 'Não especificado'}</p>
@@ -693,6 +717,16 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                     )}
                 </div>
             </div>
+
+            <DeleteConfirmationDialog
+                isOpen={showDeleteDialog}
+                onClose={() => !isDeleting && setShowDeleteDialog(false)}
+                onConfirm={confirmDelete}
+                itemName={schedule.title}
+                itemType="agendamento"
+                description={`Esta ação irá eliminar permanentemente o agendamento "${schedule.title}" e todas as suas sessões, presenças e notificações associadas. Esta ação não pode ser desfeita.`}
+                loading={isDeleting}
+            />
         </AuthenticatedLayout>
     );
 }

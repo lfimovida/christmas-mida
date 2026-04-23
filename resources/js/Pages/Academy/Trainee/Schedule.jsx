@@ -85,10 +85,28 @@ export default function Schedule({ auth, schedules }) {
                                             </div>
                                         </div>
                                         <div className="flex flex-wrap gap-4 text-sm text-gray-600">
-                                            <span className="flex items-center gap-1">
-                                                <FaCalendarAlt className="w-4 h-4" /> 
-                                                {formatDateTime(schedule.start_time)}
-                                                {schedule.end_time && ` - ${formatDateTime(schedule.end_time)}`}
+                                            <span className="flex items-start gap-1">
+                                                <FaCalendarAlt className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                                                {schedule.sessions && schedule.sessions.length > 0 ? (
+                                                    <span className="flex flex-col">
+                                                        {schedule.sessions.length > 1 && (
+                                                            <span className="text-xs text-gray-500">
+                                                                {schedule.sessions.length} sessões:
+                                                            </span>
+                                                        )}
+                                                        {schedule.sessions.map((session, i) => (
+                                                            <span key={session.id ?? i}>
+                                                                {formatDateTime(session.start_time)}
+                                                                {session.end_time && ` – ${formatDateTime(session.end_time)}`}
+                                                            </span>
+                                                        ))}
+                                                    </span>
+                                                ) : (
+                                                    <span>
+                                                        {formatDateTime(schedule.start_time)}
+                                                        {schedule.end_time && ` – ${formatDateTime(schedule.end_time)}`}
+                                                    </span>
+                                                )}
                                             </span>
                                             {schedule.location && (
                                                 <span className="flex items-center gap-1">

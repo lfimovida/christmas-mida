@@ -58,13 +58,35 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
         });
     };
 
-    // Group schedules by date for calendar view
+    const toLocalDateKey = (d) => {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    };
+
+    // Each session produces one or more calendar entries: if the session spans
+    // multiple days (e.g. 4 May 09:00 → 7 May 17:00), it appears on every day
+    // from start to end. For dispersed days the user adds N separate sessions,
+    // one per day.
     const getSchedulesByDate = () => {
         const grouped = {};
         schedules?.forEach((schedule) => {
-            const date = new Date(schedule.start_time).toISOString().split('T')[0];
-            if (!grouped[date]) grouped[date] = [];
-            grouped[date].push(schedule);
+            const sessions = (schedule.sessions && schedule.sessions.length > 0)
+                ? schedule.sessions
+                : [{ start_time: schedule.start_time, end_time: schedule.end_time }];
+            sessions.forEach((session) => {
+                if (!session.start_time) return;
+                const start = new Date(session.start_time);
+                const end = session.end_time ? new Date(session.end_time) : start;
+                const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+                const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
+                for (const cursor = new Date(startDay); cursor <= endDay; cursor.setDate(cursor.getDate() + 1)) {
+                    const key = toLocalDateKey(cursor);
+                    if (!grouped[key]) grouped[key] = [];
+                    grouped[key].push({ schedule, session, isStartDay: toLocalDateKey(cursor) === toLocalDateKey(start) });
+                }
+            });
         });
         return grouped;
     };
@@ -162,7 +184,12 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                         <p className="text-gray-600 text-sm mb-2 line-clamp-1">{schedule.description}</p>
                                                     )}
                                                     <div className="flex flex-wrap gap-4 text-sm text-gray-500">
-                                                        <span className="flex items-center gap-1"><FaCalendarAlt className="w-3 h-3" /> {formatDateTime(schedule.start_time)}</span>
+                                                        <span className="flex items-center gap-1">
+                                                            <FaCalendarAlt className="w-3 h-3" />
+                                                            {schedule.sessions && schedule.sessions.length > 1
+                                                                ? `${schedule.sessions.length} sessões · início ${formatDateTime(schedule.sessions[0].start_time)}`
+                                                                : formatDateTime((schedule.sessions?.[0]?.start_time) || schedule.start_time)}
+                                                        </span>
                                                         {schedule.location && <span className="flex items-center gap-1"><FaMapMarkerAlt className="w-3 h-3" /> {schedule.location}</span>}
                                                         {schedule.academy_class && <span className="flex items-center gap-1"><FaChalkboardTeacher className="w-3 h-3" /> {schedule.academy_class.nome}</span>}
                                                         {schedule.module && <span className="flex items-center gap-1"><FaBook className="w-3 h-3" /> {schedule.module.nome}</span>}
@@ -242,10 +269,10 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                     if (!day) {
                                         return <div key={`empty-${index}`} className="p-2 min-h-[80px]" />;
                                     }
-                                    
-                                    const dateStr = day.toISOString().split('T')[0];
+
+                                    const dateStr = toLocalDateKey(day);
                                     const daySchedules = schedulesByDate[dateStr] || [];
-                                    const isToday = new Date().toISOString().split('T')[0] === dateStr;
+                                    const isToday = toLocalDateKey(new Date()) === dateStr;
                                     
                                     return (
                                         <div
@@ -258,19 +285,27 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                 {day.getDate()}
                                             </div>
                                             <div className="space-y-1">
-                                                {daySchedules.slice(0, 2).map((schedule) => (
-                                                    <Link
-                                                        key={schedule.id}
-                                                        href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
-                                                        className={`block px-1 py-0.5 rounded text-xs truncate ${
-                                                            schedule.schedule_type === 'aula'
-                                                                ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
-                                                                : 'bg-green-100 text-green-800 hover:bg-green-200'
-                                                        }`}
-                                                    >
-                                                        {formatTime(schedule.start_time)} {schedule.title}
-                                                    </Link>
-                                                ))}
+                                                {daySchedules.slice(0, 2).map(({ schedule, session, isStartDay }, i) => {
+                                                    // Hide the time prefix when it adds no signal: continuation
+                                                    // days of a spanned session, OR sessions that start exactly
+                                                    // at midnight (legacy auto-split "interior" day pieces).
+                                                    const startDate = session.start_time ? new Date(session.start_time) : null;
+                                                    const startsAtMidnight = startDate && startDate.getHours() === 0 && startDate.getMinutes() === 0;
+                                                    const showTime = isStartDay && !startsAtMidnight;
+                                                    return (
+                                                        <Link
+                                                            key={`${schedule.id}-${session.id ?? i}`}
+                                                            href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
+                                                            className={`block px-1 py-0.5 rounded text-xs truncate ${
+                                                                schedule.schedule_type === 'aula'
+                                                                    ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'
+                                                                    : 'bg-green-100 text-green-800 hover:bg-green-200'
+                                                            }`}
+                                                        >
+                                                            {showTime ? `${formatTime(session.start_time)} ${schedule.title}` : schedule.title}
+                                                        </Link>
+                                                    );
+                                                })}
                                                 {daySchedules.length > 2 && (
                                                     <div className="text-xs text-gray-500 px-1">
                                                         +{daySchedules.length - 2} mais

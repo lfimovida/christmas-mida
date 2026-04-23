@@ -77,7 +77,7 @@ class AcademyController extends Controller
 
         // Get upcoming schedule (next 7 days)
         $upcomingSchedule = AcademySchedule::whereBetween('start_time', [now(), now()->addDays(7)])
-            ->with(['academyClass', 'module', 'trainer.user'])
+            ->with(['academyClass', 'module', 'trainer.user', 'sessions'])
             ->orderBy('start_time')
             ->limit(5)
             ->get();
@@ -169,7 +169,7 @@ class AcademyController extends Controller
                 ->orWhereIn('class_id', $trainerClassIds);
         })
             ->where('start_time', '>=', now())
-            ->with(['academyClass', 'module'])
+            ->with(['academyClass', 'module', 'sessions'])
             ->orderBy('start_time')
             ->limit(5)
             ->get();

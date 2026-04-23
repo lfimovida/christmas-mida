@@ -6,6 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
 import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
+import SessionEditor from '@/Components/Academy/SessionEditor';
 
 export default function Create({ auth, classes, modules, trainers, trainees, isTrainer, defaultTrainerId }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -16,8 +17,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
         trainee_id: '',
         title: '',
         description: '',
-        start_time: '',
-        end_time: '',
+        sessions: [{ start_time: '', end_time: '' }],
         location: '',
     });
 
@@ -30,36 +30,6 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
         const classId = e.target.value;
         // Only update class_id - don't reset module_id here to avoid state conflicts
         setData('class_id', classId);
-    };
-
-
-    const handleStartTimeChange = (e) => {
-        const startTime = e.target.value;
-
-        // Auto-set end_time to 1 hour later if start_time is provided
-        if (startTime) {
-            const start = new Date(startTime);
-            const end = new Date(start);
-            end.setHours(end.getHours() + 1);
-
-            // Format as datetime-local for input
-            const year = end.getFullYear();
-            const month = String(end.getMonth() + 1).padStart(2, '0');
-            const day = String(end.getDate()).padStart(2, '0');
-            const hours = String(end.getHours()).padStart(2, '0');
-            const minutes = String(end.getMinutes()).padStart(2, '0');
-            const endTimeStr = `${year}-${month}-${day}T${hours}:${minutes}`;
-
-            // Must set both at once using callback form to avoid stale closure issue
-            // (calling setData twice with string keys causes the second call to overwrite the first)
-            setData(prevData => ({
-                ...prevData,
-                start_time: startTime,
-                end_time: endTimeStr,
-            }));
-        } else {
-            setData('start_time', startTime);
-        }
     };
 
     // Filter modules based on selected Turma's tipo
@@ -293,34 +263,17 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                 <InputError message={errors.description} />
                             </div>
 
-                            {/* Date/Time */}
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Data/Hora Início *
-                                    </label>
-                                    <input
-                                        type="datetime-local"
-                                        value={data.start_time}
-                                        onChange={handleStartTimeChange}
-                                        required
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                    />
-                                    <InputError message={errors.start_time} />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                        Data/Hora Fim
-                                    </label>
-                                    <input
-                                        type="datetime-local"
-                                        value={data.end_time}
-                                        onChange={(e) => setData('end_time', e.target.value)}
-                                        min={data.start_time || undefined}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                    />
-                                    <InputError message={errors.end_time} />
-                                </div>
+                            {/* Sessions */}
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    Sessões *
+                                </label>
+                                <SessionEditor
+                                    sessions={data.sessions}
+                                    onChange={(next) => setData('sessions', next)}
+                                    errors={errors}
+                                />
+                                <InputError message={errors.sessions} />
                             </div>
 
                             {/* Location */}

@@ -11,6 +11,7 @@ use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyQuiz;
 use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyScheduleAttendance;
+use App\Models\AcademyScheduleSession;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -24,7 +25,7 @@ class AcademyScheduleController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate'])
+        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions'])
             ->orderBy('start_time')
             ->get();
 
@@ -68,9 +69,11 @@ class AcademyScheduleController extends Controller
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'start_time' => 'required|date',
-            'end_time' => 'nullable|date|after:start_time',
             'location' => 'nullable|string|max:255',
+            'sessions' => 'required|array|min:1',
+            'sessions.*.id' => 'nullable|integer',
+            'sessions.*.start_time' => 'required|date',
+            'sessions.*.end_time' => 'nullable|date|after:sessions.*.start_time',
         ]);
 
         // For 'aula' type, clear trainer and trainee
@@ -83,7 +86,26 @@ class AcademyScheduleController extends Controller
             $validated['module_id'] = null;
         }
 
-        $schedule = AcademySchedule::create($validated);
+        $this->validateSameDaySessions($validated['sessions']);
+
+        // Denormalized summary: earliest start, latest end.
+        // Kept in sync with sessions so existing sort/filter queries remain fast.
+        [$summaryStart, $summaryEnd] = $this->summarizeSessions($validated['sessions']);
+
+        $schedule = AcademySchedule::create([
+            'schedule_type' => $validated['schedule_type'],
+            'class_id' => $validated['class_id'] ?? null,
+            'module_id' => $validated['module_id'] ?? null,
+            'formador_id' => $validated['formador_id'] ?? null,
+            'trainee_id' => $validated['trainee_id'] ?? null,
+            'title' => $validated['title'],
+            'description' => $validated['description'] ?? null,
+            'location' => $validated['location'] ?? null,
+            'start_time' => $summaryStart,
+            'end_time' => $summaryEnd,
+        ]);
+
+        $this->syncSessions($schedule, $validated['sessions']);
 
         // Send notifications
         $this->sendScheduleNotifications($schedule);
@@ -91,12 +113,78 @@ class AcademyScheduleController extends Controller
         return redirect()->route('academy.schedule.index')->with('success', 'Agendamento criado com sucesso.');
     }
 
+    /**
+     * Compute the earliest start and latest end across the submitted sessions.
+     * Used to maintain the denormalized start_time/end_time on the parent schedule.
+     */
+    protected function summarizeSessions(array $sessions): array
+    {
+        $starts = array_map(fn ($s) => $s['start_time'], $sessions);
+        $ends = array_filter(array_map(fn ($s) => $s['end_time'] ?? null, $sessions));
+        $summaryStart = min($starts);
+        $summaryEnd = !empty($ends) ? max($ends) : null;
+        return [$summaryStart, $summaryEnd];
+    }
+
+    /**
+     * A session must start and end on the same calendar day. For multi-day
+     * trainings the user adds one session per day (the editor auto-seeds them).
+     * This avoids the trap where a single cross-day session looks like "class
+     * at 09:00 every day" but is actually one 72-hour continuous event.
+     */
+    protected function validateSameDaySessions(array $sessions): void
+    {
+        $errors = [];
+        foreach ($sessions as $i => $session) {
+            if (empty($session['end_time'])) {
+                continue;
+            }
+            $startDay = \Carbon\Carbon::parse($session['start_time'])->toDateString();
+            $endDay = \Carbon\Carbon::parse($session['end_time'])->toDateString();
+            if ($startDay !== $endDay) {
+                $errors["sessions.{$i}.end_time"] = "Sessão " . ($i + 1) . ": cada sessão tem de começar e acabar no mesmo dia. Para formações em vários dias, adicione uma sessão por dia.";
+            }
+        }
+        if (!empty($errors)) {
+            throw \Illuminate\Validation\ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * Sync the sessions for a given schedule: update existing (match by id),
+     * create new, delete ones not present in the submitted array.
+     */
+    protected function syncSessions(AcademySchedule $schedule, array $sessions): void
+    {
+        $existingIds = $schedule->sessions()->pluck('id')->toArray();
+        $keptIds = [];
+
+        foreach (array_values($sessions) as $index => $sessionData) {
+            $payload = [
+                'start_time' => $sessionData['start_time'],
+                'end_time' => $sessionData['end_time'] ?? null,
+                'ordem' => $index,
+            ];
+
+            if (!empty($sessionData['id']) && in_array($sessionData['id'], $existingIds)) {
+                $session = $schedule->sessions()->find($sessionData['id']);
+                $session->update($payload);
+                $keptIds[] = $session->id;
+            } else {
+                $created = $schedule->sessions()->create($payload);
+                $keptIds[] = $created->id;
+            }
+        }
+
+        $schedule->sessions()->whereNotIn('id', $keptIds)->delete();
+    }
+
     public function show($id)
     {
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'attendances'])
+        $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'attendances', 'sessions'])
             ->findOrFail($id);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -188,6 +276,13 @@ class AcademyScheduleController extends Controller
         // Remove duplicates
         $recipients = $recipients->unique('email');
 
+        // Build session lines for the email (one per session).
+        $schedule->loadMissing('sessions');
+        $sessionLines = $schedule->sessions->map(fn ($s) => [
+            'start_time' => $s->start_time->format('d/m/Y H:i'),
+            'end_time' => $s->end_time?->format('d/m/Y H:i') ?? '-',
+        ])->all();
+
         // Send notifications
         foreach ($recipients as $recipient) {
             try {
@@ -196,8 +291,7 @@ class AcademyScheduleController extends Controller
                     'schedule_title' => $schedule->title,
                     'schedule_description' => $schedule->description,
                     'schedule_type' => $schedule->schedule_type === 'aula' ? 'Aula' : 'Outro',
-                    'start_time' => $schedule->start_time->format('d/m/Y H:i'),
-                    'end_time' => $schedule->end_time?->format('d/m/Y H:i') ?? '-',
+                    'sessions' => $sessionLines,
                     'location' => $schedule->location ?? 'Não especificado',
                     'module_name' => $schedule->module?->nome ?? '-',
                     'class_name' => $schedule->academyClass?->nome ?? '-',
@@ -230,9 +324,11 @@ class AcademyScheduleController extends Controller
             'trainee_id' => 'nullable|exists:academy_trainees,id',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'start_time' => 'required|date',
-            'end_time' => 'nullable|date|after:start_time',
             'location' => 'nullable|string|max:255',
+            'sessions' => 'required|array|min:1',
+            'sessions.*.id' => 'nullable|integer',
+            'sessions.*.start_time' => 'required|date',
+            'sessions.*.end_time' => 'nullable|date|after:sessions.*.start_time',
         ]);
 
         // For 'aula' type, clear trainer and trainee
@@ -245,17 +341,40 @@ class AcademyScheduleController extends Controller
             $validated['module_id'] = null;
         }
 
-        $schedule->update($validated);
+        $this->validateSameDaySessions($validated['sessions']);
+
+        [$summaryStart, $summaryEnd] = $this->summarizeSessions($validated['sessions']);
+
+        $schedule->update([
+            'schedule_type' => $validated['schedule_type'],
+            'class_id' => $validated['class_id'] ?? null,
+            'module_id' => $validated['module_id'] ?? null,
+            'formador_id' => $validated['formador_id'] ?? null,
+            'trainee_id' => $validated['trainee_id'] ?? null,
+            'title' => $validated['title'],
+            'description' => $validated['description'] ?? null,
+            'location' => $validated['location'] ?? null,
+            'start_time' => $summaryStart,
+            'end_time' => $summaryEnd,
+        ]);
+
+        $this->syncSessions($schedule, $validated['sessions']);
 
         return redirect()->back()->with('success', 'Agendamento atualizado com sucesso.');
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
         $schedule->delete();
 
-        return redirect()->back()->with('success', 'Agendamento eliminado com sucesso.');
+        // Redirect to the list instead of ->back(): if the user triggered the
+        // delete from the show page, "back" would point at the now-missing
+        // schedule and 404.
+        $isTrainerContext = $request->routeIs('academy.trainer.schedule.*');
+        $indexRoute = $isTrainerContext ? 'academy.trainer.schedule.index' : 'academy.schedule.index';
+
+        return redirect()->route($indexRoute)->with('success', 'Agendamento eliminado com sucesso.');
     }
 
     public function traineeSchedule()
@@ -274,7 +393,7 @@ class AcademyScheduleController extends Controller
             $query->where('trainee_id', $trainee->id)
                 ->orWhereIn('class_id', $enrolledClassIds);
         })
-            ->with(['academyClass', 'module', 'trainer.user'])
+            ->with(['academyClass', 'module', 'trainer.user', 'sessions'])
             ->orderBy('start_time')
             ->get();
 
@@ -309,7 +428,7 @@ class AcademyScheduleController extends Controller
                 $query->orWhereIn('class_id', $trainerClassIds);
             }
         })
-            ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate'])
+            ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions'])
             ->orderBy('start_time')
             ->get();
 

@@ -73,4 +73,9 @@ class AcademySchedule extends Model
     {
         return $this->hasMany(AcademyScheduleAttendance::class, 'schedule_id');
     }
+
+    public function sessions()
+    {
+        return $this->hasMany(AcademyScheduleSession::class, 'schedule_id')->orderBy('ordem');
+    }
 }
