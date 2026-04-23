@@ -104,6 +104,11 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
+        // Only CreditManager and CEO can fill the simulation map
+        if ($action === 'simulation_map') {
+            return in_array($user_role, ['CreditManager', 'CEO']);
+        }
+
         // CreditManager, CEO and OperationsDirector can edit everything
         if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
             return true;
@@ -122,7 +127,7 @@ class ProcessManagementController extends Controller
             }
 
             // Consultants have limited edit permissions
-            $restrictedActions = ['stage', 'priority', 'pending_side', 'simulation_map'];
+            $restrictedActions = ['stage', 'priority', 'pending_side'];
             if (in_array($action, $restrictedActions)) {
                 return false;
             }
