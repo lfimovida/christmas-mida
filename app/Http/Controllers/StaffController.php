@@ -470,7 +470,8 @@ class StaffController extends Controller
     {
         $user = User::findOrFail($id);
 
-        // FinancialDirector can only update wallet_force_unlocked — bypass full validation
+        // FinancialDirector can only manage carteira overrides (wallet_force_unlocked
+        // and wallet_personal_unlock_threshold) — bypass full validation
         if (Auth::user()->hasRole('FinancialDirector') && !Auth::user()->hasRole('CEO')) {
             if ($request->has('wallet_force_unlocked')) {
                 $newForceUnlocked = (bool) $request->wallet_force_unlocked;
@@ -480,16 +481,34 @@ class StaffController extends Controller
                         : 'Override manual removido: desbloqueio automático restaurado';
                     WalletThresholdHistory::create([
                         'user_id' => $user->id,
-                        'old_value' => $user->wallet_force_unlocked ? 'force_unlocked' : 'auto',
-                        'new_value' => $newForceUnlocked ? 'force_unlocked' : 'auto',
+                        'old_value' => $user->wallet_force_unlocked ? 1 : 0,
+                        'new_value' => $newForceUnlocked ? 1 : 0,
                         'changed_by_user_id' => Auth::id(),
                         'notes' => $note,
                         'created_at' => Carbon::now(),
                     ]);
                     $user->wallet_force_unlocked = $newForceUnlocked;
                 }
-                $user->save();
             }
+
+            if ($request->has('wallet_personal_unlock_threshold')) {
+                $oldThreshold = $user->wallet_personal_unlock_threshold;
+                $newThreshold = $request->wallet_personal_unlock_threshold !== '' && $request->wallet_personal_unlock_threshold !== null
+                    ? (int) $request->wallet_personal_unlock_threshold
+                    : null;
+                if ($oldThreshold != $newThreshold) {
+                    WalletThresholdHistory::create([
+                        'user_id' => $user->id,
+                        'old_value' => $oldThreshold,
+                        'new_value' => $newThreshold,
+                        'changed_by_user_id' => Auth::id(),
+                        'created_at' => Carbon::now(),
+                    ]);
+                    $user->wallet_personal_unlock_threshold = $newThreshold;
+                }
+            }
+
+            $user->save();
             return redirect()->route('staff.edit', $user->id)->with('success', 'Carteira atualizada!');
         }
 
@@ -589,21 +608,23 @@ class StaffController extends Controller
             $data['team_unlock_start_date'] = $request->register_date;
         }
 
-        // Track wallet threshold changes
-        $oldThreshold = $user->wallet_personal_unlock_threshold;
-        $newThreshold = $request->wallet_personal_unlock_threshold ?: null;
+        // Track wallet threshold changes (only CEO and FinancialDirector can override carteira threshold)
+        if (Auth::user()->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            $oldThreshold = $user->wallet_personal_unlock_threshold;
+            $newThreshold = $request->wallet_personal_unlock_threshold ?: null;
 
-        if ($oldThreshold != $newThreshold) {
-            $data['wallet_personal_unlock_threshold'] = $newThreshold;
+            if ($oldThreshold != $newThreshold) {
+                $data['wallet_personal_unlock_threshold'] = $newThreshold;
 
-            // Record the change in history
-            WalletThresholdHistory::create([
-                'user_id' => $user->id,
-                'old_value' => $oldThreshold,
-                'new_value' => $newThreshold,
-                'changed_by_user_id' => Auth::id(),
-                'created_at' => Carbon::now(),
-            ]);
+                // Record the change in history
+                WalletThresholdHistory::create([
+                    'user_id' => $user->id,
+                    'old_value' => $oldThreshold,
+                    'new_value' => $newThreshold,
+                    'changed_by_user_id' => Auth::id(),
+                    'created_at' => Carbon::now(),
+                ]);
+            }
         }
 
         // Handle wallet force unlock override (only for CEO and FinancialDirector)
@@ -842,6 +863,10 @@ class StaffController extends Controller
      */
     public function updateThresholdHistory(Request $request, string $id, string $historyId)
     {
+        if (!Auth::user()->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            abort(403, 'Apenas o CEO e a Diretora Financeira podem gerir o histórico de carteira.');
+        }
+
         $user = User::findOrFail($id);
         $thresholdHistory = WalletThresholdHistory::where('user_id', $user->id)->findOrFail($historyId);
 
@@ -863,6 +888,10 @@ class StaffController extends Controller
      */
     public function destroyThresholdHistory(string $id, string $historyId)
     {
+        if (!Auth::user()->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            abort(403, 'Apenas o CEO e a Diretora Financeira podem gerir o histórico de carteira.');
+        }
+
         $user = User::findOrFail($id);
         $thresholdHistory = WalletThresholdHistory::where('user_id', $user->id)->findOrFail($historyId);
 

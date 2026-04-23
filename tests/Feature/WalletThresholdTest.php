@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\CommissionSetting;
 use App\Models\User;
+use App\Models\WalletThresholdHistory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -16,7 +17,7 @@ class WalletThresholdTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant', 'TeamDirector', 'FinancialDirector'] as $role) {
+        foreach (['CEO', 'Consultant', 'TeamDirector', 'FinancialDirector', 'OperationsDirector', 'AdministrativeCoordinator'] as $role) {
             Role::findOrCreate($role, 'web');
         }
     }
@@ -136,5 +137,148 @@ class WalletThresholdTest extends TestCase
         $this->actingAs($user)
             ->get(route('dashboard.wallets'))
             ->assertOk();
+    }
+
+    // -------------------------------------------------------
+    // Carteira override authorization (only CEO + FinancialDirector)
+    // -------------------------------------------------------
+
+    private function makeTargetConsultant(): User
+    {
+        $target = User::factory()->create([
+            'wallet_force_unlocked' => false,
+            'wallet_personal_unlock_threshold' => null,
+        ]);
+        $target->assignRole('Consultant');
+        return $target;
+    }
+
+    public function test_operations_director_cannot_force_unlock_wallet(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('OperationsDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->patch(route('staff.update', $target->id), [
+            'role' => Role::where('name', 'Consultant')->first()->id,
+            'birth_date' => '1990-01-01',
+            'iban' => 'PT50000000000000000000000',
+            'taxpayer_number' => '123456789',
+            'phone_number' => '912345678',
+            'register_date' => '2024-01-01',
+            'wallet_force_unlocked' => true,
+        ]);
+
+        $this->assertFalse((bool) $target->fresh()->wallet_force_unlocked);
+    }
+
+    public function test_operations_director_cannot_change_wallet_threshold(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('OperationsDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->patch(route('staff.update', $target->id), [
+            'role' => Role::where('name', 'Consultant')->first()->id,
+            'birth_date' => '1990-01-01',
+            'iban' => 'PT50000000000000000000000',
+            'taxpayer_number' => '123456789',
+            'phone_number' => '912345678',
+            'register_date' => '2024-01-01',
+            'wallet_personal_unlock_threshold' => 99999,
+        ]);
+
+        $this->assertNull($target->fresh()->wallet_personal_unlock_threshold);
+    }
+
+    public function test_financial_director_can_force_unlock_wallet(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('FinancialDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->patch(route('staff.update', $target->id), [
+            'wallet_force_unlocked' => true,
+        ]);
+
+        $this->assertTrue((bool) $target->fresh()->wallet_force_unlocked);
+    }
+
+    public function test_financial_director_can_change_wallet_threshold(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('FinancialDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->patch(route('staff.update', $target->id), [
+            'wallet_personal_unlock_threshold' => 25000,
+        ]);
+
+        $this->assertSame(25000, (int) $target->fresh()->wallet_personal_unlock_threshold);
+    }
+
+    public function test_ceo_can_force_unlock_wallet(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('CEO');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->patch(route('staff.update', $target->id), [
+            'role' => Role::where('name', 'Consultant')->first()->id,
+            'birth_date' => '1990-01-01',
+            'iban' => 'PT50000000000000000000000',
+            'taxpayer_number' => '123456789',
+            'phone_number' => '912345678',
+            'register_date' => '2024-01-01',
+            'wallet_force_unlocked' => true,
+        ]);
+
+        $this->assertTrue((bool) $target->fresh()->wallet_force_unlocked);
+    }
+
+    public function test_operations_director_cannot_edit_threshold_history(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('OperationsDirector');
+
+        $target = $this->makeTargetConsultant();
+        $history = WalletThresholdHistory::create([
+            'user_id' => $target->id,
+            'old_value' => null,
+            'new_value' => 15000,
+            'changed_by_user_id' => $actor->id,
+        ]);
+
+        $this->actingAs($actor)
+            ->put(route('staff.threshold-history.update', ['id' => $target->id, 'historyId' => $history->id]), [
+                'old_value' => 1,
+                'new_value' => 2,
+            ])
+            ->assertForbidden();
+    }
+
+    public function test_operations_director_cannot_delete_threshold_history(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('OperationsDirector');
+
+        $target = $this->makeTargetConsultant();
+        $history = WalletThresholdHistory::create([
+            'user_id' => $target->id,
+            'old_value' => null,
+            'new_value' => 15000,
+            'changed_by_user_id' => $actor->id,
+        ]);
+
+        $this->actingAs($actor)
+            ->delete(route('staff.threshold-history.destroy', ['id' => $target->id, 'historyId' => $history->id]))
+            ->assertForbidden();
+
+        $this->assertNotNull(WalletThresholdHistory::find($history->id));
     }
 }

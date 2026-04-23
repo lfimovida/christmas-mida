@@ -175,7 +175,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
     );
 };
 
-const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, readOnly = false }) => {
+const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverrideWallet = false }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [editingId, setEditingId] = useState(null);
     const [editData, setEditData] = useState({});
@@ -301,7 +301,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, readOnly
                                                                 {entry.new_value ? `€${parseFloat(entry.new_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
                                                         </div>
-                                                        {!readOnly && (
+                                                        {canOverrideWallet && (
                                                             <div className="flex gap-2">
                                                                 <button
                                                                     type="button"
@@ -360,7 +360,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 disabled={readOnly}
             />
 
-            {(data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
+            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && (
                 <div className="relative">
                     <NumberInput
                         id="wallet_personal_unlock_threshold"
@@ -371,15 +371,14 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                         onChange={(e) => setData("wallet_personal_unlock_threshold", e.target.value)}
                         errorMessage={errors.wallet_personal_unlock_threshold}
                         optional={true}
-                        disabled={readOnly}
                     />
                     <div className="absolute right-2 top-9">
-                        <WalletThresholdHistoryPopover thresholdHistory={thresholdHistory} userId={userId} readOnly={readOnly} />
+                        <WalletThresholdHistoryPopover thresholdHistory={thresholdHistory} userId={userId} canOverrideWallet={canOverrideWallet} />
                     </div>
                 </div>
             )}
 
-            {(data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && data.wallet_personal_unlock_threshold && (
+            {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && data.wallet_personal_unlock_threshold && (
                 <p className="text-xs text-gray-500 -mt-3">
                     Padrão: €{data.role === String(roles.find(r => r.name === 'Consultant')?.id) ? '20.000' : '55.000'}
                 </p>
