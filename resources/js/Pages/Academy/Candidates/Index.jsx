@@ -36,10 +36,10 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
     const getStatusBadge = (status) => {
         const colors = {
             pending: 'bg-yellow-100 text-yellow-800',
-            registered: 'bg-green-100 text-green-800',
+            registered: 'bg-blue-100 text-blue-800',
             rejected: 'bg-red-100 text-red-800',
             in_training: 'bg-purple-100 text-purple-800',
-            completed: 'bg-purple-100 text-purple-800',
+            completed: 'bg-green-100 text-green-800',
         };
         const labels = {
             pending: 'Candidato pendente',
@@ -124,6 +124,33 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                                 )}
                             </div>
                         </form>
+                    </div>
+
+                    {/* Legenda de estados */}
+                    <div className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                        <h3 className="text-sm font-semibold text-gray-700 mb-3">Legenda dos estados</h3>
+                        <ul className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-x-6 sm:gap-y-2 text-sm text-gray-600">
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('pending')}
+                                <span>Registo por rever pela Academia.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('registered')}
+                                <span>Aprovado, pronto para ser inscrito numa turma.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('rejected')}
+                                <span>Candidatura não aprovada.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('in_training')}
+                                <span>Atualmente a frequentar uma turma.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('completed')}
+                                <span>Concluiu a formação.</span>
+                            </li>
+                        </ul>
                     </div>
 
                     {/* Candidates List - Mobile Cards */}

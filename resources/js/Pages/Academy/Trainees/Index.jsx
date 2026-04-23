@@ -5,9 +5,10 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 
-export default function Index({ auth, trainees, filters, isTrainer }) {
+export default function Index({ auth, trainees, classes, filters, isTrainer }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || '');
+    const [classId, setClassId] = useState(filters?.class_id || '');
 
     // Helper function to get the correct route based on user role
     const getTraineesIndexRoute = () => {
@@ -20,7 +21,7 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
 
     const handleSearch = (e) => {
         e.preventDefault();
-        router.get(route(getTraineesIndexRoute()), { search, status }, {
+        router.get(route(getTraineesIndexRoute()), { search, status, class_id: classId }, {
             preserveState: true,
             preserveScroll: true,
         });
@@ -69,7 +70,13 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
                             />
                             <select
                                 value={status}
-                                onChange={(e) => setStatus(e.target.value)}
+                                onChange={(e) => {
+                                    const newStatus = e.target.value;
+                                    setStatus(newStatus);
+                                    if (newStatus === 'registered') {
+                                        setClassId('');
+                                    }
+                                }}
                                 className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
                             >
                                 <option value="">Todos os estados</option>
@@ -78,8 +85,45 @@ export default function Index({ auth, trainees, filters, isTrainer }) {
                                 <option value="completed">Fim da formação</option>
                                 <option value="failed">Reprovado</option>
                             </select>
+                            <select
+                                value={classId}
+                                onChange={(e) => setClassId(e.target.value)}
+                                disabled={status === 'registered'}
+                                title={status === 'registered' ? 'Formandos no estado Inscrito ainda não estão numa turma.' : undefined}
+                                className="w-full sm:w-56 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                            >
+                                <option value="">Todas as turmas</option>
+                                {classes?.map((turma) => (
+                                    <option key={turma.id} value={turma.id}>
+                                        {turma.nome} — {turma.start_date ? new Date(turma.start_date).toLocaleDateString('pt-PT') : '-'}
+                                    </option>
+                                ))}
+                            </select>
                             <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
                         </form>
+                    </div>
+
+                    {/* Legenda de estados */}
+                    <div className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                        <h3 className="text-sm font-semibold text-gray-700 mb-3">Legenda dos estados</h3>
+                        <ul className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-x-6 sm:gap-y-2 text-sm text-gray-600">
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('registered')}
+                                <span>Registo concluído, pronto para ser inscrito numa turma.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('in_training')}
+                                <span>Atualmente inscrito numa turma.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('completed')}
+                                <span>Concluiu a formação com sucesso.</span>
+                            </li>
+                            <li className="flex items-center gap-2">
+                                {getStatusBadge('failed')}
+                                <span>Não concluiu a formação.</span>
+                            </li>
+                        </ul>
                     </div>
 
                     {/* Mobile Cards */}

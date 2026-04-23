@@ -763,7 +763,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <p className="text-sm text-gray-500">Estado</p>
                                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                                             candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
-                                            candidate.status === 'registered' ? 'bg-green-100 text-green-800' :
+                                            candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
                                             candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
                                             candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
                                             candidate.status === 'completed' ? 'bg-green-100 text-green-800' :

@@ -25,6 +25,13 @@ class AcademyTraineesController extends Controller
             $query->where('status', $request->status);
         }
 
+        // Filter by class (turma)
+        if ($request->has('class_id') && $request->class_id) {
+            $query->whereHas('enrollments', function ($q) use ($request) {
+                $q->where('class_id', $request->class_id);
+            });
+        }
+
         // Search by name or email
         if ($request->has('search') && $request->search) {
             $search = $request->search;
@@ -42,9 +49,13 @@ class AcademyTraineesController extends Controller
 
         $trainees = $query->orderBy('registration_date', 'desc')->get();
 
+        $classes = AcademyClass::orderBy('start_date', 'desc')
+            ->get(['id', 'nome', 'start_date']);
+
         return Inertia::render('Academy/Trainees/Index', [
             'trainees' => $trainees,
-            'filters' => $request->only(['status', 'search']),
+            'classes' => $classes,
+            'filters' => $request->only(['status', 'search', 'class_id']),
         ]);
     }
 
