@@ -235,7 +235,7 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
 
           {/* Rodapé */}
           <Text style={styles.footer}>
-            Documento gerado em {formatarData()} - Grupo L&F Seguros
+            Documento gerado em {formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
           </Text>
         </View>
       </Page>
