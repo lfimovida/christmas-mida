@@ -977,38 +977,8 @@ class ProcessManagementController extends Controller
 
         $sideMenuData = $this->getSideMenuData();
 
-        // Check if user can reassign processes
-        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
-
-        // Get list of assignable users (only if user can reassign)
-        $assignableUsers = [];
-        if ($canReassign) {
-            if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
-                // Top roles can assign to all eligible roles
-                $assignableUsers = User::role(['CEO', 'CreditManager', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
-                    ->orderBy('name')
-                    ->get(['id', 'name', 'email'])
-                    ->toArray();
-            } elseif ($user_role === 'JuniorDistrictDirector') {
-                // JuniorDistrictDirector can assign to their subordinates
-                $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
-                if (!empty($subordinateIds)) {
-                    $assignableUsers = User::whereIn('id', $subordinateIds)
-                        ->orderBy('name')
-                        ->get(['id', 'name', 'email'])
-                        ->toArray();
-                }
-            } elseif ($user_role === 'TeamDirector') {
-                // TeamDirector can assign to their direct subordinates (Consultants)
-                $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
-                if (!empty($subordinateIds)) {
-                    $assignableUsers = User::whereIn('id', $subordinateIds)
-                        ->orderBy('name')
-                        ->get(['id', 'name', 'email'])
-                        ->toArray();
-                }
-            }
-        }
+        $canReassign = ProcessAssignmentService::canReassign($user, ProcessAssignmentService::SECTOR_CREDIT);
+        $assignableUsers = ProcessAssignmentService::getAssignableUsers($user, ProcessAssignmentService::SECTOR_CREDIT);
 
         // Calculate permissions
         $permissions = [
@@ -2206,7 +2176,7 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
 
         // Check permission using service
-        if (!ProcessAssignmentService::canReassign($user)) {
+        if (!ProcessAssignmentService::canReassign($user, ProcessAssignmentService::SECTOR_CREDIT)) {
             abort(403, 'You do not have permission to reassign processes');
         }
 
@@ -2234,7 +2204,7 @@ class ProcessManagementController extends Controller
         }
 
         // Re-validate assignee is still valid (fixes race condition)
-        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'])) {
+        if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'], ProcessAssignmentService::SECTOR_CREDIT)) {
             abort(403, 'You cannot assign to this user');
         }
 
@@ -2265,7 +2235,7 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $user = Auth::user();
-        $users = ProcessAssignmentService::getAssignableUsers($user);
+        $users = ProcessAssignmentService::getAssignableUsers($user, ProcessAssignmentService::SECTOR_CREDIT);
 
         return response()->json(['users' => $users]);
     }

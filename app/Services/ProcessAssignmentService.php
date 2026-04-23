@@ -7,8 +7,11 @@ use Illuminate\Support\Facades\Auth;
 
 class ProcessAssignmentService
 {
+    public const SECTOR_INSURANCE = 1;
+    public const SECTOR_CREDIT = 2;
+
     /**
-     * Roles that are allowed to reassign processes/proposals
+     * Default roles allowed to reassign (insurance sector)
      */
     private const REASSIGN_ROLES = [
         'CreditManager',
@@ -20,13 +23,30 @@ class ProcessAssignmentService
     ];
 
     /**
-     * Top-level roles that can assign to all eligible users
+     * Roles allowed to reassign credit processes (sector 2).
+     * Restricted to CreditManager and above per client requirement.
+     */
+    private const CREDIT_REASSIGN_ROLES = [
+        'CEO',
+        'CreditManager',
+    ];
+
+    /**
+     * Top-level roles that can assign to all eligible users (insurance sector)
      */
     private const TOP_ROLES = [
         'CreditManager',
         'CEO',
         'Coordinator',
         'NationalCoordinator',
+    ];
+
+    /**
+     * Top-level roles for credit sector (same as reassign list)
+     */
+    private const CREDIT_TOP_ROLES = [
+        'CEO',
+        'CreditManager',
     ];
 
     /**
@@ -44,44 +64,52 @@ class ProcessAssignmentService
         'SouthCoordinator',
     ];
 
+    private static function reassignRolesFor(?int $businessSectorId): array
+    {
+        return $businessSectorId === self::SECTOR_CREDIT
+            ? self::CREDIT_REASSIGN_ROLES
+            : self::REASSIGN_ROLES;
+    }
+
+    private static function topRolesFor(?int $businessSectorId): array
+    {
+        return $businessSectorId === self::SECTOR_CREDIT
+            ? self::CREDIT_TOP_ROLES
+            : self::TOP_ROLES;
+    }
+
     /**
      * Check if user has permission to reassign processes/proposals
-     *
-     * @param User $user
-     * @return bool
      */
-    public static function canReassign(User $user): bool
+    public static function canReassign(User $user, ?int $businessSectorId = null): bool
     {
         $userRole = $user->getRoleNames()->first();
-        return in_array($userRole, self::REASSIGN_ROLES);
+        return in_array($userRole, self::reassignRolesFor($businessSectorId));
     }
 
     /**
      * Get list of valid user IDs that the given user can assign to
-     *
-     * @param User $user
-     * @return array
      */
-    public static function getValidAssigneeIds(User $user): array
+    public static function getValidAssigneeIds(User $user, ?int $businessSectorId = null): array
     {
         $userRole = $user->getRoleNames()->first();
         $validUserIds = [];
 
-        if (in_array($userRole, self::TOP_ROLES)) {
-            // Top roles can assign to all eligible roles
+        if (!self::canReassign($user, $businessSectorId)) {
+            return [$user->id];
+        }
+
+        if (in_array($userRole, self::topRolesFor($businessSectorId))) {
             $validUserIds = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
                 ->where('id', '!=', $user->id)
                 ->pluck('id')
                 ->toArray();
         } elseif ($userRole === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector can assign to their subordinates
             $validUserIds = $user->getAllSubordinates()->pluck('id')->toArray();
         } elseif ($userRole === 'TeamDirector') {
-            // TeamDirector can assign to their direct subordinates (Consultants)
             $validUserIds = $user->getDirectSubordinates()->pluck('id')->toArray();
         }
 
-        // Also allow assigning to self
         $validUserIds[] = $user->id;
 
         return array_unique($validUserIds);
@@ -89,27 +117,22 @@ class ProcessAssignmentService
 
     /**
      * Get list of assignable users for the dropdown
-     *
-     * @param User $user
-     * @return array
      */
-    public static function getAssignableUsers(User $user): array
+    public static function getAssignableUsers(User $user, ?int $businessSectorId = null): array
     {
         $userRole = $user->getRoleNames()->first();
 
-        if (!self::canReassign($user)) {
+        if (!self::canReassign($user, $businessSectorId)) {
             return [];
         }
 
         $users = [];
-        if (in_array($userRole, self::TOP_ROLES)) {
-            // Top roles can assign to all eligible roles
+        if (in_array($userRole, self::topRolesFor($businessSectorId))) {
             $users = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
                 ->orderBy('name')
                 ->get(['id', 'name', 'email'])
                 ->toArray();
         } elseif ($userRole === 'JuniorDistrictDirector') {
-            // JuniorDistrictDirector can assign to their subordinates
             $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
             if (!empty($subordinateIds)) {
                 $users = User::whereIn('id', $subordinateIds)
@@ -118,7 +141,6 @@ class ProcessAssignmentService
                     ->toArray();
             }
         } elseif ($userRole === 'TeamDirector') {
-            // TeamDirector can assign to their direct subordinates (Consultants)
             $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
             if (!empty($subordinateIds)) {
                 $users = User::whereIn('id', $subordinateIds)
@@ -133,14 +155,10 @@ class ProcessAssignmentService
 
     /**
      * Validate that the new assignee ID is valid for the given user
-     *
-     * @param User $user The user performing the assignment
-     * @param int $newAssigneeId The ID of the user to assign to
-     * @return bool
      */
-    public static function isValidAssignee(User $user, int $newAssigneeId): bool
+    public static function isValidAssignee(User $user, int $newAssigneeId, ?int $businessSectorId = null): bool
     {
-        $validUserIds = self::getValidAssigneeIds($user);
+        $validUserIds = self::getValidAssigneeIds($user, $businessSectorId);
         return in_array($newAssigneeId, $validUserIds);
     }
 

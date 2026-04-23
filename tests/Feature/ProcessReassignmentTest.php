@@ -339,4 +339,64 @@ class ProcessReassignmentTest extends TestCase
         $response->assertRedirect();
         $response->assertSessionHas('info');
     }
+
+    /**
+     * Credit sector: only CEO and CreditManager can reassign.
+     */
+    public function test_credit_sector_only_ceo_and_credit_manager_can_reassign(): void
+    {
+        $sector = ProcessAssignmentService::SECTOR_CREDIT;
+
+        $allowed = ['CEO', 'CreditManager'];
+        foreach ($allowed as $role) {
+            $user = User::factory()->create();
+            $user->assignRole($role);
+            $this->assertTrue(
+                ProcessAssignmentService::canReassign($user, $sector),
+                "{$role} should be able to reassign credit processes"
+            );
+        }
+
+        $denied = ['Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'Consultant'];
+        foreach ($denied as $role) {
+            $user = User::factory()->create();
+            $user->assignRole($role);
+            $this->assertFalse(
+                ProcessAssignmentService::canReassign($user, $sector),
+                "{$role} must NOT be able to reassign credit processes"
+            );
+        }
+    }
+
+    /**
+     * Credit sector: non-allowed roles get empty assignable users list.
+     */
+    public function test_credit_sector_team_director_gets_empty_assignable_users(): void
+    {
+        $teamDirector = User::factory()->create();
+        $teamDirector->assignRole('TeamDirector');
+
+        $users = ProcessAssignmentService::getAssignableUsers(
+            $teamDirector,
+            ProcessAssignmentService::SECTOR_CREDIT
+        );
+
+        $this->assertEmpty($users);
+    }
+
+    /**
+     * Insurance sector keeps existing behavior: TeamDirector can reassign proposals.
+     */
+    public function test_insurance_sector_team_director_can_still_reassign(): void
+    {
+        $teamDirector = User::factory()->create();
+        $teamDirector->assignRole('TeamDirector');
+
+        $this->assertTrue(
+            ProcessAssignmentService::canReassign(
+                $teamDirector,
+                ProcessAssignmentService::SECTOR_INSURANCE
+            )
+        );
+    }
 }
