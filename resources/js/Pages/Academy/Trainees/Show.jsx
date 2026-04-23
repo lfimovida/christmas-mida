@@ -309,7 +309,7 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode }) {
                                                         </div>
                                                     ) : (
                                                         <div>
-                                                            {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'questão' : 'questões'}
+                                                            {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'}
                                                         </div>
                                                     )}
                                                 </div>

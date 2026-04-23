@@ -132,22 +132,24 @@ function QuestionItem({
                     )}
 
                     {/* Section Selector */}
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">Secção/Página *</label>
-                        <select
-                            value={localQuestion.section_id || ''}
-                            onChange={(e) => setLocalQuestion({ ...localQuestion, section_id: parseInt(e.target.value) })}
-                            className="w-full rounded-md border-gray-300 shadow-sm"
-                            required
-                        >
-                            <option value="">Selecione uma secção</option>
-                            {sections.map((section) => (
-                                <option key={section.id} value={section.id}>
-                                    {section.titulo || `Secção ${section.ordem + 1}`}
-                                </option>
-                            ))}
-                        </select>
-                    </div>
+                    {sections && sections.length > 0 && (
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">Secção/Página *</label>
+                            <select
+                                value={localQuestion.section_id || ''}
+                                onChange={(e) => setLocalQuestion({ ...localQuestion, section_id: parseInt(e.target.value) })}
+                                className="w-full rounded-md border-gray-300 shadow-sm"
+                                required
+                            >
+                                <option value="">Selecione uma secção</option>
+                                {sections.map((section) => (
+                                    <option key={section.id} value={section.id}>
+                                        {section.titulo || `Secção ${section.ordem + 1}`}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
 
                     {/* Options (for multiple choice and true/false) */}
                     {localQuestion.tipo !== 'text' && (
@@ -578,7 +580,18 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             ordem: data.sections.length,
         };
 
-        setData('sections', [...data.sections, newSection]);
+        // If this is the first section and there are orphan (sectionless) questions,
+        // move them into the new section so they stay visible and saveable.
+        // Apply both updates in a single setData call so neither gets overwritten.
+        const isFirstSection = data.sections.length === 0;
+        const hasOrphanQuestions = data.questions.some(q => !q.section_id);
+        setData({
+            ...data,
+            sections: [...data.sections, newSection],
+            questions: (isFirstSection && hasOrphanQuestions)
+                ? data.questions.map(q => q.section_id ? q : { ...q, section_id: newSection.id })
+                : data.questions,
+        });
         setCurrentSection({ titulo: '', descricao: '' });
         setShowAddSectionForm(false);
     };
@@ -608,7 +621,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             return;
         }
 
-        if (!currentQuestion.section_id) {
+        if (data.sections.length > 0 && !currentQuestion.section_id) {
             alert('Por favor, selecione uma secção para a pergunta.');
             return;
         }
@@ -627,12 +640,13 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             }
         }
 
-        // Get questions in the selected section
-        const sectionQuestions = data.questions.filter(q => q.section_id === currentQuestion.section_id);
+        const sectionId = currentQuestion.section_id ? parseInt(currentQuestion.section_id) : null;
+        // Get questions in the same section (or orphan siblings when no section)
+        const sectionQuestions = data.questions.filter(q => (q.section_id ?? null) === sectionId);
 
         const newQuestion = {
             ...currentQuestion,
-            section_id: parseInt(currentQuestion.section_id),
+            section_id: sectionId,
             ordem: sectionQuestions.length,
             options: currentQuestion.options.map((opt, i) => ({ ...opt, ordem: i })),
         };
@@ -830,7 +844,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
             return;
         }
 
-        if (!updatedQuestion.section_id) {
+        if (data.sections.length > 0 && !updatedQuestion.section_id) {
             alert('Por favor, selecione uma secção para a pergunta.');
             return;
         }
@@ -978,10 +992,6 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
         // Validate before completing
         if (!data.module_id) {
             alert('Por favor, selecione um módulo para finalizar o teste de avaliação.');
-            return;
-        }
-        if (data.sections.length === 0) {
-            alert('Por favor, crie pelo menos uma secção/página antes de finalizar o teste de avaliação.');
             return;
         }
         if (data.questions.length === 0) {
@@ -1146,7 +1156,7 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                         </span>
                                     )}
                                 </h3>
-                                <div className="flex gap-2">
+                                <div className="flex flex-col items-end gap-1">
                                     <PrimaryButton
                                         type="button"
                                         onClick={() => setShowAddSectionForm(!showAddSectionForm)}
@@ -1154,16 +1164,17 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                     >
                                         {showAddSectionForm ? 'Cancelar' : '+ Adicionar Secção'}
                                     </PrimaryButton>
+                                    <span className="text-xs text-gray-500">(opcional)</span>
                                 </div>
                             </div>
+                            <p className="text-sm text-gray-600 mb-4">
+                                As secções são opcionais — pode adicionar perguntas diretamente. Crie secções apenas se quiser dividir o teste por páginas/temas.
+                            </p>
 
                             {showNoQuestionsWarning && data.questions.length === 0 && (
                                 <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
                                     <p className="text-red-700 font-medium">
-                                        ⚠️ {data.sections.length === 0
-                                            ? 'É necessário criar pelo menos uma secção/página e adicionar perguntas antes de finalizar o teste de avaliação.'
-                                            : 'É necessário adicionar pelo menos uma pergunta antes de finalizar o teste de avaliação.'
-                                        }
+                                        ⚠️ É necessário adicionar pelo menos uma pergunta antes de finalizar o teste de avaliação.
                                     </p>
                                 </div>
                             )}
@@ -1240,35 +1251,71 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                                 />
                                             ))}
                                         </div>
+                            ) : data.questions.length > 0 ? (
+                                <div className="space-y-2">
+                                    {data.questions
+                                        .slice()
+                                        .sort((a, b) => a.ordem - b.ordem)
+                                        .map((question, qIndex) => {
+                                            const globalIndex = data.questions.findIndex(q =>
+                                                (q.id && question.id ? q.id === question.id : q === question)
+                                            );
+                                            return (
+                                                <QuestionItem
+                                                    key={question.id || `temp-no-section-${qIndex}`}
+                                                    question={question}
+                                                    index={qIndex}
+                                                    globalIndex={globalIndex}
+                                                    onRemove={removeQuestion}
+                                                    onMoveUp={() => moveQuestionUp(qIndex, null)}
+                                                    onMoveDown={() => moveQuestionDown(qIndex, null)}
+                                                    canMoveUp={qIndex > 0}
+                                                    canMoveDown={qIndex < data.questions.length - 1}
+                                                    getQuestionTypeLabel={getQuestionTypeLabel}
+                                                    onEdit={startEditingQuestion}
+                                                    onUpdate={updateQuestion}
+                                                    isEditing={editingQuestion !== null}
+                                                    editingQuestion={editingQuestion}
+                                                    onCancelEdit={cancelEditingQuestion}
+                                                    sections={data.sections}
+                                                    handleTypeChange={handleTypeChange}
+                                                    updateOption={updateQuestionOption}
+                                                    addOption={addQuestionOption}
+                                                    removeOption={removeQuestionOption}
+                                                />
+                                            );
+                                        })}
+                                </div>
                             ) : null}
                         </div>
 
-                        {/* Add Question Form - Only show if at least one section exists */}
-                        {data.sections.length > 0 ? (
+                        {/* Add Question Form */}
                         <div id="add-question-section" className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6 mb-6 border-2 border-blue-200">
                             <div className="flex items-center gap-2 mb-4">
                                 <h3 className="text-lg font-semibold">Adicionar Nova Pergunta</h3>
                             </div>
                             <div className="space-y-4">
-                                {/* Section selector */}
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">Secção/Página</label>
-                                    <select
-                                        value={currentQuestion.section_id || ''}
+                                {/* Section selector (only when sections exist) */}
+                                {data.sections.length > 0 && (
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">Secção/Página</label>
+                                        <select
+                                            value={currentQuestion.section_id || ''}
                                             onChange={(e) => setCurrentQuestion({ ...currentQuestion, section_id: e.target.value })}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                                    >
+                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        >
                                             <option value="">Selecione uma secção</option>
-                                        {data.sections.map((section) => (
-                                            <option key={section.id} value={section.id}>
-                                                {section.titulo || `Secção ${section.ordem + 1}`}
-                                            </option>
-                                        ))}
-                                    </select>
-                                    <p className="text-xs text-gray-500 mt-1">
+                                            {data.sections.map((section) => (
+                                                <option key={section.id} value={section.id}>
+                                                    {section.titulo || `Secção ${section.ordem + 1}`}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <p className="text-xs text-gray-500 mt-1">
                                             Selecione uma secção para adicionar a pergunta.
-                                    </p>
-                                </div>
+                                        </p>
+                                    </div>
+                                )}
 
                                 <div>
                                     <label className="block text-sm font-medium text-gray-700 mb-2">Pergunta</label>
@@ -1420,39 +1467,16 @@ export default function Edit({ auth, modules, trainer, quiz, isDraft = false }) 
                                 </div>
                             </div>
                         </div>
-                        ) : (
-                            <div className="bg-blue-50 border-2 border-blue-300 rounded-lg p-6 mb-6">
-                                <div className="text-center">
-                                    <svg className="mx-auto h-12 w-12 text-blue-400 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                    </svg>
-                                    <h3 className="text-lg font-semibold text-blue-900 mb-2">Crie uma Secção Primeiro</h3>
-                                    <p className="text-blue-700 mb-4">
-                                        Para adicionar perguntas, precisa primeiro criar pelo menos uma secção ou página.
-                                    </p>
-                                    <PrimaryButton
-                                        type="button"
-                                        onClick={() => setShowAddSectionForm(true)}
-                                        className="text-sm py-2 px-4"
-                                    >
-                                        + Criar Primeira Secção
-                                    </PrimaryButton>
-                                </div>
-                            </div>
-                        )}
 
                         {/* Submit */}
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                             {data.questions.length === 0 && (
                                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4">
                                     <p className="text-amber-700 text-sm">
-                                        <strong>Atenção:</strong> {data.sections.length === 0
-                                            ? 'Crie pelo menos uma secção/página e adicione perguntas antes de finalizar o teste de avaliação.'
-                                            : 'Adicione pelo menos uma pergunta antes de finalizar o teste de avaliação.'
-                                        }
+                                        <strong>Atenção:</strong> Adicione pelo menos uma pergunta antes de finalizar o teste de avaliação.
                                     </p>
                                     <p className="text-amber-600 text-xs mt-1">
-                                        💡 Pode guardar um rascunho mesmo sem secções, perguntas ou módulo selecionado.
+                                        💡 As secções são opcionais. Pode guardar um rascunho mesmo sem perguntas ou módulo selecionado.
                                     </p>
                                 </div>
                             )}

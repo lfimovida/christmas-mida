@@ -118,7 +118,7 @@ export default function Progress({ auth, trainee }) {
                                                         </div>
                                                     ) : (
                                                         <div>
-                                                            {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'questão' : 'questões'}
+                                                            {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'}
                                                             {quiz.pontuacao_maxima && ` • ${quiz.pontuacao_maxima} pontos máx.`}
                                                         </div>
                                                     )}

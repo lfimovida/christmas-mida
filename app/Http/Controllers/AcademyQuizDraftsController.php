@@ -153,16 +153,14 @@ class AcademyQuizDraftsController extends Controller
                 if (empty($questionData['pergunta'])) {
                     continue;
                 }
-                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
-                    continue;
-                }
-                $tempSectionId = (string) $questionData['section_id'];
-                $sectionId = $sectionMap[$tempSectionId] ?? null;
-                if (!$sectionId && is_numeric($questionData['section_id'])) {
-                    $sectionId = (int) $questionData['section_id'];
-                }
-                if (!$sectionId) {
-                    continue;
+                // section_id is optional — null when the quiz has no sections
+                $sectionId = null;
+                if (isset($questionData['section_id']) && $questionData['section_id']) {
+                    $tempSectionId = (string) $questionData['section_id'];
+                    $sectionId = $sectionMap[$tempSectionId] ?? null;
+                    if (!$sectionId && is_numeric($questionData['section_id'])) {
+                        $sectionId = (int) $questionData['section_id'];
+                    }
                 }
 
                 $question = $draft->questions()->create([
@@ -341,16 +339,14 @@ class AcademyQuizDraftsController extends Controller
                 if (empty($questionData['pergunta'])) {
                     continue;
                 }
-                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
-                    continue;
-                }
-                $tempSectionId = (string) $questionData['section_id'];
-                $sectionId = $sectionMap[$tempSectionId] ?? null;
-                if (!$sectionId && is_numeric($questionData['section_id'])) {
-                    $sectionId = (int) $questionData['section_id'];
-                }
-                if (!$sectionId) {
-                    continue;
+                // section_id is optional — null when the quiz has no sections
+                $sectionId = null;
+                if (isset($questionData['section_id']) && $questionData['section_id']) {
+                    $tempSectionId = (string) $questionData['section_id'];
+                    $sectionId = $sectionMap[$tempSectionId] ?? null;
+                    if (!$sectionId && is_numeric($questionData['section_id'])) {
+                        $sectionId = (int) $questionData['section_id'];
+                    }
                 }
 
                 if (isset($questionData['id']) && in_array($questionData['id'], $existingQuestionIds)) {
@@ -461,7 +457,7 @@ class AcademyQuizDraftsController extends Controller
                 'titulo' => 'required|string|max:255',
                 'descricao' => 'nullable|string',
                 'pontuacao_maxima' => 'required|numeric|min:1',
-                'sections' => 'required|array|min:1',
+                'sections' => 'nullable|array',
                 'sections.*.id' => 'nullable|integer',
                 'sections.*.titulo' => 'nullable|string|max:255',
                 'sections.*.descricao' => 'nullable|string',
@@ -472,7 +468,7 @@ class AcademyQuizDraftsController extends Controller
                 'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
                 'questions.*.pontuacao' => 'required|numeric|min:0',
                 'questions.*.ordem' => 'nullable|integer|min:0',
-                'questions.*.section_id' => 'required|integer',
+                'questions.*.section_id' => 'nullable|integer',
                 'questions.*.options' => 'nullable|array',
                 'questions.*.options.*.id' => 'nullable|integer',
                 'questions.*.options.*.opcao' => 'nullable|string',
@@ -544,16 +540,14 @@ class AcademyQuizDraftsController extends Controller
                     if (empty($questionData['pergunta'])) {
                         continue;
                     }
-                    if (!isset($questionData['section_id']) || !$questionData['section_id']) {
-                        continue;
-                    }
-                    $tempSectionId = (string) $questionData['section_id'];
-                    $sectionId = $sectionMap[$tempSectionId] ?? null;
-                    if (!$sectionId && is_numeric($questionData['section_id'])) {
-                        $sectionId = (int) $questionData['section_id'];
-                    }
-                    if (!$sectionId) {
-                        continue;
+                    // section_id is optional — null when the quiz has no sections
+                    $sectionId = null;
+                    if (isset($questionData['section_id']) && $questionData['section_id']) {
+                        $tempSectionId = (string) $questionData['section_id'];
+                        $sectionId = $sectionMap[$tempSectionId] ?? null;
+                        if (!$sectionId && is_numeric($questionData['section_id'])) {
+                            $sectionId = (int) $questionData['section_id'];
+                        }
                     }
 
                     if (isset($questionData['id']) && in_array($questionData['id'], $existingQuestionIds)) {
@@ -626,10 +620,6 @@ class AcademyQuizDraftsController extends Controller
         // Now validate the (updated) draft
         if (!$draft->module_id) {
             return redirect()->back()->withErrors(['error' => 'Por favor, selecione um módulo antes de finalizar o rascunho.']);
-        }
-
-        if ($draft->sections->count() === 0) {
-            return redirect()->back()->withErrors(['error' => 'Por favor, crie pelo menos uma secção/página antes de finalizar o rascunho.']);
         }
 
         if ($draft->questions->count() === 0) {

@@ -109,7 +109,7 @@ class AcademyQuizzesController extends Controller
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
             'questions.*.pontuacao' => 'required|numeric|min:0',
             'questions.*.ordem' => 'required|integer|min:0',
-            'questions.*.section_id' => 'required|integer',
+            'questions.*.section_id' => 'nullable|integer',
             'questions.*.options' => 'required_if:questions.*.tipo,multiple_choice,true_false|array',
             'questions.*.options.*.opcao' => 'required|string',
             'questions.*.options.*.is_correct' => 'required|boolean',
@@ -172,18 +172,15 @@ class AcademyQuizzesController extends Controller
         // Create questions and options (only if provided)
         if (isset($validated['questions']) && is_array($validated['questions'])) {
             foreach ($validated['questions'] as $questionData) {
-                // Map section_id from temporary ID to database ID
-                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
-                    continue; // Skip questions without section
-                }
-                $tempSectionId = (string) $questionData['section_id'];
-                $sectionId = $sectionMap[$tempSectionId] ?? null;
-                // If not found, maybe it is already a DB id (editing)
-                if (!$sectionId && is_numeric($questionData['section_id'])) {
-                    $sectionId = (int) $questionData['section_id'];
-                }
-                if (!$sectionId) {
-                    continue; // Skip if section mapping failed
+                // Map section_id from temporary ID to database ID (null when the quiz has no sections)
+                $sectionId = null;
+                if (isset($questionData['section_id']) && $questionData['section_id']) {
+                    $tempSectionId = (string) $questionData['section_id'];
+                    $sectionId = $sectionMap[$tempSectionId] ?? null;
+                    // If not found, maybe it is already a DB id (editing)
+                    if (!$sectionId && is_numeric($questionData['section_id'])) {
+                        $sectionId = (int) $questionData['section_id'];
+                    }
                 }
 
                 $question = $quiz->questions()->create([
@@ -294,7 +291,7 @@ class AcademyQuizzesController extends Controller
             'questions.*.tipo' => 'required|in:multiple_choice,true_false,text',
             'questions.*.pontuacao' => 'required|numeric|min:0',
             'questions.*.ordem' => 'required|integer|min:0',
-            'questions.*.section_id' => 'required|integer',
+            'questions.*.section_id' => 'nullable|integer',
             'questions.*.options' => 'nullable|array',
             'questions.*.options.*.id' => 'nullable|integer',
             'questions.*.options.*.opcao' => 'required|string',
@@ -394,20 +391,15 @@ class AcademyQuizzesController extends Controller
             $updatedQuestionIds = [];
 
             foreach ($validated['questions'] as $questionData) {
-                // section_id is required
-                if (!isset($questionData['section_id']) || !$questionData['section_id']) {
-                    continue; // Skip questions without section
-                }
-                // Map section_id from temporary ID to database ID
-                $tempSectionId = (string) $questionData['section_id'];
-                $sectionId = $sectionMap[$tempSectionId] ?? null;
-                // If not found, maybe it is already a DB id
-                if (!$sectionId && is_numeric($questionData['section_id'])) {
-                    $sectionId = (int) $questionData['section_id'];
-                }
-                // If section mapping failed, skip question
-                if (!$sectionId) {
-                    continue;
+                // Map section_id from temporary ID to database ID (null when the quiz has no sections)
+                $sectionId = null;
+                if (isset($questionData['section_id']) && $questionData['section_id']) {
+                    $tempSectionId = (string) $questionData['section_id'];
+                    $sectionId = $sectionMap[$tempSectionId] ?? null;
+                    // If not found, maybe it is already a DB id
+                    if (!$sectionId && is_numeric($questionData['section_id'])) {
+                        $sectionId = (int) $questionData['section_id'];
+                    }
                 }
 
                 if (isset($questionData['id']) && in_array($questionData['id'], $existingQuestionIds)) {
