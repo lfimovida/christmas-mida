@@ -17,6 +17,10 @@ class NewsController extends Controller
      */
     public function apiIndex()
     {
+        if (Auth::user()?->hasRole('Trainee')) {
+            abort(403);
+        }
+
         $news = News::with(['category', 'author'])
             ->where('published', true)
             ->orderBy('published_at', 'desc')
@@ -155,7 +159,12 @@ class NewsController extends Controller
 
         // Check if user can view (published or is author/admin)
         $user = Auth::user();
-        $canView = $news->published || 
+
+        if ($user?->hasRole('Trainee')) {
+            abort(403);
+        }
+
+        $canView = $news->published ||
                    ($user && ($user->id === $news->author_id || $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'MarketingDirector'])));
 
         if (!$canView) {

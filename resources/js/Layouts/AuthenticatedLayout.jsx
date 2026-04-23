@@ -11,6 +11,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const { unreadNotificationsCount = 0 } = usePage().props;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
 
+    const isTrainee = user?.roles?.some((r) => (typeof r === 'string' ? r : r?.name) === 'Trainee');
+    const showNews = news && !isTrainee;
+
     useEffect(() => {
         setUnreadCount(unreadNotificationsCount || 0);
     }, [unreadNotificationsCount]);
@@ -126,7 +129,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 </div>
 
                 <div className="mt-6 sm:mt-8 lg:mt-10 min-h-24">
-                    {news && (
+                    {showNews && (
                         <NewsContainer />
                     )}
                 </div>

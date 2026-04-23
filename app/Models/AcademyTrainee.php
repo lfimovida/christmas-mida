@@ -2,12 +2,20 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class AcademyTrainee extends Model
 {
     use HasFactory;
+
+    /**
+     * Roles that represent a legitimate transition out of the Trainee state.
+     * Matches the whitelist enforced in AcademyTraineesController::complete().
+     */
+    public const POST_TRAINEE_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
 
     protected $fillable = [
         'candidate_id',
@@ -24,6 +32,92 @@ class AcademyTrainee extends Model
         'training_start_date' => 'date',
         'training_end_date' => 'date',
     ];
+
+    /**
+     * Ensure an AcademyTrainee record exists and is active for this user.
+     *
+     * Used when the Trainee role is assigned outside the normal
+     * AcademyCandidate::register() pipeline (e.g. CEO sets the role manually
+     * from /equipa). Idempotent.
+     *
+     * Behaviour:
+     * - Existing trainee already active (registered / in_training) → no-op.
+     * - Existing trainee completed / failed → reopened as registered.
+     * - No existing trainee → find or create a minimal AcademyCandidate
+     *   (by lowercase email), then create the trainee record.
+     */
+    public static function ensureRecordFor(User $user): self
+    {
+        $existing = self::where('user_id', $user->id)->first();
+
+        if ($existing) {
+            if (in_array($existing->status, ['registered', 'in_training'], true)) {
+                return $existing;
+            }
+
+            // Reopen a previously closed trainee.
+            $existing->update([
+                'status' => 'registered',
+                'training_end_date' => null,
+            ]);
+
+            if ($existing->candidate && $existing->candidate->status !== 'registered') {
+                $existing->candidate->update(['status' => 'registered']);
+            }
+
+            return $existing;
+        }
+
+        $email = Str::lower((string) $user->email);
+        $candidate = AcademyCandidate::where('email', $email)->first();
+
+        if (!$candidate) {
+            $candidate = AcademyCandidate::create([
+                'nome_completo' => $user->name,
+                'email'         => $email,
+                'contacto'      => $user->phone_number ?: 'por definir',
+                'status'        => 'registered',
+            ]);
+        } elseif ($candidate->status !== 'registered') {
+            $candidate->update(['status' => 'registered']);
+        }
+
+        $registrationDate = $user->register_date
+            ?? ($user->created_at?->format('Y-m-d'))
+            ?? Carbon::now()->format('Y-m-d');
+
+        return self::create([
+            'candidate_id'      => $candidate->id,
+            'user_id'           => $user->id,
+            'registration_date' => $registrationDate,
+            'status'            => 'registered',
+        ]);
+    }
+
+    /**
+     * Close the academy record when the user's role is changed away from Trainee
+     * to a valid post-Trainee role (Consultant / TeamDirector / JuniorDistrictDirector).
+     *
+     * Idempotent: already-completed or failed records are left untouched.
+     */
+    public function markCompletedDueToRoleChange(): bool
+    {
+        if (in_array($this->status, ['completed', 'failed'], true)) {
+            return false;
+        }
+
+        $updates = ['status' => 'completed'];
+        if (!$this->training_end_date) {
+            $updates['training_end_date'] = Carbon::now()->format('Y-m-d');
+        }
+        $this->update($updates);
+
+        if ($this->candidate && $this->candidate->status !== 'completed') {
+            $this->candidate->update(['status' => 'completed']);
+        }
+
+        return true;
+    }
 
     public function candidate()
     {

@@ -334,6 +334,13 @@ class StaffController extends Controller
 
         $user->assignRole($role_name);
 
+        // When staff is created directly with the Trainee role (skipping the
+        // normal AcademyCandidate::register pipeline) make sure the academy
+        // record is created so the user shows up in /academia/formandos.
+        if ($role_name === 'Trainee') {
+            AcademyTrainee::ensureRecordFor($user);
+        }
+
         // Create initial role history entry
         RoleHistory::create([
             'user_id' => $user->id,
@@ -642,6 +649,22 @@ class StaffController extends Controller
         $oldRole = $user->getRoleNames()->first();
         if ($oldRole !== $role_name) {
             $user->syncRoles([$role_name]);
+
+            // When a Trainee is promoted directly from /equipa (skipping the
+            // normal "Concluir" flow in the Academy), close their academy record
+            // so stale "in_training" / "registered" entries do not linger.
+            if ($oldRole === 'Trainee' && in_array($role_name, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
+                AcademyTrainee::where('user_id', $user->id)
+                    ->first()
+                    ?->markCompletedDueToRoleChange();
+            }
+
+            // When someone is promoted TO Trainee (e.g. CEO corrects a mistake
+            // or onboards a user that skipped the candidate flow) make sure the
+            // academy record exists so they appear in /academia/formandos.
+            if ($role_name === 'Trainee') {
+                AcademyTrainee::ensureRecordFor($user);
+            }
 
             // Close current role history entry and create new one
             $currentRoleHistory = RoleHistory::where('user_id', $user->id)
