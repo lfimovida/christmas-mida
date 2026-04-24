@@ -761,10 +761,16 @@ class InsuranceProposalEmissionController extends Controller
                 $freshProposal->unsetRelations();
 
                 // Dispatch email notification in background (best effort)
-                \App\Services\EmailNotificationService::send('new_insurance_proposal', [
-                    'proposal_id' => $freshProposal->id,
-                    'insurance_type' => $insuranceTypeName,
-                ], $freshProposal);
+                \App\Services\EmailNotificationService::send(
+                    'new_insurance_proposal',
+                    [
+                        'proposal_id' => $freshProposal->id,
+                        'insurance_type' => $insuranceTypeName,
+                    ],
+                    $freshProposal,
+                    null,
+                    Auth::id()
+                );
             } catch (\Exception $e) {
                 // Log but don't throw - email notifications are best effort
                 \Illuminate\Support\Facades\Log::warning('Failed to send new insurance proposal notification (non-blocking): ' . $e->getMessage());

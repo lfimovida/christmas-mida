@@ -497,7 +497,7 @@ class ProposalsController extends Controller
         }
 
         // Allow CEO, Coordinator, AdministrativeCoordinator, FinancialDirector, Consultant (for their own proposals), and DE/DDJ (for their team's proposals)
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
+        if (!in_array($user_role, ['CEO', 'Coordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
             abort(404);
         }
 

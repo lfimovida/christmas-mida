@@ -54,7 +54,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
-                    'recipient_roles' => ['AdministrativeCoordinator'],
+                    'recipient_roles' => ['AdministrativeCoordinator', 'CreditManager'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
                 ],

@@ -14,10 +14,12 @@ use Inertia\Response;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use App\Enums\IdentityDocumentTypeEnum;
 use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
 use App\Services\MockModeService;
 
 
@@ -357,6 +359,25 @@ class FundingProposalEmissionController extends Controller
             $this->processCCDocumentsFromSession($proposalDB, $proposal);
 
             DB::commit();
+
+            // Dispatch notification (best-effort — never block the flow)
+            try {
+                $firstHolderName = $steps['proposal.first-holder']['name'] ?? null;
+
+                EmailNotificationService::send(
+                    'new_funding_proposal',
+                    [
+                        'proposal_id' => $proposalDB->id,
+                        'client_name' => $firstHolderName,
+                        'requested_capital' => $requestedCapital,
+                    ],
+                    $proposalDB,
+                    null,
+                    Auth::id()
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
 
             // Clear session after successful submission
             session()->forget('proposal');
