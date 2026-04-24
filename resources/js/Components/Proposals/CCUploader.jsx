@@ -25,6 +25,8 @@ export default function CCUploader({
     const [isUploadingFront, setIsUploadingFront] = useState(false);
     const [isUploadingBack, setIsUploadingBack] = useState(false);
     const [isUploadingSingle, setIsUploadingSingle] = useState(false);
+    const [isRemovingFront, setIsRemovingFront] = useState(false);
+    const [isRemovingBack, setIsRemovingBack] = useState(false);
 
     // Document type options
     const documentTypes = [
@@ -352,8 +354,10 @@ export default function CCUploader({
 
     const removeFile = async (side) => {
         if (side === 'front') {
+            if (isRemovingFront) return;
             // If it's a session-based file (no id), delete from session
             if (!proposalId && frontFile && !frontFile.id) {
+                setIsRemovingFront(true);
                 try {
                     await router.delete(route('proposal.delete-cc'), {
                         data: {
@@ -379,23 +383,32 @@ export default function CCUploader({
                                 description: errors.file || errors.message || 'Tente novamente',
                             });
                         },
+                        onFinish: () => {
+                            setIsRemovingFront(false);
+                        },
                     });
                 } catch (error) {
                     console.error('Error removing file:', error);
+                    setIsRemovingFront(false);
                     handleToast({
                         message: 'Erro ao remover documento',
                         type: 'error',
                     });
                 }
             } else {
-                // For existing files with id, just clear local state
-                // The delete button with canDelete prop handles actual deletion
+                // Existing-proposal file with id: only clear local state so the dropzone
+                // reveals for a replacement upload. Don't notify the parent — its onRemove
+                // triggers router.reload, which re-reads existingFront from the DB and
+                // the useEffect would restore the file, making the click look like a no-op.
+                // The upload endpoint replaces the document via replaceIdentityDocument.
+                // Actual deletion lives on the dedicated MdDelete button (canDelete branch).
                 setFrontFile(null);
-                if (onRemove) onRemove('front');
             }
         } else {
+            if (isRemovingBack) return;
             // If it's a session-based file (no id), delete from session
             if (!proposalId && backFile && !backFile.id) {
+                setIsRemovingBack(true);
                 try {
                     await router.delete(route('proposal.delete-cc'), {
                         data: {
@@ -421,19 +434,21 @@ export default function CCUploader({
                                 description: errors.file || errors.message || 'Tente novamente',
                             });
                         },
+                        onFinish: () => {
+                            setIsRemovingBack(false);
+                        },
                     });
                 } catch (error) {
                     console.error('Error removing file:', error);
+                    setIsRemovingBack(false);
                     handleToast({
                         message: 'Erro ao remover documento',
                         type: 'error',
                     });
                 }
             } else {
-                // For existing files with id, just clear local state
-                // The delete button with canDelete prop handles actual deletion
+                // Same reasoning as the 'front' branch above: only clear local state.
                 setBackFile(null);
-                if (onRemove) onRemove('back');
             }
         }
     };
@@ -545,9 +560,10 @@ export default function CCUploader({
                                     <button
                                         type="button"
                                         onClick={() => removeFile('front')}
-                                        className="mt-2 text-xs text-primary hover:text-primary-dark underline"
+                                        disabled={isRemovingFront}
+                                        className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
-                                        Substituir ficheiro
+                                        {isRemovingFront ? 'A remover...' : 'Substituir ficheiro'}
                                     </button>
                                 )}
                             </div>
@@ -675,9 +691,10 @@ export default function CCUploader({
                                     <button
                                         type="button"
                                         onClick={() => removeFile('back')}
-                                        className="mt-2 text-xs text-primary hover:text-primary-dark underline"
+                                        disabled={isRemovingBack}
+                                        className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
-                                        Substituir ficheiro
+                                        {isRemovingBack ? 'A remover...' : 'Substituir ficheiro'}
                                     </button>
                                 )}
                             </div>

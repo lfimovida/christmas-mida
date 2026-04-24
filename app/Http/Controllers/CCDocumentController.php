@@ -197,17 +197,19 @@ class CCDocumentController extends Controller
             }
 
             $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
-            
+
+            // Idempotent: if the document is already not in the session, treat as success.
+            // Why: the Laravel session lock serializes concurrent requests, so a double-click
+            // on "Substituir ficheiro" would otherwise make the second request fail after the
+            // first already removed the entry. Delete should be a no-op when already absent.
             if (!isset($proposal['cc_documents']) || !isset($proposal['cc_documents'][$key])) {
                 if ($request->header('X-Inertia')) {
-                    return redirect()->back()->withErrors([
-                        'file' => 'Documento não encontrado na sessão.'
-                    ]);
+                    return redirect()->back();
                 }
                 return response()->json([
-                    'success' => false,
-                    'message' => 'Document not found in session'
-                ], 404);
+                    'success' => true,
+                    'message' => 'CC document already removed'
+                ]);
             }
 
             // Delete temp file
