@@ -1014,12 +1014,17 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
 
 // Simulation Map Card Component
 function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], canEdit = false, defaultLoanCapital = "" }) {
-    const banks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+    const defaultBanks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
     const [isSaving, setIsSaving] = useState(false);
 
+    const getInitialBanks = (maps) => {
+        if (maps && maps.length > 0) return maps.map(m => m.bank_name);
+        return [...defaultBanks];
+    };
+
     // Initialize expenses and rates from backend data or use defaults
-    const initializeData = () => {
-        if (initialSimulationMaps && initialSimulationMaps.length > 0) {
+    const initializeData = (bankList, maps, capital) => {
+        if (maps && maps.length > 0) {
             const expensesData = {
                 mensalidade: [],
                 duracao: [],
@@ -1034,9 +1039,9 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                 euribor: []
             };
 
-            banks.forEach((bank, index) => {
-                const map = initialSimulationMaps.find(m => m.bank_name === bank);
-                expensesData.mensalidade[index] = map?.mensalidade || defaultLoanCapital || "";
+            bankList.forEach((bank, index) => {
+                const map = maps.find(m => m.bank_name === bank);
+                expensesData.mensalidade[index] = map?.mensalidade || capital || "";
                 expensesData.duracao[index] = map?.duracao || "";
                 expensesData.seguroVida[index] = map?.seguro_vida || "";
                 expensesData.multirriscos[index] = map?.multirriscos || "";
@@ -1050,35 +1055,74 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
             return { expenses: expensesData, rates: ratesData };
         }
 
-        // Default empty data
-        const defaultMensalidade = defaultLoanCapital || "";
+        const defaultMensalidade = capital || "";
+        const n = bankList.length;
         return {
             expenses: {
-                mensalidade: [defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade, defaultMensalidade],
-                duracao: ["", "", "", "", "", ""],
-                seguroVida: ["", "", "", "", "", ""],
-                multirriscos: ["", "", "", "", "", ""],
-                outrasObrigacoes: ["", "", "", "", "", ""],
-                custosOperacao: ["", "", "", "", "", ""],
-                despesasTotais: ["", "", "", "", "", ""]
+                mensalidade: Array(n).fill(defaultMensalidade),
+                duracao: Array(n).fill(""),
+                seguroVida: Array(n).fill(""),
+                multirriscos: Array(n).fill(""),
+                outrasObrigacoes: Array(n).fill(""),
+                custosOperacao: Array(n).fill(""),
+                despesasTotais: Array(n).fill("")
             },
             rates: {
-                spread: ["", "", "", "", "", ""],
-                euribor: ["", "", "", "", "", ""]
+                spread: Array(n).fill(""),
+                euribor: Array(n).fill("")
             }
         };
     };
 
-    const initialData = initializeData();
+    const [banks, setBanks] = useState(() => getInitialBanks(initialSimulationMaps));
+
+    const initialData = initializeData(getInitialBanks(initialSimulationMaps), initialSimulationMaps, defaultLoanCapital);
     const [expenses, setExpenses] = useState(initialData.expenses);
     const [rates, setRates] = useState(initialData.rates);
 
     // Update when initialSimulationMaps changes
     useEffect(() => {
-        const newData = initializeData();
+        const newBanks = getInitialBanks(initialSimulationMaps);
+        setBanks(newBanks);
+        const newData = initializeData(newBanks, initialSimulationMaps, defaultLoanCapital);
         setExpenses(newData.expenses);
         setRates(newData.rates);
     }, [initialSimulationMaps, defaultLoanCapital]);
+
+    const handleBankNameChange = (index, value) => {
+        const newBanks = [...banks];
+        newBanks[index] = value.toUpperCase();
+        setBanks(newBanks);
+    };
+
+    const handleAddBank = () => {
+        setBanks(prev => [...prev, ""]);
+        setExpenses(prev => {
+            const newExp = {};
+            for (const key in prev) newExp[key] = [...prev[key], ""];
+            return newExp;
+        });
+        setRates(prev => {
+            const newRates = {};
+            for (const key in prev) newRates[key] = [...prev[key], ""];
+            return newRates;
+        });
+    };
+
+    const handleRemoveBank = (index) => {
+        if (banks.length <= 1) return;
+        setBanks(prev => prev.filter((_, i) => i !== index));
+        setExpenses(prev => {
+            const newExp = {};
+            for (const key in prev) newExp[key] = prev[key].filter((_, i) => i !== index);
+            return newExp;
+        });
+        setRates(prev => {
+            const newRates = {};
+            for (const key in prev) newRates[key] = prev[key].filter((_, i) => i !== index);
+            return newRates;
+        });
+    };
 
     const handleSave = async () => {
         if (!proposalId) return;
@@ -1131,6 +1175,8 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
         processId
     });
 
+    const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Title */}
@@ -1142,11 +1188,34 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div className="min-w-[600px] sm:min-w-full">
                     {/* Table Header */}
-                    <div className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-3">
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Despesas</div>
                         {banks.map((bank, index) => (
-                            <div key={index} className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
-                                {bank}
+                            <div key={index} className="flex items-center justify-center">
+                                {canEdit ? (
+                                    <div className="flex items-center gap-1 w-full">
+                                        <input
+                                            type="text"
+                                            value={bank}
+                                            onChange={(e) => handleBankNameChange(index, e.target.value)}
+                                            className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
+                                            placeholder="Banco"
+                                        />
+                                        {banks.length > 1 && (
+                                            <button
+                                                onClick={() => handleRemoveBank(index)}
+                                                title="Remover banco"
+                                                className="text-red-400 hover:text-red-600 text-base font-bold leading-none flex-shrink-0"
+                                            >
+                                                ×
+                                            </button>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <span className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
+                                        {bank}
+                                    </span>
+                                )}
                             </div>
                         ))}
                     </div>
@@ -1160,7 +1229,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                         { key: "outrasObrigacoes", label: "Outras Obrigações" },
                         { key: "custosOperacao", label: "Custos da operação" }
                     ].map((expense) => (
-                        <div key={expense.key} className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-2">
+                        <div key={expense.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
                                 {expense.label}
                             </div>
@@ -1184,7 +1253,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                     ))}
 
                     {/* Total Expenses Row */}
-                    <div className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mt-4">
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
                         <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
                             Despesas Totais
                         </div>
@@ -1216,7 +1285,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                         { key: "spread", label: "Spread" },
                         { key: "euribor", label: "TAN" }
                     ].map((rate) => (
-                        <div key={rate.key} className="grid grid-cols-7 gap-2 sm:gap-3 lg:gap-4 mb-2">
+                        <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
                                 {rate.label}
                             </div>
@@ -1242,7 +1311,15 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
             </div>
 
             {/* Action Buttons */}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
+                {canEdit && (
+                    <button
+                        onClick={handleAddBank}
+                        className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+                    >
+                        + Adicionar banco
+                    </button>
+                )}
                 {canEdit && proposalId && (
                     <button
                         onClick={handleSave}

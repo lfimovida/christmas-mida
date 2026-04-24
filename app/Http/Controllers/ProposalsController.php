@@ -161,9 +161,25 @@ class ProposalsController extends Controller
             // Filter by date range - default to current calendar month (1st day to last day)
             $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
             $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
+            $isDefaultDateRange = !$request->has('start_date') && !$request->has('end_date');
 
-            $proposalsQuery->whereDate('created_at', '>=', $startDate);
-            $proposalsQuery->whereDate('created_at', '<=', $endDate);
+            if ($isDefaultDateRange) {
+                // Default: current month proposals + open/pending proposals from previous months
+                $proposalsQuery->where(function ($q) use ($startDate, $endDate) {
+                    $q->where(function ($dateQ) use ($startDate, $endDate) {
+                        $dateQ->whereDate('created_at', '>=', $startDate)
+                              ->whereDate('created_at', '<=', $endDate);
+                    })->orWhere(function ($oldQ) use ($startDate) {
+                        $oldQ->whereDate('created_at', '<', $startDate)
+                             ->whereHas('status', function ($statusQ) {
+                                 $statusQ->where('slug', 'like', 'insurance-pending%');
+                             });
+                    });
+                });
+            } else {
+                $proposalsQuery->whereDate('created_at', '>=', $startDate);
+                $proposalsQuery->whereDate('created_at', '<=', $endDate);
+            }
 
             $proposals = $proposalsQuery->orderBy('created_at', 'desc')->get();
 
@@ -256,9 +272,36 @@ class ProposalsController extends Controller
             $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
 
             // Filter out proposals that already have a policy - only show the policy, not the proposal
-            $proposals = $proposals->reject(function($proposal) use ($proposalIdsWithPolicies) {
+            $filteredProposals = $proposals->reject(function ($proposal) use ($proposalIdsWithPolicies) {
                 return in_array($proposal->id, $proposalIdsWithPolicies);
-            })->values()->toArray();
+            })->values();
+
+            // Build old pending proposal groups for the alert banner — only on the default date range
+            $oldPendingProposalsGroups = [];
+            if ($isDefaultDateRange) {
+                $monthNames = [
+                    1 => 'Janeiro', 2 => 'Fevereiro', 3 => 'Março', 4 => 'Abril',
+                    5 => 'Maio', 6 => 'Junho', 7 => 'Julho', 8 => 'Agosto',
+                    9 => 'Setembro', 10 => 'Outubro', 11 => 'Novembro', 12 => 'Dezembro',
+                ];
+                $startDateCarbon = \Carbon\Carbon::parse($startDate);
+                $oldPendingProposalsGroups = $filteredProposals
+                    ->filter(fn ($p) => $p->created_at->lt($startDateCarbon))
+                    ->groupBy(fn ($p) => $p->created_at->format('Y-m'))
+                    ->map(function ($group, $ym) use ($monthNames) {
+                        [$year, $month] = explode('-', $ym);
+                        return [
+                            'month' => $monthNames[(int) $month],
+                            'year'  => (int) $year,
+                            'count' => $group->count(),
+                        ];
+                    })
+                    ->sortKeys()
+                    ->values()
+                    ->toArray();
+            }
+
+            $proposals = $filteredProposals->toArray();
         }
 
         // Add mock proposals for Trainee users in mock mode
@@ -338,6 +381,7 @@ class ProposalsController extends Controller
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
             'earliestPolicyDate' => $earliestPolicyDate ?? null,
+            'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
         ]);
     }
 

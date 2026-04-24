@@ -56,6 +56,7 @@ export default function ReviewProposals({
     policyUsers = [],
     hiddenPoliciesCount = 0,
     earliestPolicyDate = null,
+    oldPendingProposalsGroups = [],
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
@@ -401,6 +402,28 @@ export default function ReviewProposals({
                         </div>
                     </div>
                 </section>
+
+                {/* Old pending proposals banner — only shown on default date range, only on proposals tab */}
+                {viewMode === "proposals" && oldPendingProposalsGroups.length > 0 && (
+                    <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
+                        <span className="text-blue-400 text-xl leading-none mt-0.5">ℹ</span>
+                        <div>
+                            <p className="text-sm font-semibold text-blue-800 mb-1">
+                                Propostas pendentes de meses anteriores
+                            </p>
+                            <p className="text-sm text-blue-700">
+                                {oldPendingProposalsGroups.map((g, i) => (
+                                    <span key={i}>
+                                        <strong>{g.month} {g.year}</strong>{" "}
+                                        ({g.count} {g.count === 1 ? "proposta" : "propostas"})
+                                        {i < oldPendingProposalsGroups.length - 1 ? " · " : ""}
+                                    </span>
+                                ))}
+                                {" "}estão incluídas automaticamente por ainda se encontrarem abertas.
+                            </p>
+                        </div>
+                    </div>
+                )}
 
                 {/* Hidden policies banner */}
                 {viewMode === "policies" && hiddenPoliciesCount > 0 && (
