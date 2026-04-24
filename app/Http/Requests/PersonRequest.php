@@ -60,6 +60,8 @@ class PersonRequest extends FormRequest
             'weight' => ['required', 'numeric', 'min:1', 'max:500'],
             'height' => ['required', 'numeric', 'min:1', 'max:300'],
             'health_issues' => 'required|string|max:1000',
+            'resides_in_portugal' => ['required', 'boolean'],
+            'residence_country' => ['nullable', 'required_if:resides_in_portugal,false', 'string', 'max:100'],
         ];
 
         // Add CC-specific validation for document number
@@ -172,6 +174,10 @@ class PersonRequest extends FormRequest
             'family_relationship_id.required' => 'O grau de parentesco com o tomador é obrigatório.',
             'family_relationship_id.integer' => 'O grau de parentesco selecionado é inválido.',
             'family_relationship_id.exists' => 'O grau de parentesco selecionado é inválido.',
+            'resides_in_portugal.required' => 'Indique se reside em Portugal.',
+            'resides_in_portugal.boolean' => 'O valor indicado para a residência é inválido.',
+            'residence_country.required_if' => 'Indique o país de residência.',
+            'residence_country.max' => 'O país de residência não pode ter mais de 100 caracteres.',
         ];
     }
 }

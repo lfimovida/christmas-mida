@@ -64,6 +64,10 @@ class InsuranceProposalEmissionController extends Controller
         $person->weight = $data['weight'];
         $person->height = $data['height'];
         $person->health_issues = $data['health_issues'];
+        $person->resides_in_portugal = (bool) ($data['resides_in_portugal'] ?? true);
+        $person->residence_country = $person->resides_in_portugal
+            ? null
+            : ($data['residence_country'] ?? null);
     }
     private function createPolicyholderObject($data): Policyholder
     {

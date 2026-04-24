@@ -9,6 +9,15 @@ class Policyholder extends Model
 {
     use HasFactory;
 
+    protected $fillable = [
+        'resides_in_portugal',
+        'residence_country',
+    ];
+
+    protected $casts = [
+        'resides_in_portugal' => 'boolean',
+    ];
+
     public function insuranceProposal()
     {
         return $this->belongsTo(InsuranceProposal::class);

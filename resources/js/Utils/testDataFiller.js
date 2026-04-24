@@ -84,6 +84,8 @@ export function getTestDataForForm(formType, options = {}) {
             testData.weight = '75';
             testData.height = '175';
             testData.health_issues = 'Nenhum problema de saúde conhecido';
+            testData.resides_in_portugal = true;
+            testData.residence_country = '';
             if (options.allowMoreInsuredPersons) {
                 testData.add_new_insured_person = false;
             }

@@ -68,6 +68,14 @@ export default function InsurancePersonInfo({ title, person, showFamilyRelations
                     <InputReadOnly title="MORADA COMPLETA" value={person?.address || 'N/A'} />
                     {person?.place_of_birth && <InputReadOnly title="Naturalidade" value={person.place_of_birth} />}
                     <InputReadOnly title="CÓDIGO POSTAL" value={person?.zip_code || 'N/A'} />
+                    <InputReadOnly
+                        title="RESIDÊNCIA"
+                        value={
+                            person?.resides_in_portugal === false || person?.resides_in_portugal === 0 || person?.resides_in_portugal === '0'
+                                ? (person?.residence_country || '-')
+                                : 'Portugal'
+                        }
+                    />
                     <InputReadOnly title="ESTADO CIVIL" value={person?.marital_status || 'N/A'} />
                     <InputReadOnly title="PROFISSÃO" value={person?.profession || 'N/A'} />
                     <InputReadOnly title="Peso" value={person?.weight || 'N/A'} />

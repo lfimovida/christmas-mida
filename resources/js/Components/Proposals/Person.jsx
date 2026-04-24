@@ -15,6 +15,7 @@ import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import TestFillButton from "@/Components/TestFillButton";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
+import { COUNTRIES } from "@/data/countries";
 
 const Person = forwardRef(function Person({
     genders,
@@ -49,6 +50,11 @@ const Person = forwardRef(function Person({
         height: stepData?.height || "",
         health_issues: stepData?.health_issues || "",
         family_relationship_id: stepData?.family_relationship_id || "",
+        resides_in_portugal:
+            stepData?.resides_in_portugal === undefined || stepData?.resides_in_portugal === null
+                ? ""
+                : stepData.resides_in_portugal,
+        residence_country: stepData?.residence_country || "",
         add_new_insured_person: null,
     });
 
@@ -133,6 +139,30 @@ const Person = forwardRef(function Person({
         if (data.add_new_insured_person === true) return "Sim";
         if (data.add_new_insured_person === false) return "Não";
         return "";
+    };
+
+    const residenceDisplayValue = () => {
+        if (data.resides_in_portugal === true) return "Sim";
+        if (data.resides_in_portugal === false) return "Não";
+        return "";
+    };
+
+    const handleResidenceChoice = (choice) => {
+        if (choice === "Sim") {
+            setData((prev) => ({
+                ...prev,
+                resides_in_portugal: true,
+                residence_country: "",
+            }));
+        } else if (choice === "Não") {
+            setData("resides_in_portugal", false);
+        } else {
+            setData((prev) => ({
+                ...prev,
+                resides_in_portugal: "",
+                residence_country: "",
+            }));
+        }
     };
 
     const handleNewInsuredPersonChoice = (data) => {
@@ -339,6 +369,38 @@ const Person = forwardRef(function Person({
                         errors.zip_code && "Insira o seu código postal"
                     }
                 />
+
+                <SingleSelectionInput
+                    options={["Sim", "Não"]}
+                    title="Reside em Portugal?"
+                    value={residenceDisplayValue()}
+                    onChange={handleResidenceChoice}
+                    errorMessage={
+                        errors.resides_in_portugal && "Indique se reside em Portugal"
+                    }
+                />
+
+                {data.resides_in_portugal === false && (
+                    <SelectInput
+                        id="residence_country"
+                        name="residence_country"
+                        title="País de residência"
+                        value={data.residence_country || ""}
+                        onChange={(e) =>
+                            setData("residence_country", e.target.value)
+                        }
+                        errorMessage={
+                            errors.residence_country && "Indique o país de residência"
+                        }
+                    >
+                        <option value="">Selecione o país</option>
+                        {COUNTRIES.map((country) => (
+                            <option key={country} value={country}>
+                                {country}
+                            </option>
+                        ))}
+                    </SelectInput>
+                )}
 
                 <TextInput
                     id="marital_status"

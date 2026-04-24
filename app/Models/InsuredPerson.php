@@ -13,6 +13,12 @@ class InsuredPerson extends Model
 
     protected $fillable = [
         'family_relationship_id',
+        'resides_in_portugal',
+        'residence_country',
+    ];
+
+    protected $casts = [
+        'resides_in_portugal' => 'boolean',
     ];
 
     public function insuranceProposal()
