@@ -16,6 +16,7 @@ class ProcessAssignmentService
     private const REASSIGN_ROLES = [
         'CreditManager',
         'CEO',
+        'AdministrativeCoordinator',
         'Coordinator',
         'NationalCoordinator',
         'JuniorDistrictDirector',
@@ -37,6 +38,7 @@ class ProcessAssignmentService
     private const TOP_ROLES = [
         'CreditManager',
         'CEO',
+        'AdministrativeCoordinator',
         'Coordinator',
         'NationalCoordinator',
     ];

@@ -818,12 +818,12 @@ class ProposalsController extends Controller
         }
 
         // Check if user can reassign proposals
-        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canReassign = in_array($user_role, ['CreditManager', 'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
         if ($canReassign) {
-            if (in_array($user_role, ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator'])) {
+            if (in_array($user_role, ['CreditManager', 'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator'])) {
                 // Top roles can assign to all eligible roles
                 $assignableUsers = \App\Models\User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])
                     ->where('id', '!=', $user->id)
@@ -857,7 +857,7 @@ class ProposalsController extends Controller
             'statusHistory' => $proposalStatusHistories,
             'policy' => $policy,
             'userRole' => $user_role,
-            'canEdit' => $user_role == 'AdministrativeCoordinator' && !$policy,
+            'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
             'canEditCC' => $canEditCC,
             'ccDocuments' => $isCoordinator ? [] : $ccDocuments, // Hide CC documents for Coordinator
             'titularsForCC' => $isCoordinator ? [] : $titularsForCC, // Hide CC upload for Coordinator
