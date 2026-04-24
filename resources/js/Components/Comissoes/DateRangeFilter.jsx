@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/Components/ui/button';
 import { Calendar, X } from 'lucide-react';
 import { formatDatePt } from '@/lib/formatPtDate';
@@ -7,6 +7,7 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
     const [startDate, setStartDate] = useState(initialStartDate || '');
     const [endDate, setEndDate] = useState(initialEndDate || '');
     const [preset, setPreset] = useState('');
+    const isFirstRender = useRef(true);
 
     const presets = [
         { label: 'Este Mês', value: 'this_month' },
@@ -15,6 +16,19 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
         { label: 'Ano Passado', value: 'last_year' },
         { label: 'Personalizado', value: 'custom' },
     ];
+
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+        if (onFilterChange) {
+            onFilterChange({
+                start_date: startDate || null,
+                end_date: endDate || null,
+            });
+        }
+    }, [startDate, endDate]);
 
     const applyPreset = (presetValue) => {
         setPreset(presetValue);
@@ -49,27 +63,12 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
 
         setStartDate(start);
         setEndDate(end);
-        if (onFilterChange) {
-            onFilterChange({ start_date: start, end_date: end });
-        }
-    };
-
-    const handleApply = () => {
-        if (onFilterChange) {
-            onFilterChange({
-                start_date: startDate || null,
-                end_date: endDate || null,
-            });
-        }
     };
 
     const handleClear = () => {
         setStartDate('');
         setEndDate('');
         setPreset('');
-        if (onFilterChange) {
-            onFilterChange({ start_date: null, end_date: null });
-        }
     };
 
     const hasActiveFilter = startDate || endDate;
@@ -117,16 +116,6 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
                         placeholder="Data fim"
                     />
                 </div>
-
-                <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={handleApply}
-                    disabled={!startDate && !endDate}
-                    className="h-8"
-                >
-                    Aplicar
-                </Button>
 
                 {hasActiveFilter && (
                     <Button

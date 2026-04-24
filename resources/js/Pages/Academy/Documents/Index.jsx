@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -61,7 +61,13 @@ export default function Index({ auth, documents, categories, filters, academyUse
         return ext === 'pdf';
     };
 
-    const handleFilter = () => {
+    const isFirstFilterRender = useRef(true);
+
+    useEffect(() => {
+        if (isFirstFilterRender.current) {
+            isFirstFilterRender.current = false;
+            return;
+        }
         const route_name = isTrainer ? 'academy.trainer.documents.index' : 'academy.documents.index';
         router.get(route(route_name), {
             category: category || undefined,
@@ -70,15 +76,14 @@ export default function Index({ auth, documents, categories, filters, academyUse
         }, {
             preserveState: true,
             preserveScroll: true,
+            replace: true,
         });
-    };
+    }, [category, assignedRole, assignedUser]);
 
     const clearFilters = () => {
         setCategory('');
         setAssignedRole('');
         setAssignedUser('');
-        const route_name = isTrainer ? 'academy.trainer.documents.index' : 'academy.documents.index';
-        router.get(route(route_name), {}, { preserveState: true, preserveScroll: true });
     };
 
     const formatFileSize = (bytes) => {
@@ -175,12 +180,11 @@ export default function Index({ auth, documents, categories, filters, academyUse
                                     ))}
                                 </SelectInput>
                             </div>
-                            <div className="flex gap-2">
-                                <PrimaryButton onClick={handleFilter}>Filtrar</PrimaryButton>
-                                {(category || assignedRole || assignedUser) && (
+                            {(category || assignedRole || assignedUser) && (
+                                <div className="flex gap-2">
                                     <SecondaryButton onClick={clearFilters}>Limpar</SecondaryButton>
-                                )}
-                            </div>
+                                </div>
+                            )}
                         </div>
                     </div>
 

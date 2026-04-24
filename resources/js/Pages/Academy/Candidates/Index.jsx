@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -9,24 +9,28 @@ import { BiX } from 'react-icons/bi';
 export default function Index({ auth, candidates, filters, isReadOnly = false }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || 'pending');
+    const isFirstRender = useRef(true);
 
     const hasActiveFilters = search || (status && status !== 'pending');
 
-    const handleSearch = (e) => {
-        e.preventDefault();
-        router.get(route('academy.candidates.index'), { search, status }, {
-            preserveState: true,
-            preserveScroll: true,
-        });
-    };
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+        const handle = setTimeout(() => {
+            router.get(route('academy.candidates.index'), { search, status }, {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+            });
+        }, 400);
+        return () => clearTimeout(handle);
+    }, [search, status]);
 
     const handleClearFilters = () => {
         setSearch('');
         setStatus('pending');
-        router.get(route('academy.candidates.index'), { status: 'pending' }, {
-            preserveState: true,
-            preserveScroll: true,
-        });
     };
 
     const handleClearSearch = () => {
@@ -78,7 +82,7 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
 
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
-                        <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                             <div className="flex-1 relative">
                                 <TextInput
                                     type="text"
@@ -110,20 +114,17 @@ export default function Index({ auth, candidates, filters, isReadOnly = false })
                                 <option value="completed">Fim da formação</option>
                                 <option value="rejected">Recusado</option>
                             </select>
-                            <div className="flex gap-2 w-full sm:w-auto">
-                                <PrimaryButton type="submit" className="flex-1 sm:flex-none">Filtrar</PrimaryButton>
-                                {hasActiveFilters && (
-                                    <SecondaryButton 
-                                        type="button" 
-                                        onClick={handleClearFilters}
-                                        className="flex items-center gap-1.5"
-                                    >
-                                        <BiX className="w-4 h-4" />
-                                        <span className="hidden sm:inline">Limpar</span>
-                                    </SecondaryButton>
-                                )}
-                            </div>
-                        </form>
+                            {hasActiveFilters && (
+                                <SecondaryButton
+                                    type="button"
+                                    onClick={handleClearFilters}
+                                    className="flex items-center gap-1.5 w-full sm:w-auto"
+                                >
+                                    <BiX className="w-4 h-4" />
+                                    <span className="hidden sm:inline">Limpar</span>
+                                </SecondaryButton>
+                            )}
+                        </div>
                     </div>
 
                     {/* Legenda de estados */}

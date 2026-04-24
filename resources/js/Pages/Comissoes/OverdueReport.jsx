@@ -1,5 +1,5 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 
 const formatCurrency = (value) =>
@@ -9,14 +9,19 @@ export default function OverdueReport({ auth, report, totals, filters }) {
     const [startDate, setStartDate] = useState(filters?.start_date || "");
     const [endDate, setEndDate] = useState(filters?.end_date || "");
     const [search, setSearch] = useState("");
+    const isFirstRender = useRef(true);
 
-    const applyFilters = () => {
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
         router.get(
             route("commissions.overdue"),
             { start_date: startDate || undefined, end_date: endDate || undefined },
-            { preserveState: true }
+            { preserveState: true, preserveScroll: true, replace: true }
         );
-    };
+    }, [startDate, endDate]);
 
     const filtered = (report || []).filter((r) => {
         if (!search) return true;
@@ -77,10 +82,6 @@ export default function OverdueReport({ auth, report, totals, filters }) {
                     <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)}
                         className="rounded border-gray-300 text-sm" />
                 </div>
-                <button onClick={applyFilters}
-                    className="bg-blue-600 text-white px-4 py-2 rounded text-sm hover:bg-blue-700">
-                    Aplicar
-                </button>
                 <div className="flex-1">
                     <label className="block text-sm font-medium text-gray-700 mb-1">Pesquisar</label>
                     <input type="text" value={search} onChange={(e) => setSearch(e.target.value)}

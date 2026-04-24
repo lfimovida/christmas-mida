@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
@@ -6,14 +6,19 @@ import SecondaryButton from '@/Components/SecondaryButton';
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
+    const isFirstRender = useRef(true);
 
-    const handleFilter = (e) => {
-        e.preventDefault();
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
         router.get(route('academy.modules.index'), { tipo: tipo || null }, {
             preserveState: true,
             preserveScroll: true,
+            replace: true,
         });
-    };
+    }, [tipo]);
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Módulos" />
@@ -32,7 +37,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
 
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
-                        <form onSubmit={handleFilter} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                             <select
                                 value={tipo}
                                 onChange={(e) => setTipo(e.target.value)}
@@ -43,8 +48,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                 <option value="diretor_equipa">Diretor de Equipa</option>
                                 <option value="diretor_distrito">Diretor Distrito</option>
                             </select>
-                            <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
-                        </form>
+                        </div>
                     </div>
 
                     {/* Empty State */}

@@ -1,6 +1,6 @@
 import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
 
 // -------------------------------------------------------
@@ -105,19 +105,23 @@ function settingLabel(audit) {
 export default function CommissionSettingsHistory({ auth, audits, filters }) {
     const [category, setCategory] = useState(filters?.category || "");
     const [role, setRole] = useState(filters?.role || "");
+    const isFirstRender = useRef(true);
 
-    const applyFilters = () => {
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
         router.get(
             route("admin.commission-settings.history"),
             { category: category || undefined, role: role || undefined },
-            { preserveScroll: true, replace: true }
+            { preserveState: true, preserveScroll: true, replace: true }
         );
-    };
+    }, [category, role]);
 
     const clearFilters = () => {
         setCategory("");
         setRole("");
-        router.get(route("admin.commission-settings.history"), {}, { replace: true });
     };
 
     return (
@@ -173,13 +177,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                     ))}
                                 </select>
                             </div>
-                            <button
-                                onClick={applyFilters}
-                                className="bg-primary text-white text-sm font-semibold px-4 py-1.5 rounded-lg hover:opacity-80"
-                            >
-                                Filtrar
-                            </button>
-                            {(filters?.category || filters?.role) && (
+                            {(category || role) && (
                                 <button
                                     onClick={clearFilters}
                                     className="text-sm text-gray-500 underline hover:text-gray-700"

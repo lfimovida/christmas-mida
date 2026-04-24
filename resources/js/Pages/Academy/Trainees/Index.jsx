@@ -1,14 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
-import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 
 export default function Index({ auth, trainees, classes, filters, isTrainer }) {
     const [search, setSearch] = useState(filters?.search || '');
     const [status, setStatus] = useState(filters?.status || '');
     const [classId, setClassId] = useState(filters?.class_id || '');
+    const isFirstRender = useRef(true);
 
     // Helper function to get the correct route based on user role
     const getTraineesIndexRoute = () => {
@@ -19,13 +19,20 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
         return isTrainer ? route('academy.trainer.trainees.show', traineeId) : route('academy.trainees.show', traineeId);
     };
 
-    const handleSearch = (e) => {
-        e.preventDefault();
-        router.get(route(getTraineesIndexRoute()), { search, status, class_id: classId }, {
-            preserveState: true,
-            preserveScroll: true,
-        });
-    };
+    useEffect(() => {
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            return;
+        }
+        const handle = setTimeout(() => {
+            router.get(route(getTraineesIndexRoute()), { search, status, class_id: classId }, {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+            });
+        }, 400);
+        return () => clearTimeout(handle);
+    }, [search, status, classId]);
 
     const getStatusBadge = (status) => {
         const colors = {
@@ -60,7 +67,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
 
                     {/* Filters */}
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
-                        <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-3 sm:gap-4">
+                        <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                             <TextInput
                                 type="text"
                                 placeholder="Pesquisar por nome ou email..."
@@ -99,8 +106,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                     </option>
                                 ))}
                             </select>
-                            <PrimaryButton type="submit" className="w-full sm:w-auto">Filtrar</PrimaryButton>
-                        </form>
+                        </div>
                     </div>
 
                     {/* Legenda de estados */}
