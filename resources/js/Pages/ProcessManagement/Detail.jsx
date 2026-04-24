@@ -110,10 +110,22 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true
                 preserveState: false,
                 onSuccess: () => {
                     onSideChange(newSide);
-                }
+                    handleToast({ message: 'Pendência atualizada', type: 'success' });
+                },
+                onError: (errors) => {
+                    handleToast({
+                        message: 'Não foi possível atualizar a pendência',
+                        description: Object.values(errors)[0] || 'Tente novamente.',
+                        type: 'error',
+                    });
+                },
             });
         } catch (error) {
-            console.error('Error updating pending side:', error);
+            handleToast({
+                message: 'Não foi possível atualizar a pendência',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                type: 'error',
+            });
         }
     };
 
@@ -433,7 +445,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 preserveScroll: true,
                 preserveState: false, // Reload the page data
                 onSuccess: () => {
-                    // The page will reload automatically with redirect()->back()
+                    handleToast({ message: 'Documento carregado', type: 'success' });
                 },
                 onError: (errors) => {
                     console.error('Error uploading document:', errors);
@@ -458,6 +470,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     setHolderDocuments(prev => prev.filter(doc => doc.id !== documentId));
                     // Reload to get updated list
                     router.reload({ only: ['proposal'] });
+                    handleToast({ message: 'Documento eliminado', type: 'success' });
                 },
                 onError: (errors) => {
                     console.error('Error deleting document:', errors);
@@ -688,16 +701,25 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
+                    handleToast({ message: 'Titular guardado', type: 'success' });
                 },
                 onError: (errors) => {
-                    console.error('Error updating holder:', errors);
+                    handleToast({
+                        message: 'Não foi possível guardar o titular',
+                        description: Object.values(errors)[0] || 'Verifique os dados e tente novamente.',
+                        type: 'error',
+                    });
                 },
                 onFinish: () => {
                     setIsSaving(false);
                 }
             });
         } catch (error) {
-            console.error('Error updating holder:', error);
+            handleToast({
+                message: 'Não foi possível guardar o titular',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                type: 'error',
+            });
             setIsSaving(false);
         }
     };
@@ -914,16 +936,25 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
                 preserveState: false, // Reload the page data
                 onSuccess: () => {
                     setNewNote("");
+                    handleToast({ message: 'Nota adicionada', type: 'success' });
                 },
                 onError: (errors) => {
-                    console.error('Error adding note:', errors);
+                    handleToast({
+                        message: 'Não foi possível adicionar a nota',
+                        description: Object.values(errors)[0] || 'Tente novamente.',
+                        type: 'error',
+                    });
                 },
                 onFinish: () => {
                     setIsSaving(false);
                 }
             });
         } catch (error) {
-            console.error('Error adding note:', error);
+            handleToast({
+                message: 'Não foi possível adicionar a nota',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                type: 'error',
+            });
             setIsSaving(false);
         }
     };
@@ -1152,17 +1183,25 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
-                    // Show success message
+                    handleToast({ message: 'Mapa de simulação guardado', type: 'success' });
                 },
                 onError: (errors) => {
-                    console.error('Error saving simulation map:', errors);
+                    handleToast({
+                        message: 'Não foi possível guardar o mapa de simulação',
+                        description: Object.values(errors)[0] || 'Tente novamente.',
+                        type: 'error',
+                    });
                 },
                 onFinish: () => {
                     setIsSaving(false);
                 }
             });
         } catch (error) {
-            console.error('Error saving simulation map:', error);
+            handleToast({
+                message: 'Não foi possível guardar o mapa de simulação',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                type: 'error',
+            });
             setIsSaving(false);
         }
     };
@@ -1392,6 +1431,7 @@ function DetailsCard({ details, onEdit, proposalId }) {
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
+                    handleToast({ message: 'Detalhes guardados', type: 'success' });
                 },
                 onError: (errors) => {
                     const firstError = Object.values(errors)[0];
