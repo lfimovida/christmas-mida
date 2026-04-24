@@ -159,6 +159,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            [
+                'key' => 'process_note_added',
+                'name' => 'Nova Nota em Processo de Financiamento',
+                'description' => 'Quando um consultor adiciona uma nota num processo de crédito',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Policies
             [

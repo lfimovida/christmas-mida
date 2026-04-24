@@ -43,9 +43,10 @@ class EmailNotificationService
      * @param array $data Data to pass to the notification
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
      * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
+     * @param int|null $excludeUserId Optional user ID to exclude from recipients (e.g., to avoid notifying the actor)
      * @return bool Success status (false on failure, but never throws exceptions)
      */
-    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null): bool
+    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
     {
         try {
             // Get notification type
@@ -72,7 +73,7 @@ class EmailNotificationService
             }
 
             // Determine recipients
-            $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail);
+            $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
 
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
@@ -120,9 +121,10 @@ class EmailNotificationService
      * @param EmailNotificationSetting $setting
      * @param Model|null $relatedModel
      * @param string|null $dynamicEmail Dynamic email for 'form_email' type
+     * @param int|null $excludeUserId Optional user ID to exclude from the final list
      * @return array Array of User models or email addresses
      */
-    public static function getRecipients(EmailNotificationSetting $setting, ?Model $relatedModel = null, ?string $dynamicEmail = null): array
+    public static function getRecipients(EmailNotificationSetting $setting, ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): array
     {
         $recipients = [];
 
@@ -198,6 +200,9 @@ class EmailNotificationService
 
         foreach ($recipients as $recipient) {
             if ($recipient instanceof User) {
+                if ($excludeUserId !== null && $recipient->id === $excludeUserId) {
+                    continue;
+                }
                 if (!in_array($recipient->email, $seenEmails)) {
                     $uniqueRecipients[] = $recipient;
                     $seenEmails[] = $recipient->email;

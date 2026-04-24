@@ -41,6 +41,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
             'funding_stage_changed': 'Estado do Financiamento Alterado',
+            'process_note_added': 'Nova Nota no Processo',
             'policy_created': 'Apólice Criada',
             'funding_created': 'Financiamento Escriturado',
             'commission_generated': 'Comissão Gerada',
@@ -83,6 +84,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Proposta #${data.proposal_id || 'N/A'} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
                 return `Financiamento #${data.proposal_id || 'N/A'} mudou para "${data.new_stage || 'N/A'}"`;
+            case 'process_note_added': {
+                const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
+                const author = data.author_name ? ` por ${data.author_name}` : '';
+                const forClient = data.client_name ? ` — ${data.client_name}` : '';
+                return `Nova nota no processo ${processRef}${author}${forClient}`;
+            }
             case 'policy_created':
                 return `Nova apólice criada: ${data.policy_number || 'N/A'}`;
             case 'funding_created':
@@ -157,7 +164,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
 
             case 'funding_stage_changed':
-            case 'funding_created': {
+            case 'funding_created':
+            case 'process_note_added': {
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {

@@ -1695,6 +1695,30 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
+        // Send email + in-app notification to CreditManager(s), excluding the note author
+        try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+            $clientName = $firstHolder?->name;
+
+            \App\Services\EmailNotificationService::send(
+                'process_note_added',
+                [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name' => $clientName,
+                    'author_name' => $processNote->user->name,
+                    'note' => $processNote->note,
+                ],
+                $proposal,
+                null,
+                Auth::id()
+            );
+        } catch (\Exception $e) {
+            Log::warning('Failed to send process note added notification: ' . $e->getMessage());
+        }
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back();
