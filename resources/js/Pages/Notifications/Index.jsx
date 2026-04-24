@@ -1,7 +1,8 @@
-import { Head, Link, router } from "@inertiajs/react";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 
 export default function NotificationsIndex({ auth, notifications }) {
+    const { unreadNotificationsCount = 0 } = usePage().props;
 
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
@@ -107,13 +108,17 @@ export default function NotificationsIndex({ auth, notifications }) {
         }
     };
 
+    const handleMarkAllAsRead = () => {
+        router.post(route('notifications.mark-all-read'), {}, {
+            preserveScroll: true,
+        });
+    };
+
     const handleNotificationClick = (notification) => {
-        // Mark as read if not already read
+        // Fire-and-forget axios so the request isn't cancelled by the router.visit below
+        // (Inertia aborts its own pending requests when a new visit starts).
         if (!notification.read_at) {
-            router.post(route('notifications.mark-read', notification.id), {}, {
-                preserveState: true,
-                preserveScroll: true,
-            });
+            window.axios.post(route('notifications.mark-read', notification.id)).catch(() => {});
         }
 
         // Navigate based on notification type
@@ -224,7 +229,7 @@ export default function NotificationsIndex({ auth, notifications }) {
         }
     };
 
-    const unreadCount = notifications.data?.filter(n => !n.read_at)?.length || 0;
+    const unreadCount = unreadNotificationsCount;
 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
@@ -255,7 +260,7 @@ export default function NotificationsIndex({ auth, notifications }) {
                                         <div className="flex items-center gap-2 px-3 py-1 bg-primary/10 rounded-full">
                                             <span className="w-2 h-2 bg-primary rounded-full animate-pulse"></span>
                                             <span className="text-primary font-medium">
-                                                {unreadCount} por ler{unreadCount > 1 ? '' : ''}
+                                                {unreadCount} por ler
                                             </span>
                                         </div>
                                     </div>
@@ -265,6 +270,15 @@ export default function NotificationsIndex({ auth, notifications }) {
                                     </p>
                                 )}
                             </div>
+                            {unreadCount > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleMarkAllAsRead}
+                                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition-colors"
+                                >
+                                    Marcar todas como lidas
+                                </button>
+                            )}
                         </div>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">

@@ -55,8 +55,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             >
                                 <BellIcon className="w-6 h-6" />
                                 {unreadCount > 0 && (
-                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                                        {unreadCount > 9 ? '9+' : unreadCount}
+                                    <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        {unreadCount}
                                     </span>
                                 )}
                             </Link>
@@ -98,8 +98,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         >
                             <BellIcon className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
                             {unreadCount > 0 && (
-                                <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                                    {unreadCount > 9 ? '9+' : unreadCount}
+                                <span className="absolute -top-1 -right-1 bg-accent text-white text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                    {unreadCount}
                                 </span>
                             )}
                         </Link>
