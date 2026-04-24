@@ -56,7 +56,7 @@ export default forwardRef(function SelectInput(
                 value={value || ""}
                 onChange={handleChange}
                 disabled={disabled}
-                className={`border-none focus:ring-0 rounded-3xl h-full block w-full bg-primary-light text-black ${disabled ? 'cursor-not-allowed' : ''} ${className}`}
+                className={`${errorMessage ? 'border border-red-500 focus:border-red-500' : 'border-none focus:border-none'} focus:ring-0 rounded-3xl h-full block w-full bg-primary-light text-black ${disabled ? 'cursor-not-allowed' : ''} ${className}`}
             >
                 {/* If children are provided, render them directly */}
                 {hasChildren ? (
