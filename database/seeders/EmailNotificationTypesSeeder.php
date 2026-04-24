@@ -419,8 +419,9 @@ class EmailNotificationTypesSeeder extends Seeder
                 $typeData
             );
 
-            // Create default setting if it doesn't exist
-            EmailNotificationSetting::updateOrCreate(
+            // Only create the default setting if one is not already present.
+            // Existing settings (default or customized via the admin panel) are preserved.
+            EmailNotificationSetting::firstOrCreate(
                 ['email_notification_type_id' => $notificationType->id],
                 [
                     'is_enabled' => $defaultSetting['is_enabled'],
