@@ -1030,12 +1030,15 @@ class ProposalsController extends Controller
 
         // Send email notification
         try {
+            $agentName = $proposal->creator?->name;
+
             \App\Services\EmailNotificationService::send('proposal_status_changed', [
                 'old_status' => $oldStatus ? $oldStatus->name : null,
                 'new_status' => $newStatus->name,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
+                'agent_name' => $agentName,
             ], $proposal);
 
             // Send approved/rejected specific notifications
@@ -1045,6 +1048,7 @@ class ProposalsController extends Controller
                     'proposal_number' => $proposal->number,
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
+                    'agent_name' => $agentName,
                 ], $proposal);
             } elseif (str_contains($newStatus->slug, 'rejected')) {
                 \App\Services\EmailNotificationService::send('proposal_rejected', [
@@ -1052,6 +1056,7 @@ class ProposalsController extends Controller
                     'proposal_number' => $proposal->number,
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
+                    'agent_name' => $agentName,
                 ], $proposal);
             }
         } catch (\Exception $e) {
@@ -1406,12 +1411,18 @@ class ProposalsController extends Controller
 
         // Send proposal status changed notification
         try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+            $clientName = $firstHolder?->name;
+
             \App\Services\EmailNotificationService::send('proposal_status_changed', [
                 'old_status' => $oldStatus ? $oldStatus->name : null,
                 'new_status' => $newStatus->name,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
                 'notes' => $validatedData['notes'] ?? null,
+                'client_name' => $clientName,
             ], $proposal);
 
             // Send approved/rejected specific notifications
@@ -1421,6 +1432,7 @@ class ProposalsController extends Controller
                     'proposal_number' => $proposal->number,
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
+                    'client_name' => $clientName,
                 ], $proposal);
             } elseif (str_contains($newStatus->slug, 'rejected')) {
                 \App\Services\EmailNotificationService::send('proposal_rejected', [
@@ -1428,6 +1440,7 @@ class ProposalsController extends Controller
                     'proposal_number' => $proposal->number,
                     'status' => $newStatus->name,
                     'notes' => $validatedData['notes'] ?? null,
+                    'client_name' => $clientName,
                 ], $proposal);
             }
         } catch (\Exception $e) {

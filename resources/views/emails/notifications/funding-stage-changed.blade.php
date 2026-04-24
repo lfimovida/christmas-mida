@@ -22,6 +22,9 @@
             @if(isset($data['proposal_number']))
             <p style="margin: 10px 0;"><strong>Número do Processo:</strong> {{ $data['proposal_number'] }}</p>
             @endif
+            @if(!empty($data['client_name']))
+            <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
+            @endif
             @if(isset($data['old_stage']))
             <p style="margin: 10px 0;"><strong>Estado Anterior:</strong> {{ $data['old_stage'] }}</p>
             @endif

@@ -1120,11 +1120,17 @@ class ProcessManagementController extends Controller
 
         // Send email notification
         try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+            $clientName = $firstHolder?->name;
+
             \App\Services\EmailNotificationService::send('funding_stage_changed', [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
+                'client_name' => $clientName,
             ], $proposal);
 
             // Send cancelled notification if stage is "Cancelado"
@@ -1133,6 +1139,7 @@ class ProcessManagementController extends Controller
                     'proposal_id' => $proposal->id,
                     'proposal_number' => $proposal->number,
                     'old_stage' => $oldStage,
+                    'client_name' => $clientName,
                 ], $proposal);
             }
         } catch (\Exception $e) {
@@ -1206,11 +1213,17 @@ class ProcessManagementController extends Controller
 
         // Send email notification
         try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+            $clientName = $firstHolder?->name;
+
             \App\Services\EmailNotificationService::send('funding_stage_changed', [
                 'old_stage' => $oldStage,
                 'new_stage' => $newStage,
                 'proposal_id' => $proposal->id,
                 'proposal_number' => $proposal->number,
+                'client_name' => $clientName,
             ], $proposal);
 
             // Send cancelled notification if stage is "Cancelado"
@@ -1219,6 +1232,7 @@ class ProcessManagementController extends Controller
                     'proposal_id' => $proposal->id,
                     'proposal_number' => $proposal->number,
                     'old_stage' => $oldStage,
+                    'client_name' => $clientName,
                 ], $proposal);
             }
         } catch (\Exception $e) {
