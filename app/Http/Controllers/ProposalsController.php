@@ -1245,7 +1245,7 @@ class ProposalsController extends Controller
             ]);
         }
 
-        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'Trainee'])) {
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector', 'Trainee'])) {
             abort(404);
         }
 

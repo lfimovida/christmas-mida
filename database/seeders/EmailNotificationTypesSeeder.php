@@ -54,7 +54,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
-                    'recipient_roles' => ['AdministrativeCoordinator', 'CreditManager'],
+                    'recipient_roles' => ['AdministrativeCoordinator', 'FinancialDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
                 ],
@@ -68,7 +68,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
-                    'recipient_roles' => ['AdministrativeCoordinator', 'CreditManager'],
+                    'recipient_roles' => ['AdministrativeCoordinator', 'CreditManager', 'FinancialDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
                 ],

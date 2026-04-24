@@ -364,7 +364,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true }) {
+function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true, canUpload = true }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -824,56 +824,58 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
                     <div className="flex gap-2">
                         {/* Upload Folder (ZIP or Folder) */}
-                        <div className="relative" ref={uploadMenuRef}>
-                            <button
-                                type="button"
-                                onClick={() => !isProcessingZip && setShowUploadMenu(!showUploadMenu)}
-                                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200 cursor-pointer'}`}
-                                disabled={isProcessingZip}
-                            >
-                                Upload
-                                <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-                            </button>
-                            {showUploadMenu && (
-                                <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 py-1">
-                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                        <input
-                                            ref={filesInputRef}
-                                            type="file"
-                                            className="hidden"
-                                            accept="image/*,.pdf"
-                                            multiple
-                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'files'); }}
-                                            disabled={isProcessingZip}
-                                        />
-                                        Selecionar Ficheiros
-                                    </label>
-                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                        <input
-                                            ref={folderInputRef}
-                                            type="file"
-                                            className="hidden"
-                                            onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'folder'); }}
-                                            disabled={isProcessingZip}
-                                            webkitdirectory=""
-                                            directory=""
-                                        />
-                                        Selecionar Pasta
-                                    </label>
-                                    <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                        <input
-                                            ref={zipInputRef}
-                                            type="file"
-                                            accept=".zip"
-                                            className="hidden"
-                                            onChange={(e) => { setShowUploadMenu(false); handleZipUpload(e); }}
-                                            disabled={isProcessingZip}
-                                        />
-                                        Selecionar ZIP
-                                    </label>
-                                </div>
-                            )}
-                        </div>
+                        {canUpload && (
+                            <div className="relative" ref={uploadMenuRef}>
+                                <button
+                                    type="button"
+                                    onClick={() => !isProcessingZip && setShowUploadMenu(!showUploadMenu)}
+                                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200 cursor-pointer'}`}
+                                    disabled={isProcessingZip}
+                                >
+                                    Upload
+                                    <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
+                                </button>
+                                {showUploadMenu && (
+                                    <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 py-1">
+                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                            <input
+                                                ref={filesInputRef}
+                                                type="file"
+                                                className="hidden"
+                                                accept="image/*,.pdf"
+                                                multiple
+                                                onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'files'); }}
+                                                disabled={isProcessingZip}
+                                            />
+                                            Selecionar Ficheiros
+                                        </label>
+                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                            <input
+                                                ref={folderInputRef}
+                                                type="file"
+                                                className="hidden"
+                                                onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'folder'); }}
+                                                disabled={isProcessingZip}
+                                                webkitdirectory=""
+                                                directory=""
+                                            />
+                                            Selecionar Pasta
+                                        </label>
+                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
+                                            <input
+                                                ref={zipInputRef}
+                                                type="file"
+                                                accept=".zip"
+                                                className="hidden"
+                                                onChange={(e) => { setShowUploadMenu(false); handleZipUpload(e); }}
+                                                disabled={isProcessingZip}
+                                            />
+                                            Selecionar ZIP
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         {/* Download All */}
                         {holderDocuments.length > 0 && (
                             <a
@@ -896,11 +898,13 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                             canDelete={canDeleteDocuments}
                         />
                     ))}
-                    <DocumentItem
-                        isAddNew={true}
-                        onUpload={handleDocumentUpload}
-                        isUploading={isUploading}
-                    />
+                    {canUpload && (
+                        <DocumentItem
+                            isAddNew={true}
+                            onUpload={handleDocumentUpload}
+                            isUploading={isUploading}
+                        />
+                    )}
                 </div>
             </div>
 
@@ -914,7 +918,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -1009,36 +1013,38 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth }) {
             </div>
 
             {/* Add New Note */}
-            <div className="border-t pt-4">
-                <div className="mb-3">
-                    <textarea
-                        value={newNote}
-                        onChange={(e) => setNewNote(e.target.value)}
-                        placeholder="Adiciona uma nova nota..."
-                        className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                        rows={4}
-                    />
+            {canAdd && (
+                <div className="border-t pt-4">
+                    <div className="mb-3">
+                        <textarea
+                            value={newNote}
+                            onChange={(e) => setNewNote(e.target.value)}
+                            placeholder="Adiciona uma nova nota..."
+                            className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
+                            rows={4}
+                        />
+                    </div>
+                    <div className="flex justify-end">
+                        <button
+                            onClick={handleAddNote}
+                            disabled={!newNote.trim() || isSaving}
+                            className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                        >
+                            {isSaving ? (
+                                <>
+                                    <FaSpinner className="animate-spin" />
+                                    <span>A guardar...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <FaPlus />
+                                    <span>Adicionar Nota</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
                 </div>
-                <div className="flex justify-end">
-                    <button
-                        onClick={handleAddNote}
-                        disabled={!newNote.trim() || isSaving}
-                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                    >
-                        {isSaving ? (
-                            <>
-                                <FaSpinner className="animate-spin" />
-                                <span>A guardar...</span>
-                            </>
-                        ) : (
-                            <>
-                                <FaPlus />
-                                <span>Adicionar Nota</span>
-                            </>
-                        )}
-                    </button>
-                </div>
-            </div>
+            )}
         </div>
     );
 }
@@ -1395,7 +1401,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 }
 
 // Details Card Component
-function DetailsCard({ details, onEdit, proposalId }) {
+function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [formData, setFormData] = useState({
@@ -1459,13 +1465,15 @@ function DetailsCard({ details, onEdit, proposalId }) {
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
-                <button
-                    onClick={isEditing ? handleSave : handleEdit}
-                    disabled={isSaving}
-                    className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                >
-                    {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
-                </button>
+                {canEdit && (
+                    <button
+                        onClick={isEditing ? handleSave : handleEdit}
+                        disabled={isSaving}
+                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                    >
+                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                    </button>
+                )}
             </div>
 
             <div className="space-y-4">
@@ -1604,6 +1612,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canDeleteDocuments: false,
         canEditFundingDetails: false,
         canEditAccountHolder: false,
+        canAddProcessNote: false,
+        canUploadDocuments: false,
         canReassign: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
@@ -1955,6 +1965,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 details={detailsData}
                                 onEdit={() => {}}
                                 proposalId={proposal?.id}
+                                canEdit={effectivePermissions.canEditFundingDetails}
                             />
                         </section>
 
@@ -1987,6 +1998,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         documents={holder1Data.documents || []}
                                         canEdit={effectivePermissions.canEditAccountHolder}
                                         canDeleteDocuments={effectivePermissions.canDeleteDocuments}
+                                        canUpload={effectivePermissions.canUploadDocuments}
                                     />
                                     {holder2Data.id && (
                                         <HolderCard
@@ -2000,6 +2012,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             documents={holder2Data.documents || []}
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
+                                            canUpload={effectivePermissions.canUploadDocuments}
                                         />
                                     )}
                                 </div>
@@ -2037,6 +2050,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 proposalId={proposal?.id}
                                 initialNotes={proposal?.process_notes || []}
                                 auth={auth}
+                                canAdd={effectivePermissions.canAddProcessNote}
                             />
                         </section>
 

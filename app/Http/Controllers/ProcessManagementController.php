@@ -44,6 +44,7 @@ class ProcessManagementController extends Controller
             'NationalCoordinator',
             'AdministrativeCoordinator',
             'OperationsDirector',
+            'FinancialDirector',
         ];
 
         // Allow Trainee users - they're always in mock mode
@@ -72,8 +73,8 @@ class ProcessManagementController extends Controller
             return $baseQuery->whereRaw('1 = 0'); // Return empty result set
         }
 
-        // CreditManager, CEO and OperationsDirector see everything
-        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
+        // CreditManager, CEO, OperationsDirector and FinancialDirector see everything
+        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
             return $baseQuery;
         }
 
@@ -995,6 +996,8 @@ class ProcessManagementController extends Controller
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
+            'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
+            'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canReassign' => $canReassign,
         ];
 
@@ -1411,6 +1414,10 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
+        if (!$this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'You do not have permission to upload documents to this process');
+        }
+
         $file = $request->file('file');
         $originalFileSize = $file->getSize();
         $fileSize = $originalFileSize;
@@ -1685,6 +1692,10 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$this->canEditProposal($proposal, 'add_note')) {
+            abort(403, 'You do not have permission to add notes to this process');
+        }
 
         $processNote = \App\Models\ProcessNote::create([
             'proposal_id' => $proposal->id,
@@ -1981,6 +1992,10 @@ class ProcessManagementController extends Controller
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+
+        if (!$canCreateProcesso) {
+            abort(403, 'You do not have permission to create credit processes');
+        }
 
         $request->merge([
             'client_email' => $request->client_email ? Str::lower($request->client_email) : '',
