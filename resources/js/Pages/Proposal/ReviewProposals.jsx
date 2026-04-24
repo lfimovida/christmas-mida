@@ -358,6 +358,9 @@ export default function ReviewProposals({
                                     options={userOptions}
                                     optionSelectCallback={handleUserFilter}
                                     selectedValue={selectedUserId || 0}
+                                    searchable
+                                    searchPlaceholder="Pesquisar consultor..."
+                                    emptyMessage="Nenhum consultor encontrado"
                                 />
                             )}
                             {/* Only show proposal status filter when viewing proposals only (not "Todos") */}

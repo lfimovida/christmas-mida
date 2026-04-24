@@ -1,44 +1,73 @@
 import React, { useState, useRef, useEffect } from "react";
 import { IoMdArrowDropdown } from "react-icons/io";
+import { FiSearch } from "react-icons/fi";
 
-const SimpleDropdown = ({ text, options, optionSelectCallback, selectedValue = 0 }) => {
+const SimpleDropdown = ({
+    text,
+    options,
+    optionSelectCallback,
+    selectedValue = 0,
+    searchable = false,
+    searchPlaceholder = "Pesquisar...",
+    emptyMessage = "Sem resultados",
+}) => {
     const [isOpen, setIsOpen] = useState(false);
     const [selectedOption, setSelectedOption] = useState(selectedValue);
+    const [searchTerm, setSearchTerm] = useState("");
 
-    const dropdownRef = useRef(null); // Reference for the dropdown
+    const dropdownRef = useRef(null);
+    const searchInputRef = useRef(null);
 
-    // Update selectedOption when selectedValue prop changes
     useEffect(() => {
         setSelectedOption(selectedValue);
     }, [selectedValue]);
 
-    // Toggle the dropdown
     const toggleDropdown = () => {
-        setIsOpen(!isOpen);
+        setIsOpen((prev) => {
+            const next = !prev;
+            if (!next) setSearchTerm("");
+            return next;
+        });
     };
 
-    // Handle clicks outside of the dropdown to close it
     useEffect(() => {
         const handleClickOutside = (event) => {
             if (
                 dropdownRef.current &&
                 !dropdownRef.current.contains(event.target)
             ) {
-                setIsOpen(false); // Close dropdown if clicked outside
+                setIsOpen(false);
+                setSearchTerm("");
             }
         };
 
-        // Add event listener for clicks
         document.addEventListener("mousedown", handleClickOutside);
-
-        // Cleanup the event listener when the component unmounts
         return () => {
             document.removeEventListener("mousedown", handleClickOutside);
         };
     }, [dropdownRef]);
 
+    useEffect(() => {
+        if (isOpen && searchable && searchInputRef.current) {
+            searchInputRef.current.focus();
+        }
+    }, [isOpen, searchable]);
+
+    const filteredOptions = searchable
+        ? options.filter((option) =>
+              option.name.toLowerCase().includes(searchTerm.toLowerCase())
+          )
+        : options;
+
+    const handleKeyDown = (event) => {
+        if (event.key === "Escape") {
+            setIsOpen(false);
+            setSearchTerm("");
+        }
+    };
+
     return (
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative" ref={dropdownRef} onKeyDown={handleKeyDown}>
             {/* Dropdown Button */}
             <button
                 onClick={toggleDropdown}
@@ -53,32 +82,58 @@ const SimpleDropdown = ({ text, options, optionSelectCallback, selectedValue = 0
 
             {/* Dropdown Menu */}
             {isOpen && (
-                <div className="absolute z-50 mt-2 rounded-md shadow-lg w-48 py-1 bg-white max-h-60 overflow-y-auto">
-                    <div className="py-1">
-                        {options.map((option, i) => (
-                            <div key={i}>
-                                <button
-                                    onClick={() => {
-                                        if (selectedOption === option.id) {
-                                            setSelectedOption(0);
-                                            optionSelectCallback(0);
-                                        } else {
-                                            setSelectedOption(option.id);
-                                            optionSelectCallback(option.id);
-                                        }
-                                        setIsOpen(false);
-                                    }}
-                                    className={
-                                        "block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-gray-100 focus:outline-none focus:bg-gray-100 " +
-                                        (selectedOption == option.id
-                                            ? "text-primary"
-                                            : "text-black")
-                                    }
-                                >
-                                    {option.name}
-                                </button>
+                <div
+                    className={`absolute z-50 mt-2 rounded-md shadow-lg ${
+                        searchable ? "w-64" : "w-48"
+                    } bg-white overflow-hidden`}
+                >
+                    {searchable && (
+                        <div className="p-2 border-b border-gray-200 bg-white sticky top-0">
+                            <div className="relative">
+                                <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                                <input
+                                    ref={searchInputRef}
+                                    type="text"
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    placeholder={searchPlaceholder}
+                                    className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                                />
                             </div>
-                        ))}
+                        </div>
+                    )}
+                    <div className="py-1 max-h-60 overflow-y-auto">
+                        {filteredOptions.length > 0 ? (
+                            filteredOptions.map((option, i) => (
+                                <div key={option.id ?? i}>
+                                    <button
+                                        onClick={() => {
+                                            if (selectedOption === option.id) {
+                                                setSelectedOption(0);
+                                                optionSelectCallback(0);
+                                            } else {
+                                                setSelectedOption(option.id);
+                                                optionSelectCallback(option.id);
+                                            }
+                                            setIsOpen(false);
+                                            setSearchTerm("");
+                                        }}
+                                        className={
+                                            "block w-full px-4 py-2 text-start text-sm leading-5 transition duration-150 ease-in-out uppercase hover:bg-gray-100 focus:outline-none focus:bg-gray-100 " +
+                                            (selectedOption == option.id
+                                                ? "text-primary"
+                                                : "text-black")
+                                        }
+                                    >
+                                        {option.name}
+                                    </button>
+                                </div>
+                            ))
+                        ) : (
+                            <div className="px-4 py-3 text-sm text-gray-500 text-center">
+                                {emptyMessage}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}
