@@ -14,6 +14,9 @@ export default function PersonForm({
     previousRoute,
     currentInsuredPerson = 0,
     isPolicyHolder = false,
+    policyHolderIsAnInsuredPerson = false,
+    familyRelationships = [],
+    insuranceTypeId = null,
 }) {
     const personRef = useRef(null);
 
@@ -69,6 +72,9 @@ export default function PersonForm({
                             previousRoute={previousRoute}
                             currentInsuredPerson={currentInsuredPerson}
                             isPolicyHolder={isPolicyHolder}
+                            policyHolderIsAnInsuredPerson={policyHolderIsAnInsuredPerson}
+                            familyRelationships={familyRelationships}
+                            insuranceTypeId={insuranceTypeId}
                         />
                     </section>
                 </section>

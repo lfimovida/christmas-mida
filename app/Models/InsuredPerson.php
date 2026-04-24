@@ -11,6 +11,10 @@ class InsuredPerson extends Model
 
     protected $table = 'insured_people';
 
+    protected $fillable = [
+        'family_relationship_id',
+    ];
+
     public function insuranceProposal()
     {
         return $this->belongsTo(InsuranceProposal::class);
@@ -19,5 +23,10 @@ class InsuredPerson extends Model
     public function gender()
     {
         return $this->belongsTo(Gender::class);
+    }
+
+    public function familyRelationship()
+    {
+        return $this->belongsTo(FamilyRelationship::class);
     }
 }

@@ -557,7 +557,7 @@ class ProposalsController extends Controller
         // Reload insuredPeople relationship after loadInsuranceDetails() to ensure it's preserved for serialization
         // This fixes the issue where "Dados da 1ª pessoa segura" is missing in the modal on the server
         if ($proposal->proposalDetails) {
-            $proposal->proposalDetails->load(['insuredPeople.gender']);
+            $proposal->proposalDetails->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
         }
 
         $proposal['supervisor'] = $proposal->creator->supervisor;
@@ -632,7 +632,7 @@ class ProposalsController extends Controller
 
         // Insured people CC documents
         if ($insuranceProposal) {
-            $insuranceProposal->load('insuredPeople.gender');
+            $insuranceProposal->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
             $isPolicyholderFirstInsured = $insuranceProposal->policyholder_first_insured ?? false;
             $policyholderId = $insuranceProposal->policyHolder?->id;
 
@@ -814,7 +814,7 @@ class ProposalsController extends Controller
         // Ensure insuredPeople relationship with gender is loaded right before serialization
         // This fixes the issue where "Dados da 1ª pessoa segura" is missing in the modal on the server
         if ($proposal->proposalDetails && $proposal->proposalDetails->relationLoaded('insuredPeople')) {
-            $proposal->proposalDetails->load(['insuredPeople.gender']);
+            $proposal->proposalDetails->load(['insuredPeople.gender', 'insuredPeople.familyRelationship']);
         }
 
         // Check if user can reassign proposals

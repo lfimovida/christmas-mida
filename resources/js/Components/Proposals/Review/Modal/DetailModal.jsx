@@ -164,12 +164,19 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
 
                                                     const adjustedIndex = i + 1;
 
+                                                    const isHealthInsurance =
+                                                        proposal.proposal_details
+                                                            ?.insurance_type
+                                                            ?.slug ===
+                                                        "health-hospitalization";
+
                                                     return (
                                                         <div key={person?.id || i}>
                                                             <InsurancePersonInfo
                                                                 title={`Dados
                                                                  da ${adjustedIndex}ª pessoa segura`}
                                                                 person={person}
+                                                                showFamilyRelationship={isHealthInsurance}
                                                             />
                                                         </div>
                                                     );

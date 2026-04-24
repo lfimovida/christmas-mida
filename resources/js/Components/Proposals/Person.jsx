@@ -9,6 +9,7 @@ import PhoneNumberInput from "@/Components/PhoneNumberInput";
 import NumberInput from "@/Components/NumberInput";
 import NifInput from "@/Components/NifInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
+import SelectInput from "@/Components/SelectInput";
 import BackButton from "@/Components/BackButton";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
@@ -22,6 +23,9 @@ const Person = forwardRef(function Person({
     previousRoute,
     currentInsuredPerson,
     isPolicyHolder,
+    policyHolderIsAnInsuredPerson = false,
+    familyRelationships = [],
+    insuranceTypeId = null,
 }, ref) {
     // Initialize useForm for the current insured person
     const { data, setData, post, processing, errors, reset } = useForm({
@@ -44,8 +48,14 @@ const Person = forwardRef(function Person({
         weight: stepData?.weight || "",
         height: stepData?.height || "",
         health_issues: stepData?.health_issues || "",
+        family_relationship_id: stepData?.family_relationship_id || "",
         add_new_insured_person: null,
     });
+
+    const showFamilyRelationship =
+        insuranceTypeId === 1 &&
+        !isPolicyHolder &&
+        !(currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson);
 
     // Document type options
     const documentTypes = [
@@ -194,29 +204,20 @@ const Person = forwardRef(function Person({
                     errorMessage={errors.taxpayer_number && "Insira o NIF"}
                 />
 
-                {/* Document Type Selector */}
-                <div className="flex flex-col gap-2">
-                    <label htmlFor="identity_document_type" className="block text-sm font-medium text-gray-700">
-                        Tipo de Documento de Identificação
-                    </label>
-                    <select
-                        id="identity_document_type"
-                        name="identity_document_type"
-                        value={data.identity_document_type || "cc"}
-                        onChange={handleDocumentTypeChange}
-                        onClick={(e) => e.stopPropagation()}
-                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary cursor-pointer"
-                    >
-                        {documentTypes.map((type) => (
-                            <option key={type.value} value={type.value}>
-                                {type.label}
-                            </option>
-                        ))}
-                    </select>
-                    {errors.identity_document_type && (
-                        <p className="mt-1 text-sm text-red-600">{errors.identity_document_type}</p>
-                    )}
-                </div>
+                <SelectInput
+                    id="identity_document_type"
+                    name="identity_document_type"
+                    title="Tipo de Documento de Identificação"
+                    value={data.identity_document_type || "cc"}
+                    onChange={handleDocumentTypeChange}
+                    errorMessage={errors.identity_document_type}
+                >
+                    {documentTypes.map((type) => (
+                        <option key={type.value} value={type.value}>
+                            {type.label}
+                        </option>
+                    ))}
+                </SelectInput>
 
                 <TextInput
                     id="citizen_card"
@@ -397,6 +398,31 @@ const Person = forwardRef(function Person({
                         "Insira os seus problemas de saúde"
                     }
                 />
+
+                {showFamilyRelationship && (
+                    <SelectInput
+                        id="family_relationship_id"
+                        name="family_relationship_id"
+                        title="Grau de parentesco com o tomador"
+                        value={data.family_relationship_id || ""}
+                        onChange={(e) =>
+                            setData(
+                                "family_relationship_id",
+                                e.target.value
+                                    ? Number(e.target.value)
+                                    : ""
+                            )
+                        }
+                        errorMessage={errors.family_relationship_id}
+                    >
+                        <option value="">Selecione uma opção</option>
+                        {familyRelationships.map((rel) => (
+                            <option key={rel.id} value={rel.id}>
+                                {rel.name}
+                            </option>
+                        ))}
+                    </SelectInput>
+                )}
 
                 {allowMoreInsuredPersons && (
                     <div className="mt-2">

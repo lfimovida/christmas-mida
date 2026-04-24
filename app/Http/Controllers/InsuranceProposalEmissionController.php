@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\FamilyRelationship;
 use App\Models\Gender;
 use App\Models\InsuranceType;
 use App\Models\InsuredPerson;
@@ -75,6 +76,7 @@ class InsuranceProposalEmissionController extends Controller
     {
         $person = new InsuredPerson();
         $this->fillFieldsForPerson($person, $data);
+        $person->family_relationship_id = $data['family_relationship_id'] ?? null;
         return $person;
     }
 
@@ -246,7 +248,16 @@ class InsuranceProposalEmissionController extends Controller
 
         $policyHolderIsAnInsuredPerson = $proposal['steps']['proposal.policyholder-question']['is_first_insured'];
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 1, "allowMoreInsuredPersons" => true, "policyHolderIsAnInsuredPerson" => $policyHolderIsAnInsuredPerson]);
+        return Inertia::render('Proposal/Insurances/PersonForm', [
+            'genders' => Gender::all(),
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+            'currentInsuredPerson' => 1,
+            'allowMoreInsuredPersons' => true,
+            'policyHolderIsAnInsuredPerson' => $policyHolderIsAnInsuredPerson,
+            'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
+            'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
+        ]);
     }
 
     public function firstInsuredPersonPost(PersonRequest $request)
@@ -278,7 +289,15 @@ class InsuranceProposalEmissionController extends Controller
 
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 2, 'allowMoreInsuredPersons' => $can_add_more_people]);
+        return Inertia::render('Proposal/Insurances/PersonForm', [
+            'genders' => Gender::all(),
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+            'currentInsuredPerson' => 2,
+            'allowMoreInsuredPersons' => $can_add_more_people,
+            'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
+            'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
+        ]);
     }
 
 
@@ -305,7 +324,15 @@ class InsuranceProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 3, 'allowMoreInsuredPersons' => true]);
+        return Inertia::render('Proposal/Insurances/PersonForm', [
+            'genders' => Gender::all(),
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+            'currentInsuredPerson' => 3,
+            'allowMoreInsuredPersons' => true,
+            'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
+            'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
+        ]);
     }
 
 
@@ -331,7 +358,15 @@ class InsuranceProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], "currentInsuredPerson" => 4, 'allowMoreInsuredPersons' => false]);
+        return Inertia::render('Proposal/Insurances/PersonForm', [
+            'genders' => Gender::all(),
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+            'currentInsuredPerson' => 4,
+            'allowMoreInsuredPersons' => false,
+            'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
+            'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
+        ]);
     }
 
     public function forthInsuredPersonPost(PersonRequest $request)
@@ -671,8 +706,9 @@ class InsuranceProposalEmissionController extends Controller
                     if ($key === 'proposal.first-insured-person' && $isPolicyholderFirstInsured) {
                         $policyholder = $this->createPolicyholderObject($data);
                         $insuranceProposal->policyHolder()->save($policyholder);
+                        $data['family_relationship_id'] = 1;
                     }
-                    $person = $this->createInsuredPersonObject($steps[$key]);
+                    $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
                     $insuredPeopleOrder[] = ['key' => $key, 'index' => $insuredPeopleIndex, 'name' => $person->name, 'id' => $person->id];
                     $insuredPeopleIndex++;

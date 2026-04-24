@@ -73,6 +73,7 @@ class Proposal extends Model
                     'insuranceCoverages',
                     'insuredPeople',
                     'insuredPeople.gender',
+                    'insuredPeople.familyRelationship',
                     'policyHolder',
                 ]);
                 

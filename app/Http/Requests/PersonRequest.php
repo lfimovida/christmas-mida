@@ -71,6 +71,19 @@ class PersonRequest extends FormRequest
             $rules['citizen_card_expiration'] = 'nullable|date';
         }
 
+        $steps = session()->get('proposal')['steps'] ?? [];
+        $currentRoute = $this->route()?->getName() ?? '';
+        $isHealthInsurance = (int) ($steps['proposal.insurance-type']['insurance'] ?? 0) === 1;
+        $isInsuredPersonForm = str_contains($currentRoute, 'insured-person');
+        $tomadorIsFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+        $isFirstInsuredAndTomador = $currentRoute === 'proposal.first-insured-person-post' && $tomadorIsFirstInsured;
+
+        $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador;
+
+        $rules['family_relationship_id'] = $requiresRelationship
+            ? ['required', 'integer', 'exists:family_relationships,id']
+            : ['nullable', 'integer', 'exists:family_relationships,id'];
+
         if ($this->routeIs('proposal.policyholder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
             $rules['add_new_insured_person'] = 'nullable';
         } else if ($this->routeIs('proposal.second-insured-person-post')) {
@@ -156,6 +169,9 @@ class PersonRequest extends FormRequest
             'height.max' => 'A altura não pode ser superior a 300 cm.',
             'health_issues.required' => 'As questões de saúde são obrigatórias.',
             'health_issues.max' => 'As questões de saúde não podem ter mais de 1000 caracteres.',
+            'family_relationship_id.required' => 'O grau de parentesco com o tomador é obrigatório.',
+            'family_relationship_id.integer' => 'O grau de parentesco selecionado é inválido.',
+            'family_relationship_id.exists' => 'O grau de parentesco selecionado é inválido.',
         ];
     }
 }
