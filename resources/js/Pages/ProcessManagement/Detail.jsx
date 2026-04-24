@@ -1394,14 +1394,23 @@ function DetailsCard({ details, onEdit, proposalId }) {
                     setIsEditing(false);
                 },
                 onError: (errors) => {
-                    console.error('Error saving funding details:', errors);
+                    const firstError = Object.values(errors)[0];
+                    handleToast({
+                        type: 'error',
+                        message: 'Não foi possível guardar',
+                        description: firstError || 'Verifique os dados introduzidos e tente novamente.',
+                    });
                 },
                 onFinish: () => {
                     setIsSaving(false);
                 }
             });
         } catch (error) {
-            console.error('Error saving funding details:', error);
+            handleToast({
+                type: 'error',
+                message: 'Não foi possível guardar',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+            });
             setIsSaving(false);
         }
     };

@@ -1712,8 +1712,11 @@ class ProcessManagementController extends Controller
         $validated = $request->validate([
             'financing_type' => 'nullable|string|max:255',
             'notes' => 'nullable|string|max:5000',
-            'down_payment' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
-            'loan_capital' => ['nullable', 'numeric', 'min:0', 'regex:/^\d+(\.\d{1,2})?$/'],
+            'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
+            'loan_capital' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
+        ], [
+            'down_payment.max' => 'O valor de entrada não pode exceder 999.999,99 €.',
+            'loan_capital.max' => 'O capital de empréstimo não pode exceder o limite.',
         ]);
 
         // Check if this is a mock process
