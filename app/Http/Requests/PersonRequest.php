@@ -86,6 +86,13 @@ class PersonRequest extends FormRequest
             ? ['required', 'integer', 'exists:family_relationships,id']
             : ['nullable', 'integer', 'exists:family_relationships,id'];
 
+        $isHealthPolicyholderForm = $isHealthInsurance && $currentRoute === 'proposal.policyholder-post';
+        if ($isHealthPolicyholderForm) {
+            $rules['weight'] = ['nullable'];
+            $rules['height'] = ['nullable'];
+            $rules['health_issues'] = ['nullable', 'string', 'max:1000'];
+        }
+
         if ($this->routeIs('proposal.policyholder-post') || $this->routeIs('proposal.fourth-insured-person-post')){
             $rules['add_new_insured_person'] = 'nullable';
         } else if ($this->routeIs('proposal.second-insured-person-post')) {

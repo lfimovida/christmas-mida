@@ -63,6 +63,20 @@ const Person = forwardRef(function Person({
         !isPolicyHolder &&
         !(currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson);
 
+    const hideHealthFields = isPolicyHolder && insuranceTypeId === 1;
+
+    useEffect(() => {
+        if (hideHealthFields) {
+            setData((prev) => ({
+                ...prev,
+                weight: "",
+                height: "",
+                health_issues: "",
+            }));
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hideHealthFields]);
+
     // Document type options
     const documentTypes = [
         { value: 'cc', label: 'Cartão de Cidadão' },
@@ -425,41 +439,45 @@ const Person = forwardRef(function Person({
                     onChange={(e) => setData("profession", e.target.value)}
                     errorMessage={errors.profession && "Insira a sua profissão"}
                 />
-                <TextInput
-                    id="weight"
-                    type="text"
-                    name="weight"
-                    title="Peso"
-                    value={data.weight}
-                    placeholder="kg"
-                    onChange={(e) => setData("weight", e.target.value)}
-                    errorMessage={errors.weight && "Insira o seu peso"}
-                />
+                {!hideHealthFields && (
+                    <>
+                        <TextInput
+                            id="weight"
+                            type="text"
+                            name="weight"
+                            title="Peso"
+                            value={data.weight}
+                            placeholder="kg"
+                            onChange={(e) => setData("weight", e.target.value)}
+                            errorMessage={errors.weight && "Insira o seu peso"}
+                        />
 
-                <TextInput
-                    id="height"
-                    type="text"
-                    name="height"
-                    title="Altura"
-                    value={data.height}
-                    placeholder="cm"
-                    onChange={(e) => setData("height", e.target.value)}
-                    errorMessage={errors.height && "Insira a sua altura"}
-                />
+                        <TextInput
+                            id="height"
+                            type="text"
+                            name="height"
+                            title="Altura"
+                            value={data.height}
+                            placeholder="cm"
+                            onChange={(e) => setData("height", e.target.value)}
+                            errorMessage={errors.height && "Insira a sua altura"}
+                        />
 
-                <TextAreaInput
-                    id="health_issues"
-                    type="text"
-                    name="health_issues"
-                    title="PROBLEMA DE SAÚDE"
-                    value={data.health_issues}
-                    placeholder="Toda a verdade sobre as patologias devem ser descritas aqui"
-                    onChange={(e) => setData("health_issues", e.target.value)}
-                    errorMessage={
-                        errors.health_issues &&
-                        "Insira os seus problemas de saúde"
-                    }
-                />
+                        <TextAreaInput
+                            id="health_issues"
+                            type="text"
+                            name="health_issues"
+                            title="PROBLEMA DE SAÚDE"
+                            value={data.health_issues}
+                            placeholder="Toda a verdade sobre as patologias devem ser descritas aqui"
+                            onChange={(e) => setData("health_issues", e.target.value)}
+                            errorMessage={
+                                errors.health_issues &&
+                                "Insira os seus problemas de saúde"
+                            }
+                        />
+                    </>
+                )}
 
                 {showFamilyRelationship && (
                     <SelectInput

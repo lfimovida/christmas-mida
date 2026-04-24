@@ -61,9 +61,13 @@ class InsuranceProposalEmissionController extends Controller
         $person->zip_code = $data['zip_code'];
         $person->marital_status = $data['marital_status'];
         $person->profession = $data['profession'];
-        $person->weight = $data['weight'];
-        $person->height = $data['height'];
-        $person->health_issues = $data['health_issues'];
+
+        $isHealthPolicyholder = request()->routeIs('proposal.policyholder-post')
+            && (int) $this->getInsuranceIDFromProposal() === 1;
+
+        $person->weight = $isHealthPolicyholder ? '' : $data['weight'];
+        $person->height = $isHealthPolicyholder ? '' : $data['height'];
+        $person->health_issues = $isHealthPolicyholder ? '' : $data['health_issues'];
         $person->resides_in_portugal = (bool) ($data['resides_in_portugal'] ?? true);
         $person->residence_country = $person->resides_in_portugal
             ? null
@@ -227,7 +231,13 @@ class InsuranceProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Insurances/PersonForm', ['genders' => Gender::all(), 'isPolicyHolder' => true, 'stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Insurances/PersonForm', [
+            'genders' => Gender::all(),
+            'isPolicyHolder' => true,
+            'stepData' => $this->getStepStoredData(),
+            'previousRoute' => $proposal['previous_route'],
+            'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
+        ]);
     }
 
     public function policyholderPost(PersonRequest $request)

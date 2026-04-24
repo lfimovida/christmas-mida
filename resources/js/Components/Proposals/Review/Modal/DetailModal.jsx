@@ -147,6 +147,12 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                 proposal.proposal_details
                                                     .policy_holder
                                             }
+                                            showHealthFields={
+                                                proposal.proposal_details
+                                                    ?.insurance_type
+                                                    ?.slug !==
+                                                "health-hospitalization"
+                                            }
                                         />
                                     )}
                                     {hasInsuredPeople && (
@@ -154,10 +160,10 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                             {insuredPeople.map(
                                                 (person, i) => {
                                                     // Convert policyholder_first_insured to boolean to handle string "0" or "1"
-                                                    const isPolicyholderFirstInsured = !!proposal.proposal_details?.policyholder_first_insured && 
+                                                    const isPolicyholderFirstInsured = !!proposal.proposal_details?.policyholder_first_insured &&
                                                         proposal.proposal_details.policyholder_first_insured !== "0" &&
                                                         proposal.proposal_details.policyholder_first_insured !== 0;
-                                                    
+
                                                     if (isPolicyholderFirstInsured && i === 0) {
                                                         return null;
                                                     }

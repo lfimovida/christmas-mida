@@ -4,7 +4,7 @@ import InputReadOnly from "../InputReadOnly";
 import AreaInputReadOnly from "../AreaInputReadOnly";
 import dayjs from "dayjs";
 
-export default function InsurancePersonInfo({ title, person, showFamilyRelationship = false }) {
+export default function InsurancePersonInfo({ title, person, showFamilyRelationship = false, showHealthFields = true }) {
     const [showInfo, setShowInfo] = useState(false);
 
     const getGenderName = (genderId) => {
@@ -78,9 +78,13 @@ export default function InsurancePersonInfo({ title, person, showFamilyRelations
                     />
                     <InputReadOnly title="ESTADO CIVIL" value={person?.marital_status || 'N/A'} />
                     <InputReadOnly title="PROFISSÃO" value={person?.profession || 'N/A'} />
-                    <InputReadOnly title="Peso" value={person?.weight || 'N/A'} />
-                    <InputReadOnly title="Altura" value={person?.height || 'N/A'} />
-                    <AreaInputReadOnly title="PROBLEMA DE SAÚDE" value={person?.health_issues || ''} />
+                    {showHealthFields && (
+                        <>
+                            <InputReadOnly title="Peso" value={person?.weight || 'N/A'} />
+                            <InputReadOnly title="Altura" value={person?.height || 'N/A'} />
+                            <AreaInputReadOnly title="PROBLEMA DE SAÚDE" value={person?.health_issues || ''} />
+                        </>
+                    )}
                     {showFamilyRelationship && (
                         <InputReadOnly
                             title="GRAU DE PARENTESCO"
