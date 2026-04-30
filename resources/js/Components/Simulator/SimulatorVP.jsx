@@ -552,8 +552,10 @@ export default function SimulatorVP({
             validCodes.push(1); // 10%
         }
         
-        // If capital > 150000, show max option (code 6)
-        if (capital > 150000) {
+        // "Máx. (150.000,00€)" só é válido quando nenhuma percentagem disponível
+        // atinge os 150k. A API rejeita (901) em 200k/300k/600k/1.5M, onde
+        // 75%/50%/25%/10% já dão exactamente 150.000€.
+        if (capital > 150000 && ![200000, 300000, 600000, 1500000].includes(capital)) {
             validCodes.push(6); // Máx. (150.000,00€)
         }
         
