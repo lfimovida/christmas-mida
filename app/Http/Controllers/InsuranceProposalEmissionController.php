@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use App\Services\DocumentStorageService;
 use App\Services\MockModeService;
+use App\Enums\IdentityDocumentTypeEnum;
 
 
 class InsuranceProposalEmissionController extends Controller
@@ -807,12 +808,17 @@ class InsuranceProposalEmissionController extends Controller
             abort(404);
         }
 
-        // Convert POST route to GET route for back button (if applicable)
+        // Only recompute previous_route on the first visit. On revisits
+        // (e.g., after a failed submit redirects back here) current_route
+        // already equals this page, so keep the previous_route we stored
+        // the first time — otherwise the back button would point to itself.
+        $thisRoute = Route::currentRouteName();
         $currentRoute = $proposal['current_route'] ?? null;
-        $previousRoute = $currentRoute ? str_replace('-post', '', $currentRoute) : null;
-        $proposal['previous_route'] = $previousRoute;
-        $proposal['current_route'] = Route::currentRouteName();
-        session()->put('proposal', $proposal);
+        if ($currentRoute !== $thisRoute) {
+            $proposal['previous_route'] = $currentRoute ? str_replace('-post', '', $currentRoute) : null;
+            $proposal['current_route'] = $thisRoute;
+            session()->put('proposal', $proposal);
+        }
 
         // Extract titulars information for display
         $titulars = [];
@@ -905,6 +911,22 @@ class InsuranceProposalEmissionController extends Controller
 
             // Fail-safe: Ensure we're NOT in mock mode before database operations
             MockModeService::ensureNotMockMode();
+
+            // Validate CC document uploads when mandatory
+            if (\App\Models\GeneralSetting::isCCUploadMandatory()) {
+                $missingDocs = $this->findMissingInsuranceCCDocuments($proposal);
+
+                if (!empty($missingDocs)) {
+                    $message = 'Documentos de identificação em falta: ' . implode(', ', $missingDocs) . '.';
+                    if ($request->header('X-Inertia')) {
+                        return redirect()->back()->withErrors([
+                            'general' => $message,
+                            'cc_documents' => $message,
+                        ]);
+                    }
+                    return response()->json(['error' => $message], 422);
+                }
+            }
 
             $proposalDB = $this->storeProposalInformationOnDatabase();
 
@@ -1037,6 +1059,90 @@ class InsuranceProposalEmissionController extends Controller
         }
 
         return $details;
+    }
+
+    private function findMissingInsuranceCCDocuments(array $proposal): array
+    {
+        $steps = $proposal['steps'] ?? [];
+        $ccDocuments = $proposal['cc_documents'] ?? [];
+        $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+
+        $titulars = [];
+
+        if ($isPolicyholderFirstInsured) {
+            if (isset($steps['proposal.first-insured-person'])) {
+                $titulars[] = [
+                    'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
+                    'type' => 'policyholder',
+                    'index' => 0,
+                    'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
+                ];
+            }
+            $insuredPersonIndex = 1;
+            foreach ($steps as $key => $step) {
+                if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
+                    $titulars[] = [
+                        'name' => $step['name'] ?? 'Pessoa Segura',
+                        'type' => 'insured_person',
+                        'index' => $insuredPersonIndex,
+                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                    ];
+                    $insuredPersonIndex++;
+                }
+            }
+        } else {
+            if (isset($steps['proposal.policyholder'])) {
+                $titulars[] = [
+                    'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
+                    'type' => 'policyholder',
+                    'index' => 0,
+                    'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
+                ];
+            }
+            $insuredPersonIndex = 0;
+            foreach ($steps as $key => $step) {
+                if (strpos($key, 'insured-person') !== false) {
+                    $titulars[] = [
+                        'name' => $step['name'] ?? 'Pessoa Segura',
+                        'type' => 'insured_person',
+                        'index' => $insuredPersonIndex,
+                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                    ];
+                    $insuredPersonIndex++;
+                }
+            }
+        }
+
+        $missingDocs = [];
+
+        foreach ($titulars as $titular) {
+            $docTypeStr = $titular['identity_document_type'];
+            try {
+                $docType = IdentityDocumentTypeEnum::from($docTypeStr);
+            } catch (\ValueError $e) {
+                $docType = IdentityDocumentTypeEnum::CC;
+                $docTypeStr = 'cc';
+            }
+
+            $titularType = $titular['type'];
+            $titularIndex = $titular['index'];
+            $titularName = $titular['name'];
+
+            if ($docType->requiresTwoSides()) {
+                if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_front"])) {
+                    $missingDocs[] = "Frente do documento de {$titularName}";
+                }
+                if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_back"])) {
+                    $missingDocs[] = "Verso do documento de {$titularName}";
+                }
+            } else {
+                if (!isset($ccDocuments["{$titularType}_{$titularIndex}_{$docTypeStr}_single"])) {
+                    $missingDocs[] = "Documento de identificação de {$titularName}";
+                }
+            }
+        }
+
+        return $missingDocs;
     }
 
     /**
