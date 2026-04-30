@@ -1,0 +1,1 @@
+import{j as t}from"./app-CIywE_vC.js";function r({...o}){return t.jsx("img",{...o})}export{r as A};
