@@ -110,9 +110,14 @@ class ProcessManagementController extends Controller
             return in_array($user_role, ['CreditManager', 'CEO']);
         }
 
-        // CreditManager, CEO and OperationsDirector can edit everything
-        if (in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector'])) {
+        // Only CreditManager and CEO can edit everything
+        if (in_array($user_role, ['CreditManager', 'CEO'])) {
             return true;
+        }
+
+        // External users (rede comercial) cannot manage client documents in credit processes
+        if (in_array($action, ['upload_document', 'delete_document']) && !$user->is_interno) {
+            return false;
         }
 
         // Consultant and AdministrativeCoordinator can only view their own processos (no edit)
@@ -162,16 +167,32 @@ class ProcessManagementController extends Controller
     private function canSetFinalStage(): bool
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        return in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector']);
+        return in_array($user_role, ['CreditManager', 'CEO']);
     }
 
     /**
-     * Check if user can use drag and drop (only CreditManager, CEO and OperationsDirector)
+     * Check if user can use drag and drop (only CreditManager and CEO)
      */
     private function canUseDragAndDrop(): bool
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        return in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector']);
+        return in_array($user_role, ['CreditManager', 'CEO']);
+    }
+
+    /**
+     * Check if user can view client documents on a credit proposal.
+     * Only CEO/CreditManager or internal users (is_interno) are allowed.
+     */
+    private function canViewProposalDocuments($proposal): bool
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+
+        if (in_array($user_role, ['CreditManager', 'CEO'])) {
+            return true;
+        }
+
+        return (bool) $user->is_interno;
     }
 
     /**
@@ -780,6 +801,9 @@ class ProcessManagementController extends Controller
                 'userRole' => $user_role,
                 'isMock' => true,
                 'ccDocuments' => $ccDocuments,
+                'permissions' => [
+                    'canViewDocuments' => true,
+                ],
             ]);
         }
 
@@ -799,61 +823,67 @@ class ProcessManagementController extends Controller
             ])
             ->firstOrFail();
 
-        // Load documents for the proposal and account holders
-        $proposalDocuments = Document::where('proposal_id', $proposal->id)
-            ->whereNull('account_holder_id')
-            ->whereNull('policyholder_id')
-            ->whereNull('insured_person_id')
-            ->get();
+        // External users (rede comercial) cannot view client documents in credit processes
+        $canViewDocuments = $this->canViewProposalDocuments($proposal);
 
+        // Load documents for the proposal and account holders
+        $proposalDocuments = collect();
         $holderDocuments = [];
         $ccDocuments = [];
 
-        if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
-            foreach ($proposal->proposalDetails->accountHolders as $holder) {
-                // Regular documents
-                $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
-                    ->where(function($q) {
-                        $q->where('document_type', '!=', 'cc')
-                          ->orWhereNull('document_type');
-                    })
-                    ->get()
-                    ->map(function ($doc) {
-                        return [
-                            'id' => $doc->id,
-                            'name' => $doc->name,
-                            'url' => $doc->url,
-                            'size' => $doc->size,
-                        ];
-                    })
-                    ->toArray();
+        if ($canViewDocuments) {
+            $proposalDocuments = Document::where('proposal_id', $proposal->id)
+                ->whereNull('account_holder_id')
+                ->whereNull('policyholder_id')
+                ->whereNull('insured_person_id')
+                ->get();
 
-                // CC documents
-                $holderCCs = Document::where('account_holder_id', $holder->id)
-                    ->where(function($q) {
-                        $q->where('document_type', 'cc')
-                          ->orWhere(function($subQ) {
-                              $subQ->whereNotNull('identity_document_type')
-                                   ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
-                          });
-                    })
-                    ->where('is_sensitive', true)
-                    ->get()
-                    ->map(function ($doc) {
-                        return [
-                            'id' => $doc->id,
-                            'name' => $doc->name,
-                            'size' => $doc->size,
-                            'cc_side' => $doc->cc_side,
-                        ];
-                    });
+            if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
+                foreach ($proposal->proposalDetails->accountHolders as $holder) {
+                    // Regular documents
+                    $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
+                        ->where(function($q) {
+                            $q->where('document_type', '!=', 'cc')
+                              ->orWhereNull('document_type');
+                        })
+                        ->get()
+                        ->map(function ($doc) {
+                            return [
+                                'id' => $doc->id,
+                                'name' => $doc->name,
+                                'url' => $doc->url,
+                                'size' => $doc->size,
+                            ];
+                        })
+                        ->toArray();
 
-                $ccDocuments[] = [
-                    'titular_name' => $holder->name,
-                    'titular_type' => 'account_holder',
-                    'titular_id' => $holder->id,
-                    'documents' => $holderCCs,
-                ];
+                    // CC documents
+                    $holderCCs = Document::where('account_holder_id', $holder->id)
+                        ->where(function($q) {
+                            $q->where('document_type', 'cc')
+                              ->orWhere(function($subQ) {
+                                  $subQ->whereNotNull('identity_document_type')
+                                       ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                              });
+                        })
+                        ->where('is_sensitive', true)
+                        ->get()
+                        ->map(function ($doc) {
+                            return [
+                                'id' => $doc->id,
+                                'name' => $doc->name,
+                                'size' => $doc->size,
+                                'cc_side' => $doc->cc_side,
+                            ];
+                        });
+
+                    $ccDocuments[] = [
+                        'titular_name' => $holder->name,
+                        'titular_type' => 'account_holder',
+                        'titular_id' => $holder->id,
+                        'documents' => $holderCCs,
+                    ];
+                }
             }
         }
 
@@ -998,6 +1028,7 @@ class ProcessManagementController extends Controller
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
+            'canViewDocuments' => $canViewDocuments,
             'canReassign' => $canReassign,
         ];
 
@@ -1584,6 +1615,11 @@ class ProcessManagementController extends Controller
         set_time_limit(300); // Allow up to 5 minutes for large downloads
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        if (!$this->canViewProposalDocuments($proposal)) {
+            abort(403);
+        }
+
         $documents = Document::where('proposal_id', $proposal->id)->get();
 
         if ($documents->isEmpty()) {
@@ -2309,8 +2345,8 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // Only CEO, CreditManager and OperationsDirector can delete
-        if (!in_array($user_role, ['CEO', 'CreditManager', 'OperationsDirector'])) {
+        // Only CEO and CreditManager can delete
+        if (!in_array($user_role, ['CEO', 'CreditManager'])) {
             abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 

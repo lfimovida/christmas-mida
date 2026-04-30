@@ -294,9 +294,10 @@ class CCDocumentController extends Controller
 
         try {
             $proposal = Proposal::findOrFail($proposalId);
-            
+
             // Check access
             $this->checkProposalAccess($proposal);
+            $this->checkCreditDocumentsAccess($proposal);
 
             // Get titular
             $titular = $this->getTitularFromDatabase($validated['titular_type'], $validated['titular_id'], $proposal);
@@ -388,9 +389,10 @@ class CCDocumentController extends Controller
     {
         try {
             $document = Document::findOrFail($documentId);
-            
+
             // Check access
             $this->checkProposalAccess($document->proposal);
+            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow deletion of identity documents (cc or other identity types)
             $isIdentityDoc = ($document->document_type === 'cc' || 
@@ -551,19 +553,20 @@ class CCDocumentController extends Controller
             }
 
             $document = Document::findOrFail($documentId);
-            
+
             // Check access
             $this->checkProposalAccess($document->proposal);
+            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow viewing identity documents
-            $isIdentityDoc = ($document->document_type === 'cc' || 
+            $isIdentityDoc = ($document->document_type === 'cc' ||
                             ($document->identity_document_type && in_array($document->identity_document_type, IdentityDocumentTypeEnum::values())));
             if (!$isIdentityDoc || !$document->is_sensitive) {
                 abort(404, 'Document not found');
             }
 
             $fileData = DocumentStorageService::getFileStream($document);
-            
+
             // Return binary response for proper file display (PDFs and images)
             // Use stream() for inline viewing to properly handle binary data
             return response()->stream(function() use ($fileData) {
@@ -612,9 +615,10 @@ class CCDocumentController extends Controller
             }
 
             $document = Document::findOrFail($documentId);
-            
+
             // Check access
             $this->checkProposalAccess($document->proposal);
+            $this->checkCreditDocumentsAccess($document->proposal);
 
             // Only allow downloading identity documents
             $isIdentityDoc = ($document->document_type === 'cc' || 
@@ -734,6 +738,30 @@ class CCDocumentController extends Controller
             if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
                 abort(403, 'You can only access proposals from your team');
             }
+        }
+    }
+
+    /**
+     * For credit proposals (business_sector_id = 2), block CC document access for
+     * external users (rede comercial). Only CEO/CreditManager or internal users
+     * (is_interno) may view/manage client identity documents.
+     * No-op for non-credit proposals to preserve insurance-side behavior.
+     */
+    private function checkCreditDocumentsAccess(Proposal $proposal): void
+    {
+        if ((int) $proposal->business_sector_id !== 2) {
+            return;
+        }
+
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+
+        if (in_array($userRole, ['CEO', 'CreditManager'])) {
+            return;
+        }
+
+        if (!$user->is_interno) {
+            abort(403);
         }
     }
 }

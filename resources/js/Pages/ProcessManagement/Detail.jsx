@@ -364,7 +364,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true, canUpload = true }) {
+function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -819,6 +819,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
             </div>
 
             {/* Documents Section */}
+            {canViewDocuments && (
             <div>
                 <div className="flex items-center justify-between mb-4">
                     <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
@@ -907,6 +908,7 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     )}
                 </div>
             </div>
+            )}
 
             <ZipProcessingModal
                 isOpen={isProcessingZip}
@@ -1591,12 +1593,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
 
-    // Check if user can delete processes (CEO, CreditManager or OperationsDirector)
+    // Check if user can delete processes (CEO or CreditManager)
     const canDeleteProcess = (() => {
         if (auth?.user?.roles && Array.isArray(auth.user.roles)) {
             return auth.user.roles.some(role => {
                 const name = typeof role === 'string' ? role : role?.name;
-                return name === 'CEO' || name === 'CreditManager' || name === 'OperationsDirector';
+                return name === 'CEO' || name === 'CreditManager';
             });
         }
         return false;
@@ -1614,6 +1616,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canEditAccountHolder: false,
         canAddProcessNote: false,
         canUploadDocuments: false,
+        canViewDocuments: false,
         canReassign: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
@@ -1795,7 +1798,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             />
 
             <div className="pt-6 sm:pt-8 md:pt-12 bg-secondary min-h-screen">
-                {/* Delete Button - CEO, CreditManager & OperationsDirector */}
+                {/* Delete Button - CEO & CreditManager */}
                 {canDeleteProcess && proposal?.id && (
                     <div className="flex justify-end px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12 mb-4">
                         <button
@@ -1999,6 +2002,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         canEdit={effectivePermissions.canEditAccountHolder}
                                         canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                         canUpload={effectivePermissions.canUploadDocuments}
+                                        canViewDocuments={effectivePermissions.canViewDocuments}
                                     />
                                     {holder2Data.id && (
                                         <HolderCard
@@ -2013,6 +2017,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                             canUpload={effectivePermissions.canUploadDocuments}
+                                            canViewDocuments={effectivePermissions.canViewDocuments}
                                         />
                                     )}
                                 </div>
@@ -2020,7 +2025,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         )}
 
                         {/* CC Documents Section */}
-                        {ccDocuments && (
+                        {ccDocuments && effectivePermissions.canViewDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
                                     <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
