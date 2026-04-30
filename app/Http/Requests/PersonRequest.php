@@ -45,13 +45,13 @@ class PersonRequest extends FormRequest
 
         $taxpayerRules = $isForeignTaxpayer
             ? ['required', 'string', 'regex:/^[A-Z0-9]+$/i', 'min:5', 'max:20']
-            : ['required', 'string', 'regex:/^[1238][0-9]{8}$/'];
+            : ['required', 'string', 'regex:/^[123][0-9]{8}$/'];
 
         if ($isCompany && !$isForeignTaxpayer) {
-            // Empresa: prefixos 5 (RNPC), 6 (admin pública), 9 (irregular).
-            // O 8 era Empresário em Nome Individual (singular, hoje obsoleto)
-            // e não pertence aqui.
-            $taxpayerRules = ['required', 'string', 'regex:/^[569][0-9]{8}$/'];
+            // Pessoas coletivas: 5 (sociedades comerciais), 6 (entidades
+            // públicas), 7 (não residentes / casos específicos), 8 (associações
+            // e fundações), 9 (situações especiais / não residentes).
+            $taxpayerRules = ['required', 'string', 'regex:/^[56789][0-9]{8}$/'];
         }
 
         $rules = [
@@ -174,8 +174,8 @@ class PersonRequest extends FormRequest
             'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
                 ? 'O NIF estrangeiro deve ser alfanumérico.'
                 : ($this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company'
-                    ? 'O NIF de empresa deve começar por 5, 6 ou 9 e ter 9 dígitos.'
-                    : 'O NIF de pessoa singular deve começar por 1, 2, 3 ou 8 e ter 9 dígitos.'),
+                    ? 'O NIF de empresa deve começar por 5, 6, 7, 8 ou 9 e ter 9 dígitos.'
+                    : 'O NIF de pessoa singular deve começar por 1, 2 ou 3 e ter 9 dígitos.'),
             'entity_type.required' => 'Indique o tipo de tomador (Pessoa Singular ou Empresa).',
             'entity_type.in' => 'O tipo de tomador selecionado é inválido.',
             'taxpayer_number.min' => 'O NIF estrangeiro deve ter entre 5 e 20 caracteres.',
