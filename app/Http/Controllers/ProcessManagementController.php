@@ -801,9 +801,6 @@ class ProcessManagementController extends Controller
                 'userRole' => $user_role,
                 'isMock' => true,
                 'ccDocuments' => $ccDocuments,
-                'permissions' => [
-                    'canViewDocuments' => true,
-                ],
             ]);
         }
 
