@@ -48,7 +48,10 @@ class PersonRequest extends FormRequest
             : ['required', 'string', 'regex:/^[1238][0-9]{8}$/'];
 
         if ($isCompany && !$isForeignTaxpayer) {
-            $taxpayerRules = ['required', 'string', 'regex:/^[5689][0-9]{8}$/'];
+            // Empresa: prefixos 5 (RNPC), 6 (admin pública), 9 (irregular).
+            // O 8 era Empresário em Nome Individual (singular, hoje obsoleto)
+            // e não pertence aqui.
+            $taxpayerRules = ['required', 'string', 'regex:/^[569][0-9]{8}$/'];
         }
 
         $rules = [
@@ -171,7 +174,7 @@ class PersonRequest extends FormRequest
             'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
                 ? 'O NIF estrangeiro deve ser alfanumérico.'
                 : ($this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company'
-                    ? 'O NIF de empresa deve começar por 5, 6, 8 ou 9 e ter 9 dígitos.'
+                    ? 'O NIF de empresa deve começar por 5, 6 ou 9 e ter 9 dígitos.'
                     : 'O NIF de pessoa singular deve começar por 1, 2, 3 ou 8 e ter 9 dígitos.'),
             'entity_type.required' => 'Indique o tipo de tomador (Pessoa Singular ou Empresa).',
             'entity_type.in' => 'O tipo de tomador selecionado é inválido.',
