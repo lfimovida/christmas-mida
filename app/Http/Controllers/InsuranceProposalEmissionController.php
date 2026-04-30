@@ -62,12 +62,9 @@ class InsuranceProposalEmissionController extends Controller
         $person->marital_status = $data['marital_status'];
         $person->profession = $data['profession'];
 
-        $isHealthPolicyholder = request()->routeIs('proposal.policyholder-post')
-            && (int) $this->getInsuranceIDFromProposal() === 1;
-
-        $person->weight = $isHealthPolicyholder ? '' : $data['weight'];
-        $person->height = $isHealthPolicyholder ? '' : $data['height'];
-        $person->health_issues = $isHealthPolicyholder ? '' : $data['health_issues'];
+        $person->weight = $data['weight'] ?? '';
+        $person->height = $data['height'] ?? '';
+        $person->health_issues = $data['health_issues'] ?? '';
         $person->resides_in_portugal = (bool) ($data['resides_in_portugal'] ?? true);
         $person->residence_country = $person->resides_in_portugal
             ? null
