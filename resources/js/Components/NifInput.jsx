@@ -43,31 +43,11 @@ export default forwardRef(function NifInput(
     };
 
     const handleForeignToggle = (e) => {
-        if (onForeignChange) {
-            onForeignChange(e.target.checked);
-            // Clear the value when toggling modes
-            if (props.onChange) {
-                // Create a proper synthetic event with all expected properties
-                const syntheticEvent = {
-                    target: {
-                        name: props.name,
-                        value: '',
-                        type: 'text',
-                    },
-                    currentTarget: {
-                        name: props.name,
-                        value: '',
-                        type: 'text',
-                    },
-                    type: 'change',
-                    preventDefault: () => {},
-                    stopPropagation: () => {},
-                    persist: () => {},
-                    nativeEvent: e.nativeEvent,
-                };
-                props.onChange(syntheticEvent);
-            }
-        }
+        // Just notify the parent — it is responsible for clearing the value
+        // alongside the flag in a single update so neither side wins a race.
+        // (Inertia's setData(key, value) snapshots prev state per call, so two
+        // back-to-back calls clobber each other.)
+        onForeignChange?.(e.target.checked);
     };
 
     return (

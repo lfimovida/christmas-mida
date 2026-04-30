@@ -153,6 +153,11 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                     ?.slug !==
                                                 "health-hospitalization"
                                             }
+                                            isCompany={
+                                                proposal.proposal_details
+                                                    .policy_holder
+                                                    ?.entity_type === "company"
+                                            }
                                         />
                                     )}
                                     {hasInsuredPeople && (
@@ -175,6 +180,10 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                             ?.insurance_type
                                                             ?.slug ===
                                                         "health-hospitalization";
+                                                    const policyHolderIsCompany =
+                                                        proposal.proposal_details
+                                                            ?.policy_holder
+                                                            ?.entity_type === "company";
 
                                                     return (
                                                         <div key={person?.id || i}>
@@ -182,7 +191,7 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                                 title={`Dados
                                                                  da ${adjustedIndex}ª pessoa segura`}
                                                                 person={person}
-                                                                showFamilyRelationship={isHealthInsurance}
+                                                                showFamilyRelationship={isHealthInsurance && !policyHolderIsCompany}
                                                             />
                                                         </div>
                                                     );

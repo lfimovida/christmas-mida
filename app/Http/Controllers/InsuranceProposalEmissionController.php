@@ -43,33 +43,48 @@ class InsuranceProposalEmissionController extends Controller
 
     private function fillFieldsForPerson($person, $data)
     {
+        $isPolicyholder = $person instanceof Policyholder;
+        $entityType = $isPolicyholder ? ($data['entity_type'] ?? 'singular') : 'singular';
+        $isCompanyHolder = $isPolicyholder && $entityType === 'company';
+
+        if ($isPolicyholder) {
+            $person->entity_type = $entityType;
+        }
+
         $person->name = $data['name'];
         $person->taxpayer_number = $data['taxpayer_number'];
-        $person->citizen_card = $data['citizen_card'];
-        // Handle expiration date - only set if provided (CC requires it, others might not)
-        $person->citizen_card_expiration = $data['citizen_card_expiration'] ?? null;
-        // Store identity document type if provided (for future use)
-        if (isset($data['identity_document_type'])) {
-            $person->identity_document_type = $data['identity_document_type'];
-        }
-        $person->birth_date = $data['birth_date'];
-        $person->place_of_birth = $data['place_of_birth'];
-        $person->citizenship = $data['citizenship'];
-        $person->gender_id = $data['gender'];
         $person->email = $data['email'] ?? null;
         $person->phone_number = $data['phone_number'];
         $person->address = $data['address'];
         $person->zip_code = $data['zip_code'];
-        $person->marital_status = $data['marital_status'];
-        $person->profession = $data['profession'];
-
-        $person->weight = $data['weight'] ?? '';
-        $person->height = $data['height'] ?? '';
-        $person->health_issues = $data['health_issues'] ?? '';
         $person->resides_in_portugal = (bool) ($data['resides_in_portugal'] ?? true);
         $person->residence_country = $person->resides_in_portugal
             ? null
             : ($data['residence_country'] ?? null);
+
+        // Singular-only fields. For a company holder these stay null in the DB
+        // (columns were made nullable for policyholders in migration
+        // 2026_04_30_155533). Insured persons always go through this branch.
+        $person->citizen_card = $isCompanyHolder ? null : ($data['citizen_card'] ?? null);
+        $person->citizen_card_expiration = $isCompanyHolder ? null : ($data['citizen_card_expiration'] ?? null);
+        if (isset($data['identity_document_type']) && !$isCompanyHolder) {
+            $person->identity_document_type = $data['identity_document_type'];
+        } elseif ($isCompanyHolder) {
+            $person->identity_document_type = null;
+        }
+        $person->birth_date = $isCompanyHolder ? null : ($data['birth_date'] ?? null);
+        $person->place_of_birth = $isCompanyHolder ? null : ($data['place_of_birth'] ?? null);
+        $person->citizenship = $isCompanyHolder ? null : ($data['citizenship'] ?? null);
+        $person->gender_id = $isCompanyHolder ? null : ($data['gender'] ?? null);
+        $person->marital_status = $isCompanyHolder ? null : ($data['marital_status'] ?? null);
+        $person->profession = $isCompanyHolder ? null : ($data['profession'] ?? null);
+
+        // weight/height/health_issues remain NOT NULL on insured_people, so we
+        // keep '' as default for non-company persons; for company holders we
+        // set null (column is nullable on policyholders only).
+        $person->weight = $isCompanyHolder ? null : ($data['weight'] ?? '');
+        $person->height = $isCompanyHolder ? null : ($data['height'] ?? '');
+        $person->health_issues = $isCompanyHolder ? null : ($data['health_issues'] ?? '');
     }
     private function createPolicyholderObject($data): Policyholder
     {
@@ -267,6 +282,7 @@ class InsuranceProposalEmissionController extends Controller
             'currentInsuredPerson' => 1,
             'allowMoreInsuredPersons' => true,
             'policyHolderIsAnInsuredPerson' => $policyHolderIsAnInsuredPerson,
+            'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -307,6 +323,7 @@ class InsuranceProposalEmissionController extends Controller
             'previousRoute' => $proposal['previous_route'],
             'currentInsuredPerson' => 2,
             'allowMoreInsuredPersons' => $can_add_more_people,
+            'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -342,6 +359,7 @@ class InsuranceProposalEmissionController extends Controller
             'previousRoute' => $proposal['previous_route'],
             'currentInsuredPerson' => 3,
             'allowMoreInsuredPersons' => true,
+            'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -376,6 +394,7 @@ class InsuranceProposalEmissionController extends Controller
             'previousRoute' => $proposal['previous_route'],
             'currentInsuredPerson' => 4,
             'allowMoreInsuredPersons' => false,
+            'policyHolderIsCompany' => ($proposal['steps']['proposal.policyholder']['entity_type'] ?? null) === 'company',
             'familyRelationships' => FamilyRelationship::where('rv_code', '!=', 1)->orderBy('id')->get(),
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -826,9 +845,10 @@ class InsuranceProposalEmissionController extends Controller
 
         // Policyholder
         $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
+        $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
         if ($isPolicyholderFirstInsured) {
-            // Policyholder is the first insured person
+            // Policyholder is the first insured person — always singular.
             if (isset($steps['proposal.first-insured-person'])) {
                 $titulars[] = [
                     'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
@@ -852,8 +872,9 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
         } else {
-            // Policyholder is separate from insured people
-            if (isset($steps['proposal.policyholder'])) {
+            // Policyholder is separate from insured people. Skip the policyholder
+            // titular when it's a company — no identity document is required.
+            if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
                 $titulars[] = [
                     'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
@@ -877,9 +898,24 @@ class InsuranceProposalEmissionController extends Controller
             }
         }
 
-        // #region agent log
-        file_put_contents('c:\Repos\lf-seguros-web\.cursor\debug.log', json_encode(['sessionId'=>'debug-session','runId'=>'run1','hypothesisId'=>'A,C','location'=>'InsuranceProposalEmissionController.php:797','message'=>'Titulars array created for CC upload','data'=>['isPolicyholderFirstInsured'=>$isPolicyholderFirstInsured,'titulars'=>$titulars,'steps_keys'=>array_keys($steps)],'timestamp'=>time()*1000])."\n", FILE_APPEND);
-        // #endregion
+        // Re-attach files already uploaded in this session so the user keeps
+        // seeing them after navigating Anterior → Seguinte or after a failed
+        // submit. Files live in $proposal['cc_documents'] keyed by
+        // "{type}_{index}_{document_type}_{side}".
+        $sessionDocs = $proposal['cc_documents'] ?? [];
+        foreach ($titulars as &$titular) {
+            $base = "{$titular['type']}_{$titular['index']}_{$titular['identity_document_type']}";
+            $front = $sessionDocs["{$base}_front"] ?? null;
+            $back = $sessionDocs["{$base}_back"] ?? null;
+            $single = $sessionDocs["{$base}_single"] ?? null;
+            $titular['existingFront'] = $front
+                ? ['name' => $front['original_name'] ?? null, 'size' => $front['size'] ?? null]
+                : ($single ? ['name' => $single['original_name'] ?? null, 'size' => $single['size'] ?? null] : null);
+            $titular['existingBack'] = $back
+                ? ['name' => $back['original_name'] ?? null, 'size' => $back['size'] ?? null]
+                : null;
+        }
+        unset($titular);
 
         return Inertia::render('Proposal/Insurances/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
@@ -1066,6 +1102,7 @@ class InsuranceProposalEmissionController extends Controller
         $steps = $proposal['steps'] ?? [];
         $ccDocuments = $proposal['cc_documents'] ?? [];
         $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+        $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
         $titulars = [];
 
@@ -1091,7 +1128,7 @@ class InsuranceProposalEmissionController extends Controller
                 }
             }
         } else {
-            if (isset($steps['proposal.policyholder'])) {
+            if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
                 $titulars[] = [
                     'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
                     'type' => 'policyholder',

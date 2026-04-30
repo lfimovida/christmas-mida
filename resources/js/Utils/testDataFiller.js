@@ -62,6 +62,22 @@ export function getTestDataForForm(formType, options = {}) {
             break;
 
         case 'person':
+            if (options.entityType === 'company') {
+                testData.entity_type = 'company';
+                testData.name = 'Empresa Exemplo Lda.';
+                testData.taxpayer_number = '500000000';
+                testData.email = 'geral@empresa-exemplo.pt';
+                testData.phone_number = '215555555';
+                testData.address = 'Av. da Liberdade, 100';
+                testData.zip_code = '1250-145';
+                testData.resides_in_portugal = true;
+                testData.residence_country = '';
+                if (options.allowMoreInsuredPersons) {
+                    testData.add_new_insured_person = false;
+                }
+                break;
+            }
+            testData.entity_type = 'singular';
             testData.name = 'Carlos Ferreira';
             testData.taxpayer_number = '123456789';
             testData.identity_document_type = 'cc';

@@ -10,6 +10,7 @@ class Policyholder extends Model
     use HasFactory;
 
     protected $fillable = [
+        'entity_type',
         'resides_in_portugal',
         'residence_country',
     ];

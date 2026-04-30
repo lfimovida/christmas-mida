@@ -89,9 +89,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
+        // preserveState: true keeps the CCUploader components mounted on error,
+        // so the user does not lose the visual state of files they already
+        // uploaded (the files themselves stay in the session either way).
         router.post(route("proposal.insurance-submit"), { is_draft: false }, {
-            preserveState: false,
-            preserveScroll: false,
+            preserveState: true,
+            preserveScroll: true,
             onSuccess: () => {
                 handleToast({
                     message: 'Proposta emitida com sucesso!',
@@ -147,10 +150,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 titularType={titular.type}
                                 titularIndex={titular.index}
                                 documentType={titular.identity_document_type}
-                                onUploadSuccess={(side, fileData) => 
+                                existingFront={titular.existingFront || null}
+                                existingBack={titular.existingBack || null}
+                                onUploadSuccess={(side, fileData) =>
                                     handleUploadSuccess(`${titular.type}_${titular.index}`, side, fileData)
                                 }
-                                onRemove={(side) => 
+                                onRemove={(side) =>
                                     handleRemove(`${titular.type}_${titular.index}`, side)
                                 }
                             />

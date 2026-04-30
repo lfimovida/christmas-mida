@@ -39,38 +39,68 @@ class PersonRequest extends FormRequest
 
         $isForeignTaxpayer = $this->boolean('taxpayer_number_is_foreign');
 
+        $isPolicyHolderRoute = $this->routeIs('proposal.policyholder-post');
+        $entityType = $isPolicyHolderRoute ? $this->input('entity_type', 'singular') : 'singular';
+        $isCompany = $isPolicyHolderRoute && $entityType === 'company';
+
+        $taxpayerRules = $isForeignTaxpayer
+            ? ['required', 'string', 'regex:/^[A-Z0-9]+$/i', 'min:5', 'max:20']
+            : ['required', 'string', 'regex:/^[1238][0-9]{8}$/'];
+
+        if ($isCompany && !$isForeignTaxpayer) {
+            $taxpayerRules = ['required', 'string', 'regex:/^[5689][0-9]{8}$/'];
+        }
+
         $rules = [
             'name' => 'required|string|max:255',
             'taxpayer_number_is_foreign' => ['nullable', 'boolean'],
-            'taxpayer_number' => $isForeignTaxpayer
-                ? ['required', 'string', 'regex:/^[A-Z0-9]+$/i', 'min:5', 'max:20']
-                : ['required', 'string', 'regex:/^[0-9]{9}$/'],
-            'identity_document_type' => ['required', 'string', Rule::in(['cc', 'passport', 'titulo_residencia', 'other'])],
-            'citizen_card' => ['required', 'string', 'max:50'],
-            'birth_date' => ['required', 'date', 'before_or_equal:today'],
-            'place_of_birth' => 'required|string|max:255',
-            'citizenship' => 'required|string|max:100',
-            'gender' => 'required|integer|exists:genders,id',
+            'taxpayer_number' => $taxpayerRules,
             'email' => 'required|string|email|max:255',
             'phone_number' => ['required', 'regex:/^[0-9+\s-]{7,20}$/'],
             'address' => 'required|string|max:500',
             'zip_code' => 'required|string|max:20',
-            'marital_status' => 'required|string|max:50',
-            'profession' => 'required|string|max:255',
-            'weight' => ['required', 'numeric', 'min:1', 'max:500'],
-            'height' => ['required', 'numeric', 'min:1', 'max:300'],
-            'health_issues' => 'required|string|max:1000',
             'resides_in_portugal' => ['required', 'boolean'],
             'residence_country' => ['nullable', 'required_if:resides_in_portugal,false', 'string', 'max:100'],
         ];
 
-        // Add CC-specific validation for document number
-        if ($isCC) {
-            $rules['citizen_card'][] = 'regex:/^[0-9]{8}/';
-            $rules['citizen_card_expiration'] = 'required|date';
+        if ($isCompany) {
+            $rules['entity_type'] = ['required', 'string', Rule::in(['singular', 'company'])];
+            // (singular branch below also requires entity_type for the
+            // policyholder route — see else block.)
+            $rules['identity_document_type'] = ['nullable', 'string', Rule::in(['cc', 'passport', 'titulo_residencia', 'other'])];
+            $rules['citizen_card'] = ['nullable', 'string', 'max:50'];
+            $rules['citizen_card_expiration'] = ['nullable', 'date'];
+            $rules['birth_date'] = ['nullable', 'date', 'before_or_equal:today'];
+            $rules['place_of_birth'] = ['nullable', 'string', 'max:255'];
+            $rules['citizenship'] = ['nullable', 'string', 'max:100'];
+            $rules['gender'] = ['nullable', 'integer', 'exists:genders,id'];
+            $rules['marital_status'] = ['nullable', 'string', 'max:50'];
+            $rules['profession'] = ['nullable', 'string', 'max:255'];
+            $rules['weight'] = ['nullable'];
+            $rules['height'] = ['nullable'];
+            $rules['health_issues'] = ['nullable', 'string', 'max:1000'];
         } else {
-            // For non-CC documents, expiration is optional
-            $rules['citizen_card_expiration'] = 'nullable|date';
+            if ($isPolicyHolderRoute) {
+                $rules['entity_type'] = ['required', 'string', Rule::in(['singular', 'company'])];
+            }
+            $rules['identity_document_type'] = ['required', 'string', Rule::in(['cc', 'passport', 'titulo_residencia', 'other'])];
+            $rules['citizen_card'] = ['required', 'string', 'max:50'];
+            $rules['birth_date'] = ['required', 'date', 'before_or_equal:today'];
+            $rules['place_of_birth'] = 'required|string|max:255';
+            $rules['citizenship'] = 'required|string|max:100';
+            $rules['gender'] = 'required|integer|exists:genders,id';
+            $rules['marital_status'] = 'required|string|max:50';
+            $rules['profession'] = 'required|string|max:255';
+            $rules['weight'] = ['required', 'numeric', 'min:1', 'max:500'];
+            $rules['height'] = ['required', 'numeric', 'min:1', 'max:300'];
+            $rules['health_issues'] = 'required|string|max:1000';
+
+            if ($isCC) {
+                $rules['citizen_card'][] = 'regex:/^[0-9]{8}/';
+                $rules['citizen_card_expiration'] = 'required|date';
+            } else {
+                $rules['citizen_card_expiration'] = 'nullable|date';
+            }
         }
 
         $steps = session()->get('proposal')['steps'] ?? [];
@@ -79,15 +109,19 @@ class PersonRequest extends FormRequest
         $isInsuredPersonForm = str_contains($currentRoute, 'insured-person');
         $tomadorIsFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
         $isFirstInsuredAndTomador = $currentRoute === 'proposal.first-insured-person-post' && $tomadorIsFirstInsured;
+        $policyHolderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
-        $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador;
+        $requiresRelationship = $isHealthInsurance && $isInsuredPersonForm && !$isFirstInsuredAndTomador && !$policyHolderIsCompany;
 
         $rules['family_relationship_id'] = $requiresRelationship
             ? ['required', 'integer', 'exists:family_relationships,id']
             : ['nullable', 'integer', 'exists:family_relationships,id'];
 
-        $isHealthPolicyholderForm = $isHealthInsurance && $currentRoute === 'proposal.policyholder-post';
-        if ($isHealthPolicyholderForm) {
+        // Peso/altura/problemas de saúde aplicam-se às pessoas seguras, não a
+        // quem contrata o seguro. Para qualquer policyholder singular (em
+        // qualquer ramo) estes campos são opcionais. Tomador empresa já é
+        // tratado no bloco $isCompany acima.
+        if ($isPolicyHolderRoute && !$isCompany) {
             $rules['weight'] = ['nullable'];
             $rules['height'] = ['nullable'];
             $rules['health_issues'] = ['nullable', 'string', 'max:1000'];
@@ -136,7 +170,11 @@ class PersonRequest extends FormRequest
             'taxpayer_number.required' => 'O número de contribuinte é obrigatório.',
             'taxpayer_number.regex' => $this->boolean('taxpayer_number_is_foreign')
                 ? 'O NIF estrangeiro deve ser alfanumérico.'
-                : 'O número de contribuinte deve ter exatamente 9 dígitos.',
+                : ($this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company'
+                    ? 'O NIF de empresa deve começar por 5, 6, 8 ou 9 e ter 9 dígitos.'
+                    : 'O NIF de pessoa singular deve começar por 1, 2, 3 ou 8 e ter 9 dígitos.'),
+            'entity_type.required' => 'Indique o tipo de tomador (Pessoa Singular ou Empresa).',
+            'entity_type.in' => 'O tipo de tomador selecionado é inválido.',
             'taxpayer_number.min' => 'O NIF estrangeiro deve ter entre 5 e 20 caracteres.',
             'taxpayer_number.max' => 'O NIF estrangeiro deve ter entre 5 e 20 caracteres.',
             'identity_document_type.required' => 'O tipo de documento de identificação é obrigatório.',

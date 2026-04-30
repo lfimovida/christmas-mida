@@ -58,6 +58,9 @@ export default function PolicyholderQuestion({ auth, stepData, previousRoute }) 
                         errors.is_first_insured && "Escolha uma das opções"
                     }
                 />
+                <p className="mt-2 text-xs text-gray-500">
+                    Responda "Sim" apenas se o tomador for uma pessoa singular que se vai segurar a si próprio. Caso contrário, responda "Não".
+                </p>
 
                 <div className="flex gap-2 mt-5">
                     <BackButton previousRoute={previousRoute} />

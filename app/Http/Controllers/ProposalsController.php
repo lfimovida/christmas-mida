@@ -592,8 +592,9 @@ class ProposalsController extends Controller
             $insuranceProposal->load('policyHolder');
         }
 
-        // Policyholder CC documents
-        if ($insuranceProposal && $insuranceProposal->policyHolder) {
+        // Policyholder CC documents — skip when policyholder is a company
+        // (companies have no identity document; the section must not be rendered).
+        if ($insuranceProposal && $insuranceProposal->policyHolder && $insuranceProposal->policyHolder->entity_type !== 'company') {
             $policyholderId = $insuranceProposal->policyHolder->id;
 
             $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
@@ -691,8 +692,8 @@ class ProposalsController extends Controller
             // This field is set when the proposal is created and stores the user's actual answer
             $isPolicyholderFirstInsured = $insuranceProposal->policyholder_first_insured ?? false;
 
-            // Policyholder
-            if ($insuranceProposal->policyHolder) {
+            // Policyholder — skip when company (no CC required).
+            if ($insuranceProposal->policyHolder && $insuranceProposal->policyHolder->entity_type !== 'company') {
                     $policyholderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                         ->where('policyholder_id', $insuranceProposal->policyHolder->id)
                         ->where(function($q) {

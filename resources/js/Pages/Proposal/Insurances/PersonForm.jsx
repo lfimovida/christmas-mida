@@ -17,6 +17,7 @@ export default function PersonForm({
     policyHolderIsAnInsuredPerson = false,
     familyRelationships = [],
     insuranceTypeId = null,
+    policyHolderIsCompany = false,
 }) {
     const personRef = useRef(null);
 
@@ -75,6 +76,7 @@ export default function PersonForm({
                             policyHolderIsAnInsuredPerson={policyHolderIsAnInsuredPerson}
                             familyRelationships={familyRelationships}
                             insuranceTypeId={insuranceTypeId}
+                            policyHolderIsCompany={policyHolderIsCompany}
                         />
                     </section>
                 </section>

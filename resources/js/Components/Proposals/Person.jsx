@@ -1,5 +1,5 @@
 import { useForm, router } from "@inertiajs/react";
-import { useEffect, useRef, forwardRef, useImperativeHandle } from "react";
+import { useEffect, useRef, useState, forwardRef, useImperativeHandle } from "react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
@@ -16,6 +16,22 @@ import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import TestFillButton from "@/Components/TestFillButton";
 import { fillFormWithTestData } from "@/Utils/testDataFiller";
 import { COUNTRIES } from "@/data/countries";
+import { detectEntityTypeFromNIF } from "@/Utils/entityType";
+
+const FIELDS_HIDDEN_FOR_COMPANY = [
+    "identity_document_type",
+    "citizen_card",
+    "citizen_card_expiration",
+    "birth_date",
+    "place_of_birth",
+    "citizenship",
+    "gender",
+    "marital_status",
+    "profession",
+    "weight",
+    "height",
+    "health_issues",
+];
 
 const Person = forwardRef(function Person({
     genders,
@@ -27,9 +43,11 @@ const Person = forwardRef(function Person({
     policyHolderIsAnInsuredPerson = false,
     familyRelationships = [],
     insuranceTypeId = null,
+    policyHolderIsCompany = false,
 }, ref) {
     // Initialize useForm for the current insured person
     const { data, setData, post, processing, errors, reset } = useForm({
+        entity_type: isPolicyHolder ? (stepData?.entity_type || "") : "singular",
         name: stepData?.name || "",
         taxpayer_number: stepData?.taxpayer_number || "",
         taxpayer_number_is_foreign: stepData?.taxpayer_number_is_foreign || false,
@@ -58,12 +76,26 @@ const Person = forwardRef(function Person({
         add_new_insured_person: null,
     });
 
+    // Whether the user has manually picked the entity type. Once true, the NIF
+    // auto-detection stops overriding the toggle — user choice wins.
+    const [entityTypeManuallySet, setEntityTypeManuallySet] = useState(
+        Boolean(stepData?.entity_type),
+    );
+
+    const isCompany = isPolicyHolder && data.entity_type === "company";
+    const isHidden = (field) =>
+        isCompany && FIELDS_HIDDEN_FOR_COMPANY.includes(field);
+
     const showFamilyRelationship =
         insuranceTypeId === 1 &&
         !isPolicyHolder &&
-        !(currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson);
+        !(currentInsuredPerson === 1 && policyHolderIsAnInsuredPerson) &&
+        !policyHolderIsCompany;
 
-    const hideHealthFields = isPolicyHolder && insuranceTypeId === 1;
+    // Saúde, peso e altura aplicam-se às pessoas seguras, não a quem contrata
+    // o seguro. Esconder estes campos para qualquer tomador (singular ou
+    // empresa) e para qualquer ramo, não só Saúde.
+    const hideHealthFields = isPolicyHolder;
 
     useEffect(() => {
         if (hideHealthFields) {
@@ -76,6 +108,55 @@ const Person = forwardRef(function Person({
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [hideHealthFields]);
+
+    // Clear singular-only fields when switching to company so we never persist
+    // stale data the user can no longer see/edit.
+    useEffect(() => {
+        if (!isCompany) return;
+        setData((prev) => ({
+            ...prev,
+            identity_document_type: "cc",
+            citizen_card: "",
+            citizen_card_expiration: "",
+            birth_date: "",
+            place_of_birth: "",
+            citizenship: "",
+            gender: "",
+            marital_status: "",
+            profession: "",
+            weight: "",
+            height: "",
+            health_issues: "",
+        }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isCompany]);
+
+    // Auto-detect entity type from NIF prefix while the user has not manually
+    // chosen one. Foreign NIFs and ambiguous prefixes (e.g. 8) leave the
+    // current value untouched.
+    useEffect(() => {
+        if (!isPolicyHolder || entityTypeManuallySet) return;
+        const detected = detectEntityTypeFromNIF(
+            data.taxpayer_number,
+            data.taxpayer_number_is_foreign,
+        );
+        if (detected && detected !== data.entity_type) {
+            setData("entity_type", detected);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [data.taxpayer_number, data.taxpayer_number_is_foreign, entityTypeManuallySet]);
+
+    const handleEntityTypeChoice = (choice) => {
+        const next = choice === "Empresa" ? "company" : "singular";
+        setEntityTypeManuallySet(true);
+        setData("entity_type", next);
+    };
+
+    const entityTypeDisplayValue = () => {
+        if (data.entity_type === "company") return "Empresa";
+        if (data.entity_type === "singular") return "Pessoa Singular";
+        return "";
+    };
 
     // Document type options
     const documentTypes = [
@@ -213,7 +294,8 @@ const Person = forwardRef(function Person({
     const handleFillTestData = () => {
         fillFormWithTestData(setData, 'person', {
             genders: genders,
-            allowMoreInsuredPersons: allowMoreInsuredPersons
+            allowMoreInsuredPersons: allowMoreInsuredPersons,
+            entityType: data.entity_type,
         }, data);
     };
 
@@ -222,16 +304,47 @@ const Person = forwardRef(function Person({
         fillTestData: handleFillTestData
     }));
 
+    // Placeholders adaptam-se ao papel da pessoa: tomador, 1ª pessoa segura
+    // (só "diferente do tomador") ou pessoa segura subsequente (diferente do
+    // tomador e das restantes).
+    const insuredUniquenessHint = currentInsuredPerson === 1
+        ? "Diferente do tomador"
+        : "Diferente do tomador e das restantes pessoas seguras";
+    const emailPlaceholder = isPolicyHolder
+        ? "Ex: nome@dominio.pt"
+        : insuredUniquenessHint;
+    const phonePlaceholder = isPolicyHolder
+        ? "Ex: 912345678"
+        : insuredUniquenessHint;
+    const addressPlaceholder = isCompany
+        ? "Ex: Rua das Empresas, 1, 1000-001 Lisboa"
+        : isPolicyHolder
+            ? "Ex: Rua de Exemplo, 100"
+            : "Se for igual: Mesma do tomador";
+    const zipCodePlaceholder = isPolicyHolder
+        ? "Ex: 1000-100"
+        : "Se for igual: Mesmo do tomador";
+
     return (
         <form onSubmit={submit}>
             <div className="flex flex-col gap-5">
+                {isPolicyHolder && (
+                    <SingleSelectionInput
+                        options={["Pessoa Singular", "Empresa"]}
+                        title="Tipo de tomador"
+                        value={entityTypeDisplayValue()}
+                        onChange={handleEntityTypeChoice}
+                        errorMessage={errors.entity_type}
+                    />
+                )}
+
                 <TextInput
                     id="name"
                     type="text"
                     name="name"
                     value={data.name}
                     title="Nome completo"
-                    placeholder="Ex: João Silva"
+                    placeholder={isCompany ? "Ex: Empresa Exemplo, Lda." : "Ex: João Silva"}
                     onChange={(e) => setData("name", e.target.value)}
                     errorMessage={errors.name && "Insira o nome completo"}
                 />
@@ -244,40 +357,52 @@ const Person = forwardRef(function Person({
                     className="mt-1 block w-full"
                     onChange={(e) => setData("taxpayer_number", e.target.value)}
                     isForeign={data.taxpayer_number_is_foreign}
-                    onForeignChange={(v) => setData("taxpayer_number_is_foreign", v)}
-                    errorMessage={errors.taxpayer_number && "Insira o NIF"}
-                />
-
-                <SelectInput
-                    id="identity_document_type"
-                    name="identity_document_type"
-                    title="Tipo de Documento de Identificação"
-                    value={data.identity_document_type || "cc"}
-                    onChange={handleDocumentTypeChange}
-                    errorMessage={errors.identity_document_type}
-                >
-                    {documentTypes.map((type) => (
-                        <option key={type.value} value={type.value}>
-                            {type.label}
-                        </option>
-                    ))}
-                </SelectInput>
-
-                <TextInput
-                    id="citizen_card"
-                    type="text"
-                    name="citizen_card"
-                    title={getDocumentNumberLabel()}
-                    value={data.citizen_card}
-                    placeholder={getDocumentNumberPlaceholder()}
-                    onChange={(e) => setData("citizen_card", e.target.value)}
-                    errorMessage={
-                        errors.citizen_card &&
-                        `Insira o número do ${documentTypes.find(dt => dt.value === data.identity_document_type)?.label.toLowerCase() || 'documento'}`
+                    onForeignChange={
+                        isCompany
+                            ? undefined
+                            : (v) => setData((prev) => ({
+                                  ...prev,
+                                  taxpayer_number_is_foreign: v,
+                                  taxpayer_number: "",
+                              }))
                     }
+                    errorMessage={errors.taxpayer_number || ""}
                 />
 
-                {isCC && (
+                {!isHidden("identity_document_type") && (
+                    <SelectInput
+                        id="identity_document_type"
+                        name="identity_document_type"
+                        title="Tipo de Documento de Identificação"
+                        value={data.identity_document_type || "cc"}
+                        onChange={handleDocumentTypeChange}
+                        errorMessage={errors.identity_document_type}
+                    >
+                        {documentTypes.map((type) => (
+                            <option key={type.value} value={type.value}>
+                                {type.label}
+                            </option>
+                        ))}
+                    </SelectInput>
+                )}
+
+                {!isHidden("citizen_card") && (
+                    <TextInput
+                        id="citizen_card"
+                        type="text"
+                        name="citizen_card"
+                        title={getDocumentNumberLabel()}
+                        value={data.citizen_card}
+                        placeholder={getDocumentNumberPlaceholder()}
+                        onChange={(e) => setData("citizen_card", e.target.value)}
+                        errorMessage={
+                            errors.citizen_card &&
+                            `Insira o número do ${documentTypes.find(dt => dt.value === data.identity_document_type)?.label.toLowerCase() || 'documento'}`
+                        }
+                    />
+                )}
+
+                {!isHidden("citizen_card_expiration") && isCC && (
                     <DateInput
                         title="Validade do C.C"
                         name="citizen_card_expiration"
@@ -292,37 +417,43 @@ const Person = forwardRef(function Person({
                     />
                 )}
 
-                <DateInput
-                    title="Data de Nascimento"
-                    name="birth_date"
-                    value={data.birth_date}
-                    onChange={(e) => setData("birth_date", e.target.value)}
-                    errorMessage={
-                        errors.birth_date && "Insira a data de nascimento"
-                    }
-                />
+                {!isHidden("birth_date") && (
+                    <DateInput
+                        title="Data de Nascimento"
+                        name="birth_date"
+                        value={data.birth_date}
+                        onChange={(e) => setData("birth_date", e.target.value)}
+                        errorMessage={
+                            errors.birth_date && "Insira a data de nascimento"
+                        }
+                    />
+                )}
 
-                <TextInput
-                    id="citizenship"
-                    type="text"
-                    name="citizenship"
-                    value={data.citizenship}
-                    title="Nacionalidade"
-                    placeholder="Ex: Portuguesa"
-                    onChange={(e) => setData("citizenship", e.target.value)}
-                    errorMessage={
-                        errors.citizenship && "Insira a nacionalidade"
-                    }
-                />
+                {!isHidden("citizenship") && (
+                    <TextInput
+                        id="citizenship"
+                        type="text"
+                        name="citizenship"
+                        value={data.citizenship}
+                        title="Nacionalidade"
+                        placeholder="Ex: Portuguesa"
+                        onChange={(e) => setData("citizenship", e.target.value)}
+                        errorMessage={
+                            errors.citizenship && "Insira a nacionalidade"
+                        }
+                    />
+                )}
 
-                <SingleSelectionInput
-                    options={genders}
-                    title="Género"
-                    value={data.gender}
-                    onChange={(data) => setData("gender", data)}
-                    errorMessage={errors.gender && "Escolha um género"}
-                    eloquent
-                />
+                {!isHidden("gender") && (
+                    <SingleSelectionInput
+                        options={genders}
+                        title="Género"
+                        value={data.gender}
+                        onChange={(data) => setData("gender", data)}
+                        errorMessage={errors.gender && "Escolha um género"}
+                        eloquent
+                    />
+                )}
 
                 <TextInput
                     id="email"
@@ -330,7 +461,7 @@ const Person = forwardRef(function Person({
                     name="email"
                     value={data.email}
                     title="EMAIL"
-                    placeholder="O email tem de ser o sempre diferente do tomador e da 2ª pessoa seguro"
+                    placeholder={emailPlaceholder}
                     onChange={(e) => setData("email", e.target.value)}
                     errorMessage={errors.email && "Insira o seu email"}
                 />
@@ -339,7 +470,7 @@ const Person = forwardRef(function Person({
                     name="phone_number"
                     title="Contato Telefónico"
                     value={data.phone_number}
-                    placeholder="O número de telemóvel tem ser diferente do tomador e da 2ª pessoa segura"
+                    placeholder={phonePlaceholder}
                     onChange={(e) => setData("phone_number", e.target.value)}
                     errorMessage={
                         errors.phone_number &&
@@ -351,25 +482,27 @@ const Person = forwardRef(function Person({
                     id="address"
                     type="text"
                     name="address"
-                    title="MORADA COMPLETA"
+                    title={isCompany ? "MORADA DA SEDE" : "MORADA COMPLETA"}
                     value={data.address}
-                    placeholder="Se a morada for a mesma: Mesma do tomador"
+                    placeholder={addressPlaceholder}
                     onChange={(e) => setData("address", e.target.value)}
                     errorMessage={errors.address && "Insira a sua morada"}
                 />
 
-                <TextInput
-                    id="place_of_birth"
-                    type="text"
-                    name="place_of_birth"
-                    value={data.place_of_birth}
-                    title="Naturalidade"
-                    placeholder="Ex: Lisboa"
-                    onChange={(e) => setData("place_of_birth", e.target.value)}
-                    errorMessage={
-                        errors.place_of_birth && "Insira a naturalidade"
-                    }
-                />
+                {!isHidden("place_of_birth") && (
+                    <TextInput
+                        id="place_of_birth"
+                        type="text"
+                        name="place_of_birth"
+                        value={data.place_of_birth}
+                        title="Naturalidade"
+                        placeholder="Ex: Lisboa"
+                        onChange={(e) => setData("place_of_birth", e.target.value)}
+                        errorMessage={
+                            errors.place_of_birth && "Insira a naturalidade"
+                        }
+                    />
+                )}
 
                 <TextInput
                     id="zip_code"
@@ -377,7 +510,7 @@ const Person = forwardRef(function Person({
                     name="zip_code"
                     title="CÓDIGO POSTAL"
                     value={data.zip_code}
-                    placeholder="Se o código postal for o mesmo escreve: Mesmo do tomador"
+                    placeholder={zipCodePlaceholder}
                     onChange={(e) => setData("zip_code", e.target.value)}
                     errorMessage={
                         errors.zip_code && "Insira o seu código postal"
@@ -386,11 +519,14 @@ const Person = forwardRef(function Person({
 
                 <SingleSelectionInput
                     options={["Sim", "Não"]}
-                    title="Reside em Portugal?"
+                    title={isCompany ? "Sede em Portugal?" : "Reside em Portugal?"}
                     value={residenceDisplayValue()}
                     onChange={handleResidenceChoice}
                     errorMessage={
-                        errors.resides_in_portugal && "Indique se reside em Portugal"
+                        errors.resides_in_portugal &&
+                        (isCompany
+                            ? "Indique se a sede é em Portugal"
+                            : "Indique se reside em Portugal")
                     }
                 />
 
@@ -416,29 +552,33 @@ const Person = forwardRef(function Person({
                     </SelectInput>
                 )}
 
-                <TextInput
-                    id="marital_status"
-                    type="text"
-                    name="marital_status"
-                    value={data.marital_status}
-                    title="ESTADO CIVIL"
-                    placeholder="Ex: Solteiro, Casado, etc."
-                    onChange={(e) => setData("marital_status", e.target.value)}
-                    errorMessage={
-                        errors.marital_status && "Insira o seu estado civil"
-                    }
-                />
+                {!isHidden("marital_status") && (
+                    <TextInput
+                        id="marital_status"
+                        type="text"
+                        name="marital_status"
+                        value={data.marital_status}
+                        title="ESTADO CIVIL"
+                        placeholder="Ex: Solteiro, Casado, etc."
+                        onChange={(e) => setData("marital_status", e.target.value)}
+                        errorMessage={
+                            errors.marital_status && "Insira o seu estado civil"
+                        }
+                    />
+                )}
 
-                <TextInput
-                    id="profession"
-                    type="text"
-                    name="profession"
-                    title="PROFISSÃO"
-                    value={data.profession}
-                    placeholder="Ex: Engenheiro, Médico, etc."
-                    onChange={(e) => setData("profession", e.target.value)}
-                    errorMessage={errors.profession && "Insira a sua profissão"}
-                />
+                {!isHidden("profession") && (
+                    <TextInput
+                        id="profession"
+                        type="text"
+                        name="profession"
+                        title="PROFISSÃO"
+                        value={data.profession}
+                        placeholder="Ex: Engenheiro, Médico, etc."
+                        onChange={(e) => setData("profession", e.target.value)}
+                        errorMessage={errors.profession && "Insira a sua profissão"}
+                    />
+                )}
                 {!hideHealthFields && (
                     <>
                         <TextInput
