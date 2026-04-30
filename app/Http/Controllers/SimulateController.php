@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Services\MockModeService;
 
@@ -230,7 +231,10 @@ class SimulateController extends Controller
         ];
 
         try {
-            $response = Http::asForm()->post($url, $credentials);
+            $response = Http::asForm()
+                ->timeout(15)
+                ->retry(2, 500, throw: false)
+                ->post($url, $credentials);
 
             if ($response->successful()) {
                 $data = $response->json();
@@ -1083,6 +1087,16 @@ class SimulateController extends Controller
 
     public function getPersonalAccidentsProfessions()
     {
+        $cacheKey = 'rv_personal_accidents_professions';
+
+        $cached = Cache::get($cacheKey);
+        if ($cached !== null) {
+            return response()->json([
+                'success' => true,
+                'data' => $cached,
+            ], 200);
+        }
+
         try {
             $token = $this->getRVToken('personal-accidents');
 
@@ -1104,7 +1118,10 @@ class SimulateController extends Controller
                 'token_length' => strlen($token)
             ]);
 
-            $response = Http::withToken($token)->get($url);
+            $response = Http::withToken($token)
+                ->timeout(15)
+                ->retry(2, 500, throw: false)
+                ->get($url);
 
             Log::info("Personal Accidents Professions Response", [
                 'url' => $url,
@@ -1114,7 +1131,23 @@ class SimulateController extends Controller
 
             if ($response->successful()) {
                 $data = $response->json();
-                Log::info("Personal Accidents Professions Success", ['data' => $data]);
+
+                // API ocasionalmente devolve 200 com array vazio — nunca é resposta legítima.
+                // Não cacheamos para a próxima tentativa poder recuperar.
+                if (!is_array($data) || count($data) === 0) {
+                    Log::warning("Personal Accidents Professions: API returned empty/invalid payload", [
+                        'url' => $url,
+                        'status' => $response->status(),
+                        'body' => $response->body(),
+                    ]);
+                    return response()->json([
+                        'success' => false,
+                        'error' => 'A lista de profissões está temporariamente indisponível. Tente novamente dentro de instantes.',
+                    ], 503);
+                }
+
+                Cache::put($cacheKey, $data, now()->addHour());
+                Log::info("Personal Accidents Professions Success", ['count' => count($data)]);
                 return response()->json([
                     'success' => true,
                     'data' => $data,

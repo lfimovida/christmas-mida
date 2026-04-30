@@ -134,16 +134,11 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 });
             }
         } catch (error) {
-            // Handle 401 errors silently (user might not be fully authenticated yet)
-            if (error.response?.status === 401) {
-                console.warn("Not authenticated yet, skipping professions fetch");
-                return;
-            }
             console.error("Error fetching professions:", error);
             handleToast({
                 type: 'error',
                 message: 'Erro ao carregar profissões',
-                description: error.response?.data?.error || error.message
+                description: error.response?.data?.error || error.message || 'Tente novamente dentro de instantes.'
             });
         } finally {
             setLoadingProfessions(false);
