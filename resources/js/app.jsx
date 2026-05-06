@@ -9,10 +9,16 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
 
-if (import.meta.env.VITE_SENTRY_DSN) {
+// Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
+// development|production on the dev/prod servers to opt in.
+if (
+    import.meta.env.VITE_SENTRY_DSN &&
+    import.meta.env.VITE_SENTRY_ENVIRONMENT &&
+    import.meta.env.VITE_SENTRY_ENVIRONMENT !== 'local'
+) {
     Sentry.init({
         dsn: import.meta.env.VITE_SENTRY_DSN,
-        environment: import.meta.env.VITE_SENTRY_ENVIRONMENT || import.meta.env.MODE,
+        environment: import.meta.env.VITE_SENTRY_ENVIRONMENT,
         release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
         tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
     });
