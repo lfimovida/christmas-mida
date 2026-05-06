@@ -1,12 +1,22 @@
 import './bootstrap';
 import '../css/app.css';
 
+import * as Sentry from '@sentry/react';
 import { createRoot } from 'react-dom/client';
 import { createInertiaApp } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
+
+if (import.meta.env.VITE_SENTRY_DSN) {
+    Sentry.init({
+        dsn: import.meta.env.VITE_SENTRY_DSN,
+        environment: import.meta.env.VITE_SENTRY_ENVIRONMENT || import.meta.env.MODE,
+        release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
+        tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
+    });
+}
 
 // Force a fresh server request on browser back/forward within proposal pages.
 // Inertia serves these from its in-memory cache by default, which leaves the
