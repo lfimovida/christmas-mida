@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use Carbon\Carbon;
@@ -377,6 +378,38 @@ class FundingProposalEmissionController extends Controller
                 );
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
+
+            // RGPD consent request — send to the first holder so they can confirm processing
+            // of their personal data. Best-effort: a failure here must not roll back the proposal.
+            try {
+                $firstHolderRecord = $fundingProposal->accountHolders()
+                    ->where('first_holder', true)
+                    ->first();
+
+                if ($firstHolderRecord && filter_var($firstHolderRecord->email, FILTER_VALIDATE_EMAIL)) {
+                    $consent = ProposalRgpdConsent::create([
+                        'proposal_id'       => $proposalDB->id,
+                        'account_holder_id' => $firstHolderRecord->id,
+                        'consultant_id'     => $proposalDB->creator_id,
+                        'client_email'      => $firstHolderRecord->email,
+                        'client_name'       => $firstHolderRecord->name,
+                        'sent_at'           => now(),
+                    ]);
+
+                    EmailNotificationService::send(
+                        'rgpd_consent_request',
+                        [
+                            'client_name' => $consent->client_name,
+                            'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
+                            'proposal_id' => $proposalDB->id,
+                        ],
+                        $proposalDB,
+                        $consent->client_email
+                    );
+                }
+            } catch (\Exception $e) {
+                Log::warning('Failed to dispatch RGPD consent request: ' . $e->getMessage());
             }
 
             // Clear session after successful submission

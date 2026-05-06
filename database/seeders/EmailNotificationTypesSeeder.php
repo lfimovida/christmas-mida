@@ -116,6 +116,50 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
 
+            // RGPD consent flow (funding proposals)
+            [
+                'key' => 'rgpd_consent_request',
+                'name' => 'Pedido de Consentimento RGPD ao Cliente',
+                'description' => 'Email enviado ao cliente com link para aceitar o RGPD após emissão de proposta de financiamento.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'rgpd_consent_rejected',
+                'name' => 'Proposta Recusada (RGPD não aceite)',
+                'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'rgpd_consent_expired',
+                'name' => 'Consentimento RGPD Expirado (Notificação ao Consultor)',
+                'description' => 'Notificação enviada ao consultor que emitiu a proposta quando o consentimento RGPD expira sem aceitação.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+
             // Financing
             [
                 'key' => 'funding_stage_changed',
