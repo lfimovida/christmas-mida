@@ -47,6 +47,13 @@ class HandleInertiaRequests extends Middleware
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
             ],
+            // True only when the logged-in user is a Consultant who finished
+            // training in the last 30 days. Used by the homepage to hide the
+            // "Acompanhamento Pós-Formação" card outside that window — the
+            // route itself is also gated server-side.
+            'postTrainingFollowupVisible' => $user
+                && $user->hasRole('Consultant')
+                && $user->withinPostTrainingWindow(),
         ];
     }
 }
