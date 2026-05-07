@@ -71,6 +71,53 @@ class DocumentsController extends Controller
     }
 
     /**
+     * Resolve whether the given authenticated user can access this document.
+     * Layered rules so the same endpoint serves library docs, proposal-attached
+     * docs, and holder-attached docs without needing context-specific routes.
+     */
+    private function canAccessDocument(Document $document, ?\App\Models\User $user): bool
+    {
+        if ($document->is_public) return true;
+        if (!$user) return false;
+
+        $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
+        if ($isAdmin) return true;
+
+        if ($document->assignedUsers->contains('id', $user->id)) return true;
+
+        // Documents attached to a Proposal (insurance or funding) — anyone who
+        // can see the proposal can see its docs.
+        $proposal = $document->proposal_id ? \App\Models\Proposal::find($document->proposal_id) : null;
+        if (!$proposal && $document->account_holder_id) {
+            $holder = \App\Models\AccountHolder::find($document->account_holder_id);
+            $proposal = $holder?->fundingProposal?->proposal;
+        }
+        if (!$proposal && $document->policyholder_id) {
+            $holder = \App\Models\Policyholder::find($document->policyholder_id);
+            $proposal = $holder?->insuranceProposal?->proposal;
+        }
+        if ($proposal && $this->userCanSeeProposal($proposal, $user)) return true;
+
+        return false;
+    }
+
+    private function userCanSeeProposal(\App\Models\Proposal $proposal, \App\Models\User $user): bool
+    {
+        // Mirrors ProcessManagementController::getFilteredProposalsQuery:
+        // these roles see every proposal in the system, so they can see the
+        // documents attached to them too.
+        if ($user->hasAnyRole(['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+            return true;
+        }
+        if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
+            return true;
+        }
+        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        return in_array($proposal->creator_id, $teamMemberIds, true)
+            || in_array($proposal->assigned_id, $teamMemberIds, true);
+    }
+
+    /**
      * View a document inline (for preview)
      */
     public function view($id)
@@ -79,13 +126,7 @@ class DocumentsController extends Controller
             $user = Auth::user();
             $document = Document::with('assignedUsers')->findOrFail($id);
 
-            // Check access: public or assigned to user or admin
-            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
-            $hasAccess = $document->is_public ||
-                         $document->assignedUsers->contains('id', $user->id) ||
-                         $isAdmin;
-
-            if (!$hasAccess) {
+            if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
@@ -98,10 +139,11 @@ class DocumentsController extends Controller
             $filePath = Storage::disk('public')->path($document->path);
             $mimeType = Storage::disk('public')->mimeType($document->path);
 
-            // Return inline response for preview
+            // Return inline response for preview. Filename includes the
+            // extension so a "Save As" from the browser preview keeps it.
             return response()->file($filePath, [
                 'Content-Type' => $mimeType,
-                'Content-Disposition' => 'inline; filename="' . addslashes($document->name) . '"',
+                'Content-Disposition' => 'inline; filename="' . addslashes($this->friendlyDownloadName($document)) . '"',
             ]);
         } catch (\Exception $e) {
             Log::error('Document view error: ' . $e->getMessage(), [
@@ -122,13 +164,7 @@ class DocumentsController extends Controller
             $user = Auth::user();
             $document = Document::with('assignedUsers')->findOrFail($id);
 
-            // Check access: public or assigned to user or admin
-            $isAdmin = $user->hasAnyRole(['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator']);
-            $hasAccess = $document->is_public ||
-                         $document->assignedUsers->contains('id', $user->id) ||
-                         $isAdmin;
-
-            if (!$hasAccess) {
+            if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
@@ -137,16 +173,7 @@ class DocumentsController extends Controller
                 abort(404, 'Ficheiro não encontrado.');
             }
 
-            // Get extension from the stored file path
-            $extension = pathinfo($document->path, PATHINFO_EXTENSION);
-            $downloadName = $document->name;
-
-            // Append extension if it's not already in the name
-            if ($extension && !str_ends_with(strtolower($downloadName), '.' . strtolower($extension))) {
-                $downloadName .= '.' . $extension;
-            }
-
-            return Storage::disk('public')->download($document->path, $downloadName);
+            return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
         } catch (\Exception $e) {
             Log::error('Document download error: ' . $e->getMessage(), [
                 'document_id' => $id,
@@ -444,5 +471,55 @@ class DocumentsController extends Controller
         $document->assignedUsers()->sync($validated['user_ids']);
 
         return redirect()->back()->with('success', 'Utilizadores atribuídos com sucesso.');
+    }
+
+    /**
+     * View a publicly-flagged document inline. No auth required, but only
+     * documents marked is_public=true are served — anything else 404s.
+     */
+    public function publicView($id)
+    {
+        $document = Document::findOrFail($id);
+        if (!$document->is_public) {
+            abort(404);
+        }
+        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+        $filePath = Storage::disk('public')->path($document->path);
+        $mimeType = Storage::disk('public')->mimeType($document->path);
+        return response()->file($filePath, [
+            'Content-Type' => $mimeType,
+            'Content-Disposition' => 'inline; filename="' . addslashes($this->friendlyDownloadName($document)) . '"',
+        ]);
+    }
+
+    /**
+     * Force-download a publicly-flagged document with the friendly name.
+     */
+    public function publicDownload($id)
+    {
+        $document = Document::findOrFail($id);
+        if (!$document->is_public) {
+            abort(404);
+        }
+        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+        return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+    }
+
+    /**
+     * Build the user-facing filename: `$document->name` plus the on-disk
+     * extension if the name doesn't already carry one.
+     */
+    private function friendlyDownloadName(Document $document): string
+    {
+        $extension = pathinfo($document->path, PATHINFO_EXTENSION);
+        $name = $document->name ?: pathinfo($document->path, PATHINFO_FILENAME);
+        if ($extension && !str_ends_with(strtolower($name), '.' . strtolower($extension))) {
+            $name .= '.' . $extension;
+        }
+        return $name;
     }
 }

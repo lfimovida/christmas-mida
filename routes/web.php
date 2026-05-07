@@ -57,6 +57,12 @@ Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favo
 // API routes for real estate leads (public, no auth required)
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
+// Public document downloads (no auth) — only documents flagged is_public=true
+// are served here; anything else 404s. Used by the public property page so
+// downloaded files keep their friendly name instead of the hashed storage path.
+Route::get('/documentos-publicos/{id}/ver', [\App\Http\Controllers\DocumentsController::class, 'publicView'])->name('documents.public.view');
+Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\DocumentsController::class, 'publicDownload'])->name('documents.public.download');
+
 Route::get('/financiamento', function () {
     return Inertia::render('Financiamento');
 })->name('financiamento');

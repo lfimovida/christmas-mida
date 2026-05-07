@@ -1171,7 +1171,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                                                 {(document.size / 1024).toFixed(2)} KB
                                                             </p>
                                                             <a
-                                                                href={document.url}
+                                                                href={route('documents.view', document.id)}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="text-primary hover:text-accent text-sm mt-2 inline-block"
