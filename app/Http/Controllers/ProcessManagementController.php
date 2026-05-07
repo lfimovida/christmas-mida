@@ -32,8 +32,12 @@ class ProcessManagementController extends Controller
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
      * via the dedicated "Concluídos" cards / showCompleted route.
+     *
+     * "Recusado RGPD" is stamped by `CheckExpiredRgpdConsents` (see PR #51) when
+     * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
+     * is a no-op until proposals start being stamped with that stage.
      */
-    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado'];
+    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
     /**
      * Check if user has access to processos management
