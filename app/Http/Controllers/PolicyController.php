@@ -328,4 +328,84 @@ class PolicyController extends Controller
             ], 500);
         }
     }
+
+    /**
+     * Rename a policy's number. Used to fix typos imported from the carteira
+     * Excel or to apply RVS-issued renumbering. Cascades the new value to
+     * `commission_policies.policy_number` and `import_conflicts.policy_number`
+     * (the two places that reference policy numbers by string), and writes
+     * an audit row to `policy_number_changes`.
+     *
+     * Restricted to CEO and AdministrativeCoordinator — same trust band as
+     * Liliana's other corrective work (NIF fixes, opening balances, etc.).
+     */
+    public function update(Request $request, $id)
+    {
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        if (!in_array($userRole, ['CEO', 'AdministrativeCoordinator'], true)) {
+            abort(403, 'Apenas CEO ou Coordenador Administrativo podem editar o número da apólice.');
+        }
+
+        $validated = $request->validate([
+            'number' => [
+                'required',
+                'string',
+                'max:255',
+                \Illuminate\Validation\Rule::unique('policies', 'number')->ignore($id),
+            ],
+            'reason' => 'nullable|string|max:500',
+        ], [
+            'number.required' => 'O número da apólice é obrigatório.',
+            'number.unique'   => 'Já existe uma apólice com esse número.',
+        ]);
+
+        $policy = Policy::findOrFail($id);
+        $oldNumber = (string) $policy->number;
+        $newNumber = trim($validated['number']);
+
+        if ($oldNumber === $newNumber) {
+            return Redirect::back()->with('success', 'Número da apólice mantido (sem alterações).');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $policy->number = $newNumber;
+            $policy->save();
+
+            CommissionPolicy::where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
+            DB::table('import_conflicts')->where('policy_number', $oldNumber)->update(['policy_number' => $newNumber]);
+
+            DB::table('policy_number_changes')->insert([
+                'policy_id'           => $policy->id,
+                'old_number'          => $oldNumber,
+                'new_number'          => $newNumber,
+                'changed_by_user_id'  => $user->id,
+                'reason'              => $validated['reason'] ?? null,
+                'created_at'          => now(),
+                'updated_at'          => now(),
+            ]);
+
+            DB::commit();
+
+            Log::info('Policy number renamed', [
+                'policy_id'   => $policy->id,
+                'old_number'  => $oldNumber,
+                'new_number'  => $newNumber,
+                'changed_by'  => $user->id,
+            ]);
+
+            return Redirect::back()->with('success', "Apólice {$oldNumber} renumerada para {$newNumber}.");
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Policy number rename failed: ' . $e->getMessage(), [
+                'policy_id' => $id,
+                'old_number' => $oldNumber,
+                'new_number' => $newNumber,
+                'trace' => $e->getTraceAsString(),
+            ]);
+            return Redirect::back()->withErrors(['number' => 'Falha ao renumerar a apólice. Tente novamente.']);
+        }
+    }
 }
