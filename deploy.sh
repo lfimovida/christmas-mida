@@ -60,5 +60,25 @@ cp public/.htaccess.maintenance ../ 2>/dev/null || true
 echo "🔗 Creating storage symlink..."
 php artisan storage:link
 
+# Ensure Laravel scheduler runs every minute. The marker keeps this idempotent
+# across re-deploys; if crontab isn't reachable from the SSH user (some shared
+# hosts only expose cron via cPanel), we print the line so it can be added
+# manually.
+echo "⏰ Ensuring cron entry for Laravel scheduler..."
+SCHEDULE_MARKER="# lf-seguros laravel schedule"
+SCHEDULE_LINE="* * * * * cd \"$(pwd)\" && php artisan schedule:run >> /dev/null 2>&1 $SCHEDULE_MARKER"
+if command -v crontab >/dev/null 2>&1; then
+    EXISTING="$(crontab -l 2>/dev/null || true)"
+    if echo "$EXISTING" | grep -qF "$SCHEDULE_MARKER"; then
+        echo "  cron entry already present"
+    else
+        printf '%s\n%s\n' "$EXISTING" "$SCHEDULE_LINE" | crontab -
+        echo "  cron entry added"
+    fi
+else
+    echo "  ⚠️  crontab not available on this host — add this line manually via cPanel cron jobs:"
+    echo "  $SCHEDULE_LINE"
+fi
+
 echo "✅ Done! Site should be live at root domain."
 
