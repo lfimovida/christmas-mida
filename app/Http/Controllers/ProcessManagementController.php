@@ -29,6 +29,13 @@ use Inertia\Response;
 class ProcessManagementController extends Controller
 {
     /**
+     * Stages that mark a credit process as terminated. Active views (priority,
+     * issuer, dashboard counts) exclude these — completed processes are reached
+     * via the dedicated "Concluídos" cards / showCompleted route.
+     */
+    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado'];
+
+    /**
      * Check if user has access to processos management
      */
     private function checkAccess(): void
@@ -230,20 +237,20 @@ class ProcessManagementController extends Controller
             ];
         });
 
-        // Priority counts
+        // Priority counts — exclude terminal stages so completed work doesn't
+        // inflate the alta/media/baixa cards.
         $priorities = [
-            'alta' => (clone $baseQuery)->where('priority', 'alta')->count(),
-            'media' => (clone $baseQuery)->where('priority', 'media')->count(),
-            'baixa' => (clone $baseQuery)->where('priority', 'baixa')->count(),
+            'alta' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'alta')->count(),
+            'media' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'media')->count(),
+            'baixa' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'baixa')->count(),
         ];
 
         // Issuers (creators) with pending processes (not completed)
         // Hide for Consultants since they only see their own processos
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
             $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', $completedStages)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
 
             $issuers = $issuersQuery
@@ -428,9 +435,8 @@ class ProcessManagementController extends Controller
         // Hide issuers for Consultants since they only see their own processos
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
             $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', $completedStages)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
 
             $issuers = $issuersQuery
@@ -539,7 +545,9 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $baseQuery = $this->getFilteredProposalsQuery()->where('priority', $priority);
+        $baseQuery = $this->getFilteredProposalsQuery()
+            ->where('priority', $priority)
+            ->whereNotIn('stage', self::COMPLETED_STAGES);
         $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
@@ -645,7 +653,9 @@ class ProcessManagementController extends Controller
             }
         }
 
-        $baseQuery = $this->getFilteredProposalsQuery()->where('creator_id', $issuerUser->id);
+        $baseQuery = $this->getFilteredProposalsQuery()
+            ->where('creator_id', $issuerUser->id)
+            ->whereNotIn('stage', self::COMPLETED_STAGES);
         $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
