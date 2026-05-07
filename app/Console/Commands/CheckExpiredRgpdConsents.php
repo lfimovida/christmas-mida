@@ -42,6 +42,11 @@ class CheckExpiredRgpdConsents extends Command
 
                     if ($consent->proposal) {
                         $consent->proposal->proposal_status_id = $rejectedStatusId;
+                        // Stamp the funnel stage too so the existing
+                        // ProcessManagement dashboard machinery (active
+                        // filters, "Concluídos" tiles) treats RGPD-expired
+                        // proposals like any other terminal stage.
+                        $consent->proposal->stage = 'Recusado RGPD';
                         $consent->proposal->save();
 
                         ProposalStatusHistory::create([

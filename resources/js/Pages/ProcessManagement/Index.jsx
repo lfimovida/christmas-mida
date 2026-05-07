@@ -1,7 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
@@ -123,6 +123,10 @@ function CanceladosIcon({ className = "" }) {
     );
 }
 
+function RecusadosRgpdIcon({ className = "" }) {
+    return <FaBan className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-warning ${className}`} />;
+}
+
 // Completed Card Component
 function CompletedCard({ Icon, label }) {
     const handleClick = () => {
@@ -130,7 +134,8 @@ function CompletedCard({ Icon, label }) {
         const statusMap = {
             "Escriturados": "escriturados",
             "Descontinuados": "descontinuados",
-            "Cancelados": "cancelados"
+            "Cancelados": "cancelados",
+            "Recusados RGPD": "recusados-rgpd",
         };
         const status = statusMap[label] || label.toLowerCase();
         router.visit(route('process.completed', { status: status }));
@@ -298,12 +303,11 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
 
                         {/* Completed Cards */}
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                            <div className="grid grid-cols-2 md:grid-cols-4 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
                                 <CompletedCard Icon={EscrituradosIcon} label="Escriturados" />
                                 <CompletedCard Icon={DescontinuadosIcon} label="Descontinuados" />
-                                <div className="col-span-2 sm:col-span-1 flex justify-center">
-                                    <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
-                                </div>
+                                <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
+                                <CompletedCard Icon={RecusadosRgpdIcon} label="Recusados RGPD" />
                             </div>
                         </div>
                     </div>

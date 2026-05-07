@@ -273,6 +273,7 @@ class ProcessManagementController extends Controller
             'escriturados' => (clone $baseQuery)->where('stage', 'Escriturado')->count(),
             'descontinuados' => (clone $baseQuery)->where('stage', 'Descontinuado')->count(),
             'cancelados' => (clone $baseQuery)->where('stage', 'Cancelado')->count(),
+            'recusados-rgpd' => (clone $baseQuery)->where('stage', 'Recusado RGPD')->count(),
         ];
 
         // Add mock processes for Trainee users in mock mode
@@ -674,6 +675,7 @@ class ProcessManagementController extends Controller
             'escriturados' => 'Escriturado',
             'descontinuados' => 'Descontinuado',
             'cancelados' => 'Cancelado',
+            'recusados-rgpd' => 'Recusado RGPD',
         ];
 
         if (!isset($statusMap[$status])) {
