@@ -999,7 +999,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(nonWalletRefundTotal)}</Text>
+                {/* Show the full commission_refund_total (includes wallet
+                   cancellations) so the displayed math approximately reaches
+                   the Total Líquido below. Falls back to nonWalletRefundTotal
+                   if the API didn't include the field. */}
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(groupData?.commission_refund_total ?? nonWalletRefundTotal)}</Text>
               </View>
               {bonusRefund > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
@@ -1067,18 +1071,15 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* Total Líquido - moved down with bigger value */}
+          {/* Total Líquido — read the stored net_amount (calculator's
+             authoritative value) plus any manual adjustments. Recomputing
+             locally drifted by 0.02€ from rounding twice and missed wallet
+             refunds entirely. */}
           <View style={{ marginTop: 30, width: '100%' }}>
             <View style={{ flexDirection: 'row' }}>
               <Text style={[styles.totalLabel, { width: '65%', fontSize: 20, fontWeight: 'bold' }]}>Total Líquido:</Text>
               <Text style={[styles.totalValue, { width: '35%', fontSize: 24 }]}>
-                {formatarCurrency(
-                  activeOnlyGrossCommission
-                  - retentionFund
-                  - nonWalletRefundTotal
-                  - (bonusRefund || 0)
-                  + (groupData?.adjustments_total || 0)
-                )}
+                {formatarCurrency(groupData?.net_amount ?? 0)}
               </Text>
             </View>
           </View>
