@@ -304,7 +304,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 )}
 
-                {(commissionSummary?.insurance_totals?.P || commissionSummary?.insurance_totals?.T) && (
+                {commissionSummary?.insurance_totals && Object.keys(commissionSummary.insurance_totals).length > 0 && (
                   <div className="px-4 mt-4">
                     <Card className="bg-green-50 border-green-200">
                       <CardContent className="p-4">
@@ -314,19 +314,22 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                             <span className="text-sm">Bónus a Receber:</span>
                             <span className="font-bold text-green-600">
                               {formatarCurrency(
-                                (commissionSummary.insurance_totals?.P?.bonus_receivable || 0)
-                                + (commissionSummary.insurance_totals?.T?.bonus_receivable || 0)
+                                Object.values(commissionSummary.insurance_totals).reduce(
+                                  (s, t) => s + (t?.bonus_receivable || 0), 0
+                                )
                               )}
                             </span>
                           </div>
-                          {((commissionSummary.insurance_totals?.P?.bonus_refund || 0)
-                            + (commissionSummary.insurance_totals?.T?.bonus_refund || 0)) > 0 && (
+                          {Object.values(commissionSummary.insurance_totals).reduce(
+                            (s, t) => s + (t?.bonus_refund || 0), 0
+                          ) > 0 && (
                             <div className="flex justify-between">
                               <span className="text-sm">Bónus a Devolver:</span>
                               <span className="font-bold text-red-600">
                                 {formatarCurrency(
-                                  (commissionSummary.insurance_totals?.P?.bonus_refund || 0)
-                                  + (commissionSummary.insurance_totals?.T?.bonus_refund || 0)
+                                  Object.values(commissionSummary.insurance_totals).reduce(
+                                    (s, t) => s + (t?.bonus_refund || 0), 0
+                                  )
                                 )}
                               </span>
                             </div>

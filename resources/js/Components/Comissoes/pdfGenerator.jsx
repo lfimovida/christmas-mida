@@ -251,10 +251,14 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const retentionFundCap = groupData?.retention_fund_cap ?? 0;
   const retentionFundRemaining = groupData?.retention_fund_remaining ?? 0;
 
-  // Sum rappel (bonus) values across Personal and Team — a TeamDirector can
-  // have both, and the backend net_amount sums both, so the PDF must too.
-  const bonusReceivable = (insuranceTotals?.P?.bonus_receivable ?? 0) + (insuranceTotals?.T?.bonus_receivable ?? 0);
-  const bonusRefund = (insuranceTotals?.P?.bonus_refund ?? 0) + (insuranceTotals?.T?.bonus_refund ?? 0);
+  // Sum rappel (bonus) values across every insurance bucket the calculator
+  // emits (P, T, WP, WT). The backend net_amount sums them all, so the PDF
+  // must too. Iterating instead of listing keys also future-proofs for any
+  // new types.
+  const sumInsuranceField = (field) =>
+    Object.values(insuranceTotals || {}).reduce((acc, t) => acc + (t?.[field] ?? 0), 0);
+  const bonusReceivable = sumInsuranceField('bonus_receivable');
+  const bonusRefund = sumInsuranceField('bonus_refund');
 
   // Helper function to get splitting factor from payment_splitting name
   const getSplittingFactor = (paymentSplitting) => {
