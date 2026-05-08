@@ -36,23 +36,28 @@ export default function DateRangeFilter({ onFilterChange, initialStartDate = nul
         let start = '';
         let end = '';
 
+        // Format a Date as YYYY-MM-DD in local time. toISOString() converts to UTC,
+        // which in any timezone west of UTC shifts midnight back by an hour and yields
+        // the previous day — that's how "Mês Passado" was returning 31/03 → 29/04.
+        const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
         switch (presetValue) {
             case 'this_month':
-                start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-                end = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
+                start = fmt(new Date(now.getFullYear(), now.getMonth(), 1));
+                end = fmt(new Date(now.getFullYear(), now.getMonth() + 1, 0));
                 break;
             case 'last_month':
                 const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-                start = new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 1).toISOString().split('T')[0];
-                end = new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0).toISOString().split('T')[0];
+                start = fmt(new Date(lastMonth.getFullYear(), lastMonth.getMonth(), 1));
+                end = fmt(new Date(lastMonth.getFullYear(), lastMonth.getMonth() + 1, 0));
                 break;
             case 'this_year':
-                start = new Date(now.getFullYear(), 0, 1).toISOString().split('T')[0];
-                end = new Date(now.getFullYear(), 11, 31).toISOString().split('T')[0];
+                start = fmt(new Date(now.getFullYear(), 0, 1));
+                end = fmt(new Date(now.getFullYear(), 11, 31));
                 break;
             case 'last_year':
-                start = new Date(now.getFullYear() - 1, 0, 1).toISOString().split('T')[0];
-                end = new Date(now.getFullYear() - 1, 11, 31).toISOString().split('T')[0];
+                start = fmt(new Date(now.getFullYear() - 1, 0, 1));
+                end = fmt(new Date(now.getFullYear() - 1, 11, 31));
                 break;
             case 'custom':
                 // Don't auto-fill, let user choose
