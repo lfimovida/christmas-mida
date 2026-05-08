@@ -763,7 +763,22 @@ class CommissionController extends Controller
         $adjustedGross = $commission->getActiveOnlyGrossCommission();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
-        $adjustedNet = (float) $commission->net_amount;
+
+        // Recompute net_amount with the same formula the PDF uses:
+        //   gross_active - retention - refund - bonus_refund + adjustments - debt_deducted
+        // The stored net_amount only subtracts retention, so the dashboard card was
+        // showing a number ~refund higher than the PDF Total Líquido.
+        $bonusRefundTotal = (float) $commission->commissionInsuranceTotals->sum('bonus_refund');
+        $adjustmentsTotal = (float) $commission->adjustments->sum('amount');
+        $debtDeducted = (float) ($commission->cancellation_debt_deducted ?? 0);
+        $adjustedNet = round(max(0,
+            $adjustedGross
+            - $adjustedRetention
+            - $adjustedRefundTotal
+            - $bonusRefundTotal
+            + $adjustmentsTotal
+            - $debtDeducted
+        ), 2);
 
         return response()->json([
             'id' => $commission->id,
@@ -989,20 +1004,30 @@ class CommissionController extends Controller
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
 
-        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals'])
+        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals', 'adjustments'])
             ->where('year', $year)
             ->where('month', $month)
             ->orderByDesc('net_amount')
             ->get()
             ->map(function ($c) {
+                $gross = $c->getActiveOnlyGrossCommission();
+                $retention = (float) $c->retention_fund;
+                $refundTotal = (float) $c->commission_refund_total;
+                $bonusRefundTotal = (float) $c->commissionInsuranceTotals->sum('bonus_refund');
+                $adjustmentsTotal = (float) $c->adjustments->sum('amount');
+                $debtDeducted = (float) ($c->cancellation_debt_deducted ?? 0);
+                $netDisplay = round(max(0,
+                    $gross - $retention - $refundTotal - $bonusRefundTotal + $adjustmentsTotal - $debtDeducted
+                ), 2);
                 return [
                     'id' => $c->id,
                     'user_id' => $c->user_id,
                     'user_name' => $c->user?->name ?? 'N/A',
                     'user_role' => $c->user?->getRoleNames()->first() ?? 'N/A',
-                    'net_amount' => (float) $c->net_amount,
-                    'gross_commission' => $c->getActiveOnlyGrossCommission(),
-                    'retention_fund' => (float) $c->retention_fund,
+                    'net_amount' => $netDisplay,
+                    'gross_commission' => $gross,
+                    'retention_fund' => $retention,
+                    'commission_refund_total' => $refundTotal,
                     'total_api' => (float) $c->total_api,
                 ];
             });
