@@ -593,6 +593,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   user: commissionSummary.user,
                   adjustments: commissionSummary.adjustments || [],
                   adjustments_total: commissionSummary.adjustments_total || 0,
+                  published: commissionSummary.published || false,
                 }}
                 commissions={commissionSummary.policies || []}
                 fundings={commissionSummary.fundings || []}

@@ -820,6 +820,7 @@ class CommissionController extends Controller
             'adjustments_total' => (float) $commission->adjustments->sum('amount'),
             'has_receipt' => $commission->hasReceipt(),
             'receipt_file_name' => $commission->receipt->file_name ?? null,
+            'published' => GeneralSetting::isCommissionMonthPublished((int) $commission->year, (int) $commission->month),
             'created_at' => $commission->created_at,
             'updated_at' => $commission->updated_at,
         ]);
