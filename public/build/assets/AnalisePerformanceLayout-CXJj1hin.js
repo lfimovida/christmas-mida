@@ -1,1 +1,0 @@
-import{j as o}from"./app-J8uLIL04.js";import{G as s}from"./GenericResponsibilityLayout-BSaMMK5u.js";function n({auth:e,children:t,news:r=!0}){return o.jsx(s,{auth:e,headerTitle:"Performance",title:"Performance",subtitle:"Indica os teus objetivos para este mês",news:r,children:t})}export{n as A};

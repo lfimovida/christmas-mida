@@ -1,1 +1,0 @@
-import{j as r,a as o}from"./app-J8uLIL04.js";import{S as e}from"./SecondaryButton-D90MpExY.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
