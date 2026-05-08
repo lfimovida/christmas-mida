@@ -872,7 +872,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {personalCancelledPolicies.length > 0 && (
               <>
                 <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
-                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(−) Cancelados Pessoal</Text>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(-) Cancelados Pessoal</Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#FF6B6B' }]}>-{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
@@ -898,7 +898,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {teamCancelledPolicies.length > 0 && (
               <>
                 <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
-                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(−) Cancelados Equipa</Text>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(-) Cancelados Equipa</Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
                   <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#FF6B6B' }]}>-{formatarCurrency(teamCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
