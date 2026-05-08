@@ -1,0 +1,1 @@
+import{j as r}from"./app-C4-xYwE5.js";import{R as t}from"./AuthenticatedLayout-CyVMLYn5.js";import{R as e}from"./ResponsibilityCard-CFmo8vmT.js";function l({...o}){return r.jsx(e,{Icon:t,title:o.title?o.title:"Rever Propostas",onClick:route("proposal.review"),...o})}export{l as R};
