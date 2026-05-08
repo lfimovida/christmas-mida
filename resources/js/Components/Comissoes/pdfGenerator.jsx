@@ -251,9 +251,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const retentionFundCap = groupData?.retention_fund_cap ?? 0;
   const retentionFundRemaining = groupData?.retention_fund_remaining ?? 0;
 
-  // Get rappel (bonus) values from insurance totals - check Personal (P) type
-  const bonusReceivable = insuranceTotals?.P?.bonus_receivable ?? insuranceTotals?.T?.bonus_receivable ?? 0;
-  const bonusRefund = insuranceTotals?.P?.bonus_refund ?? insuranceTotals?.T?.bonus_refund ?? 0;
+  // Sum rappel (bonus) values across Personal and Team — a TeamDirector can
+  // have both, and the backend net_amount sums both, so the PDF must too.
+  const bonusReceivable = (insuranceTotals?.P?.bonus_receivable ?? 0) + (insuranceTotals?.T?.bonus_receivable ?? 0);
+  const bonusRefund = (insuranceTotals?.P?.bonus_refund ?? 0) + (insuranceTotals?.T?.bonus_refund ?? 0);
 
   // Helper function to get splitting factor from payment_splitting name
   const getSplittingFactor = (paymentSplitting) => {
