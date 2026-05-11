@@ -29,6 +29,17 @@ use Inertia\Response;
 class ProcessManagementController extends Controller
 {
     /**
+     * Stages that mark a credit process as terminated. Active views (priority,
+     * issuer, dashboard counts) exclude these — completed processes are reached
+     * via the dedicated "Concluídos" cards / showCompleted route.
+     *
+     * "Recusado RGPD" is stamped by `CheckExpiredRgpdConsents` (see PR #51) when
+     * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
+     * is a no-op until proposals start being stamped with that stage.
+     */
+    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /**
      * Check if user has access to processos management
      */
     private function checkAccess(): void
@@ -230,20 +241,20 @@ class ProcessManagementController extends Controller
             ];
         });
 
-        // Priority counts
+        // Priority counts — exclude terminal stages so completed work doesn't
+        // inflate the alta/media/baixa cards.
         $priorities = [
-            'alta' => (clone $baseQuery)->where('priority', 'alta')->count(),
-            'media' => (clone $baseQuery)->where('priority', 'media')->count(),
-            'baixa' => (clone $baseQuery)->where('priority', 'baixa')->count(),
+            'alta' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'alta')->count(),
+            'media' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'media')->count(),
+            'baixa' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'baixa')->count(),
         ];
 
         // Issuers (creators) with pending processes (not completed)
         // Hide for Consultants since they only see their own processos
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
             $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', $completedStages)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
 
             $issuers = $issuersQuery
@@ -364,6 +375,7 @@ class ProcessManagementController extends Controller
             'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
             'gcNumber' => $proposal->number ?? 'N/A',
             'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
+            'submittedById' => $proposal->creator_id,
             'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : null,
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
@@ -428,9 +440,8 @@ class ProcessManagementController extends Controller
         // Hide issuers for Consultants since they only see their own processos
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $completedStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
             $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', $completedStages)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
                 ->whereNotNull('creator_id'); // Only include proposals with creators
 
             $issuers = $issuersQuery
@@ -442,11 +453,14 @@ class ProcessManagementController extends Controller
                     if (!$creator) {
                         return null;
                     }
-                    return $creator->name;
+                    return [
+                        'id' => $creator->id,
+                        'name' => $creator->name,
+                    ];
                 })
                 ->filter() // Remove null entries (proposals without creators)
                 ->values()
-                ->sort()
+                ->sortBy('name')
                 ->values()
                 ->toArray();
         }
@@ -539,7 +553,9 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $baseQuery = $this->getFilteredProposalsQuery()->where('priority', $priority);
+        $baseQuery = $this->getFilteredProposalsQuery()
+            ->where('priority', $priority)
+            ->whereNotIn('stage', self::COMPLETED_STAGES);
         $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();
@@ -614,7 +630,7 @@ class ProcessManagementController extends Controller
     /**
      * Show proposals by issuer (creator)
      */
-    public function showByIssuer($issuer, Request $request): Response
+    public function showByIssuer($issuerId, Request $request): Response
     {
         $this->checkAccess();
 
@@ -626,10 +642,10 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $decodedIssuer = urldecode($issuer);
-
-        // Find user by name
-        $issuerUser = \App\Models\User::where('name', $decodedIssuer)->first();
+        // Look up by ID rather than name — two distinct users can legitimately share
+        // a name (e.g. one account per role for the same person), and name-based
+        // lookups silently return the wrong record in that case.
+        $issuerUser = \App\Models\User::find($issuerId);
 
         if (!$issuerUser) {
             abort(404, 'Issuer not found');
@@ -645,7 +661,9 @@ class ProcessManagementController extends Controller
             }
         }
 
-        $baseQuery = $this->getFilteredProposalsQuery()->where('creator_id', $issuerUser->id);
+        $baseQuery = $this->getFilteredProposalsQuery()
+            ->where('creator_id', $issuerUser->id)
+            ->whereNotIn('stage', self::COMPLETED_STAGES);
         $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
         $sideMenuData = $this->getSideMenuData();

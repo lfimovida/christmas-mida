@@ -60,9 +60,7 @@ export default function CreditManagerDashboard({ role, reference, resultados }) 
 
     const handleUserClick = (userId, userName) => {
         if (userId && userName) {
-            // Navigate to processos filtered by issuer (user)
-            const encodedIssuer = encodeURIComponent(userName);
-            router.visit(route("process.issuer", { issuer: encodedIssuer }));
+            router.visit(route("process.issuer", { issuerId: userId }));
         }
     };
 

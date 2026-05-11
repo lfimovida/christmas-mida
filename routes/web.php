@@ -218,7 +218,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/concluidos/{status}', [\App\Http\Controllers\ProcessManagementController::class, 'showCompleted'])
             ->name('process.completed');
 
-        Route::get('/emissor/{issuer}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
+        Route::get('/emissor/{issuerId}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
+            ->whereNumber('issuerId')
             ->name('process.issuer');
 
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])

@@ -1746,8 +1746,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 router.visit(route('process.completed', { status: decodedFilter }));
                 break;
             case 'issuer':
-                const encodedIssuer = encodeURIComponent(decodedFilter);
-                router.visit(route('process.issuer', { issuer: encodedIssuer }));
+                router.visit(route('process.issuer', { issuerId: decodedFilter }));
                 break;
             default:
                 router.visit(route('processes'));
@@ -1819,7 +1818,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
-                        currentIssuer={from === 'issuer' && filter ? decodeURIComponent(filter) : null}
+                        currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
