@@ -9,8 +9,10 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Spatie\Permission\Models\Role;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class DocumentsController extends Controller
 {
@@ -140,10 +142,11 @@ class DocumentsController extends Controller
             $mimeType = Storage::disk('public')->mimeType($document->path);
 
             // Return inline response for preview. Filename includes the
-            // extension so a "Save As" from the browser preview keeps it.
+            // extension so a "Save As" from the browser preview keeps it,
+            // and the UTF-8 fallback covers accented names.
             return response()->file($filePath, [
                 'Content-Type' => $mimeType,
-                'Content-Disposition' => 'inline; filename="' . addslashes($this->friendlyDownloadName($document)) . '"',
+                'Content-Disposition' => $this->inlineDisposition($document),
             ]);
         } catch (\Exception $e) {
             Log::error('Document view error: ' . $e->getMessage(), [
@@ -490,7 +493,7 @@ class DocumentsController extends Controller
         $mimeType = Storage::disk('public')->mimeType($document->path);
         return response()->file($filePath, [
             'Content-Type' => $mimeType,
-            'Content-Disposition' => 'inline; filename="' . addslashes($this->friendlyDownloadName($document)) . '"',
+            'Content-Disposition' => $this->inlineDisposition($document),
         ]);
     }
 
@@ -507,6 +510,21 @@ class DocumentsController extends Controller
             abort(404, 'Ficheiro não encontrado.');
         }
         return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+    }
+
+    /**
+     * Build an inline Content-Disposition header for previews. Uses the
+     * friendly name plus an ASCII fallback (so accented names don't blow up
+     * Symfony's strict ASCII check on the `filename=` parameter).
+     */
+    private function inlineDisposition(Document $document): string
+    {
+        $name = $this->friendlyDownloadName($document);
+        return HeaderUtils::makeDisposition(
+            HeaderUtils::DISPOSITION_INLINE,
+            $name,
+            str_replace('%', '', Str::ascii($name))
+        );
     }
 
     /**
