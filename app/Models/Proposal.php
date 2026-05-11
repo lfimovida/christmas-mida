@@ -12,6 +12,10 @@ class Proposal extends Model
 
     protected $casts = [
         'assigned_at' => 'datetime',
+        'creator_id' => 'integer',
+        'assigned_id' => 'integer',
+        'business_sector_id' => 'integer',
+        'proposal_status_id' => 'integer',
     ];
 
     public function businessSector()
