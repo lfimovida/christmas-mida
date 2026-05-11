@@ -170,7 +170,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             return;
         }
         const url = route('process.detail', { processId: consultant.processId });
-        router.visit(`${url}?from=issuer&filter=${encodeURIComponent(consultant.submittedBy)}`);
+        router.visit(`${url}?from=issuer&filter=${consultant.submittedById}`);
     };
 
     const handleMobileMenuClick = (e) => {
@@ -394,8 +394,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
 }
 
 export default function Issuer({ auth, issuer = null, proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
-    // Decode the issuer name from URL (handles spaces and special characters)
-    const decodedIssuer = issuer ? (typeof issuer === 'string' ? decodeURIComponent(issuer) : issuer.name) : "Unknown";
+    const issuerName = issuer?.name ?? "Unknown";
+    const issuerId = issuer?.id ?? null;
 
     // Use real proposals from backend
     const initialConsultants = proposals.map(proposal => ({
@@ -404,6 +404,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         submittedBy: proposal.submittedBy,
+        submittedById: proposal.submittedById,
         responsibleBy: proposal.responsibleBy,
         stage: proposal.stage,
         priority: proposal.priority,
@@ -420,6 +421,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
             clientName: proposal.clientName,
             gcNumber: proposal.gcNumber,
             submittedBy: proposal.submittedBy,
+        submittedById: proposal.submittedById,
             responsibleBy: proposal.responsibleBy,
             stage: proposal.stage,
             priority: proposal.priority,
@@ -532,16 +534,16 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Emissor: {typeof issuer === 'object' ? issuer.name : decodedIssuer}
+                    Emissor: {issuerName}
                 </h2>
             }
         >
-            <Head title={`Emissor: ${typeof issuer === 'object' ? issuer.name : decodedIssuer}`} />
+            <Head title={`Emissor: ${issuerName}`} />
             <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
                     <ProcessManagementSideMenu
-                        currentIssuer={typeof issuer === 'object' ? issuer.name : decodedIssuer}
+                        currentIssuerId={issuerId}
                         stages={stagesData}
                         issuers={issuersData}
                         isMobileMenuOpen={isMobileMenuOpen}
@@ -579,7 +581,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                             EMISSOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
-                                            {(typeof issuer === 'object' ? issuer.name : decodedIssuer).toUpperCase()}
+                                            {(issuerName).toUpperCase()}
                                         </span>
                                     </div>
                                     {/* Search Bar Below */}
@@ -595,7 +597,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                             EMISSOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
-                                            {(typeof issuer === 'object' ? issuer.name : decodedIssuer).toUpperCase()}
+                                            {(issuerName).toUpperCase()}
                                         </span>
                                     </div>
                                     <div className="w-auto">
@@ -641,7 +643,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                             Nenhum cliente encontrado
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes do emissor "{typeof issuer === 'object' ? issuer.name : decodedIssuer}" no momento.
+                                            Não há clientes do emissor "{issuerName}" no momento.
                                         </p>
                                     </div>
                                 </div>

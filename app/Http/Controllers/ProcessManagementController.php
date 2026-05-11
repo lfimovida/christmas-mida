@@ -375,6 +375,7 @@ class ProcessManagementController extends Controller
             'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
             'gcNumber' => $proposal->number ?? 'N/A',
             'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
+            'submittedById' => $proposal->creator_id,
             'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : null,
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
@@ -452,11 +453,14 @@ class ProcessManagementController extends Controller
                     if (!$creator) {
                         return null;
                     }
-                    return $creator->name;
+                    return [
+                        'id' => $creator->id,
+                        'name' => $creator->name,
+                    ];
                 })
                 ->filter() // Remove null entries (proposals without creators)
                 ->values()
-                ->sort()
+                ->sortBy('name')
                 ->values()
                 ->toArray();
         }
@@ -626,7 +630,7 @@ class ProcessManagementController extends Controller
     /**
      * Show proposals by issuer (creator)
      */
-    public function showByIssuer($issuer, Request $request): Response
+    public function showByIssuer($issuerId, Request $request): Response
     {
         $this->checkAccess();
 
@@ -638,10 +642,10 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $decodedIssuer = urldecode($issuer);
-
-        // Find user by name
-        $issuerUser = \App\Models\User::where('name', $decodedIssuer)->first();
+        // Look up by ID rather than name — two distinct users can legitimately share
+        // a name (e.g. one account per role for the same person), and name-based
+        // lookups silently return the wrong record in that case.
+        $issuerUser = \App\Models\User::find($issuerId);
 
         if (!$issuerUser) {
             abort(404, 'Issuer not found');

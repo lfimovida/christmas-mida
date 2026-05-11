@@ -83,11 +83,9 @@ function Stage({ count, label }) {
 }
 
 // Issuer Card Component
-function IssuerCard({ name }) {
+function IssuerCard({ id, name }) {
     const handleClick = () => {
-        // URL encode the issuer name to handle spaces and special characters
-        const encodedIssuer = encodeURIComponent(name);
-        router.visit(route('process.issuer', { issuer: encodedIssuer }));
+        router.visit(route('process.issuer', { issuerId: id }));
     };
 
     return (
@@ -153,7 +151,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
-    const issuersData = issuers.length > 0 ? issuers.map(issuer => issuer.name) : [];
+    const issuersData = issuers;
     const showIssuers = userRole !== 'Consultant';
 
     return (
@@ -275,8 +273,8 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                             <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
                                 {issuersData.length > 0 ? (
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
-                                        {issuersData.map((issuer, index) => (
-                                            <IssuerCard key={index} name={issuer} />
+                                        {issuersData.map((issuer) => (
+                                            <IssuerCard key={issuer.id} id={issuer.id} name={issuer.name} />
                                         ))}
                                     </div>
                                 ) : (
