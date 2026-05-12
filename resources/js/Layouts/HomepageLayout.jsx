@@ -42,28 +42,28 @@ export default function Homepage({ auth, children }) {
 
                 {homepageWelcomeSection && (
                     <section className="mt-10 py-10 flex flex-col lg:flex-row bg-white rounded-lg gap-6">
-                        <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2">
+                        <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageWelcomeSection.tags && (
-                                <span className="text-accent text-xs font-normal">
+                                <span className="text-accent text-xs font-normal break-words">
                                     {homepageWelcomeSection.tags}
                                 </span>
                             )}
                             {homepageWelcomeSection.title && (
-                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
+                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase break-words hyphens-auto" lang="pt">
                                     {homepageWelcomeSection.title}
                                 </span>
                             )}
                             {homepageWelcomeSection.description && (
-                                <span className="text-sm sm:text-base font-normal">
+                                <span className="text-sm sm:text-base font-normal break-words">
                                     {homepageWelcomeSection.description}
                                 </span>
                             )}
                         </div>
-                        <div className="w-full lg:w-1/2 flex justify-center lg:justify-end">
+                        <div className="w-full lg:w-1/2 min-w-0 flex justify-center lg:justify-end">
                             {homepageWelcomeSection.image && (
                                 <img
                                     src={getImageUrl(homepageWelcomeSection.image)}
-                                    className="h-auto w-auto max-w-sm md:max-w-md lg:max-w-lg object-contain"
+                                    className="h-auto w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg object-contain"
                                     alt={homepageWelcomeSection.title || 'Homepage Banner'}
                                 />
                             )}
@@ -75,32 +75,32 @@ export default function Homepage({ auth, children }) {
 
                 {homepageNewsSection && (
                     <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
-                        <div className="flex flex-col space-y-6 w-full md:w-1/2">
+                        <div className="flex flex-col space-y-6 w-full md:w-1/2 min-w-0">
                             {homepageNewsSection.tags && (
-                                <span className="text-accent text-xs font-normal">
+                                <span className="text-accent text-xs font-normal break-words">
                                     {homepageNewsSection.tags}
                                 </span>
                             )}
                             {homepageNewsSection.title && (
-                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
+                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase break-words hyphens-auto" lang="pt">
                                     {homepageNewsSection.title}
                                 </span>
                             )}
                             {homepageNewsSection.description && (
-                                <span className="text-sm sm:text-base font-normal">
+                                <span className="text-sm sm:text-base font-normal break-words">
                                     {homepageNewsSection.description}
                                 </span>
                             )}
                             {homepageNewsSection.buttonPdf && homepageNewsSection.buttonText && (
                                 <button
                                     onClick={() => setShowPdfPreview(true)}
-                                    className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors self-start"
+                                    className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary/90 transition-colors self-start max-w-full break-words text-center"
                                 >
                                     {homepageNewsSection.buttonText}
                                 </button>
                             )}
                         </div>
-                        <div className="w-full md:w-1/2 flex flex-col md:flex-row justify-end items-center gap-4">
+                        <div className="w-full md:w-1/2 min-w-0 flex flex-col md:flex-row justify-end items-center gap-4">
                             {homepageNewsSection.image && (
                                 <img
                                     src={getImageUrl(homepageNewsSection.image)}
