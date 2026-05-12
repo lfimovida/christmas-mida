@@ -4,6 +4,7 @@ import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
 import { handleToast } from "@/Components/toast";
+import { Pencil, History } from "lucide-react";
 
 const statusColors = {
     active: "bg-green-100 text-green-800",
@@ -25,7 +26,20 @@ function formatCurrency(value) {
     }) + " €";
 }
 
-export default function ReviewPolicy({ auth, policy, userRole }) {
+function formatDateTime(dateStr) {
+    if (!dateStr) return "—";
+    const d = new Date(dateStr.replace(" ", "T"));
+    if (isNaN(d.getTime())) return "—";
+    return d.toLocaleString("pt-PT", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+}
+
+export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [] }) {
     if (!policy) return null;
 
     // Only CEO and AdministrativeCoordinator can rename a policy. The rule is
@@ -110,9 +124,11 @@ export default function ReviewPolicy({ auth, policy, userRole }) {
                                 <button
                                     type="button"
                                     onClick={() => { setNewNumber(policy.number || ""); setEditError(""); setIsEditOpen(true); }}
-                                    className="mb-1 text-xs text-accent hover:underline"
+                                    title="Editar número da apólice"
+                                    className="mb-1 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                 >
-                                    Editar
+                                    <Pencil size={14} />
+                                    Editar número
                                 </button>
                             )}
                         </div>
@@ -158,6 +174,40 @@ export default function ReviewPolicy({ auth, policy, userRole }) {
                     <div className="bg-white rounded-xl shadow p-6 mb-6">
                         <h2 className="text-lg font-semibold text-accent mb-4">Evolução de Preço</h2>
                         <PolicyPriceHistory priceHistory={policy.price_history} />
+                    </div>
+                )}
+
+                {/* Number-change history */}
+                {numberHistory.length > 0 && (
+                    <div className="bg-white rounded-xl shadow p-6 mb-6">
+                        <h2 className="text-lg font-semibold text-accent mb-4 flex items-center gap-2">
+                            <History size={18} />
+                            Histórico de alterações ao número
+                        </h2>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-sm">
+                                <thead>
+                                    <tr className="text-left text-xs uppercase text-gray-500 border-b">
+                                        <th className="py-2 pr-4 font-medium">Data</th>
+                                        <th className="py-2 pr-4 font-medium">Número anterior</th>
+                                        <th className="py-2 pr-4 font-medium">Novo número</th>
+                                        <th className="py-2 pr-4 font-medium">Alterado por</th>
+                                        <th className="py-2 font-medium">Motivo</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {numberHistory.map((row, idx) => (
+                                        <tr key={idx} className="border-b last:border-b-0">
+                                            <td className="py-2 pr-4 text-gray-700 whitespace-nowrap">{formatDateTime(row.created_at)}</td>
+                                            <td className="py-2 pr-4 font-mono text-gray-800">{row.old_number}</td>
+                                            <td className="py-2 pr-4 font-mono text-gray-800">{row.new_number}</td>
+                                            <td className="py-2 pr-4 text-gray-700">{row.changed_by || "—"}</td>
+                                            <td className="py-2 text-gray-600">{row.reason || "—"}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
                     </div>
                 )}
 
