@@ -2,7 +2,7 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Consentimento RGPD expirado</title>
+    <title>{{ ($data['reason'] ?? null) === 'client_explicit' ? 'Cliente recusou o RGPD' : 'Consentimento RGPD expirado' }}</title>
 </head>
 <body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
     <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
@@ -10,7 +10,11 @@
             <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
         </div>
 
-        <h2 style="color: #333; font-weight: bold;">Consentimento RGPD expirado</h2>
+        @php($isExplicit = ($data['reason'] ?? null) === 'client_explicit')
+
+        <h2 style="color: #333; font-weight: bold;">
+            {{ $isExplicit ? 'Cliente recusou o consentimento RGPD' : 'Consentimento RGPD expirado' }}
+        </h2>
 
         <p>
             O cliente
@@ -20,7 +24,11 @@
             @if(!empty($data['client_email']))
                 ({{ $data['client_email'] }})
             @endif
-            não confirmou o consentimento RGPD nos 7 dias após a emissão da proposta.
+            @if($isExplicit)
+                recusou explicitamente o consentimento RGPD através do link enviado.
+            @else
+                não confirmou o consentimento RGPD nos 7 dias após a emissão da proposta.
+            @endif
         </p>
 
         <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">

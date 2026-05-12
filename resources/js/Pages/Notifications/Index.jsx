@@ -47,10 +47,10 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_created': 'Financiamento Escriturado',
             'commission_generated': 'Comissão Gerada',
             'new_user_registered': 'Novo Utilizador Registado',
-            'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
-            'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
+            'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',            'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
             'trainee_reproved': 'Formando Reprovado',
+            'rgpd_consent_expired': 'Consentimento RGPD Expirado',
         };
         return titles[type] || 'Notificação';
     };
@@ -103,6 +103,14 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `O/A consultor(a) ${data.consultant_name || ''} atingiu ${data.active_policies_count || 5} apólices ativas e está elegível para PDEADS`;
             case 'trainee_reproved':
                 return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
+            case 'rgpd_consent_expired': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` — cliente ${data.client_name}` : '';
+                if (data.reason === 'client_explicit') {
+                    return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
+                }
+                return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
+            }
             default:
                 return 'Nova notificação';
         }
@@ -170,7 +178,8 @@ export default function NotificationsIndex({ auth, notifications }) {
 
             case 'funding_stage_changed':
             case 'funding_created':
-            case 'process_note_added': {
+            case 'process_note_added':
+            case 'rgpd_consent_expired': {
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {

@@ -23,6 +23,15 @@ php artisan seed:commission-settings
 echo "🌱 Seeding role history..."
 php artisan seed:role-history
 
+# Seed RGPD notification types and the funding-rgpd-rejected proposal status.
+# Both seeders use updateOrCreate / firstOrCreate, so they are safe to run on
+# every deploy and never overwrite admin customisations.
+echo "🌱 Seeding email notification types..."
+php artisan db:seed --class=EmailNotificationTypesSeeder --force
+
+echo "🌱 Seeding proposal statuses..."
+php artisan db:seed --class=ProposalStatusSeeder --force
+
 # Clear caches
 echo "🧹 Clearing caches..."
 php artisan config:clear

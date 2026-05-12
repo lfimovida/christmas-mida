@@ -1,14 +1,24 @@
 import { router, useForm } from "@inertiajs/react";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import SeoHead from "@/Components/SeoHead";
 
-export default function RgpdConsent({ state, token, clientName, signedAt, rejectedAt }) {
+export default function RgpdConsent({ state, token, clientName, signedAt, rejectedAt, rejectedExplicit }) {
     const { post, processing } = useForm();
 
     const submit = (e) => {
         e.preventDefault();
         post(route("public.rgpd.accept", { token }));
+    };
+
+    const handleReject = () => {
+        const ok = window.confirm(
+            "Tem a certeza que pretende RECUSAR o consentimento RGPD?\n\n" +
+            "Esta acção não pode ser anulada e a sua proposta será imediatamente recusada."
+        );
+        if (!ok) return;
+        post(route("public.rgpd.reject", { token }));
     };
 
     const formatDate = (iso) => {
@@ -57,6 +67,15 @@ export default function RgpdConsent({ state, token, clientName, signedAt, reject
                                 {processing ? "A registar..." : "Aceito o RGPD"}
                             </PrimaryButton>
                         </form>
+
+                        <button
+                            type="button"
+                            onClick={handleReject}
+                            disabled={processing}
+                            className="w-full mt-3 text-sm text-gray-600 underline hover:text-red-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            Não aceito o RGPD — recusar
+                        </button>
                     </div>
                 )}
 
@@ -80,15 +99,16 @@ export default function RgpdConsent({ state, token, clientName, signedAt, reject
                 {state === "expired" && (
                     <div className="text-center">
                         <h1 className="text-2xl font-bold text-gray-800 mb-4">
-                            Pedido expirado
+                            {rejectedExplicit ? "Consentimento recusado" : "Pedido expirado"}
                         </h1>
                         <p className="text-gray-700 mb-2">
-                            Este pedido de consentimento já expirou. A proposta foi
-                            automaticamente recusada.
+                            {rejectedExplicit
+                                ? "A sua recusa do consentimento RGPD foi registada. A proposta foi recusada."
+                                : "Este pedido de consentimento já expirou. A proposta foi automaticamente recusada."}
                         </p>
                         <p className="text-gray-700">
-                            Se ainda pretende prosseguir, contacte o seu consultor para
-                            iniciar um novo processo.
+                            Se mudou de ideias e ainda pretende prosseguir, contacte o seu
+                            consultor para iniciar um novo processo.
                         </p>
                         {rejectedAt && (
                             <p className="text-gray-500 text-sm mt-4">

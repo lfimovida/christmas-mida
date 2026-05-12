@@ -1,6 +1,6 @@
 import { router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
 
@@ -53,6 +53,10 @@ function CanceladosIcon({ className = "" }) {
             </span>
         </div>
     );
+}
+
+function RecusadosRgpdIcon({ className = "" }) {
+    return <FaBan className={`w-6 h-6 text-warning ${className}`} />;
 }
 
 /**
@@ -121,6 +125,7 @@ function ProcessManagementSideMenu({
         { value: "escriturados", label: "Escriturados", Icon: EscrituradosIcon },
         { value: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIcon },
         { value: "cancelados", label: "Cancelados", Icon: CanceladosIcon },
+        { value: "recusados-rgpd", label: "Recusados RGPD", Icon: RecusadosRgpdIcon },
     ], []);
 
     // Auto-scroll to selected item when it changes

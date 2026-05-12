@@ -49,11 +49,12 @@ class CheckExpiredRgpdConsents extends Command
                         $consent->proposal->stage = 'Recusado RGPD';
                         $consent->proposal->save();
 
+                        $daysElapsed = (int) abs($consent->sent_at->diffInDays(now()));
                         ProposalStatusHistory::create([
                             'proposal_id'        => $consent->proposal->id,
                             'proposal_status_id' => $rejectedStatusId,
                             'user_id'            => $consent->consultant_id,
-                            'description'        => 'Consentimento RGPD não recebido em ' . now()->diffInDays($consent->sent_at) . ' dias',
+                            'description'        => 'Consentimento RGPD não recebido em ' . $daysElapsed . ' dias',
                         ]);
                     }
                 });

@@ -6,7 +6,9 @@ class RgpdConsentExpiredNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        return 'Consentimento RGPD expirado — proposta recusada';
+        return ($this->data['reason'] ?? null) === 'client_explicit'
+            ? 'Cliente recusou o consentimento RGPD — proposta recusada'
+            : 'Consentimento RGPD expirado — proposta recusada';
     }
 
     protected function getView(): string

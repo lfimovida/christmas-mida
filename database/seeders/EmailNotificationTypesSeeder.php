@@ -147,14 +147,14 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado (Notificação ao Consultor)',
-                'description' => 'Notificação enviada ao consultor que emitiu a proposta quando o consentimento RGPD expira sem aceitação.',
+                'name' => 'Consentimento RGPD Expirado (Notificação ao Consultor e Gestora de Crédito)',
+                'description' => 'Notificação enviada ao consultor que emitiu a proposta e à Gestora de Crédito quando o consentimento RGPD expira sem aceitação.',
                 'category' => 'proposals',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
-                    'recipient_roles' => null,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
                 ],
