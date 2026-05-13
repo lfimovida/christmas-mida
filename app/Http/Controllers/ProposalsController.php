@@ -2019,9 +2019,16 @@ class ProposalsController extends Controller
             }
         }
 
+        $numberHistory = \Illuminate\Support\Facades\DB::table('policy_number_changes as pnc')
+            ->leftJoin('users as u', 'u.id', '=', 'pnc.changed_by_user_id')
+            ->where('pnc.policy_id', $id)
+            ->orderByDesc('pnc.id')
+            ->get(['pnc.old_number', 'pnc.new_number', 'pnc.reason', 'pnc.created_at', 'u.name as changed_by']);
+
         return Inertia::render('Proposal/ReviewPolicy', [
             'policy' => $policy,
             'userRole' => $user_role,
+            'numberHistory' => $numberHistory,
         ]);
     }
 }
