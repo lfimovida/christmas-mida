@@ -172,7 +172,15 @@ Route::middleware('auth')->group(function () {
         Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('web.commission-summary');
     });
 
-    Route::group(['prefix' => 'painel'], function () {
+    Route::group([
+        'prefix' => 'painel',
+        'middleware' => [function ($request, $next) {
+            if (! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+                return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
+            }
+            return $next($request);
+        }],
+    ], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
         Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
