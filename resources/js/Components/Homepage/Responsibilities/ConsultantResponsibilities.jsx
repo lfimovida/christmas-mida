@@ -1,3 +1,4 @@
+import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationsCard from "../ResponsibilityCards/Simulations";
@@ -12,6 +13,11 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 
 export default function ConsultantResponsibilities() {
+    // The follow-up card is only useful for the 30 days right after the
+    // consultant finishes training; outside that window it just adds noise.
+    // Server-side route guard keeps direct URL access in sync.
+    const showPostTrainingFollowup = usePage().props.postTrainingFollowupVisible;
+
     return (
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
@@ -24,7 +30,7 @@ export default function ConsultantResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
-            <MyPostTrainingFollowupCard invertColors />
+            {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
         </ResponsibilityContainer>
     );
 }

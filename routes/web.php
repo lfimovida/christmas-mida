@@ -123,8 +123,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
 
     // Post-Training Follow-up routes
-    // Management routes (CEO, SuperAdmin, AcademyDirector only)
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector'])->group(function () {
+    // Admins (CEO, SuperAdmin, AcademyDirector) have full access; the trainee's
+    // commercial superiors (TeamDirector, JDD, Coordinators) have read-only
+    // access — controller methods enforce the admin-vs-viewer split.
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');

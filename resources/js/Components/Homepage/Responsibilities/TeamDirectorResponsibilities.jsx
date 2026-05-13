@@ -1,3 +1,4 @@
+import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
@@ -12,10 +13,15 @@ import ProductionCard from "../ResponsibilityCards/Production";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 
 export default function TeamDirectorResponsibilities({ user }) {
+    // The personal follow-up card is only useful for the 30 days right after
+    // the user's own training ended; outside that window it just adds noise.
+    const showPostTrainingFollowup = usePage().props.postTrainingFollowupVisible;
+
     return (
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
@@ -31,7 +37,8 @@ export default function TeamDirectorResponsibilities({ user }) {
             <PerformanceEvaluationCard invertColors />
             {<NationalRankingCard invertColors />}
             <CreditCard invertColors />
-            <MyPostTrainingFollowupCard invertColors />
+            {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
+            <PostTrainingFollowupCard invertColors />
             <StaffRegistrationsCard invertColors />
         </ResponsibilityContainer>
     );

@@ -5,12 +5,13 @@ import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import { handleToast } from '@/Components/toast';
 
-export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab }) {
+export default function Index({ auth, questionSet, submissions, users, allQuestionSets, selectedQuestionSetId, activeSetUserStatuses, initialTab, isViewer }) {
     const { flash } = usePage().props;
-    const [activeTab, setActiveTab] = useState(initialTab || 'users');
+    const [activeTab, setActiveTab] = useState(isViewer ? 'submissions' : (initialTab || 'users'));
     const [selectedUsers, setSelectedUsers] = useState([]);
     const [userFilterType, setUserFilterType] = useState('all'); // 'all', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector'
     const [userFilterStatus, setUserFilterStatus] = useState('all'); // 'all', 'sent', 'not_sent'
+    const [userSearchQuery, setUserSearchQuery] = useState('');
     const [processing, setProcessing] = useState(false);
     const [expandedSubmissions, setExpandedSubmissions] = useState(new Set());
 
@@ -43,8 +44,17 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
             filtered = filtered.filter(u => !submissionUserIds.includes(u.id));
         }
 
+        // Free-text search by name or email
+        const q = userSearchQuery.trim().toLowerCase();
+        if (q) {
+            filtered = filtered.filter(u =>
+                (u.name || '').toLowerCase().includes(q) ||
+                (u.email || '').toLowerCase().includes(q)
+            );
+        }
+
         return filtered;
-    }, [users, userFilterType, userFilterStatus, submissionUserIds]);
+    }, [users, userFilterType, userFilterStatus, userSearchQuery, submissionUserIds]);
 
     const handleUserToggle = (userId) => {
         setSelectedUsers((prev) => {
@@ -164,18 +174,20 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
                             Acompanhamento Pós-Formação
                         </h2>
-                        <div className="flex gap-2">
-                            {questionSet && (
-                                <SecondaryButton onClick={handleCloseQuestionSet} className="text-red-600 border-red-300 hover:bg-red-50">
-                                    Fechar Conjunto
-                                </SecondaryButton>
-                            )}
-                            <Link href={route('post-training-followup.create')}>
-                                <SecondaryButton>
-                                    {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
-                                </SecondaryButton>
-                            </Link>
-                        </div>
+                        {!isViewer && (
+                            <div className="flex gap-2">
+                                {questionSet && (
+                                    <SecondaryButton onClick={handleCloseQuestionSet} className="text-red-600 border-red-300 hover:bg-red-50">
+                                        Fechar Conjunto
+                                    </SecondaryButton>
+                                )}
+                                <Link href={route('post-training-followup.create')}>
+                                    <SecondaryButton>
+                                        {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
+                                    </SecondaryButton>
+                                </Link>
+                            </div>
+                        )}
                     </div>
 
                     {/* Question Set Info */}
@@ -201,16 +213,18 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg mb-6">
                         <div className="border-b border-gray-200">
                             <nav className="flex -mb-px">
-                                <button
-                                    onClick={() => setActiveTab('users')}
-                                    className={`px-6 py-4 text-sm font-medium border-b-2 ${
-                                        activeTab === 'users'
-                                            ? 'border-primary text-primary'
-                                            : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
-                                    }`}
-                                >
-                                    Utilizadores
-                                </button>
+                                {!isViewer && (
+                                    <button
+                                        onClick={() => setActiveTab('users')}
+                                        className={`px-6 py-4 text-sm font-medium border-b-2 ${
+                                            activeTab === 'users'
+                                                ? 'border-primary text-primary'
+                                                : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                                        }`}
+                                    >
+                                        Utilizadores
+                                    </button>
+                                )}
                                 <button
                                     onClick={() => setActiveTab('submissions')}
                                     className={`px-6 py-4 text-sm font-medium border-b-2 ${
@@ -227,9 +241,24 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                         {/* Users Tab */}
                         {activeTab === 'users' && questionSet?.active_version && (
                             <div className="p-6">
+                                <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                                    Esta lista mostra apenas formandos que terminaram a formação nos últimos 30 dias. Passada essa janela, o acompanhamento pós-formação deixa de estar disponível e o utilizador não aparece aqui.
+                                </div>
                                 <form onSubmit={handleSendForm}>
                                     {/* Filters */}
-                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    <div className="mb-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                                        <div>
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                Pesquisar
+                                            </label>
+                                            <input
+                                                type="search"
+                                                value={userSearchQuery}
+                                                onChange={(e) => setUserSearchQuery(e.target.value)}
+                                                placeholder="Nome ou email"
+                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                            />
+                                        </div>
                                         <div>
                                             <label className="block text-sm font-medium text-gray-700 mb-2">
                                                 Tipo de Utilizador

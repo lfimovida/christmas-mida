@@ -6,7 +6,7 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import TextAreaInput from '@/Components/TextAreaInput';
 import { handleToast } from '@/Components/toast';
 
-export default function ShowSubmission({ auth, submission, questions, notes }) {
+export default function ShowSubmission({ auth, submission, questions, notes, isViewer }) {
     const { flash } = usePage().props;
 
     const [noteText, setNoteText] = useState('');
@@ -81,7 +81,7 @@ export default function ShowSubmission({ auth, submission, questions, notes }) {
                             <h2 className="font-semibold text-2xl text-gray-800 leading-tight">
                                 Submissão - {submission.user.name}
                             </h2>
-                            {submission.status !== 'reviewed' && (
+                            {!isViewer && submission.status !== 'reviewed' && (
                                 <PrimaryButton onClick={handleMarkAsReviewed}>
                                     Marcar como Revisado
                                 </PrimaryButton>
@@ -160,23 +160,25 @@ export default function ShowSubmission({ auth, submission, questions, notes }) {
                         <h3 className="font-semibold text-lg mb-4">Notas</h3>
                         
                         {/* Add Note Form */}
-                        <form onSubmit={handleAddNote} className="mb-6">
-                            <TextAreaInput
-                                label="Adicionar Nota"
-                                value={noteText}
-                                onChange={(e) => {
-                                    setNoteText(e.target.value);
-                                    setData('note', e.target.value);
-                                }}
-                                error={errors.note}
-                                rows={3}
-                            />
-                            <div className="mt-2">
-                                <PrimaryButton type="submit" disabled={processing || !noteText.trim()}>
-                                    Adicionar Nota
-                                </PrimaryButton>
-                            </div>
-                        </form>
+                        {!isViewer && (
+                            <form onSubmit={handleAddNote} className="mb-6">
+                                <TextAreaInput
+                                    label="Adicionar Nota"
+                                    value={noteText}
+                                    onChange={(e) => {
+                                        setNoteText(e.target.value);
+                                        setData('note', e.target.value);
+                                    }}
+                                    error={errors.note}
+                                    rows={3}
+                                />
+                                <div className="mt-2">
+                                    <PrimaryButton type="submit" disabled={processing || !noteText.trim()}>
+                                        Adicionar Nota
+                                    </PrimaryButton>
+                                </div>
+                            </form>
+                        )}
 
                         {/* Notes List */}
                         <div className="space-y-4">

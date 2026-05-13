@@ -355,4 +355,25 @@ class User extends Authenticatable
     {
         return $this->hasOne(AcademyTrainee::class, 'user_id');
     }
+
+    /**
+     * True only during the 30 days immediately following the user's training
+     * end date. Used to gate the "Acompanhamento Pós-Formação" card / route
+     * for Consultants — once the window closes the feature should disappear
+     * automatically. Returns false when there is no training record or when
+     * the training is still in progress (training_end_date in the future).
+     */
+    public function withinPostTrainingWindow(int $days = 30): bool
+    {
+        $trainee = $this->academyTrainee;
+        if (!$trainee || !$trainee->training_end_date) {
+            return false;
+        }
+        $end = $trainee->training_end_date;
+        $now = now()->startOfDay();
+        if ($end->greaterThan($now)) {
+            return false;
+        }
+        return $end->greaterThanOrEqualTo($now->copy()->subDays($days));
+    }
 }
