@@ -325,7 +325,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
     return (
         <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28 relative group">
             <a
-                href={document.url}
+                href={route('documents.view', document.id)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-accent transition-colors cursor-pointer"

@@ -11,7 +11,9 @@ use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class AcademyDocumentsController extends Controller
 {
@@ -417,10 +419,16 @@ class AcademyDocumentsController extends Controller
             $filePath = Storage::disk('public')->path($document->path);
             $mimeType = Storage::disk('public')->mimeType($document->path);
 
-            // Return inline response for preview
+            // Return inline response for preview. Filename includes the
+            // extension when missing, plus the UTF-8 fallback for accents.
+            $friendly = $this->friendlyDownloadName($document);
             return response()->file($filePath, [
                 'Content-Type' => $mimeType,
-                'Content-Disposition' => 'inline; filename="' . addslashes($document->name) . '"',
+                'Content-Disposition' => HeaderUtils::makeDisposition(
+                    HeaderUtils::DISPOSITION_INLINE,
+                    $friendly,
+                    str_replace('%', '', Str::ascii($friendly))
+                ),
             ]);
         } catch (\Exception $e) {
             \Log::error('Academy document view error: ' . $e->getMessage(), [
@@ -459,16 +467,21 @@ class AcademyDocumentsController extends Controller
             abort(404, 'Documento não encontrado.');
         }
 
-        // Get extension from the stored file path
+        return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+    }
+
+    /**
+     * Build the user-facing filename: `$document->name` plus the on-disk
+     * extension if the name doesn't already carry one.
+     */
+    private function friendlyDownloadName(Document $document): string
+    {
         $extension = pathinfo($document->path, PATHINFO_EXTENSION);
-        $downloadName = $document->name;
-
-        // Append extension if it's not already in the name
-        if ($extension && !str_ends_with(strtolower($downloadName), '.' . strtolower($extension))) {
-            $downloadName .= '.' . $extension;
+        $name = $document->name ?: pathinfo($document->path, PATHINFO_FILENAME);
+        if ($extension && !str_ends_with(strtolower($name), '.' . strtolower($extension))) {
+            $name .= '.' . $extension;
         }
-
-        return Storage::disk('public')->download($document->path, $downloadName);
+        return $name;
     }
 
     public function destroy($id)

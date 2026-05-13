@@ -134,11 +134,9 @@ const DocumentDisplay = ({ auth, documents }) => {
         return folder;
     };
 
-    const handleDownload = (documentId, fileName) => {
-        // Create a temporary link to trigger download
+    const handleDownload = (documentId) => {
         const link = document.createElement('a');
-        link.href = `/documentos/${documentId}/descarregar`;
-        link.download = fileName;
+        link.href = route('documents.download', documentId);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -246,7 +244,7 @@ const DocumentDisplay = ({ auth, documents }) => {
 
                                         <div className="flex justify-center">
                                             <button
-                                                onClick={() => handleDownload(itemData.id, itemData.name || item)}
+                                                onClick={() => handleDownload(itemData.id)}
                                                 className="p-2 text-accent hover:text-primary transition-colors"
                                                 title="Descarregar"
                                             >

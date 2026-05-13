@@ -891,7 +891,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 {existingDoc ? (
                                                     <div className="flex flex-col gap-2">
                                                         <a
-                                                            href={existingDoc.url || `/storage/${existingDoc.path}`}
+                                                            href={route('documents.view', existingDoc.id)}
                                                             target="_blank"
                                                             className="text-xs text-blue-600 hover:underline truncate"
                                                         >
@@ -953,7 +953,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     <li key={doc.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 bg-gray-50 rounded">
                                                         <span className="text-sm">{doc.name || doc.document_type}</span>
                                                         <a
-                                                            href={doc.url || `/storage/${doc.path}`}
+                                                            href={route('documents.download', doc.id)}
                                                             target="_blank"
                                                             className="text-blue-600 hover:underline text-sm"
                                                         >
