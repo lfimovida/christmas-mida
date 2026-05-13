@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\EmailNotificationService;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class CheckExpiredRgpdConsents extends Command
+{
+    protected $signature = 'rgpd:check-expired {--days=7 : Number of days after which an unsigned consent expires}';
+
+    protected $description = 'Mark unsigned RGPD consent requests as rejected after the configured number of days, notify the client and the consultant.';
+
+    public function handle(): int
+    {
+        $days = (int) $this->option('days');
+        $rejectedStatusId = ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id');
+
+        if (!$rejectedStatusId) {
+            $this->error("ProposalStatus with slug 'funding-rgpd-rejected' not found. Run ProposalStatusSeeder.");
+            return self::FAILURE;
+        }
+
+        $expired = ProposalRgpdConsent::expiredUnsigned($days)->with('proposal')->get();
+
+        if ($expired->isEmpty()) {
+            $this->info('No expired RGPD consents.');
+            return self::SUCCESS;
+        }
+
+        $processed = 0;
+        foreach ($expired as $consent) {
+            try {
+                DB::transaction(function () use ($consent, $rejectedStatusId) {
+                    $consent->update(['rejected_at' => now()]);
+
+                    if ($consent->proposal) {
+                        $consent->proposal->proposal_status_id = $rejectedStatusId;
+                        // Stamp the funnel stage too so the existing
+                        // ProcessManagement dashboard machinery (active
+                        // filters, "Concluídos" tiles) treats RGPD-expired
+                        // proposals like any other terminal stage.
+                        $consent->proposal->stage = 'Recusado RGPD';
+                        $consent->proposal->save();
+
+                        $daysElapsed = (int) abs($consent->sent_at->diffInDays(now()));
+                        ProposalStatusHistory::create([
+                            'proposal_id'        => $consent->proposal->id,
+                            'proposal_status_id' => $rejectedStatusId,
+                            'user_id'            => $consent->consultant_id,
+                            'description'        => 'Consentimento RGPD não recebido em ' . $daysElapsed . ' dias',
+                        ]);
+                    }
+                });
+
+                // Notify client (rejection)
+                EmailNotificationService::send(
+                    'rgpd_consent_rejected',
+                    [
+                        'client_name' => $consent->client_name,
+                        'proposal_id' => $consent->proposal_id,
+                    ],
+                    $consent->proposal,
+                    $consent->client_email
+                );
+
+                // Notify consultant (internal)
+                EmailNotificationService::send(
+                    'rgpd_consent_expired',
+                    [
+                        'client_name' => $consent->client_name,
+                        'client_email' => $consent->client_email,
+                        'proposal_id' => $consent->proposal_id,
+                        'sent_at' => optional($consent->sent_at)->format('Y-m-d H:i'),
+                        'rejected_at' => optional($consent->rejected_at)->format('Y-m-d H:i'),
+                    ],
+                    $consent->proposal
+                );
+
+                $processed++;
+            } catch (\Throwable $e) {
+                Log::error('Failed to process expired RGPD consent', [
+                    'consent_id' => $consent->id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $this->info("Processed {$processed} expired RGPD consent(s).");
+        return self::SUCCESS;
+    }
+}

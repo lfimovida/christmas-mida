@@ -34,6 +34,7 @@ class ProposalStatusSeeder extends Seeder
                 ['name' => 'Escritura Pedente', 'slug' => 'funding-pending-deed'],
                 ['name' => 'Escriturado', 'slug' => 'funding-deeded'],
                 ['name' => 'Descontinuado', 'slug' => 'funding-discontinued'],
+                ['name' => 'Recusada (RGPD não aceite)', 'slug' => 'funding-rgpd-rejected'],
 
             ],
         ]);

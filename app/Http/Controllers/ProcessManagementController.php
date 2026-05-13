@@ -116,6 +116,14 @@ class ProcessManagementController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
+        // "Recusado RGPD" is a terminal automatic state driven by the consent
+        // record. Locking down edits keeps the funnel coherent with the audit
+        // trail. Notes stay editable so the consultant can record follow-up
+        // (e.g. "client wants to retry in 6 months").
+        if ($proposal && $proposal->stage === 'Recusado RGPD' && $action !== 'add_note') {
+            return false;
+        }
+
         // Only CreditManager and CEO can fill the simulation map
         if ($action === 'simulation_map') {
             return in_array($user_role, ['CreditManager', 'CEO']);
@@ -170,6 +178,121 @@ class ProcessManagementController extends Controller
         }
 
         return false;
+    }
+
+    /**
+     * Block stage advancement when the latest RGPD consent for the proposal
+     * exists but has not been signed yet. Stages that withdraw the proposal
+     * (Cancelado/Descontinuado) and the consent-related stages themselves are
+     * exempt. Proposals predating the RGPD consent flow (no consent row at
+     * all) are also allowed through, since they cannot have a consent record.
+     */
+    private function ensureRgpdConsentAllowsStage($proposal, string $newStage): void
+    {
+        $consentBypassStages = ['Novo', 'RGPD enviado', 'Cancelado', 'Descontinuado'];
+        if (in_array($newStage, $consentBypassStages, true)) {
+            return;
+        }
+
+        $latestConsent = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->latest('id')
+            ->first();
+
+        if ($latestConsent && !$latestConsent->signed_at) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'Não é possível avançar com esta proposta enquanto o cliente não aceitar o RGPD.',
+            ]);
+        }
+    }
+
+    /**
+     * Triggered when the user manually sets stage to "RGPD enviado". Handles
+     * legacy proposals (no consent yet) and consent resends. The frontend
+     * sends `confirm_resend_rgpd=true` when the user has already confirmed
+     * the resend prompt — without it we fail with a clear message so the
+     * confirmation dialog can be shown.
+     *
+     * - No consent → create + send.
+     * - Pending (sent, unsigned, not rejected) without confirm flag → 422.
+     * - Pending with confirm flag → bump sent_at and resend email.
+     * - Signed → 422 (no need to resend).
+     * - Rejected → 422 (terminal; new proposal required).
+     */
+    private function handleRgpdResendOnStageChange(Proposal $proposal, Request $request): void
+    {
+        $latestConsent = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->latest('id')
+            ->first();
+
+        if ($latestConsent && $latestConsent->signed_at) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'O cliente já aceitou o RGPD em '
+                    . $latestConsent->signed_at->format('d/m/Y H:i')
+                    . '. Não é necessário reenviar.',
+            ]);
+        }
+
+        if ($latestConsent && $latestConsent->rejected_at) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'O RGPD foi recusado/expirado em '
+                    . $latestConsent->rejected_at->format('d/m/Y H:i')
+                    . '. Crie uma nova proposta para reiniciar o processo.',
+            ]);
+        }
+
+        if ($latestConsent && $latestConsent->sent_at && !$request->boolean('confirm_resend_rgpd')) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'O pedido de RGPD já foi enviado em '
+                    . $latestConsent->sent_at->format('d/m/Y H:i')
+                    . '. Confirme se pretende reenviar ao cliente.',
+                'requires_rgpd_resend_confirmation' => '1',
+            ]);
+        }
+
+        $proposal->loadProposalDetails();
+        $firstHolder = $proposal->proposalDetails?->accountHolders?->firstWhere('first_holder', true)
+            ?? $proposal->proposalDetails?->accountHolders?->first();
+
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'Não foi possível enviar o pedido de RGPD: o titular não tem um email válido.',
+            ]);
+        }
+
+        if ($latestConsent) {
+            $latestConsent->update(['sent_at' => now()]);
+            $consent = $latestConsent->fresh();
+        } else {
+            $consent = \App\Models\ProposalRgpdConsent::create([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $firstHolder->id,
+                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
+                'client_email'      => $firstHolder->email,
+                'client_name'       => $firstHolder->name,
+                'sent_at'           => now(),
+            ]);
+        }
+
+        $ok = \App\Services\EmailNotificationService::send(
+            'rgpd_consent_request',
+            [
+                'client_name' => $consent->client_name,
+                'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
+                'proposal_id' => $proposal->id,
+            ],
+            $proposal,
+            $consent->client_email
+        );
+
+        if (!$ok) {
+            Log::warning('Manual RGPD resend failed', [
+                'proposal_id' => $proposal->id,
+                'consent_id'  => $consent->id,
+            ]);
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'Não foi possível enviar o pedido de RGPD ao cliente. Verifique a configuração de email ou tente novamente.',
+            ]);
+        }
     }
 
     /**
@@ -284,6 +407,7 @@ class ProcessManagementController extends Controller
             'escriturados' => (clone $baseQuery)->where('stage', 'Escriturado')->count(),
             'descontinuados' => (clone $baseQuery)->where('stage', 'Descontinuado')->count(),
             'cancelados' => (clone $baseQuery)->where('stage', 'Cancelado')->count(),
+            'recusados-rgpd' => (clone $baseQuery)->where('stage', 'Recusado RGPD')->count(),
         ];
 
         // Add mock processes for Trainee users in mock mode
@@ -692,6 +816,7 @@ class ProcessManagementController extends Controller
             'escriturados' => 'Escriturado',
             'descontinuados' => 'Descontinuado',
             'cancelados' => 'Cancelado',
+            'recusados-rgpd' => 'Recusado RGPD',
         ];
 
         if (!isset($statusMap[$status])) {
@@ -705,13 +830,19 @@ class ProcessManagementController extends Controller
 
         $sideMenuData = $this->getSideMenuData();
 
+        // Recusado RGPD is an automatic terminal state. Allowing drag-and-drop
+        // to another priority/state would create an inconsistency with the
+        // audit trail (consent record stays "rejected"). Force-disable the
+        // drag UI on this specific page.
+        $canDrag = $status === 'recusados-rgpd' ? false : $this->canUseDragAndDrop();
+
         return Inertia::render('ProcessManagement/Completed', [
             'status' => $status,
             'proposals' => $proposals,
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
-            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
+            'canUseDragAndDrop' => $canDrag,
         ]);
     }
 
@@ -904,6 +1035,13 @@ class ProcessManagementController extends Controller
 
         $proposal->loadProposalDetails();
 
+        // Latest RGPD consent snapshot for the detail page so the frontend can
+        // pre-warn the user before re-triggering the consent email via the
+        // stage selector.
+        $latestRgpdConsent = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->latest('id')
+            ->first();
+
         // Get supervisor info - don't anonymize
         $supervisor = $proposal->creator ? $proposal->creator->supervisor : null;
         $supervisorData = null;
@@ -1000,6 +1138,21 @@ class ProcessManagementController extends Controller
                     ];
                 })->toArray(),
             ],
+            'rgpdConsent' => $latestRgpdConsent ? [
+                'sent_at' => $latestRgpdConsent->sent_at?->toIso8601String(),
+                'sent_at_formatted' => $latestRgpdConsent->sent_at?->format('d-m-Y H:i'),
+                'signed_at' => $latestRgpdConsent->signed_at?->toIso8601String(),
+                'signed_at_formatted' => $latestRgpdConsent->signed_at?->format('d-m-Y H:i'),
+                'rejected_at' => $latestRgpdConsent->rejected_at?->toIso8601String(),
+                'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
+                // True when the client clicked the "Recusar" button (ip captured).
+                // False when the cron set rejected_at after the 7-day timeout.
+                'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
+                    && $latestRgpdConsent->rejected_ip !== null,
+                'status' => $latestRgpdConsent->signed_at
+                    ? 'signed'
+                    : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
+            ] : null,
             'documents' => $proposalDocuments->map(function ($doc) {
                 return [
                     'id' => $doc->id,
@@ -1159,6 +1312,12 @@ class ProcessManagementController extends Controller
             abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
         }
 
+        $this->ensureRgpdConsentAllowsStage($proposal, $newStage);
+
+        if ($newStage === 'RGPD enviado') {
+            $this->handleRgpdResendOnStageChange($proposal, $request);
+        }
+
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
@@ -1250,6 +1409,12 @@ class ProcessManagementController extends Controller
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
             abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
+        }
+
+        $this->ensureRgpdConsentAllowsStage($proposal, $newStage);
+
+        if ($newStage === 'RGPD enviado') {
+            $this->handleRgpdResendOnStageChange($proposal, $request);
         }
 
         // Auto-assign process number if leaving "Novo" stage and number is null
