@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
 
 
 class AppServiceProvider extends ServiceProvider
@@ -62,5 +64,40 @@ class AppServiceProvider extends ServiceProvider
             Request::HEADER_X_FORWARDED_PROTO |
             Request::HEADER_X_FORWARDED_AWS_ELB
         );
+
+        // Redirect every outgoing email to a single inbox (test/staging only).
+        // Set MAIL_OVERRIDE_RECIPIENT in .env to enable. Optional MAIL_OVERRIDE_SUBJECT_PREFIX
+        // tags the subject so test mail is easy to spot.
+        $overrideRecipient = env('MAIL_OVERRIDE_RECIPIENT');
+        if (!empty($overrideRecipient)) {
+            $subjectPrefix = env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] ');
+
+            Event::listen(function (MessageSending $event) use ($overrideRecipient, $subjectPrefix) {
+                $message = $event->message;
+
+                $originalTo = collect($message->getTo() ?? [])->map(fn ($addr) => $addr->getAddress())->implode(', ');
+                $originalCc = collect($message->getCc() ?? [])->map(fn ($addr) => $addr->getAddress())->implode(', ');
+                $originalBcc = collect($message->getBcc() ?? [])->map(fn ($addr) => $addr->getAddress())->implode(', ');
+
+                $headers = $message->getHeaders();
+                if ($originalTo !== '') {
+                    $headers->addTextHeader('X-Original-To', $originalTo);
+                }
+                if ($originalCc !== '') {
+                    $headers->addTextHeader('X-Original-Cc', $originalCc);
+                }
+                if ($originalBcc !== '') {
+                    $headers->addTextHeader('X-Original-Bcc', $originalBcc);
+                }
+
+                $message->to($overrideRecipient);
+                $message->cc([]);
+                $message->bcc([]);
+
+                if ($subjectPrefix !== '' && !str_starts_with((string) $message->getSubject(), $subjectPrefix)) {
+                    $message->subject($subjectPrefix . $message->getSubject());
+                }
+            });
+        }
     }
 }
