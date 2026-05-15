@@ -91,8 +91,8 @@ class AppServiceProvider extends ServiceProvider
                 }
 
                 $message->to($overrideRecipient);
-                $message->cc([]);
-                $message->bcc([]);
+                $message->cc();
+                $message->bcc();
 
                 if ($subjectPrefix !== '' && !str_starts_with((string) $message->getSubject(), $subjectPrefix)) {
                     $message->subject($subjectPrefix . $message->getSubject());
