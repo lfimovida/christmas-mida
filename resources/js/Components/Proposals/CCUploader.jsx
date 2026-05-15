@@ -60,101 +60,94 @@ export default function CCUploader({
         }
     }, [initialDocumentType]);
 
-    const uploadFile = useCallback(async (file, side) => {
-        const formData = new FormData();
-        formData.append('file', file);
-        formData.append('titular_type', titularType);
-        formData.append('document_type', documentType);
-        formData.append('side', side);
-        
-        if (proposalId) {
-            // Upload to existing proposal
-            // Get titular_id from props, existing documents, or fallback
-            const titularIdValue = titularId || 
-                                  existingFront?.titular_id || 
-                                  existingBack?.titular_id || 
-                                  '';
-            if (!titularIdValue) {
-                throw new Error('Titular ID is required for existing proposal upload');
-            }
-            formData.append('titular_id', titularIdValue);
-            return router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
-                forceFormData: true,
-                preserveScroll: true,
-                preserveState: false, // Reload state to get updated documents from database
-                onSuccess: (page) => {
-                    const sideLabel = side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'documento';
-                    const docTypeLabel = documentTypes.find(dt => dt.value === documentType)?.label || 'Documento';
-                    handleToast({
-                        message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
-                        type: 'success',
-                    });
-                    // Reload page data to show updated documents from database
-                    // Files are already saved to database, so reload will fetch them
-                    router.reload({ 
-                        only: ['ccDocuments', 'titularsForCC'], 
-                        preserveScroll: true,
-                        onFinish: () => {
-                            // Update local state after reload
-                            const flashDoc = page.props?.flash?.document;
-                            if (flashDoc && flashDoc.id) {
-                                if (side === 'front') {
-                                    setFrontFile({
+    // router.post (Inertia v1.x) returns void, so `await` resolves instantly.
+    // Wrap in a real Promise that only settles when the server responds — otherwise the
+    // green "carregado" state would paint before the upload is actually persisted.
+    const uploadFile = useCallback((file, side) => {
+        return new Promise((resolve, reject) => {
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('titular_type', titularType);
+            formData.append('document_type', documentType);
+            formData.append('side', side);
+
+            const sideLabel = side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'documento';
+            const docTypeLabel = documentTypes.find(dt => dt.value === documentType)?.label || 'Documento';
+            const errorMessage = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
+
+            if (proposalId) {
+                const titularIdValue = titularId ||
+                                      existingFront?.titular_id ||
+                                      existingBack?.titular_id ||
+                                      '';
+                if (!titularIdValue) {
+                    reject(new Error('Titular ID is required for existing proposal upload'));
+                    return;
+                }
+                formData.append('titular_id', titularIdValue);
+                router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
+                    forceFormData: true,
+                    preserveScroll: true,
+                    preserveState: false,
+                    onSuccess: (page) => {
+                        handleToast({
+                            message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
+                            type: 'success',
+                        });
+                        router.reload({
+                            only: ['ccDocuments', 'titularsForCC'],
+                            preserveScroll: true,
+                            onFinish: () => {
+                                const flashDoc = page.props?.flash?.document;
+                                if (flashDoc && flashDoc.id) {
+                                    const docState = {
                                         id: flashDoc.id,
                                         name: flashDoc.name,
                                         size: flashDoc.size,
                                         view_url: flashDoc.view_url || route('documents.cc.view', { id: flashDoc.id }),
                                         download_url: flashDoc.download_url || route('documents.cc.download', { id: flashDoc.id }),
-                                    });
-                                } else {
-                                    setBackFile({
-                                        id: flashDoc.id,
-                                        name: flashDoc.name,
-                                        size: flashDoc.size,
-                                        view_url: flashDoc.view_url || route('documents.cc.view', { id: flashDoc.id }),
-                                        download_url: flashDoc.download_url || route('documents.cc.download', { id: flashDoc.id }),
-                                    });
+                                    };
+                                    if (side === 'front') {
+                                        setFrontFile(docState);
+                                    } else {
+                                        setBackFile(docState);
+                                    }
                                 }
-                            }
-                            if (onUploadSuccess) {
-                                onUploadSuccess(side, flashDoc || { name: file.name, size: file.size });
-                            }
+                                if (onUploadSuccess) {
+                                    onUploadSuccess(side, flashDoc || { name: file.name, size: file.size });
+                                }
+                                resolve();
+                            },
+                        });
+                    },
+                    onError: () => {
+                        handleToast({ message: errorMessage, type: 'error' });
+                        reject(new Error('upload failed'));
+                    },
+                });
+            } else {
+                formData.append('titular_index', titularIndex);
+                router.post(route('proposal.upload-cc'), formData, {
+                    forceFormData: true,
+                    preserveScroll: true,
+                    preserveState: true,
+                    onSuccess: () => {
+                        handleToast({
+                            message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
+                            type: 'success',
+                        });
+                        if (onUploadSuccess) {
+                            onUploadSuccess(side, { name: file.name, size: file.size });
                         }
-                    });
-                },
-                onError: () => {
-                    handleToast({
-                        message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                        type: 'error',
-                    });
-                },
-            });
-        } else {
-            // Upload during proposal creation (session-based)
-            formData.append('titular_index', titularIndex);
-            return router.post(route('proposal.upload-cc'), formData, {
-                forceFormData: true,
-                preserveScroll: true,
-                preserveState: true,
-                onSuccess: () => {
-                    const sideLabel = side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'documento';
-                    const docTypeLabel = documentTypes.find(dt => dt.value === documentType)?.label || 'Documento';
-                    handleToast({
-                        message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
-                        type: 'success',
-                    });
-                    if (onUploadSuccess) {
-                        onUploadSuccess(side, { name: file.name, size: file.size });
-                    }
-                },
-                onError: () => {
-                    handleToast({
-                        message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                        type: 'error',
-                    });
-                },
-            });
-        }
+                        resolve();
+                    },
+                    onError: () => {
+                        handleToast({ message: errorMessage, type: 'error' });
+                        reject(new Error('upload failed'));
+                    },
+                });
+            }
+        });
     }, [titularType, titularIndex, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
     const onDropFront = useCallback(async (acceptedFiles) => {
@@ -183,24 +176,24 @@ export default function CCUploader({
         setIsUploadingFront(true);
         try {
             await uploadFile(compressed, 'front');
-            // Only create preview for images, not PDFs
-            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-            setFrontFile({
-                name: compressed.name,
-                size: compressed.size,
-                preview: preview,
-                isPdf: compressed.type === 'application/pdf'
-            });
+            // For session-based uploads the server doesn't return a flash document, so we
+            // paint the green card from local metadata. For existing-proposal uploads the
+            // server-confirmed state (id, view_url, ...) is already set inside uploadFile.
+            if (!proposalId) {
+                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+                setFrontFile({
+                    name: compressed.name,
+                    size: compressed.size,
+                    preview: preview,
+                    isPdf: compressed.type === 'application/pdf'
+                });
+            }
         } catch (error) {
             console.error('Upload error:', error);
-            handleToast({
-                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                type: 'error',
-            });
         } finally {
             setIsUploadingFront(false);
         }
-    }, [uploadFile]);
+    }, [uploadFile, proposalId]);
 
     const onDropBack = useCallback(async (acceptedFiles) => {
         const file = acceptedFiles[0];
@@ -228,24 +221,21 @@ export default function CCUploader({
         setIsUploadingBack(true);
         try {
             await uploadFile(compressed, 'back');
-            // Only create preview for images, not PDFs
-            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-            setBackFile({
-                name: compressed.name,
-                size: compressed.size,
-                preview: preview,
-                isPdf: compressed.type === 'application/pdf'
-            });
+            if (!proposalId) {
+                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+                setBackFile({
+                    name: compressed.name,
+                    size: compressed.size,
+                    preview: preview,
+                    isPdf: compressed.type === 'application/pdf'
+                });
+            }
         } catch (error) {
             console.error('Upload error:', error);
-            handleToast({
-                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                type: 'error',
-            });
         } finally {
             setIsUploadingBack(false);
         }
-    }, [uploadFile]);
+    }, [uploadFile, proposalId]);
 
     const onDropSingle = useCallback(async (acceptedFiles) => {
         const file = acceptedFiles[0];
@@ -273,24 +263,21 @@ export default function CCUploader({
         setIsUploadingSingle(true);
         try {
             await uploadFile(compressed, 'single');
-            // Only create preview for images, not PDFs
-            const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
-            setSingleFile({
-                name: compressed.name,
-                size: compressed.size,
-                preview: preview,
-                isPdf: compressed.type === 'application/pdf'
-            });
+            if (!proposalId) {
+                const preview = compressed.type.startsWith('image/') ? URL.createObjectURL(compressed) : null;
+                setSingleFile({
+                    name: compressed.name,
+                    size: compressed.size,
+                    preview: preview,
+                    isPdf: compressed.type === 'application/pdf'
+                });
+            }
         } catch (error) {
             console.error('Upload error:', error);
-            handleToast({
-                message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
-                type: 'error',
-            });
         } finally {
             setIsUploadingSingle(false);
         }
-    }, [uploadFile]);
+    }, [uploadFile, proposalId]);
 
     const { getRootProps: getRootPropsFront, getInputProps: getInputPropsFront, isDragActive: isDragActiveFront } = useDropzone({
         accept: {

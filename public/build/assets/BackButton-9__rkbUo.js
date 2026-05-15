@@ -1,0 +1,1 @@
+import{j as r,a as o}from"./app-D6MM8bG5.js";import{S as e}from"./SecondaryButton-CUiptSd4.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
