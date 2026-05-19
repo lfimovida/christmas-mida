@@ -1,0 +1,129 @@
+<?php
+
+namespace App\Imports;
+
+use App\Models\Policy;
+use App\Models\PolicyPayment;
+use App\Models\PolicyStatusHistory;
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Pure DB-write helper shared by the xls importers (RealVidaBaseImport
+ * subclasses) and the PDF importer (RealVidaPdfImport). All input-format
+ * specifics live in the callers; this class only knows about PolicyPayment,
+ * conflict logging, and the cancellation-cycle stamping.
+ */
+class RealVidaPaymentWriter
+{
+    public function __construct(
+        private readonly int $targetMonth,
+        private readonly int $targetYear,
+    ) {
+    }
+
+    /**
+     * Apply a normalised payment row.
+     *
+     * $paymentData must be the same shape returned by
+     * RealVidaBaseImport::extractPaymentData (policy_id, receipt_number,
+     * premium_total, premium_commercial, commission_amount, emission_date,
+     * period_from, period_to, due_date, payment_date, payment_status,
+     * collection_status, cobranca_type, posicao_sdd, days_overdue,
+     * policy_type, source_file, import_date).
+     *
+     * When $stampCancellation is true, also update Policy.cancel_date and
+     * stamp cancellation_cycle_year/month (mirrors the legacy
+     * CancelledReceiptsImport::processPayment override).
+     *
+     * Stats keys are incremented in-place: payments_created, payments_updated.
+     * Conflicts are logged but never block (RVS is the source of truth).
+     */
+    public function applyPayment(
+        Policy $policy,
+        array $paymentData,
+        bool $stampCancellation,
+        array &$stats,
+    ): void {
+        $existingPayment = PolicyPayment::where('receipt_number', $paymentData['receipt_number'])->first();
+
+        if ($existingPayment) {
+            $this->logConflicts($existingPayment, $paymentData);
+            $existingPayment->update($paymentData);
+            $stats['payments_updated'] = ($stats['payments_updated'] ?? 0) + 1;
+        } else {
+            PolicyPayment::create($paymentData);
+            $stats['payments_created'] = ($stats['payments_created'] ?? 0) + 1;
+        }
+
+        if ($stampCancellation) {
+            $this->stampCancellation($policy, $paymentData);
+        }
+
+        $policy->updatePaymentStatus();
+    }
+
+    /**
+     * RVS is the authoritative source for receipts. We never block on a diff
+     * — we apply the new values and log the change for an audit trail in
+     * laravel.log. See the legacy detectConflicts() comment for rationale.
+     */
+    private function logConflicts(PolicyPayment $existingPayment, array $newData): void
+    {
+        $tracked = ['payment_status', 'premium_commercial', 'commission_amount'];
+        $changes = [];
+        foreach ($tracked as $field) {
+            if (isset($newData[$field]) && $existingPayment->$field != $newData[$field]) {
+                $changes[$field] = ['previous' => $existingPayment->$field, 'new' => $newData[$field]];
+            }
+        }
+        if ($changes) {
+            Log::info("Receipt {$existingPayment->receipt_number}: applying RVS update", [
+                'policy'  => $existingPayment->policy->number ?? null,
+                'changes' => $changes,
+            ]);
+        }
+    }
+
+    private function stampCancellation(Policy $policy, array $paymentData): void
+    {
+        $cancelDate = $paymentData['due_date'] ?? $paymentData['payment_date'] ?? null;
+
+        // Defensive validation, ported from CancelledReceiptsImport: skip
+        // rows where cancel_date is before policy start_date (bad RVS rows).
+        if ($cancelDate && $policy->start_date) {
+            $cancelCarbon = Carbon::parse($cancelDate);
+            $startCarbon  = Carbon::parse($policy->start_date);
+            if ($cancelCarbon->lt($startCarbon)) {
+                Log::warning("Skipping cancellation for policy {$policy->number}: cancel_date ({$cancelDate}) is before start_date ({$policy->start_date})");
+                return;
+            }
+        }
+
+        if (!$cancelDate) {
+            return;
+        }
+
+        $update = [];
+        if (is_null($policy->cancel_date)) {
+            $update['cancel_date'] = $cancelDate;
+        }
+        // Only set the cycle once so re-imports do not reassign an old
+        // cancellation to a new cycle.
+        if (is_null($policy->cancellation_cycle_year)) {
+            $update['cancellation_cycle_year']  = $this->targetYear;
+            $update['cancellation_cycle_month'] = $this->targetMonth;
+        }
+
+        if (!empty($update)) {
+            $policy->update($update);
+            PolicyStatusHistory::create([
+                'policy_id'      => $policy->id,
+                'status'         => 'cancelled',
+                'effective_date' => $cancelDate,
+                'notes'          => "RVS import: cancellation (cycle {$this->targetYear}/{$this->targetMonth})",
+            ]);
+            Log::info("Stamped cancellation for policy {$policy->number} at {$cancelDate} (cycle {$this->targetYear}/{$this->targetMonth})");
+        }
+    }
+}

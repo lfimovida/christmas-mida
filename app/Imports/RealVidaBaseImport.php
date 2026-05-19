@@ -220,23 +220,20 @@ abstract class RealVidaBaseImport implements ToCollection
 
     protected function processPayment(Policy $policy, $row): void
     {
-        $receiptNumber   = $this->getValue($row, 'Recibo');
-        $existingPayment = PolicyPayment::where('receipt_number', $receiptNumber)->first();
-        $paymentData     = $this->extractPaymentData($row, $policy);
+        $paymentData = $this->extractPaymentData($row, $policy);
+        $writer = new RealVidaPaymentWriter($this->targetMonth, $this->targetYear);
+        $writer->applyPayment($policy, $paymentData, $this->shouldStampCancellation(), $this->stats);
+    }
 
-        if ($existingPayment) {
-            if ($this->detectConflicts($existingPayment, $paymentData)) {
-                $this->stats['conflicts'] = ($this->stats['conflicts'] ?? 0) + 1;
-                return;
-            }
-            $existingPayment->update($paymentData);
-            $this->stats['payments_updated']++;
-        } else {
-            PolicyPayment::create($paymentData);
-            $this->stats['payments_created']++;
-        }
-
-        $policy->updatePaymentStatus();
+    /**
+     * Subclasses override to true when their payment_status is 'cancelled'
+     * and the import should stamp Policy.cancel_date + cancellation cycle.
+     * Default is false (paid / overdue / in_collection / pending_cancellation
+     * never touch the cancel_date on the Policy).
+     */
+    protected function shouldStampCancellation(): bool
+    {
+        return false;
     }
 
     protected function extractPaymentData($row, Policy $policy): array
@@ -263,39 +260,6 @@ abstract class RealVidaBaseImport implements ToCollection
             'source_file'        => $this->getSourceFileName(),
             'import_date'        => now(),
         ];
-    }
-
-    /**
-     * RVS is the authoritative source of truth for receipts: when a value
-     * differs between what we have stored and what the RVS file now says,
-     * we trust RVS and update.
-     *
-     * - `payment_status` legitimately moves between cycles in any direction:
-     *   `in_collection` → `paid` (customer paid), `cancelled` → `paid`
-     *   (policy revived), `paid` → `cancelled` (refund). All apply.
-     * - `premium_commercial` / `commission_amount` can change when RVS
-     *   reissues a receipt with a new price.
-     *
-     * So this check now never blocks. We still log an informational note
-     * whenever a tracked field changes, so there's an audit trail in
-     * `laravel.log` for "RVS restated this receipt".
-     */
-    protected function detectConflicts(PolicyPayment $existingPayment, array $newData): bool
-    {
-        $tracked = ['payment_status', 'premium_commercial', 'commission_amount'];
-        $changes = [];
-        foreach ($tracked as $field) {
-            if (isset($newData[$field]) && $existingPayment->$field != $newData[$field]) {
-                $changes[$field] = ['previous' => $existingPayment->$field, 'new' => $newData[$field]];
-            }
-        }
-        if ($changes) {
-            Log::info("Receipt {$existingPayment->receipt_number}: applying RVS update", [
-                'policy'  => $existingPayment->policy->number,
-                'changes' => $changes,
-            ]);
-        }
-        return false;
     }
 
     protected function mapHeaders($headerRow): void
