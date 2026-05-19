@@ -1,0 +1,16 @@
+user_id,user_name,xls_gross,pdf_gross,diff_gross,xls_net,pdf_net,diff_net,xls_refund,pdf_refund,diff_refund,flag
+6,"Tiago João Ribeiro Teixeira",312.03,312.03,0,312.03,312.03,0,0,0,0,OK
+7,"João Marques",382.96,382.96,0,0,0,0,31.67,31.67,0,OK
+11,"Arlindo Quitério",-55.43,-55.43,0,0,0,0,13.76,13.76,0,OK
+12,"Ana Vieira",149.85,149.85,0,142.36,142.36,0,0,0,0,OK
+14,"Luís Bicho",133.52,133.52,0,0,0,0,21.57,21.57,0,OK
+16,"Ana Bicho",37.84,37.84,0,0,0,0,0,0,0,OK
+17,"Dora Silveira",-9.62,-9.62,0,0,0,0,14.23,14.23,0,OK
+18,"Marisa Correia",50.89,50.89,0,0,0,0,0,0,0,OK
+26,"Pedro Barbeiro",129.4,129.4,0,122.93,122.93,0,0,0,0,OK
+27,"Rui Lopes",113.23,113.23,0,107.57,107.57,0,0,0,0,OK
+31,"Mario Mota",252.9,252.9,0,240.25,240.25,0,0,0,0,OK
+54,"Paulo Reis",708.68,708.68,0,0,0,0,7.14,7.14,0,OK
+99,"Paulo Andrade",114.59,114.59,0,0,0,0,10.34,10.34,0,OK
+120,"RAFAEL PINHEIRO MOURA",46.23,46.23,0,0,0,0,0,0,0,OK
+195,"Carla Braizinha",42.59,42.59,0,0,0,0,0,0,0,OK
