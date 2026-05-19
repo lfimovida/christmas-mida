@@ -38,6 +38,7 @@ export default function GenerateCommissions({ auth }) {
 
     const { data, setData, post, processing } = useForm({
         // Real Vida Seguros files (all optional)
+        extract_pdf_file: null,
         paid_receipts_file: null,
         overdue_file: null,
         in_collection_file: null,
@@ -65,6 +66,9 @@ export default function GenerateCommissions({ auth }) {
 
     const classifyAndSetFiles = (files) => {
         const patterns = [
+            // PDF extract takes precedence over the xls names so that the
+            // "Extrato_Conta_Efectiva*" PDF never gets misrouted into an xls slot.
+            { pattern: /extrato.*conta.*efectiva|extrato_conta_efectiva|^extrato.*\.pdf$/i, field: 'extract_pdf_file' },
             { pattern: /recibos?\s*cobrad/i, field: 'paid_receipts_file' },
             { pattern: /atraso/i, field: 'overdue_file' },
             { pattern: /cobran/i, field: 'in_collection_file' },
@@ -136,6 +140,9 @@ export default function GenerateCommissions({ auth }) {
         }
 
         // Real Vida Seguros files (all optional)
+        if (data.extract_pdf_file) {
+            formData.append('extract_pdf_file', data.extract_pdf_file);
+        }
         if (data.paid_receipts_file) {
             formData.append('paid_receipts_file', data.paid_receipts_file);
         }
@@ -224,7 +231,7 @@ export default function GenerateCommissions({ auth }) {
                                             <div key={fileName} className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                                 <div className="flex justify-between items-start mb-3">
                                                     <h4 className="font-semibold text-gray-800">
-                                                        {{ paid_receipts_file: 'Recibos Cobrados', overdue_file: 'Apólices com Atraso', in_collection_file: 'Apólices em Cobrança', cancellation_process_file: 'Apólices em Anulação', cancelled_receipts_file: 'Recibos Anulados' }[fileName] || fileName}
+                                                        {{ extract_pdf_file: 'Extrato RVS (PDF)', paid_receipts_file: 'Recibos Cobrados', overdue_file: 'Apólices com Atraso', in_collection_file: 'Apólices em Cobrança', cancellation_process_file: 'Apólices em Anulação', cancelled_receipts_file: 'Recibos Anulados' }[fileName] || fileName}
                                                     </h4>
                                                     <span className="text-xs bg-blue-200 text-blue-800 px-2 py-1 rounded">
                                                         {stats.policies_matched ?? 0} apólices encontradas
@@ -377,21 +384,22 @@ export default function GenerateCommissions({ auth }) {
                         >
                             <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
                             <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
-                            <p className="text-xs text-gray-400 mt-1">Aceita .xls, .xlsx, .csv (max. 16MB cada)</p>
+                            <p className="text-xs text-gray-400 mt-1">Aceita PDF do Extrato + .xls, .xlsx, .csv (max. 16MB cada)</p>
                         </div>
                         <input
                             type="file"
                             id="bulk_file_input"
-                            accept=".csv,.xls,.xlsx"
+                            accept=".csv,.xls,.xlsx,.pdf"
                             multiple
                             className="hidden"
                             onChange={(e) => classifyAndSetFiles(Array.from(e.target.files))}
                         />
 
                         {/* Classified Files Preview */}
-                        {(data.paid_receipts_file || data.overdue_file || data.in_collection_file || data.cancellation_process_file || data.cancelled_receipts_file) && (
+                        {(data.extract_pdf_file || data.paid_receipts_file || data.overdue_file || data.in_collection_file || data.cancellation_process_file || data.cancelled_receipts_file) && (
                             <div className="space-y-2">
                                 {[
+                                    { key: 'extract_pdf_file', label: 'Extrato RVS (PDF)', color: 'blue' },
                                     { key: 'in_collection_file', label: 'Apólices em Cobrança', color: 'orange' },
                                     { key: 'paid_receipts_file', label: 'Recibos Cobrados', color: 'green' },
                                     { key: 'overdue_file', label: 'Apólices com Atraso', color: 'yellow' },

@@ -24,6 +24,7 @@ use App\Imports\OverduePaymentsImport;
 use App\Imports\InCollectionPaymentsImport;
 use App\Imports\CancellationProcessImport;
 use App\Imports\CancelledReceiptsImport;
+use App\Imports\RealVidaPdfImport;
 
 
 
@@ -54,7 +55,7 @@ class CommissionController extends Controller
             'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
-            
+            'extract_pdf_file'   => 'nullable|mimes:pdf|max:16384',
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2030'
         ]);
@@ -66,14 +67,63 @@ class CommissionController extends Controller
         $month = $request->input('month');
         $year  = $request->input('year');
 
-        // Process Real Vida Seguros files
-        $realVidaFiles = [
-            'paid_receipts_file'       => new PaidReceiptsImport(),
-            'overdue_file'             => new OverduePaymentsImport(),
-            'in_collection_file'       => new InCollectionPaymentsImport(),
-            'cancellation_process_file'=> new CancellationProcessImport(),
-            'cancelled_receipts_file'  => new CancelledReceiptsImport(),
-        ];
+        // Commission source policy:
+        //   'xls'    -> ignore PDF, run the 5 xls importers (legacy).
+        //   'pdf'    -> run PDF (if uploaded); ignore paid/cancelled xls; xls
+        //               status-tracking files (overdue / in_collection /
+        //               pending_cancellation) still run.
+        //   'hybrid' -> PDF if uploaded, else fall back to xls. Safe rollout default.
+        $commissionSource = GeneralSetting::getCommissionSource();
+        $hasPdf  = $request->hasFile('extract_pdf_file');
+        $usePdf  = $hasPdf && in_array($commissionSource, ['pdf', 'hybrid'], true);
+
+        // Run the PDF importer first when applicable. Successful PDF import
+        // produces the same policy_payments rows the xls cobrados + anulados
+        // importers would, so we skip those two xls importers below.
+        $pdfImporter = null;
+        if ($usePdf) {
+            try {
+                $pdfImporter = new RealVidaPdfImport();
+                $pdfImporter->setTargetMonth((int) $month, (int) $year);
+                Log::info('Processing RVS PDF extract');
+                $pdfImporter->import($request->file('extract_pdf_file')->getRealPath());
+                $stats = $pdfImporter->getStats();
+                $importResults['extract_pdf_file'] = $stats;
+                $allUnmatched = array_merge($allUnmatched, $pdfImporter->getUnmatched());
+                Log::info('Completed processing extract_pdf_file', $stats);
+            } catch (\Throwable $e) {
+                Log::error('Error processing PDF extract: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+                return redirect()->back()
+                    ->withErrors(['error' => "Erro ao processar o PDF do Extrato RVS: " . $e->getMessage()])
+                    ->withInput();
+            }
+        }
+
+        // Pick the xls importers we still need to run.
+        //
+        // When PDF is used, the only xls importer that's redundant is the
+        // paid_receipts (Recibos cobrados) one — the PDF's wallet section
+        // covers it. Recibos anulados xls still has to run because the PDF
+        // does NOT list cancellations of policies that have no active
+        // receipt this month (e.g. an 8-month-old first-year policy
+        // cancelled in March only appears in the xls anulados file). The
+        // 3 status-tracking files always run.
+        if ($usePdf) {
+            $realVidaFiles = [
+                'overdue_file'             => new OverduePaymentsImport(),
+                'in_collection_file'       => new InCollectionPaymentsImport(),
+                'cancellation_process_file'=> new CancellationProcessImport(),
+                'cancelled_receipts_file'  => new CancelledReceiptsImport(),
+            ];
+        } else {
+            $realVidaFiles = [
+                'paid_receipts_file'       => new PaidReceiptsImport(),
+                'overdue_file'             => new OverduePaymentsImport(),
+                'in_collection_file'       => new InCollectionPaymentsImport(),
+                'cancellation_process_file'=> new CancellationProcessImport(),
+                'cancelled_receipts_file'  => new CancelledReceiptsImport(),
+            ];
+        }
 
         foreach ($realVidaFiles as $fileKey => $importer) {
             if ($request->hasFile($fileKey)) {
@@ -118,8 +168,11 @@ class CommissionController extends Controller
                 ->withInput();
         }
 
-        // Collect matched policy user IDs across all importers
+        // Collect matched policy user IDs across all importers (incl. PDF if it ran)
         $matchedPolicyUserIds = [];
+        if ($pdfImporter) {
+            $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $pdfImporter->getMatchedUserIds());
+        }
         foreach ($realVidaFiles as $importer) {
             $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $importer->getMatchedUserIds());
         }
