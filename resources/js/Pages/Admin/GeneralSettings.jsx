@@ -112,7 +112,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     min="0"
                                                     max="5"
                                                     step="0.001"
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.vh_default_euribor?.description ||
@@ -135,7 +135,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     title="URL de Redirecionamento (Modo Normal)"
                                                     value={data.homepage_simulate_url_normal}
                                                     onChange={(e) => setData("homepage_simulate_url_normal", e.target.value)}
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
@@ -151,7 +151,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     title="URL de Redirecionamento (Modo God)"
                                                     value={data.homepage_simulate_url_god}
                                                     onChange={(e) => setData("homepage_simulate_url_god", e.target.value)}
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
@@ -179,8 +179,9 @@ export default function GeneralSettings({ auth, settings }) {
                                                 title="Nº Apólice Responsabilidade Civil"
                                                 value={data.credit_intermediation_civil_liability_policy_number}
                                                 onChange={(e) => setData("credit_intermediation_civil_liability_policy_number", e.target.value)}
-                                                className="bg-white text-primary p-4"
+                                                className="bg-white text-primary p-4 border border-gray-300"
                                                 noUppercase={true}
+                                                optional={true}
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_civil_liability_policy_number?.description}
@@ -192,8 +193,9 @@ export default function GeneralSettings({ auth, settings }) {
                                                 title="Validade da Apólice RC"
                                                 value={data.credit_intermediation_civil_liability_policy_valid_until}
                                                 onChange={(e) => setData("credit_intermediation_civil_liability_policy_valid_until", e.target.value)}
-                                                className="bg-white text-primary p-4"
+                                                className="bg-white text-primary p-4 border border-gray-300"
                                                 noUppercase={true}
+                                                optional={true}
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_civil_liability_policy_valid_until?.description}
@@ -205,8 +207,9 @@ export default function GeneralSettings({ auth, settings }) {
                                                 title="Nº Contratos de Seguro (campo 12)"
                                                 value={data.credit_intermediation_insurance_contracts_number}
                                                 onChange={(e) => setData("credit_intermediation_insurance_contracts_number", e.target.value)}
-                                                className="bg-white text-primary p-4"
+                                                className="bg-white text-primary p-4 border border-gray-300"
                                                 noUppercase={true}
+                                                optional={true}
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_number?.description}
@@ -218,8 +221,9 @@ export default function GeneralSettings({ auth, settings }) {
                                                 title="Validade dos Contratos de Seguro (campo 13)"
                                                 value={data.credit_intermediation_insurance_contracts_validity_period}
                                                 onChange={(e) => setData("credit_intermediation_insurance_contracts_validity_period", e.target.value)}
-                                                className="bg-white text-primary p-4"
+                                                className="bg-white text-primary p-4 border border-gray-300"
                                                 noUppercase={true}
+                                                optional={true}
                                             />
                                             <p className="text-xs text-gray-500 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_validity_period?.description}
