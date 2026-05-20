@@ -15,6 +15,10 @@ export default function GeneralSettings({ auth, settings }) {
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
         homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
         homepage_simulate_url_god: settings?.homepage_simulate_url_god?.value ?? 'simulate',
+        credit_intermediation_civil_liability_policy_number: settings?.credit_intermediation_civil_liability_policy_number?.value ?? '',
+        credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
+        credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
+        credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
     });
 
     useEffect(() => {
@@ -108,7 +112,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     min="0"
                                                     max="5"
                                                     step="0.001"
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
                                                     {settings?.vh_default_euribor?.description ||
@@ -131,7 +135,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     title="URL de Redirecionamento (Modo Normal)"
                                                     value={data.homepage_simulate_url_normal}
                                                     onChange={(e) => setData("homepage_simulate_url_normal", e.target.value)}
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
@@ -147,7 +151,7 @@ export default function GeneralSettings({ auth, settings }) {
                                                     title="URL de Redirecionamento (Modo God)"
                                                     value={data.homepage_simulate_url_god}
                                                     onChange={(e) => setData("homepage_simulate_url_god", e.target.value)}
-                                                    className="bg-white text-primary p-4"
+                                                    className="bg-white text-primary p-4 border border-gray-300"
                                                     noUppercase={true}
                                                 />
                                                 <p className="text-sm text-gray-600 mt-1">
@@ -155,6 +159,75 @@ export default function GeneralSettings({ auth, settings }) {
                                                      'URL ou nome da rota para redirecionar quando o botão "Simular" é clicado na página inicial (modo god). Pode ser um nome de rota (ex: "simulate") ou uma URL externa (ex: "https://www.realvidaseguros.pt/area-reservada-agentes").'}
                                                 </p>
                                             </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* Credit Intermediation Disclosure Section */}
+                                <div className="border-b border-gray-200 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-2">
+                                        Intermediação de Crédito — Dados de Apólice
+                                    </h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        Valores apresentados na secção <em>Informação ao Consumidor</em> abaixo do formulário de Financiamento. Deixar em branco mostra <em>"a indicar brevemente"</em>.
+                                    </p>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <TextInput
+                                                name="credit_intermediation_civil_liability_policy_number"
+                                                title="Nº Apólice Responsabilidade Civil"
+                                                value={data.credit_intermediation_civil_liability_policy_number}
+                                                onChange={(e) => setData("credit_intermediation_civil_liability_policy_number", e.target.value)}
+                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                noUppercase={true}
+                                                optional={true}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {settings?.credit_intermediation_civil_liability_policy_number?.description}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="credit_intermediation_civil_liability_policy_valid_until"
+                                                title="Validade da Apólice RC"
+                                                value={data.credit_intermediation_civil_liability_policy_valid_until}
+                                                onChange={(e) => setData("credit_intermediation_civil_liability_policy_valid_until", e.target.value)}
+                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                noUppercase={true}
+                                                optional={true}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {settings?.credit_intermediation_civil_liability_policy_valid_until?.description}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="credit_intermediation_insurance_contracts_number"
+                                                title="Nº Contratos de Seguro (campo 12)"
+                                                value={data.credit_intermediation_insurance_contracts_number}
+                                                onChange={(e) => setData("credit_intermediation_insurance_contracts_number", e.target.value)}
+                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                noUppercase={true}
+                                                optional={true}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {settings?.credit_intermediation_insurance_contracts_number?.description}
+                                            </p>
+                                        </div>
+                                        <div>
+                                            <TextInput
+                                                name="credit_intermediation_insurance_contracts_validity_period"
+                                                title="Validade dos Contratos de Seguro (campo 13)"
+                                                value={data.credit_intermediation_insurance_contracts_validity_period}
+                                                onChange={(e) => setData("credit_intermediation_insurance_contracts_validity_period", e.target.value)}
+                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                noUppercase={true}
+                                                optional={true}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                {settings?.credit_intermediation_insurance_contracts_validity_period?.description}
+                                            </p>
                                         </div>
                                     </div>
                                 </div>

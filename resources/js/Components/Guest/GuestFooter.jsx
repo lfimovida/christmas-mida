@@ -88,6 +88,10 @@ export default function GuestFooter() {
                         O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
                     </p>
                     <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
+                    <p className="mt-3">
+                        <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
+                        Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
+                    </p>
                 </div>
             </div>
         </footer>

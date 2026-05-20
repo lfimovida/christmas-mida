@@ -1,0 +1,1 @@
+import{j as e}from"./app-BMh7xj2o.js";function t({className:r="",...o}){return e.jsx("input",{...o,type:"checkbox",className:"rounded border-gray-300 text-primary shadow-sm focus:ring-primary "+r})}export{t as C};

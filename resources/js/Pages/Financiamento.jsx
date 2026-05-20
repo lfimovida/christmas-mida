@@ -5,10 +5,11 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
+import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
-export default function FinanciamentoPage({ flash }) {
+export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
     const [rgpdConsent, setRgpdConsent] = useState(false);
     const [rgpdError, setRgpdError] = useState("");
 
@@ -226,6 +227,8 @@ export default function FinanciamentoPage({ flash }) {
                                 </PrimaryButton>
                             </div>
                         </form>
+
+                        <CreditIntermediationDisclosure {...creditDisclosure} />
                     </div>
                 </section>
             </div>

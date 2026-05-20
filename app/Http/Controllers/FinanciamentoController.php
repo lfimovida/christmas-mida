@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
+use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Services\EmailNotificationService;
@@ -11,9 +12,22 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Inertia\Inertia;
 
 class FinanciamentoController extends Controller
 {
+    public function show()
+    {
+        return Inertia::render('Financiamento', [
+            'creditDisclosure' => [
+                'civilLiabilityPolicyNumber' => GeneralSetting::getValue('credit_intermediation_civil_liability_policy_number', ''),
+                'civilLiabilityPolicyValidUntil' => GeneralSetting::getValue('credit_intermediation_civil_liability_policy_valid_until', ''),
+                'insuranceContractsNumber' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_number', ''),
+                'insuranceContractsValidityPeriod' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_validity_period', ''),
+            ],
+        ]);
+    }
+
     public function store(Request $request)
     {
         $request->merge(['client_email' => $request->client_email ? Str::lower($request->client_email) : '']);
