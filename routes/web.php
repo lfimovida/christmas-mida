@@ -63,9 +63,7 @@ Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadC
 Route::get('/documentos-publicos/{id}/ver', [\App\Http\Controllers\DocumentsController::class, 'publicView'])->name('documents.public.view');
 Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\DocumentsController::class, 'publicDownload'])->name('documents.public.download');
 
-Route::get('/financiamento', function () {
-    return Inertia::render('Financiamento');
-})->name('financiamento');
+Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
 
