@@ -65,6 +65,12 @@ return Application::configure(basePath: dirname(__DIR__))
     })
 
     ->withExceptions(function (Exceptions $exceptions) {
+        // Only forward unhandled exceptions to Glitchtip outside of local —
+        // we don't want dev-laptop errors filling the shared Discord channel.
+        if (env('APP_ENV', 'production') !== 'local') {
+            \Sentry\Laravel\Integration::handles($exceptions);
+        }
+
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\NotFoundHttpException $e, \Illuminate\Http\Request $request) {
             if ($request->expectsJson()) {
                 return response()->json(['message' => 'Página não encontrada.'], 404);
