@@ -11,8 +11,8 @@ return new class extends Migration
         Schema::create('policy_number_changes', function (Blueprint $table) {
             $table->id();
             $table->foreignId('policy_id')->constrained('policies')->cascadeOnDelete();
-            $table->string('old_number');
-            $table->string('new_number');
+            $table->string('old_number', 100);
+            $table->string('new_number', 100);
             $table->foreignId('changed_by_user_id')->nullable()->constrained('users')->nullOnDelete();
             $table->string('reason', 500)->nullable();
             $table->timestamps();
