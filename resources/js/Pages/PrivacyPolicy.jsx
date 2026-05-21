@@ -9,7 +9,7 @@ export default function PrivacyPolicyPage() {
         <>
             <SeoHead
                 title="Política de Privacidade"
-                description="Política de privacidade da LF Seguros. Saiba como protegemos e tratamos os seus dados pessoais em conformidade com o RGPD e a legislação portuguesa."
+                description="Política de privacidade do Grupo Liberdade Financeira Unipessoal Lda. Saiba como protegemos e tratamos os seus dados pessoais em conformidade com o RGPD e a legislação portuguesa."
                 canonical="/politica-privacidade"
                 ogImage="/img/logo.png"
             />
@@ -46,13 +46,13 @@ export default function PrivacyPolicyPage() {
 
                         <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
                             <p className="text-sm text-gray-600 mb-6">
-                                <strong>Última actualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                <strong>Última atualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
                             </p>
 
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">1. Introdução</h2>
                                 <p className="text-gray-700 leading-relaxed mb-4">
-                                    A LF Seguros e Financiamentos ("nós", "nosso" ou "empresa") respeita a sua privacidade e está comprometida em proteger os seus dados pessoais. Esta Política de Privacidade explica como recolhemos, utilizamos, partilhamos e protegemos as suas informações pessoais, em conformidade com o Regulamento Geral sobre a Proteção de Dados (RGPD) - Regulamento (UE) 2016/679 e a Lei n.º 58/2019, de 8 de agosto, que garante a execução do RGPD na ordem jurídica nacional.
+                                    O Grupo Liberdade Financeira Unipessoal Lda. ("nós", "nosso" ou "empresa") respeita a sua privacidade e está comprometido em proteger os seus dados pessoais. Esta Política de Privacidade explica como recolhemos, utilizamos, partilhamos e protegemos as suas informações pessoais, em conformidade com o Regulamento Geral sobre a Proteção de Dados (RGPD) - Regulamento (UE) 2016/679 e a Lei n.º 58/2019, de 8 de agosto, que garante a execução do RGPD na ordem jurídica nacional.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
                                     Ao utilizar o nosso site e serviços, aceita as práticas descritas nesta política. Se não concordar com esta política, não deve utilizar os nossos serviços.
@@ -65,12 +65,14 @@ export default function PrivacyPolicyPage() {
                                     O responsável pelo tratamento dos seus dados pessoais é:
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg mb-4">
-                                    <p className="text-gray-700 mb-2"><strong>LF Seguros e Financiamentos</strong></p>
-                                    <p className="text-gray-700 mb-2">Regia Douro Park - Parque de Ciência e Tecnologia</p>
-                                    <p className="text-gray-700 mb-2">Edifício Incubadora, Sala Cowork</p>
-                                    <p className="text-gray-700 mb-2">5000-033 Andrães, Vila Real, Portugal</p>
+                                    <p className="text-gray-700 mb-2"><strong>Grupo Liberdade Financeira Unipessoal Lda.</strong></p>
+                                    <p className="text-gray-700 mb-2"><strong>NIPC:</strong> 515326720</p>
+                                    <p className="text-gray-700 mb-2"><strong>Morada:</strong> Rua Padre Américo, nº 300, 5000-761 Vila Cova, Vila Real, Portugal</p>
                                     <p className="text-gray-700 mb-2"><strong>E-mail:</strong> geral@lfimovida.pt</p>
                                 </div>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Os dados pessoais poderão igualmente ser tratados por empresas pertencentes ao Grupo L&amp;F, sempre que tal seja necessário para a prestação dos serviços solicitados pelo utilizador.
+                                </p>
                             </section>
 
                             <section className="mb-8">
@@ -81,10 +83,11 @@ export default function PrivacyPolicyPage() {
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
                                     <li><strong>Dados de identificação:</strong> nome completo, número de identificação fiscal (NIF), data de nascimento</li>
                                     <li><strong>Dados de contacto:</strong> endereço de correio electrónico, número de telefone, morada postal</li>
-                                    <li><strong>Dados de simulação:</strong> informações fornecidas nos nossos simuladores de seguros (vida, saúde, acidentes pessoais, etc.)</li>
+                                    <li><strong>Dados de simulação:</strong> informações fornecidas nos nossos simuladores de seguros (vida, saúde, acidentes pessoais, etc.) ou financiamentos (financiamentos de habitação, financiamentos a 100% e transferências de financiamentos)</li>
                                     <li><strong>Dados de navegação:</strong> endereço IP, tipo de navegador, páginas visitadas, tempo de permanência</li>
                                     <li><strong>Cookies e tecnologias similares:</strong> consulte a nossa <Link href={route("cookies")} className="text-accent hover:underline">Política de Cookies</Link></li>
                                     <li><strong>Dados de comunicação:</strong> correspondência trocada connosco através de e-mail ou outros canais</li>
+                                    <li><strong>Dados profissionais e financeiros:</strong> informações necessárias à análise de propostas de seguros, crédito, financiamentos ou outros serviços solicitados</li>
                                 </ul>
                             </section>
 
@@ -94,12 +97,13 @@ export default function PrivacyPolicyPage() {
                                     Utilizamos os seus dados pessoais para as seguintes finalidades:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><strong>Prestação de serviços:</strong> processamento de simulações de seguros, gestão de propostas e contratação de seguros</li>
+                                    <li><strong>Prestação de serviços solicitados:</strong> processamento de simulações de seguros, gestão de propostas e contratação de seguros</li>
                                     <li><strong>Comunicação:</strong> resposta a solicitações, envio de informações sobre os nossos serviços</li>
                                     <li><strong>Melhoria dos serviços:</strong> análise de utilização do site para melhorar a experiência do utilizador</li>
-                                    <li><strong>Obrigações legais:</strong> cumprimento de obrigações legais e regulamentares aplicáveis ao sector dos seguros</li>
+                                    <li><strong>Obrigações legais:</strong> cumprimento de obrigações legais e regulamentares aplicáveis ao sector segurador, financeiro e da intermediação de crédito</li>
                                     <li><strong>Marketing:</strong> envio de comunicações comerciais (com o seu consentimento prévio)</li>
                                     <li><strong>Prevenção de fraude:</strong> detecção e prevenção de actividades fraudulentas</li>
+                                    <li>Gestão interna e administrativa das empresas do <strong>Grupo Liberdade Financeira Unipessoal Lda.</strong></li>
                                 </ul>
                             </section>
 
@@ -109,10 +113,10 @@ export default function PrivacyPolicyPage() {
                                     Processamos os seus dados pessoais com base nas seguintes bases legais:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><strong>Execução de contrato:</strong> para a prestação dos serviços de seguros solicitados</li>
+                                    <li><strong>Execução de contrato:</strong> para a prestação dos serviços solicitados</li>
                                     <li><strong>Consentimento:</strong> quando nos dá consentimento explícito para determinadas utilizações</li>
-                                    <li><strong>Obrigação legal:</strong> para cumprir obrigações legais aplicáveis ao sector segurador</li>
-                                    <li><strong>Interesse legítimo:</strong> para melhorar os nossos serviços e prevenir fraudes</li>
+                                    <li><strong>Obrigação legal:</strong> para cumprir obrigações legais aplicáveis ao sector segurador, financeiro e de intermediação de crédito</li>
+                                    <li><strong>Interesse legítimo:</strong> para melhorar os nossos serviços, prevenir fraudes e assegurar a gestão administrativa e operacional do Grupo Liberdade Financeira Unipessoal Lda.</li>
                                 </ul>
                             </section>
 
@@ -122,10 +126,11 @@ export default function PrivacyPolicyPage() {
                                     Podemos partilhar os seus dados pessoais com:
                                 </p>
                                 <ul className="list-disc pl-6 mb-4 space-y-2 text-gray-700">
-                                    <li><strong>Seguradoras parceiras:</strong> para apresentação de propostas e celebração de contratos de seguro</li>
+                                    <li><strong>Instituições financeiras e entidades de crédito parceiras:</strong> para análise e apresentação de propostas de financiamento ou crédito</li>
                                     <li><strong>Prestadores de serviços:</strong> empresas que nos prestam serviços de apoio (hospedagem, análise de dados, etc.)</li>
                                     <li><strong>Autoridades competentes:</strong> quando exigido por lei ou para cumprimento de obrigações regulamentares</li>
                                     <li><strong>Advogados e consultores:</strong> para defesa dos nossos interesses legais quando necessário</li>
+                                    <li><strong>Empresas pertencentes ao Grupo Liberdade Financeira Unipessoal Lda.:</strong> para fins administrativos, comerciais, operacionais e de prestação dos serviços solicitados</li>
                                 </ul>
                                 <p className="text-gray-700 leading-relaxed">
                                     Garantimos que todos os terceiros que acedem aos seus dados cumprem as mesmas obrigações de protecção de dados.
@@ -142,6 +147,9 @@ export default function PrivacyPolicyPage() {
                                     <li>Após o termo do contrato, pelo período exigido por lei (geralmente 7 anos para documentos contabilísticos e fiscais)</li>
                                     <li>Até que retire o seu consentimento, quando o tratamento se baseie no consentimento</li>
                                 </ul>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Em determinadas situações, os dados poderão ser conservados por períodos superiores, quando exigido por obrigações legais, regulatórias ou para defesa de direitos em processo judicial.
+                                </p>
                             </section>
 
                             <section className="mb-8">
@@ -161,6 +169,9 @@ export default function PrivacyPolicyPage() {
                                 <p className="text-gray-700 leading-relaxed mb-4">
                                     Para exercer estes direitos, contacte-nos através de: <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a>
                                 </p>
+                                <p className="text-gray-700 leading-relaxed">
+                                    O titular dos dados poderá ainda apresentar reclamação junto da Comissão Nacional de Protecção de Dados (CNPD), caso considere que os seus dados estão a ser tratados em violação da legislação aplicável.
+                                </p>
                             </section>
 
                             <section className="mb-8">
@@ -174,6 +185,9 @@ export default function PrivacyPolicyPage() {
                                     <li>Monitorização regular dos sistemas</li>
                                     <li>Formação regular da equipa sobre protecção de dados</li>
                                 </ul>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Apesar da adopção de medidas de segurança adequadas, nenhuma transmissão de dados através da Internet ou sistema de armazenamento electrónico pode ser garantida como absolutamente segura.
+                                </p>
                             </section>
 
                             <section className="mb-8">
@@ -186,6 +200,9 @@ export default function PrivacyPolicyPage() {
                                     <li>Decisões de adequação da Comissão Europeia</li>
                                     <li>Outros mecanismos legais reconhecidos</li>
                                 </ul>
+                                <p className="text-gray-700 leading-relaxed">
+                                    Alguns serviços utilizados pelo Grupo Liberdade Financeira Unipessoal Lda. poderão recorrer a fornecedores tecnológicos sediados fora do Espaço Económico Europeu, incluindo serviços de cloud, análise estatística, marketing e comunicação.
+                                </p>
                             </section>
 
                             <section className="mb-8">
@@ -194,7 +211,7 @@ export default function PrivacyPolicyPage() {
                                     Se considerar que o tratamento dos seus dados pessoais viola o RGPD, tem o direito de apresentar uma reclamação junto da autoridade de controlo competente:
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg mb-4">
-                                    <p className="text-gray-700 mb-2"><strong>Comissão Nacional de Protecção de Dados (CNPD)</strong></p>
+                                    <p className="text-gray-700 mb-2"><strong>Comissão Nacional de Proteção de Dados (CNPD)</strong></p>
                                     <p className="text-gray-700 mb-2">Av. D. Carlos I, 134, 1.º</p>
                                     <p className="text-gray-700 mb-2">1200-651 Lisboa</p>
                                     <p className="text-gray-700 mb-2"><strong>E-mail:</strong> geral@cnpd.pt</p>
@@ -205,8 +222,11 @@ export default function PrivacyPolicyPage() {
 
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">12. Alterações a Esta Política</h2>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Podemos atualizar esta Política de Privacidade periodicamente. Notificaremos sobre alterações significativas através do nosso site ou por e-mail. A data da última atualização encontra-se no topo desta página.
+                                </p>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Podemos actualizar esta Política de Privacidade periodicamente. Notificaremos sobre alterações significativas através do nosso site ou por e-mail. A data da última actualização encontra-se no topo desta página.
+                                    Recomendamos a consulta periódica desta Política de Privacidade para se manter informado sobre a forma como protegemos os seus dados pessoais.
                                 </p>
                             </section>
 
@@ -217,7 +237,8 @@ export default function PrivacyPolicyPage() {
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg">
                                     <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
-                                    <p className="text-gray-700"><strong>Morada:</strong> Regia Douro Park - Parque de Ciência e Tecnologia, Edifício Incubadora, Sala Cowork, 5000-033 Andrães, Vila Real, Portugal</p>
+                                    <p className="text-gray-700 mb-2"><strong>Morada:</strong> Rua Padre Américo, nº 300, 5000-761 Vila Cova, Vila Real, Portugal</p>
+                                    <p className="text-gray-700"><strong>Grupo Liberdade Financeira, Unipessoal Lda</strong></p>
                                 </div>
                             </section>
                         </div>
