@@ -41,6 +41,15 @@ class RealVidaPdfImport
         'antecipated'      => 0,
         'cancelled'        => 0,
         'wallet_rows'      => 0,
+        // Sections we deliberately do NOT write to policy_payments because the
+        // xls path does not expose them either (the xls is the source-of-truth
+        // benchmark — see PR #59 alignment plan). We still count rows here so
+        // Liliana can see in the import-stats modal what was in the PDF but
+        // not carried into LF's DB.
+        'acertos_skipped'  => 0,      // Acertos por apuramento final de rappel (year-end RVS reconciliation)
+        'ar_skipped'       => 0,      // Comissões AR (RVS internal sub-wallet)
+        'bare_skipped'     => 0,      // bare "Comissões"/"Rappel" balance-card summaries (page-1 style roll-forwards)
+        'unknown_skipped'  => 0,      // anything else that looked like a "Ramo X -" header but we don't know
     ];
 
     private array $unmatched = [];
@@ -71,7 +80,28 @@ class RealVidaPdfImport
                 continue;
             }
 
-            if ($section === null || $section === 'ignore') {
+            if ($section === null) {
+                continue;
+            }
+
+            // Sections we recognise but do NOT ingest into policy_payments.
+            // Count rows so reconciliation tools see what was in the PDF but
+            // intentionally not carried over (xls path doesn't expose this data).
+            if (str_starts_with($section, 'ignore_')) {
+                if (trim($line) !== '' && $this->looksLikeDataRow($line)) {
+                    $bucket = match ($section) {
+                        'ignore_acertos' => 'acertos_skipped',
+                        'ignore_ar'      => 'ar_skipped',
+                        'ignore_bare'    => 'bare_skipped',
+                        'ignore_unknown' => 'unknown_skipped',
+                        default          => 'skipped',
+                    };
+                    $this->stats[$bucket]++;
+                }
+                continue;
+            }
+
+            if ($section === 'ignore') {
                 continue;
             }
 
@@ -92,6 +122,16 @@ class RealVidaPdfImport
         }
 
         Log::info('RealVidaPdfImport finished', $this->stats);
+    }
+
+    /**
+     * Heuristic to decide whether a line under an `ignore_*` section is a
+     * data row (so we can count it) vs. a header/blank/page-marker line.
+     * Data rows always begin with a policy number `NN-NNNNNN`.
+     */
+    private function looksLikeDataRow(string $line): bool
+    {
+        return (bool) preg_match('/^\s*\d{2}-\d{6}/', $line);
     }
 
     private function extractText(string $pdfPath): string
@@ -121,12 +161,10 @@ class RealVidaPdfImport
     {
         $trim = trim($line);
 
-        // Ramo Vida
+        // Sections we ingest (writes policy_payments rows).
         if ($trim === 'Ramo Vida - Comissões antecipadas/a deduzir no mês')   return 'vida_antec';
         if ($trim === 'Ramo Vida - Rappel antecipado/a deduzir no mês')       return 'vida_rappel';
         if ($trim === 'Ramo Vida - Comissões lançadas/a deduzir no mês')      return 'vida_lancadas';
-
-        // Ramo Não Vida
         if ($trim === 'Ramo Não Vida - Comissões antecipadas/a deduzir no mês') return 'nvida_antec';
         if ($trim === 'Ramo Não Vida - Rappel antecipado/a deduzir no mês')     return 'nvida_rappel';
         if ($trim === 'Ramo Não Vida - Comissões lançadas/a deduzir no mês')    return 'nvida_lancadas';
@@ -135,6 +173,31 @@ class RealVidaPdfImport
         if ($trim === 'Ramo Vida - Pagamentos no mês')      return 'ignore';
         if ($trim === 'Ramo Não Vida - Pagamentos no mês')  return 'ignore';
         if (str_starts_with($trim, 'Conta Corrente'))       return 'ignore';
+
+        // Sections RVS emits that the xls path does NOT expose. We deliberately
+        // do not write these to policy_payments — the xls importers are the
+        // benchmark for what LF stores per receipt. Counted in stats for
+        // reconciliation visibility (see PR #59 source-of-truth alignment).
+        if ($trim === 'Ramo Vida - Acertos por apuramento final de rappel')     return 'ignore_acertos';
+        if ($trim === 'Ramo Não Vida - Acertos por apuramento final de rappel') return 'ignore_acertos';
+        if ($trim === 'Ramo Vida - Comissões AR')                                return 'ignore_ar';
+        if ($trim === 'Ramo Não Vida - Comissões AR')                            return 'ignore_ar';
+        // Bare "Comissões"/"Rappel" headers introduce balance-card summaries
+        // (Saldo transitado / Saldo final), not per-receipt rows.
+        if ($trim === 'Ramo Vida - Comissões')                                   return 'ignore_bare';
+        if ($trim === 'Ramo Não Vida - Comissões')                               return 'ignore_bare';
+        if ($trim === 'Ramo Vida - Rappel')                                      return 'ignore_bare';
+        if ($trim === 'Ramo Não Vida - Rappel')                                  return 'ignore_bare';
+
+        // Anything else that looks like a "Ramo Vida -" / "Ramo Não Vida -"
+        // section header is an RVS format change we have not yet vetted.
+        // Log loudly so it does not silently swallow rows the parser would
+        // otherwise have tried to interpret with the *previous* section's
+        // regex (the legacy `return null` behaviour).
+        if (preg_match('/^Ramo (Não )?Vida\s*-\s*/u', $trim)) {
+            Log::warning('RealVidaPdfImport: unknown RVS section header — rows will be skipped', ['header' => $trim]);
+            return 'ignore_unknown';
+        }
 
         return null;
     }
@@ -209,11 +272,15 @@ class RealVidaPdfImport
     /**
      * Rappel rows are informational only — the calculator computes rappel
      * from active production. We log the cross-check and move on.
+     *
+     * Two row shapes are emitted by RVS:
+     *   07-189808  Rappel                       2026/03/03  152,04 €  15,20 €
+     *   07-159060  Rappel - Anulação apólice    2026/03/11  717,00 €  -172,08 €
      */
     private function handleRappelRow(string $line): void
     {
         if (!preg_match(
-            '/^\s*(\d{2}-\d{6})\s+Rappel\s+(\d{4}\/\d{2}\/\d{2})\s+([\d.,]+)\s*€\s+(-?[\d.,]+)\s*€\s*$/u',
+            '/^\s*(\d{2}-\d{6})\s+Rappel(?:\s*-\s*Anulação apólice)?\s+(\d{4}\/\d{2}\/\d{2})\s+([\d.,]+)\s*€\s+(-?[\d.,]+)\s*€\s*$/u',
             $line,
             $m,
         )) {
