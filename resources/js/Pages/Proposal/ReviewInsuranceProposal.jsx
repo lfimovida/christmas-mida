@@ -92,7 +92,7 @@ export default function ReviewInsuranceProposal({
     };
     const canManagePolicy = checkCanManagePolicy();
 
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, reset } = useForm({
         new_status: proposal.status?.id || '',
         base_api: proposal.review_base_api ?? "",
         complementary_api: proposal.review_complementary_api ?? "",
@@ -117,8 +117,21 @@ export default function ReviewInsuranceProposal({
                     const policyData = response?.props?.policy || null;
                     setApprovedPolicy(policyData);
                     setIsApprovalSuccessModalOpen(true);
+                } else {
+                    handleToast({
+                        message: 'Estado da proposta atualizado',
+                        type: 'success',
+                    });
+                    reset('notes');
                 }
-            }
+            },
+            onError: () => {
+                handleToast({
+                    message: 'Não foi possível atualizar a proposta',
+                    description: 'Preencha os campos obrigatórios em falta.',
+                    type: 'error',
+                });
+            },
         });
     };
 

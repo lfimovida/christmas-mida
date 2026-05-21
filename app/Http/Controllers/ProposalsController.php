@@ -382,6 +382,7 @@ class ProposalsController extends Controller
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
             'earliestPolicyDate' => $earliestPolicyDate ?? null,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
+            'isDefaultDateRange' => $isDefaultDateRange ?? true,
         ]);
     }
 
@@ -924,9 +925,9 @@ class ProposalsController extends Controller
             return $this->handleMockInsuranceProposalUpdate($request, $id);
         }
 
-        // Only allow AdministrativeCoordinator to edit proposals
-        if ($user_role != 'AdministrativeCoordinator') {
-            abort(403, 'Only administrative coordinators can edit proposals');
+        // Only allow AdministrativeCoordinator and CEO to edit proposals
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
+            abort(403, 'Only administrative coordinators and CEO can edit proposals');
         }
 
         // Fail-safe: Ensure we're NOT in mock mode before database operations
@@ -1071,7 +1072,8 @@ class ProposalsController extends Controller
                 ->with('policy', $policy);
         }
 
-        return redirect()->intended(route('proposal.review'));
+        // Stay on the proposal page so the user keeps context (updated status + history)
+        return redirect()->route('proposal.review-insurance-specific', ['id' => $proposal->id]);
     }
 
     /**

@@ -17,6 +17,11 @@ const HistoryInfo = ({ history }) => {
     return (
         <div className="p-3 rounded-xl bg-white flex flex-col space-y-2">
             <HistoryEntry
+                title="Estado"
+                text={history.status?.name ?? "—"}
+            />
+
+            <HistoryEntry
                 title="Data"
                 text={format(
                     new Date(history.created_at),
