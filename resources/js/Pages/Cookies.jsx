@@ -46,7 +46,7 @@ export default function CookiesPage() {
 
                         <div className="prose prose-lg max-w-none bg-white rounded-2xl p-6 sm:p-8 md:p-10 lg:p-12 shadow-lg">
                             <p className="text-sm text-gray-600 mb-6">
-                                <strong>Última actualização:</strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
+                                <strong>Última actualização: </strong> {new Date().toLocaleDateString('pt-PT', { year: 'numeric', month: 'long', day: 'numeric' })}
                             </p>
 
                             <section className="mb-8">
