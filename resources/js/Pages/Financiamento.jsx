@@ -4,14 +4,14 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
-import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
 export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
-    const [rgpdConsent, setRgpdConsent] = useState(false);
-    const [rgpdError, setRgpdError] = useState("");
+    const [dataConsent, setDataConsent] = useState(false);
+    const [privacyConsent, setPrivacyConsent] = useState(false);
+    const [consentError, setConsentError] = useState("");
 
     const { data, setData, post, processing, errors, reset } = useForm({
         requested_capital: "",
@@ -42,17 +42,18 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
     const handleSubmit = (e) => {
         e.preventDefault();
 
-        // Validate RGPD consent
-        if (!rgpdConsent) {
-            setRgpdError("Deve aceitar a Política de Privacidade para continuar.");
+        // Validate both consents
+        if (!dataConsent || !privacyConsent) {
+            setConsentError("Deve aceitar ambos os termos para continuar.");
             return;
         }
-        setRgpdError("");
+        setConsentError("");
 
         post(route('financiamento.store'), {
             onSuccess: () => {
                 reset();
-                setRgpdConsent(false);
+                setDataConsent(false);
+                setPrivacyConsent(false);
 
                 // Track conversion for financiamento form submission
                 if (typeof window.gtag_report_conversion === 'function') {
@@ -206,12 +207,53 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                             </div>
 
                             {/* RGPD Consent */}
-                            <RGPDConsentCheckbox
-                                checked={rgpdConsent}
-                                onChange={setRgpdConsent}
-                                error={rgpdError}
-                                className="mt-6"
-                            />
+                            <div className="mt-6 space-y-3">
+                                <div className="flex items-start gap-3">
+                                    <input
+                                        type="checkbox"
+                                        id="data_consent"
+                                        checked={dataConsent}
+                                        onChange={(e) => setDataConsent(e.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        required
+                                    />
+                                    <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
+                                        Aceito o tratamento dos meus dados pessoais pela{" "}
+                                        <span className="font-semibold">Liberdade Financeira Lda.</span>, pertencente ao{" "}
+                                        <span className="font-semibold">Grupo Liberdade Financeira Lda.</span>, em conformidade com o RGPD.
+                                    </label>
+                                </div>
+
+                                <div className="flex items-start gap-3">
+                                    <input
+                                        type="checkbox"
+                                        id="privacy_consent"
+                                        checked={privacyConsent}
+                                        onChange={(e) => setPrivacyConsent(e.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        required
+                                    />
+                                    <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
+                                        Li e aceito a{" "}
+                                        <a
+                                            href={route("privacy-policy")}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="font-semibold hover:underline"
+                                        >
+                                            Política de Privacidade.
+                                        </a>
+                                    </label>
+                                </div>
+
+                                {consentError && (
+                                    <p className="text-sm text-red-600">{consentError}</p>
+                                )}
+
+                                <p className="text-xs text-neutral-500 leading-relaxed pt-1">
+                                    *Após o envio deste formulário, a nossa equipa entrará em contacto consigo através dos meios indicados (telefone ou email) para dar seguimento ao seu pedido.
+                                </p>
+                            </div>
 
                             {/* Submit Button */}
                             <div className="flex justify-center pt-4">
