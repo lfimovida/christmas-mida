@@ -57,9 +57,13 @@ Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favo
 // API routes for real estate leads (public, no auth required)
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
-Route::get('/financiamento', function () {
-    return Inertia::render('Financiamento');
-})->name('financiamento');
+// Public document downloads (no auth) — only documents flagged is_public=true
+// are served here; anything else 404s. Used by the public property page so
+// downloaded files keep their friendly name instead of the hashed storage path.
+Route::get('/documentos-publicos/{id}/ver', [\App\Http\Controllers\DocumentsController::class, 'publicView'])->name('documents.public.view');
+Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\DocumentsController::class, 'publicDownload'])->name('documents.public.download');
+
+Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
 
@@ -110,6 +114,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
     Route::get('/simulacoes/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
     Route::post('/simulacoes/{id}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
+
+    // RGPD consent (token-based, no auth)
+    Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
+    Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
+    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
 });
 
 Route::middleware('auth')->group(function () {
@@ -123,8 +132,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/notificacoes/{id}/marcar-lida', [\App\Http\Controllers\NotificationsController::class, 'markAsRead'])->name('notifications.mark-read');
 
     // Post-Training Follow-up routes
-    // Management routes (CEO, SuperAdmin, AcademyDirector only)
-    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector'])->group(function () {
+    // Admins (CEO, SuperAdmin, AcademyDirector) have full access; the trainee's
+    // commercial superiors (TeamDirector, JDD, Coordinators) have read-only
+    // access — controller methods enforce the admin-vs-viewer split.
+    Route::prefix('acompanhamento-pos-formacao')->name('post-training-followup.')->middleware(['verified', 'role:CEO|SuperAdmin|AcademyDirector|TeamDirector|JuniorDistrictDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
@@ -159,7 +170,15 @@ Route::middleware('auth')->group(function () {
         Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('web.commission-summary');
     });
 
-    Route::group(['prefix' => 'painel'], function () {
+    Route::group([
+        'prefix' => 'painel',
+        'middleware' => [function ($request, $next) {
+            if (! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+                return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
+            }
+            return $next($request);
+        }],
+    ], function () {
         Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
         Route::get('/analisar', [DashboardController::class, 'analyse'])->name('dashboard.analyse');
         Route::get('/leads', [DashboardController::class, 'leads'])->name('dashboard.leads');
@@ -184,6 +203,7 @@ Route::middleware('auth')->group(function () {
 
 
     Route::get('/apolices', PolicyController::class)->name('policies');
+    Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
     Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
     Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
     Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
@@ -218,7 +238,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/concluidos/{status}', [\App\Http\Controllers\ProcessManagementController::class, 'showCompleted'])
             ->name('process.completed');
 
-        Route::get('/emissor/{issuer}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
+        Route::get('/emissor/{issuerId}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
+            ->whereNumber('issuerId')
             ->name('process.issuer');
 
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])

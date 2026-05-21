@@ -1,0 +1,26 @@
+policy_number,titular,start_date_pdf,in_db,cancel_date_db,policy_status,cancellation_cycle,in_april_cycle,commission_user,commission_user_role,notes
+93/060909,"Jorge Augusto Aniceto Santos",27-11-2020,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"
+93/060911,"Jorge Augusto Aniceto Santos",28-11-2020,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"
+93/060912,"Jorge Augusto Aniceto Santos",28-11-2020,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"
+07/090075,"Jorge Alexandre Alves Jacinto Silva",30-04-2022,yes,2026-03-30,,2026/4,no,"Carlos Guerreiro dos Santos Gonçalves",Consultant,"wallet_age_no_refund (48 months from sale to cancel)"
+07/096628,"Ligia Maria Monteiro C Imaginario Jesus",31-07-2022,yes,2026-03-31,,2026/4,no,"Lucinda da Conceição Miguel da Silva",Consultant,"wallet_age_no_refund (44 months from sale to cancel)"
+07/100637,"Nuno Ricardo Ferreira Santos Marques",03-11-2022,yes,2026-03-03,,2026/4,no,"Nelson Fernando Luís Pires",Consultant,"wallet_age_no_refund (40 months from sale to cancel)"
+91/026812,"Mariana Garraio Pinheiro",07-02-2023,yes,2026-03-07,,2026/4,no,"Cláudia Pinheiro",Consultant,"wallet_age_no_refund (37 months from sale to cancel)"
+08/041647,"Mariana Garraio Pinheiro",30-06-2023,yes,2026-03-30,,2026/4,no,"Cláudia Pinheiro",Consultant,"wallet_age_no_refund (33 months from sale to cancel)"
+08/041981,"Carla Maria Marreiros Fernandes Borba",17-07-2023,yes,2026-03-17,,2026/4,no,"Diana Maria Marreiros Fernandes Borba",Consultant,"wallet_age_no_refund (32 months from sale to cancel)"
+07/132574,"Ruben Goncalo Carvalho Bernardo",12-02-2024,yes,2026-03-12,,2026/4,no,"Francisco José Meireles Barbosa",CEO,"policy_owner_no_commission_role (role=CEO)"
+91/045243,"Isidro Lapirdo Elias",23-02-2024,yes,2026-03-23,,2026/4,no,"Francisco José Meireles Barbosa",CEO,"policy_owner_no_commission_role (role=CEO)"
+91/046574,"Ariana Raquel Dias Meireles",20-03-2024,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"
+07/145395,"Antonio Santos Fonseca",25-08-2024,yes,2026-03-25,,2026/4,yes,"Paulo Andrade",Consultant,
+07/156444,"Cidalia Maria Sardinha Rodrigues Correia",31-12-2024,yes,2026-03-31,,2026/3,no,"Luís Bicho",TeamDirector,"cancelled_in_earlier_cycle (2026/3)"
+07/157865,"Carlos Alberto Gonçalves Monteiro Mota",31-01-2025,yes,2026-03-31,,2026/4,no,"ANA PARIS",Consultant,"wallet_age_no_refund (14 months from sale to cancel)"
+07/159576,"Ana Isabel Fale Santos",28-01-2025,yes,2026-03-28,,2026/4,yes,"Paulo Reis",Consultant,
+07/160441,"Durval Ceu Camelo Mexia",10-03-2025,yes,2026-03-10,,2026/4,yes,"Luís Bicho",TeamDirector,
+93/075445,"Joao Robson Santos Bortolotto",04-04-2025,yes,2026-04-04,,2026/4,no,"Cátia Marisa Santos",Consultant,"wallet_age_no_refund (12 months from sale to cancel)"
+08/057387,"Raquel Jesus Bonita Conceição",30-06-2025,yes,2026-03-30,,2026/4,yes,"João Marques; Luís Bicho",TeamDirector,
+07/173031,"Paulo Jorge Serra Rondão Pepe",30-09-2025,yes,2026-03-30,,2026/4,yes,"João Marques; Luís Bicho",TeamDirector,
+08/059525,"Arlindo Rosa Quiterio",18-08-2025,yes,2026-03-18,,2026/4,yes,"Arlindo Quitério",Consultant,
+08/060514,"Francisco Xavier Dores Monteiro",30-09-2025,yes,2026-03-30,,2026/4,yes,"Dora Silveira",Consultant,
+07/183611,"Carlos Manuel Lopes Nascimento",31-12-2025,yes,2026-03-31,,2026/4,no,"Francisco José Meireles Barbosa",CEO,"policy_owner_no_commission_role (role=CEO)"
+08/064805,"Tabanitha Terez Mcdaniel",23-04-2026,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"
+91/083118,"Ana Paula Carvalho Baptista",21-04-2026,no,,,,no,,,"policy_not_in_db (carry-over of 95 missing)"

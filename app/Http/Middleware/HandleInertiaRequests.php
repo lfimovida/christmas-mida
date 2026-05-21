@@ -47,6 +47,13 @@ class HandleInertiaRequests extends Middleware
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
             ],
+            // True only for users who can have an active personal post-training
+            // form (Consultant / TeamDirector / JuniorDistrictDirector) AND are
+            // still inside the 30-day window after their training_end_date.
+            // Trainees never have an active form so they are excluded entirely.
+            'postTrainingFollowupVisible' => $user
+                && $user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+                && $user->withinPostTrainingWindow(),
         ];
     }
 }

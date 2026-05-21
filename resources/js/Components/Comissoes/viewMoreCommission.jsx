@@ -211,7 +211,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                       Valor Bruto: {formatarCurrency(commissionSummary?.gross_commission || 0)}
                     </span>
                     <span className="text-sm font-bold text-green-600">
-                      Valor Líquido: {formatarCurrency(Math.max(0, (commissionSummary?.gross_commission || 0) - (commissionSummary?.retention_fund || 0)))}
+                      Valor Líquido: {formatarCurrency(commissionSummary?.net_amount || 0)}
                     </span>
                   </div>
                 </div>
@@ -304,7 +304,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 )}
 
-                {commissionSummary?.insurance_totals?.P && (
+                {commissionSummary?.insurance_totals && Object.keys(commissionSummary.insurance_totals).length > 0 && (
                   <div className="px-4 mt-4">
                     <Card className="bg-green-50 border-green-200">
                       <CardContent className="p-4">
@@ -313,14 +313,24 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                           <div className="flex justify-between">
                             <span className="text-sm">Bónus a Receber:</span>
                             <span className="font-bold text-green-600">
-                              {formatarCurrency(commissionSummary.insurance_totals.P.bonus_receivable || 0)}
+                              {formatarCurrency(
+                                Object.values(commissionSummary.insurance_totals).reduce(
+                                  (s, t) => s + (t?.bonus_receivable || 0), 0
+                                )
+                              )}
                             </span>
                           </div>
-                          {commissionSummary.insurance_totals.P.bonus_refund > 0 && (
+                          {Object.values(commissionSummary.insurance_totals).reduce(
+                            (s, t) => s + (t?.bonus_refund || 0), 0
+                          ) > 0 && (
                             <div className="flex justify-between">
                               <span className="text-sm">Bónus a Devolver:</span>
                               <span className="font-bold text-red-600">
-                                {formatarCurrency(commissionSummary.insurance_totals.P.bonus_refund || 0)}
+                                {formatarCurrency(
+                                  Object.values(commissionSummary.insurance_totals).reduce(
+                                    (s, t) => s + (t?.bonus_refund || 0), 0
+                                  )
+                                )}
                               </span>
                             </div>
                           )}
@@ -577,7 +587,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   year: commissionSummary.year,
                   status: commissionSummary.status,
                   total_amount: commissionSummary.gross_commission,
-                  total_value: Math.max(0, commissionSummary.gross_commission - commissionSummary.retention_fund),
+                  total_value: commissionSummary.net_amount,
                   gross_commission: commissionSummary.gross_commission,
                   retention_fund: commissionSummary.retention_fund,
                   commission_refund_total: commissionSummary.commission_refund_total,
@@ -593,6 +603,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   user: commissionSummary.user,
                   adjustments: commissionSummary.adjustments || [],
                   adjustments_total: commissionSummary.adjustments_total || 0,
+                  published: commissionSummary.published || false,
                 }}
                 commissions={commissionSummary.policies || []}
                 fundings={commissionSummary.fundings || []}

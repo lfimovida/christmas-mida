@@ -325,7 +325,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
     return (
         <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28 relative group">
             <a
-                href={document.url}
+                href={route('documents.view', document.id)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-accent transition-colors cursor-pointer"
@@ -1621,6 +1621,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
 
+    // Terminal "Recusado RGPD" state — the proposal is dead due to the
+    // consent record. The detail page renders a banner and hides the stage
+    // editor so the user sees a clear "this is over" signal. Backend
+    // permissions already deny edits for this stage; this is the UI mirror.
+    const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
+    const rgpdConsent = proposal?.rgpdConsent;
+    const rgpdRejectionDate = rgpdConsent?.rejected_at_formatted || '';
+    const rgpdRejectionReason = rgpdConsent?.rejected_explicit
+        ? 'O cliente recusou explicitamente o consentimento RGPD'
+        : 'O cliente não confirmou o consentimento RGPD dentro do prazo de 7 dias';
+
     // Check if this is a public submission (no creator)
     const isPublicSubmission = !proposal?.creator;
 
@@ -1695,32 +1706,45 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         setCurrentStage(stage);
     };
 
+    const submitStageUpdate = (extraPayload = {}) => {
+        setIsSaving(true);
+        router.patch(route('process.update-stage-detail', { id: proposal.id }), {
+            stage: currentStage,
+            notes: processNotes || "",
+            ...extraPayload,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
+            },
+            onError: (errors) => {
+                console.error('Error saving stage:', errors);
+                // The "RGPD já enviado" case ships a confirmation flag — give the
+                // user a chance to confirm a resend instead of dead-ending in a toast.
+                if (errors?.requires_rgpd_resend_confirmation) {
+                    const proceed = window.confirm(
+                        (errors.stage || 'O pedido de RGPD já foi enviado a este cliente.')
+                        + '\n\nPretende reenviar o pedido?'
+                    );
+                    if (proceed) {
+                        submitStageUpdate({ confirm_resend_rgpd: true });
+                    }
+                    return;
+                }
+                handleToast({
+                    message: errors?.stage || 'Erro ao guardar processo',
+                    type: 'error',
+                });
+            },
+            onFinish: () => {
+                setIsSaving(false);
+            }
+        });
+    };
+
     const handleSave = async () => {
         if (!proposal?.id) return;
-
-        setIsSaving(true);
-        try {
-            await router.patch(route('process.update-stage-detail', { id: proposal.id }), {
-                stage: currentStage,
-                notes: processNotes || ""
-            }, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
-                },
-                onError: (errors) => {
-                    console.error('Error saving stage:', errors);
-                    handleToast({ message: 'Erro ao guardar processo', type: 'error' });
-                },
-                onFinish: () => {
-                    setIsSaving(false);
-                }
-            });
-        } catch (error) {
-            console.error('Error saving stage:', error);
-            handleToast({ message: 'Erro ao guardar processo', type: 'error' });
-            setIsSaving(false);
-        }
+        submitStageUpdate();
     };
 
     // Handle back navigation based on where user came from
@@ -1746,8 +1770,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 router.visit(route('process.completed', { status: decodedFilter }));
                 break;
             case 'issuer':
-                const encodedIssuer = encodeURIComponent(decodedFilter);
-                router.visit(route('process.issuer', { issuer: encodedIssuer }));
+                router.visit(route('process.issuer', { issuerId: decodedFilter }));
                 break;
             default:
                 router.visit(route('processes'));
@@ -1819,7 +1842,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
-                        currentIssuer={from === 'issuer' && filter ? decodeURIComponent(filter) : null}
+                        currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
@@ -1937,30 +1960,61 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </div>
                         </section>
 
+                        {/* RGPD Rejection Banner */}
+                        {isRgpdRejected && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="bg-red-50 border-l-4 border-red-500 rounded-lg p-4 sm:p-5 shadow-sm">
+                                    <div className="flex items-start gap-3">
+                                        <div className="flex-shrink-0 mt-0.5">
+                                            <svg className="w-6 h-6 text-red-600" fill="currentColor" viewBox="0 0 20 20">
+                                                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
+                                            </svg>
+                                        </div>
+                                        <div className="flex-1">
+                                            <h3 className="text-red-800 font-bold text-base sm:text-lg mb-1">
+                                                Proposta recusada — RGPD não aceite
+                                            </h3>
+                                            <p className="text-red-700 text-sm sm:text-base">
+                                                {rgpdRejectionReason}
+                                                {rgpdRejectionDate ? ` (${rgpdRejectionDate})` : ''}.
+                                            </p>
+                                            <p className="text-red-700 text-sm sm:text-base mt-2">
+                                                Esta proposta está num estado terminal e não pode ser editada.
+                                                Para retomar com o cliente, crie uma <strong>nova proposta</strong>.
+                                                Pode continuar a adicionar notas para registar follow-up.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
                         {/* Main Content Section */}
-                        <section className="mb-6 sm:mb-8">
-                            <div className="flex flex-col lg:flex-row lg:items-stretch gap-4 sm:gap-6">
-                                <div className="w-full lg:w-[30%] flex">
-                                    <PendingSideCard
-                                        pendingSide={pendingSide}
-                                        onSideChange={setPendingSide}
-                                        proposalId={proposal?.id}
-                                        canEdit={effectivePermissions.canEditPendingSide}
-                                    />
+                        {!isRgpdRejected && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="flex flex-col lg:flex-row lg:items-stretch gap-4 sm:gap-6">
+                                    <div className="w-full lg:w-[30%] flex">
+                                        <PendingSideCard
+                                            pendingSide={pendingSide}
+                                            onSideChange={setPendingSide}
+                                            proposalId={proposal?.id}
+                                            canEdit={effectivePermissions.canEditPendingSide}
+                                        />
+                                    </div>
+                                    <div className="w-full lg:w-[70%] flex">
+                                        <ProcessStageCard
+                                            stages={[]}
+                                            currentStage={currentStage}
+                                            onStageChange={handleStageChange}
+                                            onSave={handleSave}
+                                            isSaving={isSaving}
+                                            canEdit={effectivePermissions.canEditStage}
+                                            canSetFinalStage={effectivePermissions.canSetFinalStage}
+                                        />
+                                    </div>
                                 </div>
-                                <div className="w-full lg:w-[70%] flex">
-                                    <ProcessStageCard
-                                        stages={[]}
-                                        currentStage={currentStage}
-                                        onStageChange={handleStageChange}
-                                        onSave={handleSave}
-                                        isSaving={isSaving}
-                                        canEdit={effectivePermissions.canEditStage}
-                                        canSetFinalStage={effectivePermissions.canSetFinalStage}
-                                    />
-                                </div>
-                            </div>
-                        </section>
+                            </section>
+                        )}
 
                         {/* Details Section */}
                         <section className="mb-6 sm:mb-8">
@@ -1973,7 +2027,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
 
                         {/* Assignment Section - Only show for users with reassign permission */}
-                        {effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
+                        {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
                             <section className="mb-6 sm:mb-8">
                                 <AssignmentCard
                                     itemId={proposal?.id}

@@ -5,7 +5,6 @@ import {
     PersonIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
-import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 
 export default function TraineeResponsibilities() {
     return (
@@ -34,7 +33,6 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.schedule")}
                 invertColors
             />
-            <MyPostTrainingFollowupCard invertColors />
         </div>
     );
 }

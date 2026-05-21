@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use Carbon\Carbon;
@@ -377,6 +378,76 @@ class FundingProposalEmissionController extends Controller
                 );
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
+
+            // RGPD consent request — send to the first holder so they can confirm processing
+            // of their personal data. Best-effort: a failure here must not roll back the proposal.
+            try {
+                $firstHolderRecord = $fundingProposal->accountHolders()
+                    ->where('first_holder', true)
+                    ->first();
+
+                if ($firstHolderRecord && filter_var($firstHolderRecord->email, FILTER_VALIDATE_EMAIL)) {
+                    $consent = ProposalRgpdConsent::create([
+                        'proposal_id'       => $proposalDB->id,
+                        'account_holder_id' => $firstHolderRecord->id,
+                        'consultant_id'     => $proposalDB->creator_id,
+                        'client_email'      => $firstHolderRecord->email,
+                        'client_name'       => $firstHolderRecord->name,
+                        'sent_at'           => now(),
+                    ]);
+
+                    $emailSent = EmailNotificationService::send(
+                        'rgpd_consent_request',
+                        [
+                            'client_name' => $consent->client_name,
+                            'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
+                            'proposal_id' => $proposalDB->id,
+                        ],
+                        $proposalDB,
+                        $consent->client_email
+                    );
+
+                    // Only promote the funnel stage if the consent email actually
+                    // left the system. If it failed (notification type missing,
+                    // SMTP down, etc.) the proposal stays in "Novo" so the
+                    // consultant can see something went wrong and react.
+                    if ($emailSent) {
+                        $proposalDB->stage = 'RGPD enviado';
+                        $proposalDB->save();
+
+                        // Notify ONLY the creator that the consent email left
+                        // successfully. The other configured recipients (CEO,
+                        // CreditManager, FinancialDirector) already received
+                        // "Nova Proposta de Financiamento" for the same event —
+                        // adding "Estado mudou para RGPD enviado" would be
+                        // redundant and confuse the chronology in their inbox.
+                        try {
+                            $creator = $proposalDB->creator;
+                            if ($creator) {
+                                $creator->notify(new \App\Notifications\FundingStageChangedNotification([
+                                    'old_stage'       => 'Novo',
+                                    'new_stage'       => 'RGPD enviado',
+                                    'proposal_id'     => $proposalDB->id,
+                                    'proposal_number' => $proposalDB->number,
+                                    'client_name'     => $firstHolderRecord->name,
+                                ], $proposalDB));
+                            }
+                        } catch (\Throwable $e) {
+                            Log::warning('Failed to notify creator of RGPD enviado stage', [
+                                'proposal_id' => $proposalDB->id,
+                                'error'       => $e->getMessage(),
+                            ]);
+                        }
+                    } else {
+                        Log::warning('RGPD consent email NOT sent; proposal stays in "Novo"', [
+                            'proposal_id' => $proposalDB->id,
+                            'consent_id'  => $consent->id,
+                        ]);
+                    }
+                }
+            } catch (\Exception $e) {
+                Log::warning('Failed to dispatch RGPD consent request: ' . $e->getMessage());
             }
 
             // Clear session after successful submission

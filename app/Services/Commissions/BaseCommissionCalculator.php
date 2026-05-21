@@ -71,9 +71,13 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     abstract protected function getCommissionRole(): string;
 
-    protected function getCommissionRatesForPolicy(Policy $policy)
+    protected function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
-        $rates = CommissionSetting::getInsuranceRates('global', $this->getCommissionRole(), $policy->insuranceType->slug, $this->date);
+        // For cancellation refunds, callers pass $policy->start_date so the
+        // historical rate that was actually paid is the same rate refunded.
+        // Active production falls through to $this->date (current period).
+        $date = $at ?? $this->date;
+        $rates = CommissionSetting::getInsuranceRates('global', $this->getCommissionRole(), $policy->insuranceType->slug, $date);
 
         return [
             'base' => $rates['base_commission'],
@@ -98,7 +102,13 @@ abstract class BaseCommissionCalculator implements CommissionInterface
                     ? \Carbon\Carbon::parse($policy->cancel_date)
                     : $this->date;
                 $policyAPI = $policy->totalApiAt($policyDate);
-                $commissionRates = $this->getCommissionRatesForPolicy($policy);
+                // For cancellations refund at the rate paid at sale time, not
+                // the current rate — otherwise a mid-year rate change shifts
+                // the clawback away from what was originally received.
+                $rateDate = $isCancelled && $policy->start_date
+                    ? \Carbon\Carbon::parse($policy->start_date)
+                    : null;
+                $commissionRates = $this->getCommissionRatesForPolicy($policy, $rateDate);
                 $apiAt = $policy->apiAt($policyDate);
 
                 $commission = $isCancelled

@@ -5,7 +5,7 @@ export default function MyPostTrainingFollowupCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={PostTrainingFollowupIcon}
-            title="Acompanhamento Pós-Formação"
+            title="O Meu Acompanhamento Pós-Formação"
             onClick={route("my-post-training-followup.index")}
             {...props}
         />

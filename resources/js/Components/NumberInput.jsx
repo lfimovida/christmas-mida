@@ -76,7 +76,9 @@ export default forwardRef(function NumberInput(
                     "focus:ring-0 rounded-3xl min-h-[3rem] h-12 mt-1 block w-full bg-primary-light text-black " +
                     (errorMessage
                         ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
-                        : "border-none focus:border-none focus:ring-0 ") +
+                        : className.includes('border')
+                            ? "focus:ring-0 "
+                            : "border-none focus:border-none focus:ring-0 ") +
                     (disabled ? " opacity-50 cursor-not-allowed " : " ") +
                     " " +
                     className

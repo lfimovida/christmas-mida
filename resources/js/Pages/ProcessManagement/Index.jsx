@@ -1,7 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 
 // Priority Icon Components
 function PriorityHighIcon({ className = "" }) {
@@ -83,11 +83,9 @@ function Stage({ count, label }) {
 }
 
 // Issuer Card Component
-function IssuerCard({ name }) {
+function IssuerCard({ id, name }) {
     const handleClick = () => {
-        // URL encode the issuer name to handle spaces and special characters
-        const encodedIssuer = encodeURIComponent(name);
-        router.visit(route('process.issuer', { issuer: encodedIssuer }));
+        router.visit(route('process.issuer', { issuerId: id }));
     };
 
     return (
@@ -123,6 +121,10 @@ function CanceladosIcon({ className = "" }) {
     );
 }
 
+function RecusadosRgpdIcon({ className = "" }) {
+    return <FaBan className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-warning ${className}`} />;
+}
+
 // Completed Card Component
 function CompletedCard({ Icon, label }) {
     const handleClick = () => {
@@ -130,7 +132,8 @@ function CompletedCard({ Icon, label }) {
         const statusMap = {
             "Escriturados": "escriturados",
             "Descontinuados": "descontinuados",
-            "Cancelados": "cancelados"
+            "Cancelados": "cancelados",
+            "Recusados RGPD": "recusados-rgpd",
         };
         const status = statusMap[label] || label.toLowerCase();
         router.visit(route('process.completed', { status: status }));
@@ -153,7 +156,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
-    const issuersData = issuers.length > 0 ? issuers.map(issuer => issuer.name) : [];
+    const issuersData = issuers;
     const showIssuers = userRole !== 'Consultant';
 
     return (
@@ -275,8 +278,8 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                             <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
                                 {issuersData.length > 0 ? (
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
-                                        {issuersData.map((issuer, index) => (
-                                            <IssuerCard key={index} name={issuer} />
+                                        {issuersData.map((issuer) => (
+                                            <IssuerCard key={issuer.id} id={issuer.id} name={issuer.name} />
                                         ))}
                                     </div>
                                 ) : (
@@ -298,12 +301,11 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
 
                         {/* Completed Cards */}
                         <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-4xl mx-auto px-2 sm:px-4 md:px-6">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
+                            <div className="grid grid-cols-2 md:grid-cols-4 justify-center items-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
                                 <CompletedCard Icon={EscrituradosIcon} label="Escriturados" />
                                 <CompletedCard Icon={DescontinuadosIcon} label="Descontinuados" />
-                                <div className="col-span-2 sm:col-span-1 flex justify-center">
-                                    <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
-                                </div>
+                                <CompletedCard Icon={CanceladosIcon} label="Cancelados" />
+                                <CompletedCard Icon={RecusadosRgpdIcon} label="Recusados RGPD" />
                             </div>
                         </div>
                     </div>

@@ -763,7 +763,11 @@ class CommissionController extends Controller
         $adjustedGross = $commission->getActiveOnlyGrossCommission();
         $adjustedRefundTotal = (float) $commission->commission_refund_total;
         $adjustedRetention = (float) $commission->retention_fund;
-        $adjustedNet = (float) $commission->net_amount;
+        // Trust the stored net_amount (the calculator already netted gross of
+        // refund / wallet_refund / bonus_refund). Recomputing here from the
+        // active-only gross drifted by 0.02€ from rounding twice. Adjustments
+        // ride on top.
+        $adjustedNet = (float) $commission->net_amount + (float) $commission->adjustments->sum('amount');
 
         return response()->json([
             'id' => $commission->id,
@@ -820,6 +824,7 @@ class CommissionController extends Controller
             'adjustments_total' => (float) $commission->adjustments->sum('amount'),
             'has_receipt' => $commission->hasReceipt(),
             'receipt_file_name' => $commission->receipt->file_name ?? null,
+            'published' => GeneralSetting::isCommissionMonthPublished((int) $commission->year, (int) $commission->month),
             'created_at' => $commission->created_at,
             'updated_at' => $commission->updated_at,
         ]);
@@ -988,7 +993,7 @@ class CommissionController extends Controller
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
 
-        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals'])
+        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals', 'adjustments'])
             ->where('year', $year)
             ->where('month', $month)
             ->orderByDesc('net_amount')
@@ -999,9 +1004,12 @@ class CommissionController extends Controller
                     'user_id' => $c->user_id,
                     'user_name' => $c->user?->name ?? 'N/A',
                     'user_role' => $c->user?->getRoleNames()->first() ?? 'N/A',
-                    'net_amount' => (float) $c->net_amount,
+                    // Trust stored net_amount + add adjustments. See note in
+                    // getCommissionSummary().
+                    'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
                     'gross_commission' => $c->getActiveOnlyGrossCommission(),
                     'retention_fund' => (float) $c->retention_fund,
+                    'commission_refund_total' => (float) $c->commission_refund_total,
                     'total_api' => (float) $c->total_api,
                 ];
             });

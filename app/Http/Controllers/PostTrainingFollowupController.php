@@ -15,16 +15,62 @@ use Inertia\Inertia;
 
 class PostTrainingFollowupController extends Controller
 {
+    private const ADMIN_ROLES = ['CEO', 'SuperAdmin', 'AcademyDirector'];
+
+    private const VIEWER_ROLES = [
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'Coordinator',
+        'NationalCoordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+    ];
+
     /**
-     * Check if user has access (CEO, SuperAdmin, AcademyDirector)
+     * Roles with full write access (create/send/review/notes).
      */
-    private function checkUserAccess(): void
+    private function checkAdminAccess(): void
     {
         $user = Auth::user();
 
-        if (!$user->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector'])) {
+        if (!$user->hasAnyRole(self::ADMIN_ROLES)) {
             abort(403, 'Acesso negado. Apenas CEO, SuperAdmin ou Diretor de Academia podem aceder.');
         }
+    }
+
+    /**
+     * Admins + commercial superiors of the trainee (read-only).
+     */
+    private function checkViewerAccess(): void
+    {
+        $user = Auth::user();
+
+        if (!$user->hasAnyRole(array_merge(self::ADMIN_ROLES, self::VIEWER_ROLES))) {
+            abort(403, 'Acesso negado.');
+        }
+    }
+
+    /**
+     * True for users with read-only access (commercial superiors who are not admins).
+     */
+    private function isViewer(): bool
+    {
+        $user = Auth::user();
+
+        return !$user->hasAnyRole(self::ADMIN_ROLES)
+            && $user->hasAnyRole(self::VIEWER_ROLES);
+    }
+
+    /**
+     * Subordinate user IDs visible to a viewer. Admins get null (no scoping).
+     */
+    private function viewerSubordinateIds(): ?array
+    {
+        if (!$this->isViewer()) {
+            return null;
+        }
+
+        return Auth::user()->getAllSubordinates()->pluck('id')->all();
     }
 
 
@@ -33,7 +79,9 @@ class PostTrainingFollowupController extends Controller
      */
     public function index()
     {
-        $this->checkUserAccess();
+        $this->checkViewerAccess();
+        $isViewer = $this->isViewer();
+        $subordinateIds = $this->viewerSubordinateIds();
 
         $questionSet = PostTrainingQuestionSet::where('is_active', true)
             ->with(['activeVersion.questions'])
@@ -72,9 +120,26 @@ class PostTrainingFollowupController extends Controller
                     $q->where('question_set_id', $filterQuestionSetId);
                 });
             })
+            ->when($isViewer, function ($query) use ($subordinateIds) {
+                $query->whereIn('user_id', $subordinateIds);
+            })
             ->orderBy('created_at', 'desc')
             ->paginate(20)
             ->withQueryString();
+
+        // Viewers don't get the Users tab — only the (filtered) Submissions tab.
+        if ($isViewer) {
+            return Inertia::render('PostTrainingFollowup/Index', [
+                'questionSet' => $questionSetData,
+                'submissions' => $submissions,
+                'users' => [],
+                'allQuestionSets' => $allQuestionSets,
+                'selectedQuestionSetId' => $filterQuestionSetId ? (int) $filterQuestionSetId : null,
+                'activeSetUserStatuses' => collect(),
+                'initialTab' => 'submissions',
+                'isViewer' => true,
+            ]);
+        }
 
         // Users tab: always scoped to the active set regardless of the submissions filter
         $activeSetUserStatuses = $questionSet
@@ -85,7 +150,17 @@ class PostTrainingFollowupController extends Controller
                 ->mapWithKeys(fn($s) => [$s->user_id => $s->status])
             : collect();
 
+        // Only list users who are within the 30-day post-training window — the
+        // form is pointless for anyone outside it, and listing them invites
+        // accidental sends.
+        $today = now()->startOfDay();
+        $windowStart = $today->copy()->subDays(30);
         $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
+            ->whereHas('academyTrainee', function ($q) use ($today, $windowStart) {
+                $q->whereNotNull('training_end_date')
+                  ->where('training_end_date', '<=', $today)
+                  ->where('training_end_date', '>=', $windowStart);
+            })
             ->with(['roles'])
             ->orderBy('name')
             ->get()
@@ -108,6 +183,7 @@ class PostTrainingFollowupController extends Controller
             'selectedQuestionSetId' => $filterQuestionSetId ? (int) $filterQuestionSetId : null,
             'activeSetUserStatuses' => $activeSetUserStatuses,
             'initialTab' => request('tab', 'users'),
+            'isViewer' => false,
         ]);
     }
 
@@ -116,7 +192,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function create()
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $questionSet = PostTrainingQuestionSet::where('is_active', true)
             ->with(['activeVersion.questions'])
@@ -153,7 +229,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function store(Request $request)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
         
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -228,7 +304,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function show($id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
         $questionSet = PostTrainingQuestionSet::with(['activeVersion.questions'])
             ->findOrFail($id);
 
@@ -263,7 +339,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -282,7 +358,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function sendForm(Request $request)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
         
         $validated = $request->validate([
             'user_ids' => 'required|array|min:1',
@@ -356,7 +432,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function getUsers()
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
         $users = User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
             ->with(['roles'])
             ->orderBy('name')
@@ -380,7 +456,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function getSubmissions(Request $request)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $query = PostTrainingFormSubmission::with(['user', 'version.questionSet', 'answers.question', 'notes.user']);
 
@@ -412,7 +488,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function showSubmission($id)
     {
-        $this->checkUserAccess();
+        $this->checkViewerAccess();
 
         $submission = PostTrainingFormSubmission::with([
             'user',
@@ -421,6 +497,14 @@ class PostTrainingFollowupController extends Controller
             'answers.question',
             'notes.user.roles'
         ])->findOrFail($id);
+
+        $isViewer = $this->isViewer();
+        if ($isViewer) {
+            $subordinateIds = $this->viewerSubordinateIds();
+            if (!in_array($submission->user_id, $subordinateIds, true)) {
+                abort(403, 'Não tem permissão para aceder a esta submissão.');
+            }
+        }
 
         // Prepare questions with answers
         $questions = $submission->version->questions->map(function ($question) use ($submission) {
@@ -469,6 +553,7 @@ class PostTrainingFollowupController extends Controller
                     'created_at' => $note->created_at->toISOString(),
                 ];
             }),
+            'isViewer' => $isViewer,
         ]);
     }
 
@@ -477,7 +562,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function closeQuestionSet($id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $questionSet = PostTrainingQuestionSet::findOrFail($id);
         $questionSet->update(['is_active' => false]);
@@ -491,7 +576,7 @@ class PostTrainingFollowupController extends Controller
      */
     public function markAsReviewed($id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $submission = PostTrainingFormSubmission::findOrFail($id);
 

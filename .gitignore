@@ -17,3 +17,5 @@ yarn-error.log
 /.fleet
 /.idea
 /.vscode
+# Local throwaway scripts (one-off DB ops, validations against PII data)
+/tmp/

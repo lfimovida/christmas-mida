@@ -174,6 +174,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
             "Escriturados": "escriturados",
             "Descontinuados": "descontinuados",
             "Cancelados": "cancelados",
+            "Recusados RGPD": "recusados-rgpd",
         };
         const routeStatus = statusToRoute[consultant.status] || consultant.status.toLowerCase();
         const url = route('process.detail', { processId: consultant.processId });
@@ -391,6 +392,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         "escriturados": "Escriturados",
         "descontinuados": "Descontinuados",
         "cancelados": "Cancelados",
+        "recusados-rgpd": "Recusados RGPD",
     };
 
     const statusLabel = statusLabels[status] || status;
@@ -488,7 +490,8 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                 const stageMap = {
                     "escriturados": "Escriturado",
                     "descontinuados": "Descontinuado",
-                    "cancelados": "Cancelado"
+                    "cancelados": "Cancelado",
+                    "recusados-rgpd": "Recusado RGPD",
                 };
                 const newStage = stageMap[targetType] || targetType;
                 

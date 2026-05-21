@@ -1,0 +1,169 @@
+const FALLBACK = "a indicar brevemente";
+
+function Field({ value }) {
+    const display = value && String(value).trim().length > 0 ? value : FALLBACK;
+    const isFallback = display === FALLBACK;
+    return (
+        <span className={isFallback ? "italic text-neutral-400" : "text-neutral-900"}>
+            {display}
+        </span>
+    );
+}
+
+export default function CreditIntermediationDisclosure({
+    civilLiabilityPolicyNumber = "",
+    civilLiabilityPolicyValidUntil = "",
+    insuranceContractsNumber = "",
+    insuranceContractsValidityPeriod = "",
+} = {}) {
+    return (
+        <div className="mt-10 sm:mt-12 space-y-8">
+            <section className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm text-neutral-700 text-sm sm:text-[15px] leading-relaxed">
+                <h3 className="text-primary font-black uppercase tracking-wide text-lg sm:text-xl mb-6">
+                    Informação ao Consumidor
+                </h3>
+
+                <p>
+                    A <strong>LIBERDADE FINANCEIRA, LDA (NIF 517750201)</strong>, pertencente ao{" "}
+                    <strong>GRUPO LIBERDADE FINANCEIRA</strong>, com sede na Rua João Pinto Delgado,
+                    Lote 17, 6º 9.D, 8500-326 Portimão, é um Intermediário de Crédito Vinculado,
+                    registado no Banco de Portugal sob o n.º <strong>0007611</strong>.
+                </p>
+
+                <p className="mt-4">
+                    <strong>Serviços Autorizados:</strong> Apresentação ou proposta de contratos de
+                    crédito a consumidores; Assistência a consumidores, mediante a realização de atos
+                    preparatórios ou de outros trabalhos de gestão pré-contratual relativamente a
+                    contratos de crédito que não tenham sido por si apresentados ou propostos.
+                </p>
+
+                <p className="mt-4">
+                    <strong>Entidade Garante:</strong> Responsabilidade Civil profissional garantida
+                    pela Hiscox, S.A. – Sucursal em Portugal, Apólice n.º{" "}
+                    <Field value={civilLiabilityPolicyNumber} />, válida até{" "}
+                    <Field value={civilLiabilityPolicyValidUntil} />.
+                </p>
+
+                <hr className="my-6 border-neutral-200" />
+
+                <dl className="space-y-3">
+                    <div>
+                        <dt className="inline font-bold">1- Denominação: </dt>
+                        <dd className="inline">LIBERDADE FINANCEIRA, LDA</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">2- Sede: </dt>
+                        <dd className="inline">
+                            Rua João Pinto Delgado, Lote 17, 6º 9.D, caixa 609 - Urbanização Encosta
+                            do Vau da Rocha, 8500-326 Portimão
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">
+                            3- Número de registo junto do Banco de Portugal:{" "}
+                        </dt>
+                        <dd className="inline">0007611</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">4- Contacto telefónico: </dt>
+                        <dd className="inline">
+                            <a href="tel:+351913651115" className="text-accent hover:underline">
+                                913 651 115
+                            </a>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">5- Endereço de correio eletrónico: </dt>
+                        <dd className="inline">
+                            <a
+                                href="mailto:financiamento@lfimovida.pt"
+                                className="text-accent hover:underline"
+                            >
+                                financiamento@lfimovida.pt
+                            </a>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">
+                            6- Categoria de intermediário de crédito:{" "}
+                        </dt>
+                        <dd className="inline">Intermediário de crédito vinculado</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">
+                            7- Mutuantes com quem mantém contrato de vinculação:{" "}
+                        </dt>
+                        <dd className="inline">
+                            Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta,
+                            S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa
+                            Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter,
+                            S.A. - Sucursal em Portugal.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">8- Regime de exclusividade: </dt>
+                        <dd className="inline">Não</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">9- Serviços de intermediação de crédito: </dt>
+                        <dd className="inline">
+                            Apresentação ou proposta de contratos de crédito a consumidores;
+                            Assistência a consumidores, mediante a realização de atos preparatórios
+                            ou de outros trabalhos de gestão pré-contratual relativamente a
+                            contratos de crédito que não tenham sido por si apresentados ou
+                            propostos.
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">10- Serviços de consultoria: </dt>
+                        <dd className="inline">Sim</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">
+                            11- Entidade que garante a responsabilidade civil:{" "}
+                        </dt>
+                        <dd className="inline">Hiscox, S.A. – Sucursal em Portugal</dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">12- Número dos contratos de seguro: </dt>
+                        <dd className="inline">
+                            <Field value={insuranceContractsNumber} />
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="inline font-bold">
+                            13- Período de validade dos contratos de seguro:{" "}
+                        </dt>
+                        <dd className="inline">
+                            <Field value={insuranceContractsValidityPeriod} />
+                        </dd>
+                    </div>
+                </dl>
+            </section>
+
+            <section className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm text-neutral-700 text-sm sm:text-[15px] leading-relaxed">
+                <h3 className="text-primary font-black uppercase tracking-wide text-lg sm:text-xl mb-4">
+                    Aviso Legal
+                </h3>
+                <p>
+                    O registo do intermediário de crédito pode ser consultado no Portal do Cliente
+                    Bancário em{" "}
+                    <a
+                        href="https://clientebancario.bportugal.pt/"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-accent hover:underline font-medium"
+                    >
+                        https://clientebancario.bportugal.pt/
+                    </a>
+                    . É estritamente proibido ao intermediário de crédito receber ou entregar
+                    quaisquer valores relacionados com a formação, a execução e o cumprimento
+                    antecipado dos contratos de crédito, nos termos do artigo 46.º do regime
+                    jurídico dos intermediários de crédito. A atividade de intermediação de crédito
+                    da <strong>LIBERDADE FINANCEIRA, LDA</strong> é sujeita à supervisão do Banco de
+                    Portugal.
+                </p>
+            </section>
+        </div>
+    );
+}

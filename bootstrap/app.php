@@ -31,6 +31,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'simular/saude',
             'simular/saude-rvs',
             'simular/acidentes-pessoais',
+
+            // RGPD consent token endpoint (public, no session)
+            'publico/rgpd/*',
         ]);
 
         $middleware->web(append: [

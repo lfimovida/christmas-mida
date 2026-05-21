@@ -17,8 +17,10 @@ export default function Emit({ auth, month, previousRoute }) {
                     message: 'Proposta de financiamento emitida com sucesso!',
                     type: 'success',
                 });
-                // Redirect to process management (new stage)
-                router.visit(route('process.stage', { stage: 'Novo' }), {
+                // Redirect to the RGPD enviado tile — that's where the proposal
+                // sits once the RGPD consent email is dispatched. "Novo" is now
+                // reserved for failure cases (e.g. email send failed).
+                router.visit(route('process.stage', { stage: 'RGPD enviado' }), {
                     preserveState: false,
                     preserveScroll: false,
                 });

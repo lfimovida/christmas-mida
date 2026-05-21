@@ -1,6 +1,6 @@
 import { router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
 import { useState, useEffect, useRef, memo, useMemo } from "react";
 import { FaTimes as FaClose } from "react-icons/fa";
 
@@ -55,6 +55,10 @@ function CanceladosIcon({ className = "" }) {
     );
 }
 
+function RecusadosRgpdIcon({ className = "" }) {
+    return <FaBan className={`w-6 h-6 text-warning ${className}`} />;
+}
+
 /**
  * ProcessManagementSideMenu Component
  *
@@ -69,7 +73,7 @@ function ProcessManagementSideMenu({
     currentPriority = null,
     currentStage = null,
     currentCompleted = null,
-    currentIssuer = null,
+    currentIssuerId = null,
     onBack,
     isMobileMenuOpen = false,
     setIsMobileMenuOpen = null,
@@ -121,6 +125,7 @@ function ProcessManagementSideMenu({
         { value: "escriturados", label: "Escriturados", Icon: EscrituradosIcon },
         { value: "descontinuados", label: "Descontinuados", Icon: DescontinuadosIcon },
         { value: "cancelados", label: "Cancelados", Icon: CanceladosIcon },
+        { value: "recusados-rgpd", label: "Recusados RGPD", Icon: RecusadosRgpdIcon },
     ], []);
 
     // Auto-scroll to selected item when it changes
@@ -160,10 +165,10 @@ function ProcessManagementSideMenu({
                 setShowMoreCompleted(true);
                 shouldExpand = true;
             }
-        } else if (currentIssuer) {
+        } else if (currentIssuerId) {
             selectedRef = issuerRef;
             // Check if selected issuer is beyond the initial 7 items
-            const selectedIndex = issuersData.findIndex(i => i === currentIssuer);
+            const selectedIndex = issuersData.findIndex(i => i.id === currentIssuerId);
             if (selectedIndex >= 7 && !showMoreIssuer) {
                 setShowMoreIssuer(true);
                 shouldExpand = true;
@@ -208,7 +213,7 @@ function ProcessManagementSideMenu({
             // Cleanup timeout on unmount or dependency change
             return () => clearTimeout(timeoutId);
         }
-    }, [currentPriority, currentStage, currentCompleted, currentIssuer, showMorePriority, showMoreStage, showMoreIssuer, showMoreCompleted, priorities, stagesData, completedItems, issuersData, menuOpen]);
+    }, [currentPriority, currentStage, currentCompleted, currentIssuerId, showMorePriority, showMoreStage, showMoreIssuer, showMoreCompleted, priorities, stagesData, completedItems, issuersData, menuOpen]);
 
     const handlePriorityClick = (priority) => {
         // Close menu first to prevent any scroll issues
@@ -239,14 +244,12 @@ function ProcessManagementSideMenu({
         }, 50);
     };
 
-    const handleIssuerClick = (issuerName) => {
+    const handleIssuerClick = (issuerId) => {
         // Close menu first to prevent any scroll issues
         setMenuOpen(false);
-        // URL encode the issuer name to handle spaces and special characters
-        const encodedIssuer = encodeURIComponent(issuerName);
         // Small delay to ensure menu closes before navigation
         setTimeout(() => {
-            router.visit(route('process.issuer', { issuer: encodedIssuer }));
+            router.visit(route('process.issuer', { issuerId }));
         }, 50);
     };
 
@@ -343,13 +346,13 @@ function ProcessManagementSideMenu({
                             Por Emissor
                         </h3>
                         <div className="space-y-2">
-                            {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer, index) => (
+                            {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer) => (
                                 <button
-                                    key={index}
-                                    ref={currentIssuer === issuer ? issuerRef : null}
-                                    onClick={() => handleIssuerClick(issuer)}
+                                    key={issuer.id}
+                                    ref={currentIssuerId === issuer.id ? issuerRef : null}
+                                    onClick={() => handleIssuerClick(issuer.id)}
                                     className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
-                                        currentIssuer === issuer
+                                        currentIssuerId === issuer.id
                                             ? 'bg-primary/10 border-2 border-primary'
                                             : 'hover:bg-gray-100'
                                     }`}
@@ -357,7 +360,7 @@ function ProcessManagementSideMenu({
                                     <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
                                         <PersonIcon className="w-5 h-5 text-white" />
                                     </div>
-                                    <span className="text-black text-sm text-left">{issuer}</span>
+                                    <span className="text-black text-sm text-left">{issuer.name}</span>
                                 </button>
                             ))}
                             {!showMoreIssuer && issuersData.length > 7 && (
@@ -473,7 +476,7 @@ function ProcessManagementSideMenu({
  * SOLUTION:
  * We use React.memo with a custom comparison function that only allows
  * re-render when truly relevant props change:
- * - Selected item (currentPriority, currentStage, currentCompleted, currentIssuer)
+ * - Selected item (currentPriority, currentStage, currentCompleted, currentIssuerId)
  * - Stages/issuers arrays (content comparison)
  * - Mobile menu state
  *
@@ -496,7 +499,7 @@ function arePropsEqual(prevProps, nextProps) {
     if (prevProps.currentPriority !== nextProps.currentPriority) return false;
     if (prevProps.currentStage !== nextProps.currentStage) return false;
     if (prevProps.currentCompleted !== nextProps.currentCompleted) return false;
-    if (prevProps.currentIssuer !== nextProps.currentIssuer) return false;
+    if (prevProps.currentIssuerId !== nextProps.currentIssuerId) return false;
 
     // Check if mobile menu state changed
     if (prevProps.isMobileMenuOpen !== nextProps.isMobileMenuOpen) return false;
@@ -533,7 +536,8 @@ function arePropsEqual(prevProps, nextProps) {
         } else {
             // Check if any issuer changed
             for (let i = 0; i < prevProps.issuers.length; i++) {
-                if (prevProps.issuers[i] !== nextProps.issuers[i]) {
+                if (prevProps.issuers[i]?.id !== nextProps.issuers[i]?.id ||
+                    prevProps.issuers[i]?.name !== nextProps.issuers[i]?.name) {
                     return false;
                 }
             }

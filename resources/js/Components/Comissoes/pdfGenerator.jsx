@@ -251,9 +251,14 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const retentionFundCap = groupData?.retention_fund_cap ?? 0;
   const retentionFundRemaining = groupData?.retention_fund_remaining ?? 0;
 
-  // Get rappel (bonus) values from insurance totals - check Personal (P) type
-  const bonusReceivable = insuranceTotals?.P?.bonus_receivable ?? insuranceTotals?.T?.bonus_receivable ?? 0;
-  const bonusRefund = insuranceTotals?.P?.bonus_refund ?? insuranceTotals?.T?.bonus_refund ?? 0;
+  // Sum rappel (bonus) values across every insurance bucket the calculator
+  // emits (P, T, WP, WT). The backend net_amount sums them all, so the PDF
+  // must too. Iterating instead of listing keys also future-proofs for any
+  // new types.
+  const sumInsuranceField = (field) =>
+    Object.values(insuranceTotals || {}).reduce((acc, t) => acc + (t?.[field] ?? 0), 0);
+  const bonusReceivable = sumInsuranceField('bonus_receivable');
+  const bonusRefund = sumInsuranceField('bonus_refund');
 
   // Helper function to get splitting factor from payment_splitting name
   const getSplittingFactor = (paymentSplitting) => {
@@ -384,13 +389,17 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
       <Text style={[styles.tableRowText, styles.tableCol6]}>{formatarCurrency(getChargedValue(commission))}</Text>
       <Text style={[styles.tableRowText, styles.tableCol7]}>{formatarCurrency(parseFloat(commission.total_api) || 0)}</Text>
       <View style={styles.tableCol8}>
-        <Text style={[styles.tableRowText, { fontSize: 9 }]}>
-          B: {formatarCurrency(commission.base_commission)} {/* ({((commission.base_rate || 0) * 100).toFixed(0)}%) */}
-        </Text>
-        <Text style={[styles.tableRowText, { fontSize: 9, marginTop: 1 }]}>
-          C: {formatarCurrency(commission.complementary_commission)} {/* ({((commission.complementary_rate || 0) * 100).toFixed(0)}%) */}
-        </Text>
-        <Text style={[styles.tableRowText, { fontSize: 9, fontWeight: 'bold', marginTop: 1 }]}>
+        {!groupData?.published && (
+          <>
+            <Text style={[styles.tableRowText, { fontSize: 9 }]}>
+              B: {formatarCurrency(commission.base_commission)}
+            </Text>
+            <Text style={[styles.tableRowText, { fontSize: 9, marginTop: 1 }]}>
+              C: {formatarCurrency(commission.complementary_commission)}
+            </Text>
+          </>
+        )}
+        <Text style={[styles.tableRowText, { fontSize: 9, fontWeight: 'bold', marginTop: groupData?.published ? 0 : 1 }]}>
           T: {formatarCurrency(commission.total_commission)}
         </Text>
       </View>
@@ -865,6 +874,22 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(personalTotalApi)}</Text>
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(personalTotalCommission)}</Text>
             </View>
+            {personalCancelledPolicies.length > 0 && (
+              <>
+                <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(-) Cancelados Pessoal</Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#FF6B6B' }]}>-{formatarCurrency(personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+                </View>
+                <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, fontWeight: 'bold' }]}>(=) Líquido Pessoal</Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, fontWeight: 'bold' }]}>{formatarCurrency(personalTotalCommission - personalCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+                </View>
+              </>
+            )}
 
             {/* Subtotal Produção Equipa */}
             {teamProductionPolicies.length > 0 && (
@@ -874,6 +899,22 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamTotalApi)}</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamTotalCommission)}</Text>
               </View>
+            )}
+            {teamCancelledPolicies.length > 0 && (
+              <>
+                <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, color: '#CC9999' }]}>(-) Cancelados Equipa</Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#FF6B6B' }]}>-{formatarCurrency(teamCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+                </View>
+                <View style={{ flexDirection: 'row', paddingVertical: 2, paddingHorizontal: 16 }}>
+                  <Text style={[styles.tableRowText, { width: '40%', fontSize: 9, fontWeight: 'bold' }]}>(=) Líquido Equipa</Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}></Text>
+                  <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, fontWeight: 'bold' }]}>{formatarCurrency(teamTotalCommission - teamCancelledPolicies.reduce((s, c) => s + c.total_commission, 0))}</Text>
+                </View>
+              </>
             )}
 
             {/* Subtotal Carteira */}
@@ -958,7 +999,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               </View>
               <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                 <Text style={[styles.totalLabel, { width: '65%' }]}>Comissão a devolver:</Text>
-                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(nonWalletRefundTotal)}</Text>
+                {/* Show the full commission_refund_total (includes wallet
+                   cancellations) so the displayed math approximately reaches
+                   the Total Líquido below. Falls back to nonWalletRefundTotal
+                   if the API didn't include the field. */}
+                <Text style={[styles.totalValue, { width: '35%' }]}>{formatarCurrency(groupData?.commission_refund_total ?? nonWalletRefundTotal)}</Text>
               </View>
               {bonusRefund > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
@@ -1026,11 +1071,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
-          {/* Total Líquido - moved down with bigger value */}
+          {/* Total Líquido — read the stored net_amount (calculator's
+             authoritative value) plus any manual adjustments. Recomputing
+             locally drifted by 0.02€ from rounding twice and missed wallet
+             refunds entirely. */}
           <View style={{ marginTop: 30, width: '100%' }}>
             <View style={{ flexDirection: 'row' }}>
               <Text style={[styles.totalLabel, { width: '65%', fontSize: 20, fontWeight: 'bold' }]}>Total Líquido:</Text>
-              <Text style={[styles.totalValue, { width: '35%', fontSize: 24 }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund + (groupData?.adjustments_total || 0))}</Text>
+              <Text style={[styles.totalValue, { width: '35%', fontSize: 24 }]}>
+                {formatarCurrency(groupData?.net_amount ?? 0)}
+              </Text>
             </View>
           </View>
         </View>

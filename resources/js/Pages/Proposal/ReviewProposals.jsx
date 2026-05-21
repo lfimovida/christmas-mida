@@ -57,10 +57,13 @@ export default function ReviewProposals({
     hiddenPoliciesCount = 0,
     earliestPolicyDate = null,
     oldPendingProposalsGroups = [],
+    isDefaultDateRange = true,
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
-    const [viewMode, setViewMode] = useState(view === 'policies' ? 'policies' : 'proposals'); // "proposals", "policies"
+    // Drive viewMode from the URL (via the `view` prop) instead of local state,
+    // so the tab visually reflects what the backend is actually filtering on.
+    const viewMode = view === 'policies' ? 'policies' : 'proposals';
     const [searchQuery, setSearchQuery] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
@@ -115,13 +118,19 @@ export default function ReviewProposals({
         return params;
     };
 
+    // Only forward dates when the user has explicitly chosen a non-default range,
+    // otherwise the backend would treat any filter change as a custom range
+    // and the "Repor mês atual" affordance would appear unnecessarily.
+    const currentDateParams = isDefaultDateRange
+        ? {}
+        : { start_date: startDate, end_date: endDate };
+
     const handleStatusFilter = (statusId) => {
         const params = buildFilterParams({
             status_id: statusId && statusId !== 0 ? statusId : null,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
-            start_date: startDate,
-            end_date: endDate,
+            ...currentDateParams,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -135,8 +144,7 @@ export default function ReviewProposals({
             status_id: selectedStatusId,
             user_id: userId && userId !== 0 ? userId : null,
             policy_status_id: selectedPolicyStatusId,
-            start_date: startDate,
-            end_date: endDate,
+            ...currentDateParams,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -150,8 +158,7 @@ export default function ReviewProposals({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: policyStatusId && policyStatusId !== 0 ? policyStatusId : null,
-            start_date: startDate,
-            end_date: endDate,
+            ...currentDateParams,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -167,6 +174,34 @@ export default function ReviewProposals({
             policy_status_id: selectedPolicyStatusId,
             start_date: range?.startDate ? format(range.startDate, "yyyy-MM-dd") : null,
             end_date: range?.endDate ? format(range.endDate, "yyyy-MM-dd") : null,
+            view: viewMode === 'policies' ? 'policies' : null,
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: true,
+            preserveScroll: true,
+        });
+    };
+
+    // Switching tabs: preserve filters that make sense in both contexts
+    // (Consultor + custom date range) and drop status filters that are
+    // scoped to a specific tab (status_id for proposals, policy_status_id for policies).
+    const handleTabChange = (mode) => {
+        const params = buildFilterParams({
+            user_id: selectedUserId,
+            ...currentDateParams,
+            view: mode === 'policies' ? 'policies' : null,
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: false,
+            preserveScroll: true,
+        });
+    };
+
+    const handleResetDateRange = () => {
+        const params = buildFilterParams({
+            status_id: selectedStatusId,
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -340,18 +375,41 @@ export default function ReviewProposals({
                                 className="uppercase font-black text-3xl md:text-4xl lg:text-5xl text-primary"
                             ></span>
                         </div>
-                        {/* Filters row - responsive with flex-wrap */}
-                        <div className="flex flex-wrap gap-4 items-center">
+                        {/* Primary row: tabs (navigation) on the left, search (action) on the right */}
+                        <div className="flex flex-wrap gap-4 items-center justify-between">
+                            <ViewModeTabs
+                                currentMode={viewMode}
+                                onModeChange={handleTabChange}
+                            />
+                            <div className="flex-1 max-w-md min-w-[240px]">
+                                <SearchInput
+                                    onSearch={setSearchQuery}
+                                    placeholder={
+                                        viewMode === "policies"
+                                            ? "Pesquisar nº de apólice..."
+                                            : "Pesquisar nº da proposta..."
+                                    }
+                                />
+                            </div>
+                        </div>
+
+                        {/* Secondary row: filters */}
+                        <div className="mt-3 flex flex-wrap gap-3 items-center">
                             <DateRangePicker
                                 onRangeSelect={handleDateRangeChange}
                                 initialStartDate={startDate}
                                 initialEndDate={endDate}
                             />
-                            {/* View Mode Tabs */}
-                            <ViewModeTabs
-                                currentMode={viewMode}
-                                onModeChange={setViewMode}
-                            />
+                            {!isDefaultDateRange && (
+                                <button
+                                    type="button"
+                                    onClick={handleResetDateRange}
+                                    className="text-sm text-accent underline hover:text-primary transition-colors"
+                                    title="Voltar ao intervalo predefinido (mês atual)"
+                                >
+                                    Repor mês atual
+                                </button>
+                            )}
                             {showUserFilter && (
                                 <SimpleDropdown
                                     text="Consultor"
@@ -363,7 +421,6 @@ export default function ReviewProposals({
                                     emptyMessage="Nenhum consultor encontrado"
                                 />
                             )}
-                            {/* Only show proposal status filter when viewing proposals only (not "Todos") */}
                             {viewMode === "proposals" && (
                                 <SimpleDropdown
                                     text="Estado Proposta"
@@ -372,7 +429,6 @@ export default function ReviewProposals({
                                     selectedValue={selectedStatusId || 0}
                                 />
                             )}
-                            {/* Only show policy status filter when viewing policies only (not "Todos") */}
                             {viewMode === "policies" && (
                                 <SimpleDropdown
                                     text="Estado Apólice"
@@ -381,7 +437,6 @@ export default function ReviewProposals({
                                     selectedValue={selectedPolicyStatusId || 0}
                                 />
                             )}
-                            {/* Display mode toggle (grid/table) for policies */}
                             {viewMode === "policies" && (
                                 <div className="flex bg-white rounded-lg border border-gray-200">
                                     <button
@@ -400,8 +455,6 @@ export default function ReviewProposals({
                                     </button>
                                 </div>
                             )}
-                            {/* Search box commented out for now */}
-                            {/* <SearchInput onSearch={setSearchQuery} placeholder="Procura aqui um tópico..." /> */}
                         </div>
                     </div>
                 </section>

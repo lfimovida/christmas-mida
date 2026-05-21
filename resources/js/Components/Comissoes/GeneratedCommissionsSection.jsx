@@ -176,7 +176,7 @@ function CommissionsListForMonth({ year, month }) {
           <div className="flex items-center gap-4">
             <div className="text-right">
               <div className="text-xs text-slate-500">Líquido</div>
-              <div className="text-sm font-semibold text-primary">{formatarCurrency(Math.max(0, c.gross_commission - c.retention_fund))}</div>
+              <div className="text-sm font-semibold text-primary">{formatarCurrency(c.net_amount)}</div>
             </div>
             <ViewMoreCommission commissionId={c.id} month={month} year={year}>
               <button className="flex items-center gap-1 text-xs px-3 py-1 rounded bg-primary text-white hover:bg-primary/90">

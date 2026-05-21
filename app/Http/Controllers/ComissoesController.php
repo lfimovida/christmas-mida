@@ -131,13 +131,14 @@ class ComissoesController extends Controller
             }
 
             $monthlySummaries = $monthlySummariesQuery
+                ->with('adjustments')
                 ->orderBy('year', 'desc')
                 ->orderBy('month', 'desc')
                 ->get()
                 ->map(function ($commission) {
                     $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
                     $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
-                    
+
                     return [
                         'id' => $commission->id,
                         'month' => $commission->month,
@@ -145,8 +146,10 @@ class ComissoesController extends Controller
                         'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
                         'total_api' => (float) $commission->total_api,
                         'gross_commission' => $commission->getActiveOnlyGrossCommission(),
-                        'net_amount' => (float) $commission->net_amount,
+                        // Trust stored net_amount + adjustments.
+                        'net_amount' => (float) $commission->net_amount + (float) $commission->adjustments->sum('amount'),
                         'retention_fund' => (float) $commission->retention_fund,
+                        'commission_refund_total' => (float) $commission->commission_refund_total,
                         'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
                         'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
                         'has_receipt' => $commission->hasReceipt(),
@@ -323,7 +326,7 @@ class ComissoesController extends Controller
         $endDate = request()->get('end_date');
 
         // Query saved commissions from DB (much faster than recalculating)
-        $query = Commission::with(['user:id,name,email', 'user.roles', 'commissionStatus', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals']);
+        $query = Commission::with(['user:id,name,email', 'user.roles', 'commissionStatus', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals', 'adjustments']);
 
         if ($userId) {
             $query->where('user_id', $userId);
@@ -364,19 +367,24 @@ class ComissoesController extends Controller
             }
         }
 
-        // Aggregated totals — compute active-only gross from loaded relations
-        $allForTotals = (clone $query)->get();
+        // Aggregated totals — sum stored net_amount + adjustments. See
+        // getCommissionSummary() for why we trust the stored value.
+        $allForTotals = (clone $query)->with(['commissionInsuranceTotals', 'adjustments'])->get();
         $totalActiveGross = $allForTotals->sum(fn($c) => $c->getActiveOnlyGrossCommission());
+        $totalRetention = (float) $allForTotals->sum('retention_fund');
+        $totalRefund = (float) $allForTotals->sum('commission_refund_total');
+        $totalBonusRefund = (float) $allForTotals->sum(fn($c) => $c->commissionInsuranceTotals->sum('bonus_refund'));
+        $totalNetWithAdjustments = (float) $allForTotals->sum(fn($c) => (float) $c->net_amount + (float) $c->adjustments->sum('amount'));
         $aggregatedTotals = [
             'total_commissions' => $allForTotals->count(),
             'total_api' => round($allForTotals->sum('total_api'), 2),
             'total_gross_commission' => round($totalActiveGross, 2),
-            'total_net_amount' => round(max(0, $totalActiveGross - $allForTotals->sum('retention_fund')), 2),
-            'total_retention_fund' => round((float) $allForTotals->sum('retention_fund'), 2),
-            'total_commission_refund' => round((float) $allForTotals->sum('commission_refund_total'), 2),
+            'total_net_amount' => round($totalNetWithAdjustments, 2),
+            'total_retention_fund' => round($totalRetention, 2),
+            'total_commission_refund' => round($totalRefund, 2),
             'total_charged' => round((float) $allForTotals->sum('total_charged'), 2),
             'total_bonus_receivable' => 0,
-            'total_bonus_refund' => 0,
+            'total_bonus_refund' => round($totalBonusRefund, 2),
         ];
 
         // Paginate — only load 10 at a time to avoid 429 rate limits
@@ -388,7 +396,6 @@ class ComissoesController extends Controller
 
         $commissions = $dbCommissions->through(function ($c) {
             $status = $c->commissionStatus;
-            $activeGross = $c->getActiveOnlyGrossCommission();
             return [
                 'id' => $c->id,
                 'user_id' => $c->user_id,
@@ -399,13 +406,14 @@ class ComissoesController extends Controller
                 'status' => $status?->slug ?? 'pending-receipt',
                 'status_name' => $status?->name ?? 'Pendente de Recibo',
                 'total_api' => (float) $c->total_api,
-                'gross_commission' => $activeGross,
-                'net_amount' => (float) $c->net_amount,
+                'gross_commission' => $c->getActiveOnlyGrossCommission(),
+                // Stored net_amount + adjustments.
+                'net_amount' => (float) $c->net_amount + (float) $c->adjustments->sum('amount'),
                 'retention_fund' => (float) $c->retention_fund,
                 'commission_refund_total' => (float) $c->commission_refund_total,
                 'total_charged' => (float) $c->total_charged,
                 'bonus_receivable' => 0,
-                'bonus_refund' => 0,
+                'bonus_refund' => (float) $c->commissionInsuranceTotals->sum('bonus_refund'),
                 'has_receipt' => false,
                 'is_paid' => $status?->slug === 'paid',
                 'receipt_file_name' => null,

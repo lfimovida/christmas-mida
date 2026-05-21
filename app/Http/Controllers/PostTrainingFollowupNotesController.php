@@ -9,9 +9,10 @@ use Illuminate\Support\Facades\Auth;
 class PostTrainingFollowupNotesController extends Controller
 {
     /**
-     * Check if user has access (CEO, SuperAdmin, AcademyDirector)
+     * Notes are write-only operations — restricted to admin roles even though
+     * the parent route group also lets viewers in for the read endpoints.
      */
-    private function checkUserAccess(): void
+    private function checkAdminAccess(): void
     {
         $user = Auth::user();
 
@@ -25,7 +26,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function store(Request $request)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $validated = $request->validate([
             'submission_id' => 'required|exists:post_training_form_submissions,id',
@@ -49,7 +50,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function update(Request $request, $id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $note = PostTrainingNote::findOrFail($id);
 
@@ -75,7 +76,7 @@ class PostTrainingFollowupNotesController extends Controller
      */
     public function destroy($id)
     {
-        $this->checkUserAccess();
+        $this->checkAdminAccess();
 
         $note = PostTrainingNote::findOrFail($id);
 

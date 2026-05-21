@@ -52,10 +52,14 @@ class GeneralSettingsController extends Controller
             'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
             'homepage_simulate_url_normal' => 'nullable|string|max:500',
             'homepage_simulate_url_god' => 'nullable|string|max:500',
+            'credit_intermediation_civil_liability_policy_number' => 'nullable|string|max:255',
+            'credit_intermediation_civil_liability_policy_valid_until' => 'nullable|string|max:255',
+            'credit_intermediation_insurance_contracts_number' => 'nullable|string|max:255',
+            'credit_intermediation_insurance_contracts_validity_period' => 'nullable|string|max:255',
         ]);
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
-        
+
         if (isset($validated['vh_default_euribor'])) {
             GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
         }
@@ -66,6 +70,17 @@ class GeneralSettingsController extends Controller
 
         if (isset($validated['homepage_simulate_url_god'])) {
             GeneralSetting::setValue('homepage_simulate_url_god', $validated['homepage_simulate_url_god']);
+        }
+
+        foreach ([
+            'credit_intermediation_civil_liability_policy_number',
+            'credit_intermediation_civil_liability_policy_valid_until',
+            'credit_intermediation_insurance_contracts_number',
+            'credit_intermediation_insurance_contracts_validity_period',
+        ] as $creditKey) {
+            if (array_key_exists($creditKey, $validated)) {
+                GeneralSetting::setValue($creditKey, (string) ($validated[$creditKey] ?? ''));
+            }
         }
 
         return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');

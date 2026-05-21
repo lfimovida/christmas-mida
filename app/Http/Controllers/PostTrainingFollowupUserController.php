@@ -14,7 +14,14 @@ use Inertia\Inertia;
 class PostTrainingFollowupUserController extends Controller
 {
     /**
-     * Check if user has access (has role OR is a trainee)
+     * Check if user has access.
+     *
+     * Personal post-training follow-up is only available for the 30 days
+     * following the user's training_end_date — same window the homepage card
+     * uses, kept here as a hard server-side gate so the URL itself 403s after
+     * the window even if a stale tab is left open. Applies uniformly to
+     * Consultant, TeamDirector and JuniorDistrictDirector — Trainees never
+     * receive a form so they are not in the whitelist at all.
      */
     private function checkAccess()
     {
@@ -22,6 +29,10 @@ class PostTrainingFollowupUserController extends Controller
 
         if (!$user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])) {
             abort(403, 'Não tem permissão para aceder a esta página.');
+        }
+
+        if (!$user->withinPostTrainingWindow()) {
+            abort(403, 'O acompanhamento pós-formação só está disponível durante 30 dias após a formação.');
         }
     }
 

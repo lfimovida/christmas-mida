@@ -158,7 +158,7 @@ export default function Documents({ auth, documents }) {
                                                             </a>
                                                         ) : (
                                                             <a
-                                                                href={doc.url}
+                                                                href={route('academy.documents.download', doc.id)}
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-blue-600 hover:text-blue-800 hover:bg-blue-50 rounded-md transition-colors"
@@ -218,7 +218,7 @@ export default function Documents({ auth, documents }) {
                                                 </a>
                                             ) : (
                                                 <a
-                                                    href={doc.url}
+                                                    href={route('academy.documents.download', doc.id)}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     className="inline-flex items-center gap-2 w-full justify-center px-4 py-2 text-sm font-medium text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"

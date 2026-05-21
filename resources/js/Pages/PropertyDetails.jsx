@@ -393,7 +393,7 @@ export default function PropertyDetails({ property }) {
                                                 {property.public_documents.map((document) => (
                                                     <a
                                                         key={document.id}
-                                                        href={document.url}
+                                                        href={route('documents.public.download', document.id)}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
                                                         className="flex items-center justify-between p-4 bg-white border border-neutral-200 rounded-lg hover:border-primary hover:shadow-md transition-all group"

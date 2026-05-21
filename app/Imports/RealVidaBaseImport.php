@@ -5,7 +5,6 @@ namespace App\Imports;
 use App\Models\Policy;
 use App\Models\PolicyPayment;
 use App\Models\PolicyPriceHistory;
-use App\Models\ImportConflict;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
@@ -266,22 +265,35 @@ abstract class RealVidaBaseImport implements ToCollection
         ];
     }
 
+    /**
+     * RVS is the authoritative source of truth for receipts: when a value
+     * differs between what we have stored and what the RVS file now says,
+     * we trust RVS and update.
+     *
+     * - `payment_status` legitimately moves between cycles in any direction:
+     *   `in_collection` → `paid` (customer paid), `cancelled` → `paid`
+     *   (policy revived), `paid` → `cancelled` (refund). All apply.
+     * - `premium_commercial` / `commission_amount` can change when RVS
+     *   reissues a receipt with a new price.
+     *
+     * So this check now never blocks. We still log an informational note
+     * whenever a tracked field changes, so there's an audit trail in
+     * `laravel.log` for "RVS restated this receipt".
+     */
     protected function detectConflicts(PolicyPayment $existingPayment, array $newData): bool
     {
-        $importantFields = ['payment_status', 'premium_commercial', 'commission_amount'];
-        foreach ($importantFields as $field) {
+        $tracked = ['payment_status', 'premium_commercial', 'commission_amount'];
+        $changes = [];
+        foreach ($tracked as $field) {
             if (isset($newData[$field]) && $existingPayment->$field != $newData[$field]) {
-                ImportConflict::createConflict(
-                    'payment_data_mismatch',
-                    $existingPayment->policy->number,
-                    $existingPayment->receipt_number,
-                    $existingPayment->only($importantFields),
-                    array_intersect_key($newData, array_flip($importantFields)),
-                    $this->getSourceFileName()
-                );
-                Log::warning("Conflict detected for payment {$existingPayment->receipt_number}");
-                return true;
+                $changes[$field] = ['previous' => $existingPayment->$field, 'new' => $newData[$field]];
             }
+        }
+        if ($changes) {
+            Log::info("Receipt {$existingPayment->receipt_number}: applying RVS update", [
+                'policy'  => $existingPayment->policy->number,
+                'changes' => $changes,
+            ]);
         }
         return false;
     }
