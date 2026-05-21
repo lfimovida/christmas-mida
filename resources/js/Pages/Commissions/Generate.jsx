@@ -29,7 +29,7 @@ const StyledDatePicker = styled(DatePicker)`
   }
 `;
 
-export default function GenerateCommissions({ auth }) {
+export default function GenerateCommissions({ auth, publishedMonths = [] }) {
     const previousMonth = new Date();
     previousMonth.setMonth(previousMonth.getMonth() - 1);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -120,8 +120,25 @@ export default function GenerateCommissions({ auth }) {
         }
     };
 
+    const selectedMonthNumber = data.month ? data.month.getMonth() + 1 : null;
+    const selectedYearNumber = data.year ? data.year.getFullYear() : null;
+    const selectedMonthIsPublished = Boolean(
+        selectedMonthNumber && selectedYearNumber && (publishedMonths || []).some(
+            (p) => Number(p.year) === selectedYearNumber && Number(p.month) === selectedMonthNumber,
+        ),
+    );
+
     const handleSubmit = async (event) => {
         event.preventDefault();
+
+        if (selectedMonthIsPublished) {
+            handleToast({
+                type: 'error',
+                message: 'Mês publicado — despublicar primeiro',
+                description: 'Despublique o mês em "Comissões geradas" antes de regenerar.',
+            });
+            return;
+        }
 
         setIsProcessing(true);
 
@@ -362,6 +379,15 @@ export default function GenerateCommissions({ auth }) {
                 )}
 
                 <div className="flex flex-col space-y-8">
+                    {selectedMonthIsPublished && (
+                        <div className="bg-amber-50 border border-amber-300 rounded-lg p-4">
+                            <p className="text-amber-900 font-semibold">Este mês já está publicado.</p>
+                            <p className="text-sm text-amber-800 mt-1">
+                                Para regenerar as comissões, primeiro despublique o mês em <span className="font-semibold">"Comissões Geradas"</span> abaixo. Esta proteção evita reescrever comissões já visíveis para a equipa.
+                            </p>
+                        </div>
+                    )}
+
                     {/* Real Vida Seguros Files Section — Drag & Drop */}
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
@@ -475,7 +501,7 @@ export default function GenerateCommissions({ auth }) {
 
                     {/* Submit Button */}
                     <div className="flex justify-end">
-                        <PrimaryButton type="submit" disabled={isProcessing}>
+                        <PrimaryButton type="submit" disabled={isProcessing || selectedMonthIsPublished}>
                             {isProcessing ? (
                                 <span className="flex items-center space-x-2">
                                     <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -484,6 +510,8 @@ export default function GenerateCommissions({ auth }) {
                                     </svg>
                                     <span>A processar...</span>
                                 </span>
+                            ) : selectedMonthIsPublished ? (
+                                "Mês publicado — despublicar primeiro"
                             ) : (
                                 "Gerar comissões"
                             )}

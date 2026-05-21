@@ -41,7 +41,9 @@ class CommissionController extends Controller
     }
 
     public function generateCommissions() {
-        return Inertia::render('Commissions/Generate');
+        return Inertia::render('Commissions/Generate', [
+            'publishedMonths' => GeneralSetting::getPublishedCommissionMonths(),
+        ]);
     }
 
     public function generateCommissionsPost(Request $request) {
@@ -66,6 +68,17 @@ class CommissionController extends Controller
 
         $month = $request->input('month');
         $year  = $request->input('year');
+
+        // Refuse to overwrite a published month. The unpublish toggle is the
+        // explicit escape hatch ("Comissões geradas" → Despublicar). Mirrors
+        // the "paid" lock on excludeCommissionPolicy / addAdjustment.
+        if (GeneralSetting::isCommissionMonthPublished((int) $year, (int) $month)) {
+            Log::warning("Refused to regenerate published commissions", ['year' => $year, 'month' => $month, 'user_id' => Auth::id()]);
+            return response()->json([
+                'success' => false,
+                'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
+            ], 422);
+        }
 
         // Commission source policy:
         //   'xls'    -> ignore PDF, run the 5 xls importers (legacy).
@@ -279,6 +292,15 @@ class CommissionController extends Controller
             'year' => 'required|integer',
             'user_id' => 'required|integer|exists:users,id',
         ]);
+
+        // Refuse to overwrite a published month. Matches the bulk endpoint.
+        if (GeneralSetting::isCommissionMonthPublished((int) $request->input('year'), (int) $request->input('month'))) {
+            Log::warning("Refused single-user regenerate on published month", ['year' => $request->input('year'), 'month' => $request->input('month'), 'user_id' => Auth::id(), 'target_user' => $request->input('user_id')]);
+            return response()->json([
+                'success' => false,
+                'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro.',
+            ], 422);
+        }
 
         $user = User::where('id', $request->input('user_id'))->first();
         if (!$user) {
