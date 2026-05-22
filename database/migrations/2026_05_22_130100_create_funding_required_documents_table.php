@@ -9,6 +9,10 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('funding_required_documents', function (Blueprint $table) {
+            // Force InnoDB so the FK from documents.funding_required_document_id
+            // works even on servers whose default_storage_engine is MyISAM
+            // (which doesn't support foreign keys).
+            $table->engine = 'InnoDB';
             $table->id();
             // Capped at 100 chars (well above the longest seeded value, ~22 chars
             // for "Financiamento a 100%"). Length is bound here because the
