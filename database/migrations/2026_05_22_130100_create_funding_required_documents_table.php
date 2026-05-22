@@ -10,7 +10,11 @@ return new class extends Migration
     {
         Schema::create('funding_required_documents', function (Blueprint $table) {
             $table->id();
-            $table->string('financing_type');
+            // Capped at 100 chars (well above the longest seeded value, ~22 chars
+            // for "Financiamento a 100%"). Length is bound here because the
+            // composite index below would otherwise exceed the 1000-byte key
+            // limit imposed by the production MySQL config under utf8mb4.
+            $table->string('financing_type', 100);
             $table->unsignedInteger('order')->default(0);
             $table->string('title');
             $table->string('subtitle')->nullable();
