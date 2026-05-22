@@ -55,7 +55,7 @@ export default function CookiesPage() {
                                     Os cookies são pequenos ficheiros de texto que são colocados no seu dispositivo (computador, tablet ou telemóvel) quando visita um website. Os cookies são amplamente utilizados para fazer com que os websites funcionem de forma mais eficiente, bem como para fornecer informações aos proprietários do site.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Esta Política de Cookies explica como a LF Seguros e Financiamentos utiliza cookies e tecnologias similares no nosso website, em conformidade com a Diretiva Europeia e-Privacy e a legislação portuguesa aplicável, nomeadamente a Lei n.º 41/2004, de 18 de agosto, que transpõe a Diretiva 2002/58/CE.
+                                    Esta Política de Cookies explica como o Grupo Liberdade Financeira, Unipessoal Lda., NIPC 515362720, utiliza cookies e tecnologias similares no nosso website, em conformidade com a Diretiva Europeia e-Privacy e a legislação portuguesa aplicável, nomeadamente a Lei n.º 41/2004, de 18 de agosto, que transpõe a Diretiva 2002/58/CE.
                                 </p>
                             </section>
 
@@ -69,16 +69,17 @@ export default function CookiesPage() {
                                     <li><strong>Análise:</strong> para compreender como os visitantes interagem com o nosso site</li>
                                     <li><strong>Preferências:</strong> para lembrar as suas preferências e configurações</li>
                                     <li><strong>Segurança:</strong> para garantir a segurança do site</li>
+                                    <li><strong>Marketing e personalização:</strong> para apresentar conteúdos, campanhas e anúncios mais relevantes para os utilizadores (quando aplicável)</li>
                                 </ul>
                             </section>
 
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">3. Tipos de Cookies que Utilizamos</h2>
-                                
+
                                 <div className="mb-6">
                                     <h3 className="text-xl font-semibold text-primary mb-3">3.1. Cookies Estritamente Necessários</h3>
                                     <p className="text-gray-700 leading-relaxed mb-2">
-                                        Estes cookies são essenciais para o funcionamento do website e não podem ser desactivados nos nossos sistemas. Geralmente, só são definidos em resposta a acções realizadas por si, como definir preferências de privacidade, iniciar sessão ou preencher formulários.
+                                        Estes cookies são essenciais para o funcionamento do website e não podem ser desactivados nos nossos sistemas. Geralmente, só são definidos em resposta a acções realizadas por si, como definir preferências de privacidade, iniciar sessão ou preencher formulários. Estes cookies não requerem consentimento prévio do utilizador.
                                     </p>
                                     <div className="bg-gray-50 p-4 rounded-lg">
                                         <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
@@ -110,7 +111,7 @@ export default function CookiesPage() {
                                 <div className="mb-6">
                                     <h3 className="text-xl font-semibold text-primary mb-3">3.3. Cookies de Funcionalidade</h3>
                                     <p className="text-gray-700 leading-relaxed mb-2">
-                                        Estes cookies permitem que o website forneça funcionalidades e personalização melhoradas. Podem ser definidos por nós ou por fornecedores externos cujos serviços adicionámos às nossas páginas.
+                                        Estes cookies permitem que o website forneça funcionalidades e personalização melhoradas. Podem ser definidos por nós ou por fornecedores externos cujos serviços adicionámos às nossas páginas. E podem também ser utilizados para personalizar conteúdos, guardar preferências do utilizador e optimizar a experiência de navegação.
                                     </p>
                                     <div className="bg-gray-50 p-4 rounded-lg">
                                         <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
@@ -122,6 +123,24 @@ export default function CookiesPage() {
                                     </div>
                                     <p className="text-sm text-gray-600 mt-2">
                                         <strong>Nota:</strong> Estes cookies só são colocados com o seu consentimento.
+                                    </p>
+                                </div>
+
+                                <div className="mb-6">
+                                    <h3 className="text-xl font-semibold text-primary mb-3">3.4. Cookies de Marketing e Publicidade</h3>
+                                    <p className="text-gray-700 leading-relaxed mb-2">
+                                        Estes cookies podem ser utilizados para apresentar anúncios mais relevantes para os utilizadores, medir a eficácia das campanhas publicitárias e limitar a repetição de anúncios.
+                                    </p>
+                                    <div className="bg-gray-50 p-4 rounded-lg">
+                                        <p className="text-sm text-gray-600 mb-2"><strong>Exemplos:</strong></p>
+                                        <ul className="list-disc pl-5 text-sm text-gray-700">
+                                            <li>Meta Pixel/Facebook Pixel (quando aplicável)</li>
+                                            <li>Google Ads e Google Tag Manager (quando aplicável)</li>
+                                            <li>Cookies de remarketing e publicidade personalizada</li>
+                                        </ul>
+                                    </div>
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        <strong>Nota:</strong> Estes cookies apenas serão instalados após o consentimento explícito do utilizador.
                                     </p>
                                 </div>
                             </section>
@@ -138,6 +157,8 @@ export default function CookiesPage() {
                                     <li>Análise e estatísticas do website</li>
                                     <li>Funcionalidades de redes sociais (quando aplicável)</li>
                                     <li>Publicidade direccionada (se aplicável)</li>
+                                    <li>Gestão de campanhas publicitárias e remarketing</li>
+                                    <li>Incorporação de conteúdos externos, como vídeos, mapas ou formulários</li>
                                 </ul>
                             </section>
 
@@ -162,7 +183,7 @@ export default function CookiesPage() {
                                 <p className="text-gray-700 leading-relaxed mb-4">
                                     Pode controlar e/ou eliminar cookies conforme desejar. Pode eliminar todos os cookies que já estão no seu computador e pode configurar a maioria dos navegadores para impedir que sejam colocados. No entanto, se o fizer, poderá ter de ajustar manualmente algumas preferências sempre que visitar um site e alguns serviços e funcionalidades podem não funcionar.
                                 </p>
-                                
+
                                 <div className="bg-blue-50 border-l-4 border-blue-500 p-4 mb-4">
                                     <p className="text-sm text-blue-800">
                                         <strong>Importante:</strong> A desactivação de cookies estritamente necessários pode afectar o funcionamento do website.
@@ -181,24 +202,30 @@ export default function CookiesPage() {
                                 </div>
 
                                 <p className="text-gray-700 leading-relaxed">
-                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores.
+                                    Também pode visitar <a href="https://www.allaboutcookies.org" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.allaboutcookies.org</a> para obter informações detalhadas sobre como gerir cookies em vários navegadores. O utilizador poderá igualmente gerir as suas preferências através do banner de cookies disponibilizado no website.
                                 </p>
                             </section>
 
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">7. Consentimento</h2>
                                 <p className="text-gray-700 leading-relaxed mb-4">
-                                    Ao continuar a utilizar o nosso website após ter sido informado sobre os cookies, está a consentir o uso de cookies de acordo com esta política, excepto quando tiver ajustado as configurações do seu navegador para recusar cookies.
+                                    Os cookies estritamente necessários são utilizados automaticamente, por serem essenciais ao funcionamento do website.
+                                </p>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    Todos os restantes cookies, nomeadamente cookies de análise, funcionalidade e marketing, apenas serão utilizados após o consentimento explícito do utilizador através do banner de cookies apresentado no website.
+                                </p>
+                                <p className="text-gray-700 leading-relaxed mb-4">
+                                    O utilizador poderá, a qualquer momento, aceitar, recusar ou alterar as suas preferências de cookies através das definições disponibilizadas no website ou nas configurações do navegador.
                                 </p>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Para cookies não essenciais, solicitamos o seu consentimento explícito através do nosso banner de cookies. Pode retirar o seu consentimento a qualquer momento alterando as configurações do seu navegador ou contactando-nos.
+                                    A recusa de determinados cookies poderá afectar algumas funcionalidades do website.
                                 </p>
                             </section>
 
                             <section className="mb-8">
                                 <h2 className="text-2xl font-bold text-primary mb-4">8. Actualizações desta Política</h2>
                                 <p className="text-gray-700 leading-relaxed">
-                                    Podemos actualizar esta Política de Cookies periodicamente para reflectir alterações nos cookies que utilizamos ou por outras razões operacionais, legais ou regulamentares. A data da última actualização está indicada no topo desta página.
+                                    Podemos actualizar esta Política de Cookies periodicamente para reflectir alterações nos cookies que utilizamos ou por outras razões operacionais, legais ou regulamentares. A data da última actualização está indicada no topo desta página. Recomendamos a consulta periódica desta Política de Cookies para se manter informado sobre eventuais alterações.
                                 </p>
                             </section>
 
@@ -219,8 +246,9 @@ export default function CookiesPage() {
                                     Se tiver questões sobre a nossa utilização de cookies ou esta política, contacte-nos:
                                 </p>
                                 <div className="bg-gray-50 p-4 rounded-lg">
+                                    <p className="text-gray-700 mb-2"><strong>Grupo Liberdade Financeira, Unipessoal Lda.</strong></p>
                                     <p className="text-gray-700 mb-2"><strong>E-mail:</strong> <a href="mailto:geral@lfimovida.pt" className="text-accent hover:underline">geral@lfimovida.pt</a></p>
-                                    <p className="text-gray-700"><strong>Morada:</strong> Regia Douro Park - Parque de Ciência e Tecnologia, Edifício Incubadora, Sala Cowork, 5000-033 Andrães, Vila Real, Portugal</p>
+                                    <p className="text-gray-700"><strong>Morada:</strong> Rua Padre Américo, nº 300 - 5000-761 Vila Cova, Vila Real, Portugal</p>
                                 </div>
                             </section>
                         </div>
@@ -231,4 +259,3 @@ export default function CookiesPage() {
         </>
     );
 }
-
